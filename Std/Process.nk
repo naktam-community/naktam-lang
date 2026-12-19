@@ -1,0 +1,17 @@
+!{ Path = "Std/Path.nk", L = "Std/List.nk" }
+
+-- A command is data, not a shell string. The executable determines when
+-- it can run. Arguments keep their original boundaries and store references.
+Command : Path.Root -> Type
+Command = root => { executable : Path.Path root Path.Executable, args : List Text }
+
+command : {root : Path.Root} -> Path.Path root Path.Executable -> List Text -> Command root
+command = executable => args => { executable = executable, args = args }
+
+append : {root : Path.Root} -> Command root -> List Text -> Command root
+append = cmd => args => override cmd { args = L.append cmd.args args }
+
+argv : {root : Path.Root} -> Command root -> List Text
+argv = cmd => listCons (Path.render cmd.executable) cmd.args
+
+{ Command = Command, command = command, append = append, argv = argv }

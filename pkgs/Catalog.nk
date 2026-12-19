@@ -1,9 +1,12 @@
-!{ S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk" }
+!{
+  S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk",
+  Path = "Std/Path.nk", File = "Std/File.nk",
+}
 
 -- Plans are ordinary values. Recipes needing another package take that
 -- specific artifact rather than a store path or an untyped package set.
 hello = override (S.plan Src.hello) {
-  parallel = True, checks = S.TestVersion "hello",
+  parallel = True, checks = S.TestVersion (Path.bin Path.output "hello"),
 }
 
 tree = override (S.plan Src.tree) {
@@ -14,20 +17,20 @@ tree = override (S.plan Src.tree) {
 which = override (S.plan Src.which) {
   parallel = True,
   edits = [
-    P.replace "getopt.c" "char *getenv();" "char *getenv(const char*);",
-    P.replace "getopt.h" "extern int getopt();" "extern int getopt(int, char * const [], const char *);",
+    File.Replace (Path.file Path.work "getopt.c") "char *getenv();" "char *getenv(const char*);",
+    File.Replace (Path.file Path.work "getopt.h") "extern int getopt();" "extern int getopt(int, char * const [], const char *);",
   ],
 }
 
 -- Use the release's man page instead of regenerating it with Perl.
 gnused = override (S.plan Src.gnused) {
-  edits = [P.replace "Makefile.in" "doc/sed.1: sed/sed$(EXEEXT) .version $(srcdir)/doc/sed.x" "doc/sed.1:"],
+  edits = [File.Replace (Path.file Path.work "Makefile.in") "doc/sed.1: sed/sed$(EXEEXT) .version $(srcdir)/doc/sed.x" "doc/sed.1:"],
 }
 
-gnum4 = (bash : Drv) => override (S.plan Src.gnum4) {
+gnum4 = (bash : Path.Path Path.Store Path.Executable) => override (S.plan Src.gnum4) {
   parallel = True,
-  edits = [P.replace "build-aux/config.guess" "/usr/bin/uname" "uname"],
-  backend = P.Configure ["--with-syscmd-shell=${bash.out}/bin/bash"] [],
+  edits = [File.Replace (Path.file (Path.dir Path.work "build-aux") "config.guess") "/usr/bin/uname" "uname"],
+  backend = P.Configure ["--with-syscmd-shell=${Path.render bash}"] [],
   cflags = ["-Wno-error=format-security"],
 }
 
@@ -43,7 +46,7 @@ ed = (lzip : S.Artifact S.Program "lzip") => override (S.plan (Src.ed lzip)) {
 -- Native Linux: no MinGW or Darwin patches. Keep all libraries in out.
 zlib = override (S.plan Src.zlib) {
   parallel = True, checks = S.Test, cflags = ["-static-libgcc"],
-  edits = [P.replace "zlib.pc.in" "Libs: -L\${libdir} -L\${sharedlibdir} -lz" "Libs: -lz"],
+  edits = [File.Replace (Path.file Path.work "zlib.pc.in") "Libs: -L\${libdir} -L\${sharedlibdir} -lz" "Libs: -lz"],
   backend = P.Configure ["--enable-shared"] ["PREFIX=", "pkgconfigdir=$(out)/share/pkgconfig"],
 }
 

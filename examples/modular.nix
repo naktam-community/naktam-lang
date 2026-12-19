@@ -7,8 +7,7 @@ let
     name = "modular-greeting";
     system = "x86_64-linux";
     builder = "${inputs."bash".out.outPath}/bin/bash";
-    args = [ "-c" "\"\$GREETER\" > \"\$out\"" ];
-    "GREETER" = "${inputs."hello".out.outPath}/bin/hello";
+    args = [ "-ec" "exec \"\$@\" > \"\$out\"" "capture" "${inputs."hello".out.outPath}/bin/hello" ];
   };
 in
 {

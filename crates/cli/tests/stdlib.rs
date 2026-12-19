@@ -215,3 +215,54 @@ fn cli_bundles_source_and_does_not_load_a_lookalike_module() {
     );
     assert_eq!(output.stdout, b"3\n");
 }
+
+#[test]
+fn path_roots_and_kinds_survive_command_and_edit_construction() {
+    let imports = r#"!{ P = "Std/Path.nk", C = "Std/Process.nk", F = "Std/File.nk", B = "Std/Build.nk" }
+"#;
+    let src = r#"main = {
+  tool = P.bin P.output "my tool";
+  cmd : C.Command P.Output = C.command tool ["a b", ""];
+  C.argv (C.append cmd ["--end"])
+}"#;
+    assert_eq!(
+        eval(&format!("{imports}{src}")),
+        r#"["./bin/my tool", "a b", "", "--end"]"#
+    );
+    for expr in [
+        r#"C.command (P.file P.work "notes") []"#,
+        r#"P.dir (P.bin P.work "foo") "subdir""#,
+        r#"F.Write (P.file P.output "notes") "text""#,
+        r#"B.destination (P.file P.work "notes")"#,
+        r#"F.Replace P.work "a" "b""#,
+        r#"F.MakeDir (P.file P.work "a")"#,
+        r#"B.process "system" "name" (C.command (P.bin P.output "self") [])"#,
+        r#"(d : Drv) => F.Write (P.file (P.store d) "input") "text""#,
+    ] {
+        reject(&format!("{imports}main = {expr}"), "Type mismatch");
+    }
+}
+
+#[test]
+fn direct_process_needs_no_shell_and_keeps_context_in_each_argument() {
+    use naktam_eval::{Part, Ref};
+    let src = r#"!{ P = "Std/Path.nk", C = "Std/Process.nk", B = "Std/Build.nk" }
+main = inputs => {
+  tool = P.bin (P.store inputs.tool) "generator";
+  file = P.file (P.store inputs.data) "input with spaces";
+  cmd = C.command tool ["", "$(literal)", P.render file];
+  { default = package (B.process "x86_64-linux" "generated" cmd) }
+}"#;
+    let v = verify(naktam_db::compile(src.into(), vec!["tool".into(), "data".into()]).unwrap())
+        .unwrap();
+    let graph = naktam_eval::graph(&v).unwrap();
+    let node = &graph.nodes[0];
+    assert!(
+        node.builder
+            .contains(&Part::Output(Ref::Input("tool".into())))
+    );
+    assert_eq!(node.args.len(), 3);
+    assert_eq!(node.args[0], [Part::Literal(String::new())]);
+    assert_eq!(node.args[1], [Part::Literal("$(literal)".into())]);
+    assert!(node.args[2].contains(&Part::Output(Ref::Input("data".into()))));
+}

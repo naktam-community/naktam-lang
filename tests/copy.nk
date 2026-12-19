@@ -1,0 +1,9 @@
+!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk" }
+
+-- cp itself is the builder. Nix resolves the destination, not a shell.
+main = inputs => {
+  tools = P.store inputs.coreutils;
+  source = P.bin tools "true";
+  cmd = C.command (P.bin tools "cp") ["--", P.render source, B.destination P.outputFile];
+  { default = package (B.process "x86_64-linux" "copy-true" cmd) }
+}

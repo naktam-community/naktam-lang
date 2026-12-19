@@ -1,4 +1,7 @@
-!{ L = "Std/List.nk", B = "Std/Bool.nk" }
+!{
+  L = "Std/List.nk", B = "Std/Bool.nk", File = "Std/File.nk",
+  Path = "Std/Path.nk", Process = "Std/Process.nk",
+}
 
 -- The selected build system owns its options and tool requirements.
 Switch : Type
@@ -23,47 +26,93 @@ cmakeFlag = s => {
   "-D${s.key}:BOOL=${value}"
 }
 
+-- Tags and values occupy separate argv slots; a value is never parsed as
+-- an option, split on whitespace or interpolated into the launcher.
+options : Text -> List Text -> List Text
+options = tag => xs => foldList (x => rest => listCons tag (listCons x rest)) [] xs
+
 Flags : Type
-Flags = {
-  configureFlags : Text, makeFlags : Text, dontConfigure : Text,
-  cmakeDir : Text, cmakeFlags : Text, nativeBuildInputs : Text,
-}
+Flags = { args : List Text, dontConfigure : Text, cmakeDir : Text, tool : Text }
 
 empty : Flags
-empty = {
-  configureFlags = "", makeFlags = "", dontConfigure = "",
-  cmakeDir = "", cmakeFlags = "", nativeBuildInputs = "",
-}
+empty = { args = [], dontConfigure = "", cmakeDir = "", tool = "" }
 
-flags : Drv -> Backend -> Flags
+flags : Path.Path Path.Store Path.Directory -> Backend -> Flags
 flags = cmake => \{
-  Configure args make => override empty { configureFlags = words args, makeFlags = words make };
-  Make make => override empty { dontConfigure = "1", makeFlags = words make };
+  Configure args make => override empty {
+    args = L.append (options "configure" args) (options "make" make),
+  };
+  Make make => override empty { dontConfigure = "1", args = options "make" make };
   CMake dir switches => override empty {
-    nativeBuildInputs = cmake.out, cmakeDir = dir, cmakeFlags = words (L.map cmakeFlag switches),
+    tool = Path.render cmake, cmakeDir = dir, args = options "cmake" (L.map cmakeFlag switches),
   };
 }
 
--- One line per field. Read as data rather than evaluating interpolated shell.
-Edit : Type
-Edit = { file : Text, before : Text, after : Text }
+editArgs : File.Edit -> List Text
+editArgs = \{
+  File.MakeDir path => ["mkdir", Path.render path];
+  File.Write path text => ["write", Path.render path, text];
+  File.Replace path before after => ["replace", Path.render path, before, after];
+}
 
-replace : Text -> Text -> Text -> Edit
-replace = file => before => after => { file = file, before = before, after = after }
+-- Only the fixed stdenv adapter knows about Bash arrays. Keep all data
+-- in argv, including empty arguments and multiline replacements.
+patchHook = "postPatch() { applyEdits \"\${naktamEdits[@]}\"; }"
+checkHook = "installCheckPhase() { checkVersion \"\${naktamCheck[@]}\"; }"
+launcher = """
+  source "$stdenv/setup"
+  naktamCheck=()
+  while [[ $1 != edits ]]; do
+    case $1 in
+      configure) configureFlagsArray+=("$2") ;;
+      make) makeFlagsArray+=("$2") ;;
+      cmake) cmakeFlagsArray+=("$2") ;;
+      check) naktamCheck+=("$2") ;;
+      *) exit 1 ;;
+    esac
+    shift 2
+  done
+  shift
+  naktamEdits=("$@")
+  set --
 
-edits : List Edit -> Text
-edits = xs => foldList (e => rest => "${e.file}\n${e.before}\n${e.after}\n${rest}") "" xs
-
-postPatch = """
-  while IFS= read -r file && [[ -n "$file" ]]; do
-    IFS= read -r before
-    IFS= read -r after
-    substituteInPlace "$file" --replace-fail "$before" "$after"
-  done <<< "$edits"
+  checkPath() {
+    [[ $1 == ./* && $1/ != */../* ]] || { echo "invalid relative path: $1" >&2; exit 1; }
+  }
+  applyEdits() {
+    while (( $# )); do
+      checkPath "$2"
+      case $1 in
+        mkdir) mkdir -p -- "$2"; shift 2 ;;
+        write) printf '%s' "$3" > "$2"; shift 3 ;;
+        replace) substituteInPlace "$2" --replace-fail "$3" "$4"; shift 4 ;;
+        *) exit 1 ;;
+      esac
+    done
+  }
+  checkVersion() {
+    checkPath "$1"
+    local exe="$out/$1"
+    shift
+    "$exe" "$@" | grep -F -- "$version"
+  }
+  ${patchHook}
+  ${checkHook}
+  genericBuild
 """
+
+checkArgs : Option (Process.Command Path.Output) -> List Text
+checkArgs = \{ None => []; Some cmd => options "check" (Process.argv cmd); }
+
+prepare = (shell : Path.Path Path.Store Path.Executable) => cmake => backend => check => edits => {
+  f = flags cmake backend;
+  args = L.concat [["-ec", launcher, "naktam"], f.args, checkArgs check,
+    ["edits"], L.concat (L.map editArgs edits)];
+  { command = Process.command shell args, tool = f.tool,
+    cmakeDir = f.cmakeDir, dontConfigure = f.dontConfigure }
+}
 
 {
   Backend = Backend, Configure = Configure, Make = Make, CMake = CMake,
-  flags = flags, bit = bit, words = words,
-  Edit = Edit, replace = replace, edits = edits, postPatch = postPatch,
+  bit = bit, words = words, prepare = prepare,
 }

@@ -1,0 +1,11 @@
+!{ Path = "Std/Path.nk" }
+
+-- Descriptions of changes to an unpacked source tree. Store inputs and
+-- the installation directory cannot be targets of these operations.
+Edit ::= {
+  MakeDir : Path.Path Path.Work Path.Directory -> Edit;
+  Write : Path.Path Path.Work Path.File -> Text -> Edit;
+  Replace : Path.Path Path.Work Path.File -> Text -> Text -> Edit;
+}
+
+{ Edit = Edit, MakeDir = MakeDir, Write = Write, Replace = Replace }

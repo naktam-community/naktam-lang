@@ -73,7 +73,7 @@ libpng = (zlib : S.Artifact S.Library "zlib") => override (S.plan Src.libpng) {
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds, boolean CMake options and single-line file edits. The interpreter translates these values into stdenv attributes. The catalog contains no shell scripts; Bash, `stdenv/setup` and `genericBuild` still execute the phases. Configure and Make arguments are whitespace-separated words, not arbitrary command lines.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts; a fixed Bash adapter, `stdenv/setup` and `genericBuild` still execute these phases. Compiler flags and dependency lists still use stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
@@ -108,7 +108,7 @@ The benchmark resolves the flake once, outside the timers. The warm measurements
 
 For source timings the script first realizes all outputs and build dependencies (potentially a substantial download). It then runs `nix build --offline --rebuild` by derivation path with four jobs and three cores per job, once per set. This excludes evaluation, registration and downloads, and does not delete any store paths. Both sets use the same Nix executor. A difference in compilation time can reflect recipe differences and scheduling; it does not measure the speed of the language.
 
-Example local measurements on a Ryzen 5 5600X with Nix 2.35.6, release CLI and nixpkgs `1e69be93f906`:
+Example local measurements at `9f18225` (before the typed process adapter) on a Ryzen 5 5600X with Nix 2.35.6, release CLI and nixpkgs `1e69be93f906`:
 
 | Wall time | Naktam port | Upstream nixpkgs |
 | --- | ---: | ---: |
@@ -249,9 +249,32 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Vec](Std/Vec.nk) | `Vec`, `Nil`, `Cons`, `singleton`, length-preserving `map`, `head`, `tail`, `toList`, `reindex` |
 | [Std.Equality](Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
-| [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `bash`, `runCommand`, `fetchurl` |
+| [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `outputFile`, `dir`, `file`, `executable`, `bin` |
+| [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |
+| [Std.File](Std/File.nk) | `Edit`, `MakeDir`, `Write`, `Replace` for unpacked source trees |
+| [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `capture`, `bash`, `runCommand`, `fetchurl` |
 
 `V.head` and `V.tail` require a vector of length `n + 1`, so `V.head V.Nil` fails at check time. `V.reindex` takes an equality proof, not a new length. See [tests/stdlib.nk](tests/stdlib.nk) for a complete program and [the library tests](crates/cli/tests/stdlib.rs) for rejected examples.
+
+### Typed paths and processes
+
+`Path root kind` tracks the location (`Store`, `Work`, `Output`) and the intended use (`Directory`, `File`, `Executable`). `bin` turns a directory into an executable path under `bin/` without changing the root. A command keeps the root of its executable. `Build.process` requires a store executable, while `TestVersion` in the catalog requires an installed output executable.
+
+For instance, [tests/copy.nk](tests/copy.nk) uses `cp` itself as the Nix builder. No Bash input is needed:
+
+```haskell
+!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk" }
+main = inputs => {
+  tools = P.store inputs.coreutils;
+  source = P.bin tools "true";
+  cmd = C.command (P.bin tools "cp") ["--", P.render source, B.destination P.outputFile];
+  { default = package (B.process "x86_64-linux" "copy-true" cmd) }
+}
+```
+
+`B.destination` resolves an `Output` path using Nix's placeholder for `out`. Nix substitutes it in the argument vector before the builder starts. A literal `"$out"` would instead be passed unchanged. For programs that write to stdout, `B.capture` uses a fixed Bash launcher with separate arguments, as in [examples/Build.nk](examples/Build.nk).
+
+`File.Replace (P.file P.work "Makefile") "old" "new"` describes an edit, not an immediate effect. The package interpreter applies edits in order after unpacking and patching. Store and output paths are not valid edit targets. The indices track declared intent, not file existence, permissions or symlink resolution. Path components are trusted text; the phase adapter rejects `..` components in edit and version-check paths, but the types are not a filesystem sandbox.
 
 ## Modules and packages
 

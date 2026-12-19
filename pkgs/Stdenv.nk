@@ -1,4 +1,7 @@
-!{ B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk" }
+!{
+  B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
+  File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", O = "Std/Option.nk",
+}
 
 Role ::= { Program : Role; Library : Role; }
 
@@ -56,21 +59,21 @@ Checks : Role -> Type
 Checks ::= {
   Skip : {role : Role} -> Checks role;
   Test : {role : Role} -> Checks role;
-  TestVersion : Text -> Checks Program;
+  TestVersion : Path.Path Path.Output Path.Executable -> Checks Program;
 }
 
-checks : {role : Role} -> Checks role -> { doCheck : Text, doInstallCheck : Text, executable : Text }
+checks : {role : Role} -> Checks role -> { test : Bool, version : Option (Process.Command Path.Output) }
 checks = \{
-  Skip => { doCheck = "", doInstallCheck = "", executable = "" };
-  Test => { doCheck = "1", doInstallCheck = "", executable = "" };
-  TestVersion exe => { doCheck = "1", doInstallCheck = "1", executable = exe };
+  Skip => { test = False, version = None };
+  Test => { test = True, version = None };
+  TestVersion exe => { test = True, version = Some (Process.command exe ["--version"]) };
 }
 
 Plan : Role -> Text -> Type
 Plan = role => name => {
   src : Source role name, backend : P.Backend, checks : Checks role, parallel : Bool,
   links : List LibraryInput, propagates : List LibraryInput,
-  edits : List P.Edit, cflags : List Text,
+  edits : List File.Edit, cflags : List Text,
 }
 
 plan : {role : Role} -> {name : Text} -> Source role name -> Plan role name
@@ -80,29 +83,40 @@ plan = src => {
 }
 
 Toolchain : Type
-Toolchain = { bash : Drv, stdenv : Drv, cmake : Drv }
+Toolchain = {
+  bash : Path.Path Path.Store Path.Executable,
+  stdenv : Path.Path Path.Store Path.Directory,
+  cmake : Path.Path Path.Store Path.Directory,
+}
+
+toolchain : {keys : List Text} -> ?{Requires ["bash", "stdenv", "cmake"] keys}
+          -> Packages keys -> Toolchain
+toolchain = inputs => {
+  bash = Path.bin (Path.store inputs.bash) "bash",
+  stdenv = Path.store inputs.stdenv, cmake = Path.store inputs.cmake,
+}
 
 build : Toolchain -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
 build = tools => spec => {
   src = release spec.src;
   file = B.fetchurl src.file src.url src.sha256;
   decoder = unpack src.archive;
-  flags = P.flags tools.cmake spec.backend;
   parallel = P.bit spec.parallel;
-  attrs = merge (merge flags (checks spec.checks)) {
-    pname = name, version = src.version, src = file.out, stdenv = tools.stdenv.out,
+  tests = checks spec.checks;
+  phases = P.prepare tools.bash tools.cmake spec.backend tests.version spec.edits;
+  env = {
+    doCheck = P.bit tests.test, doInstallCheck = P.bit (O.isSome tests.version),
+    dontConfigure = phases.dontConfigure, cmakeDir = phases.cmakeDir,
+    nativeBuildInputs = "${phases.tool} ${decoder.tool}",
+    pname = name, version = src.version, src = file.out, stdenv = Path.render tools.stdenv,
     strictDeps = "1", unpackCmd = decoder.command,
     buildInputs = P.words (L.map libPath spec.links),
     propagatedBuildInputs = P.words (L.map libPath spec.propagates),
     enableParallelBuilding = parallel, enableParallelChecking = parallel,
     enableParallelInstalling = parallel,
-    edits = P.edits spec.edits, postPatch = P.postPatch,
     NIX_CFLAGS_COMPILE = P.words spec.cflags,
-    installCheckPhase = "\"$out/bin/$executable\" --version | grep -F -- \"$version\"",
   };
-  env = override attrs { nativeBuildInputs = "${flags.nativeBuildInputs} ${decoder.tool}" };
-  recipe = B.recipe "${name}-${src.version}" "x86_64-linux" "${tools.bash.out}/bin/bash"
-    ["-ec", "source \"$stdenv/setup\"; genericBuild"];
+  recipe = B.process "x86_64-linux" "${name}-${src.version}" phases.command;
   Built (package (B.withEnv env recipe))
 }
 
@@ -111,5 +125,5 @@ build = tools => spec => {
   TarGz = TarGz, TarXz = TarXz, TarBz2 = TarBz2, TarLz = TarLz,
   Source = Source, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
-  Toolchain = Toolchain, Plan = Plan, plan = plan, build = build,
+  Toolchain = Toolchain, toolchain = toolchain, Plan = Plan, plan = plan, build = build,
 }

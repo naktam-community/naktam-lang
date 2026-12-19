@@ -1,0 +1,53 @@
+-- The root describes where a path may be resolved. Only store paths
+-- are already absolute; Work and Output need a build phase to resolve them.
+Root ::= { Store : Root; Work : Root; Output : Root; }
+Kind ::= { Directory : Kind; File : Kind; Executable : Kind; }
+
+Path : Root -> Kind -> Type
+-- Keep the root separate from child names. The same output path can be
+-- resolved relative to an install phase or directly in a builder's argv.
+Path root kind ::= { At : (Text -> Text) -> Path root kind; }
+
+at : {root : Root} -> {kind : Kind} -> Text -> Path root kind -> Text
+at = base => \{ At f => f base; }
+
+render : {root : Root} -> {kind : Kind} -> Path root kind -> Text
+render = path => at "." path
+
+resolveOutput : {kind : Kind} -> Text -> Path Output kind -> Text
+resolveOutput = base => path => at base path
+
+store : Drv -> Path Store Directory
+store = drvInput => At (base => drvInput.out)
+
+work : Path Work Directory
+work = At (base => base)
+
+output : Path Output Directory
+output = At (base => base)
+
+outputFile : Path Output File
+outputFile = At (base => base)
+
+child : {root : Root} -> {kind : Kind} -> Path root Directory -> Text -> Path root kind
+child = parent => name => At (base => "${at base parent}/${name}")
+
+dir : {root : Root} -> Path root Directory -> Text -> Path root Directory
+dir = parent => name => child parent name
+
+file : {root : Root} -> Path root Directory -> Text -> Path root File
+file = parent => name => child parent name
+
+executable : {root : Root} -> Path root Directory -> Text -> Path root Executable
+executable = parent => name => child parent name
+
+bin : {root : Root} -> Path root Directory -> Text -> Path root Executable
+bin = parent => name => executable (dir parent "bin") name
+
+{
+  Root = Root, Store = Store, Work = Work, Output = Output,
+  Kind = Kind, Directory = Directory, File = File, Executable = Executable,
+  Path = Path, store = store, work = work, output = output,
+  outputFile = outputFile, resolveOutput = resolveOutput,
+  dir = dir, file = file, executable = executable, bin = bin, render = render,
+}

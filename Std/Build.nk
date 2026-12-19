@@ -1,4 +1,4 @@
-!{ List = "Std/List.nk" }
+!{ List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Build specs are ordinary records until passed to package.
 Recipe : Type
@@ -16,6 +16,22 @@ appendArgs = args => r => override r { args = List.append r.args args }
 withEnv : {s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
 withEnv = env => r => merge r { env = env }
 
+-- Nix substitutes builtins.placeholder "out" in argv before execution.
+-- Unlike the literal "$out", this also works when no shell is involved.
+destination : {kind : Path.Kind} -> Path.Path Path.Output kind -> Text
+destination = path => Path.resolveOutput "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9" path
+
+-- Direct execution: the program receives $out in its environment.
+process : Text -> Text -> Process.Command Path.Store -> Recipe
+process = system => name => cmd => recipe name system (Path.render cmd.executable) cmd.args
+
+-- Capture stdout with a constant launcher. No argument is evaluated as shell code.
+capture : Drv -> Text -> Text -> Process.Command Path.Store -> Recipe
+capture = shell => system => name => cmd => {
+  args = List.append ["-ec", "exec \"$@\" > \"$out\"", "capture"] (Process.argv cmd);
+  process system name (Process.command (Path.bin (Path.store shell) "bash") args)
+}
+
 bash : Drv -> Text -> Text -> Text -> Recipe
 bash = shell => system => name => script => recipe name system "${shell.out}/bin/bash" ["-c", script]
 
@@ -31,6 +47,7 @@ runCommand = pkgs => system => name => script => package (bash pkgs.bash system 
 
 {
   Recipe = Recipe, recipe = recipe, rename = rename,
+  destination = destination, process = process, capture = capture,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,
   runCommand = runCommand, fetchurl = fetchurl,
 }

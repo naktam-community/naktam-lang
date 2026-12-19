@@ -57,3 +57,59 @@ registered=$("$cli" add "$tmp/literal.nk" | python3 -c 'import json,sys;print(js
 # Register the source recipes, including fixed-output fetchers and shared
 # dependencies, without compiling any of the packages in the normal suite.
 python3 pkgs/bench.py --cli "$cli" --verify
+
+# Exercise the actual argv adapter without downloading a compiler toolchain.
+# The fixture supplies only the setup hooks this recipe needs.
+mkdir "$tmp/phase"
+cp pkgs/Phases.nk "$tmp/phase/"
+cat > "$tmp/phase/main.nk" <<'NK'
+!{ B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Ph = "Phases.nk" }
+main = inputs => {
+  tools = P.store inputs.tools;
+  dir = P.dir P.work "space here";
+  file = P.file dir "notes";
+  changes = [
+    F.MakeDir dir,
+    F.Write file "a\nb\n",
+    F.Replace file "a\nb" "$(literal)\n*",
+    F.Write (P.file dir "empty") "",
+  ];
+  flags = Ph.Configure ["a b", "", "edits"] ["V=$(literal) *"];
+  phases = Ph.prepare (P.bin tools "bash") tools flags None changes;
+  { default = package (B.process "x86_64-linux" "fixture" phases.command) }
+}
+NK
+cat > "$tmp/phase/setup" <<'SH'
+substituteInPlace() {
+    [[ $2 == --replace-fail && $(<"$1") == "$3" && $3 == $'a\nb' ]]
+    printf '%s' "$4" > "$1"
+}
+genericBuild() {
+    [[ ${#configureFlagsArray[@]} == 3 && ${configureFlagsArray[0]} == 'a b' ]]
+    [[ ${configureFlagsArray[1]} == '' && ${configureFlagsArray[2]} == edits ]]
+    [[ ${#makeFlagsArray[@]} == 1 && ${makeFlagsArray[0]} == 'V=$(literal) *' ]]
+    postPatch
+    [[ $(<"space here/notes") == $'$(literal)\n*' && -f 'space here/empty' && ! -s 'space here/empty' ]]
+}
+SH
+(
+    cd "$tmp/phase"
+    "$cli" graph main.nk tools | stdenv="$PWD" python3 -c '
+import json, subprocess, sys
+args = json.load(sys.stdin)["nodes"][0]["args"]
+subprocess.run(["bash", *("".join(p["Literal"] for p in arg) for arg in args)], check=True)'
+)
+
+# A single store input and no shell: Nix must rewrite the output placeholder
+# in cp's argv. Check it against the evaluator as well as running the result.
+src=$(nix flake archive --json --no-write-lock-file . | python3 -c 'import json,sys;print(json.load(sys.stdin)["inputs"]["nixpkgs"]["path"])')
+pkgs="path:$src#legacyPackages.x86_64-linux"
+coreutils=$(nix eval --offline --raw "$pkgs.coreutils.drvPath")
+copy=$("$cli" emit tests/copy.nk coreutils)
+wrapped=$(nix eval --offline --raw "$pkgs" --apply "p: (($copy) { inherit (p) coreutils; }).default.drvPath")
+registered=$("$cli" add tests/copy.nk coreutils="$coreutils" | python3 -c 'import json,sys;print(json.load(sys.stdin)["default"])')
+[[ $registered == "$wrapped" ]]
+exe=$(nix build --no-link --print-out-paths "$registered^out")
+# Coreutils dispatches on argv[0]; the raw store name is not a program name.
+ln -s "$exe" "$tmp/true"
+"$tmp/true"

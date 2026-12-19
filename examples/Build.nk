@@ -1,9 +1,9 @@
-!{ B = "Std/Build.nk" }
+!{ B = "Std/Build.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- The recipe stays a record until the client has applied its overrides.
 greeting = (shell : Drv) => (tool : Drv) => {
-  base = B.bash shell "x86_64-linux" "greeting-template" "\"$GREETER\" > \"$out\"";
-  B.withEnv { GREETER = "${tool.out}/bin/hello" } base
+  hello = Process.command (Path.bin (Path.store tool) "hello") [];
+  B.capture shell "x86_64-linux" "greeting-template" hello
 }
 
 { greeting = greeting }

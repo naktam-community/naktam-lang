@@ -218,9 +218,9 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk" }
+    let program = r#"!{ C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
-  tools = { bash = inputs.bash, stdenv = inputs.stdenv, cmake = inputs.cmake };
+  tools = S.toolchain inputs;
   hello = S.build tools C.hello;
   ogg = S.build tools C.libogg;
   EXPR
@@ -228,6 +228,8 @@ main = inputs => {
     for (expr, expected) in [
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
         ("C.libpng ogg", r#"Artifact Stdenv.Library "zlib""#),
+        ("S.TestVersion tools.bash", "Path.Output"),
+        ("C.gnum4 tools.cmake", "Path.Executable"),
         ("S.Link hello", "Artifact Stdenv.Library"),
         ("S.Link (S.output ogg)", "found Drv"),
         (
@@ -235,7 +237,7 @@ main = inputs => {
             r#"Source Stdenv.Program "lzip""#,
         ),
         (
-            r#"override C.zlib { checks = S.TestVersion "libz" }"#,
+            r#"override C.zlib { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
             "Checks Stdenv.Library",
         ),
         (
