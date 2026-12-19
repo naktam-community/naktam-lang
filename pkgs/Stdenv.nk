@@ -134,52 +134,53 @@ Interface stem headers ::= { Exports : Interface stem headers; }
 interface : (stem : Text) -> (headers : List Text) -> Interface stem headers
 interface = stem => headers => Exports
 
-LibraryPlan : Text -> Text -> List Text -> Type
-LibraryPlan = name => stem => headers => {
+LibraryPlan : Text -> Text -> List Text -> Lib.Linkage -> Type
+LibraryPlan = name => stem => headers => kind => {
   src : Source Library name, api : Interface stem headers, abi : Text,
-  products : Lib.Plan Native.host Lib.Both, files : List Native.DataFile,
+  binaryVersion : Text -> Text, headerRoot : Path.Path Path.Work Path.Directory,
+  products : Lib.Plan Native.host kind, files : Text -> Lib.Layout -> List Native.Resource,
   configure : Text -> List File.Rewrite,
   check : Lib.Layout -> List (Process.Command Path.Search),
 }
 
-Installed : Text -> Text -> List Text -> Type
-Installed name stem headers ::= { Provided : Artifact Library name -> Installed name stem headers; }
+Installed : Text -> Text -> List Text -> Lib.Linkage -> Type
+Installed name stem headers kind ::= { Provided : Artifact Library name -> Installed name stem headers kind; }
 
-artifact : {name : Text} -> {stem : Text} -> {headers : List Text}
-         -> Installed name stem headers -> Artifact Library name
+artifact : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+         -> Installed name stem headers kind -> Artifact Library name
 artifact = \{ Provided pkg => pkg; }
 
-header : {name : Text} -> {stem : Text} -> {headers : List Text}
-       -> Installed name stem headers -> (file : Text) -> ?{Member file headers} -> Path.Path Path.Store Path.File
+header : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+       -> Installed name stem headers kind -> (file : Text) -> ?{Member file headers} -> Path.Path Path.Store Path.File
 header = pkg => file => Path.file (Path.dir (Path.store (output (artifact pkg))) "include") file
 
-installedFile : (Text -> Text) -> {name : Text} -> {stem : Text} -> {headers : List Text}
-              -> Installed name stem headers -> C.Library Native.host
+installedFile : (Text -> Text) -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+              -> Installed name stem headers kind -> C.Library Native.host
 installedFile = filename => pkg => {
   lib = Path.dir (Path.store (output (artifact pkg))) "lib";
   C.library Native.host (Path.file lib (filename stem))
 }
 
-staticLibrary : {name : Text} -> {stem : Text} -> {headers : List Text}
-              -> Installed name stem headers -> C.Library Native.host
+staticLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+              -> Installed name stem headers kind -> ?{Lib.hasArchive kind === True} -> C.Library Native.host
 staticLibrary = pkg => installedFile Lib.archiveName pkg
 
-sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text}
-              -> Installed name stem headers -> C.Library Native.host
+sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+              -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
 sharedLibrary = pkg => installedFile Lib.linkName pkg
 
-buildLibrary : NativeTools -> {name : Text} -> {stem : Text} -> {headers : List Text}
-             -> LibraryPlan name stem headers -> Installed name stem headers
+buildLibrary : NativeTools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+             -> LibraryPlan name stem headers kind -> Installed name stem headers kind
 buildLibrary = tools => spec => {
   env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
-  names = Lib.layout stem spec.abi env.version;
+  names = Lib.layout stem spec.abi (spec.binaryVersion env.version);
   include = Path.dir Path.output "include";
   installHeader = file => Native.installData {
-    source = Path.file Path.work file, destination = Path.file include file,
+    source = Path.file spec.headerRoot file, destination = Path.file include file,
   };
   configure = L.map Native.rewriteFile (spec.configure env.version);
-  install = L.concat [Native.installLibraries names, L.map installHeader headers,
-    L.map Native.installData spec.files, spec.check names];
+  install = L.concat [Native.installLibraries kind names, L.map installHeader headers,
+    L.concat (L.map Native.installResource (spec.files env.version names)), spec.check names];
   steps = L.concat [Task.serial configure, Lib.schedule names spec.products, Task.serial install];
   recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
   Provided (Built (package (B.withEnv env recipe)))

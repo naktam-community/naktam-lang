@@ -1,0 +1,68 @@
+!{
+  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
+  C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
+}
+
+include = P.dir P.work "include"
+source = stem => C.Unit (P.dir P.work "src") stem
+options = override C.defaults {
+  standard = C.GNU17, flags = ["-O3", "-I./include"], definitions = [C.Define "NDEBUG"],
+}
+cc = C.compiler Native.host (P.tool "gcc") options
+compile = stem => C.compilePIC cc (source stem)
+objects = Lib.Inputs (compile "bitwise") [compile "framing"]
+
+-- The pinned Linux system provides all three headers and fixed-width types.
+configure : Text -> List File.Rewrite
+configure = version => {
+  ogg = P.dir include "ogg";
+  prefix = B.destination P.output;
+  [File.Template (P.file ogg "config_types.h.in") (P.file ogg "config_types.h") [
+    File.Change "@INCLUDE_INTTYPES_H@" "1", File.Change "@INCLUDE_STDINT_H@" "1",
+    File.Change "@INCLUDE_SYS_TYPES_H@" "1",
+    File.Change "@SIZE16@" "int16_t", File.Change "@USIZE16@" "uint16_t",
+    File.Change "@SIZE32@" "int32_t", File.Change "@USIZE32@" "uint32_t",
+    File.Change "@SIZE64@" "int64_t", File.Change "@USIZE64@" "uint64_t",
+  ], File.Template (P.file P.work "ogg.pc.in") (P.file P.work "ogg.pc") [
+    File.Change "@prefix@" prefix, File.Change "@exec_prefix@" "${prefix}/bin",
+    File.Change "@libdir@" "${prefix}/lib", File.Change "@includedir@" "${prefix}/include",
+    File.Change "@VERSION@" version,
+  ], Export.configure "Ogg"]
+}
+
+files : Text -> Lib.Layout -> List Native.Resource
+files = version => names => {
+  doc = P.dir P.work "doc";
+  html = P.dir (P.dir (P.dir (P.dir P.output "share") "doc") "ogg") "html";
+  pc = P.dir (P.dir P.output "lib") "pkgconfig";
+  target = { package = "Ogg", target = "Ogg::ogg", names = names };
+  L.append [
+    Native.Copy { source = P.file P.work "ogg.pc", destination = P.file pc "ogg.pc" },
+    Native.Directory doc html "Makefile.*",
+    Native.Directory (P.dir doc "libogg") (P.dir html "libogg") "*.am",
+  ] (Export.files target version)
+}
+
+-- Upstream embeds a standalone test driver in each translation unit.
+selfTest : Text -> List (Cmd.Command P.Search)
+selfTest = stem => {
+  driver = C.compiler Native.host (P.tool "gcc") (override options {
+    definitions = [C.Define "_V_SELFTEST"],
+  });
+  obj = C.compile driver (source stem);
+  exe = C.link driver (P.executable P.work "test_${stem}") obj [] [];
+  L.append (C.commands exe) [Cmd.command (P.tool "env") [P.render (C.executable exe)]]
+}
+
+headers = ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"]
+plan : S.LibraryPlan "libogg" "ogg" headers Lib.Shared
+plan = {
+  src = Src.libogg, api = S.interface "ogg" headers, headerRoot = include,
+  -- libtool current:revision:age = 8:6:8, independent of the source version.
+  abi = "0", binaryVersion = version => "0.8.6",
+  products = Lib.Dynamic cc Lib.defaults objects, files = files, configure = configure,
+  check = names => L.append (selfTest "bitwise") (selfTest "framing"),
+}
+
+{ plan = plan }

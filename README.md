@@ -63,13 +63,13 @@ naktam build examples/modular.nk --output modular
 
 [Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds and 13 fixed-output downloads**. Only `bash`, `stdenv` and `cmake` come from [inputs.nix](pkgs/inputs.nix), down from 22 direct pins. These three still have transitive dependencies. The result is not a bootstrap from scratch.
 
-[base.nk](pkgs/base.nk) builds **nine packages with only `bash` and `stdenv`**: `hello`, `tree`, `which`, `gnused`, `gnum4`, `lzip`, `ed`, `zlib` and `libpng`. The common builder no longer takes CMake. Only `P.CMake` plans require a `CMakeTool`, obtained from an input named `cmake`. The full catalog adds `libdeflate`, `libogg`, `xxhash` and `libvorbis` (via `libogg`). `bench.py --verify` checks that the two entry points produce identical derivations for all nine common packages.
+[base.nk](pkgs/base.nk) builds **11 packages with only `bash` and `stdenv`**: `hello`, `tree`, `which`, `gnused`, `gnum4`, `lzip`, `ed`, `zlib`, `libpng`, `libogg` and `libvorbis`. The common builder no longer takes CMake. Only `P.CMake` plans require a `CMakeTool`, obtained from an input named `cmake`. The full catalog adds `libdeflate` and `xxhash`. `bench.py --verify` checks the registered base dependencies and verifies that the two entry points produce identical derivations for all 11 common packages.
 
-[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `NativePlan name` and native libraries use `LibraryPlan name stem headers`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
+[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `NativePlan name` and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
 
 ```haskell
 libpng : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
-       -> S.Installed "zlib" "z" headers -> S.Plan S.Library "libpng"
+       -> S.Installed "zlib" "z" headers Lib.Both -> S.Plan S.Library "libpng"
 libpng = zlib => override (S.plan Src.libpng) {
   propagates = [S.Link (S.artifact zlib)], checks = S.Test,
 }
@@ -77,7 +77,7 @@ libpng = zlib => override (S.plan Src.libpng) {
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z` and the declared headers must include both files, in any order. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Eleven packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree` and `zlib` use the native C plans below. Compiler flags and dependency lists still use stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Ten packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `zlib` and `libogg` use the native C plans below. Compiler flags and dependency lists still use stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
@@ -85,7 +85,8 @@ Passing `libogg` instead of `zlib` fails even though both are libraries. The lin
 | `hello`, `which`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
 | `lzip`, `ed` | A `.tar.lz` source requires `Artifact Program "lzip"`; unpacking adds the native tool dependency |
 | `zlib`, `libpng`, `libdeflate` | One native static/shared build of `zlib`, propagated by `libpng` and private to `libdeflate` |
-| `libogg`, `libvorbis`, `xxhash` | CMake, explicit Ogg prefix and propagation of `libogg` |
+| `libogg`, `libvorbis` | Native shared-only library, required Ogg headers and propagation of `libogg` |
+| `xxhash` | CMake with a non-root project directory |
 
 From the repository root:
 
@@ -140,6 +141,10 @@ The build compiles and runs upstream's `example` and `minigzip` against the inst
 target/release/naktam build pkgs/zlib.nk $(grep -E '^(bash|stdenv)=' pkgs/naktam.lock)
 ls -l result/lib
 ```
+
+[OggRecipe.nk](pkgs/OggRecipe.nk) builds just the shared library and runs both upstream self-tests. It separates the source version (`1.3.6`) from the library filename (`libogg.so.0.8.6`) and SONAME (`libogg.so.0`). `S.staticLibrary ogg` is a type error because the installed linkage is `Lib.Shared`. `libvorbis` asks for evidence that the provider includes a shared library and all three Ogg headers. It accepts a dual provider too.
+
+[CMakeExport.nk](pkgs/CMakeExport.nk) generates metadata for downstream CMake consumers without invoking CMake during the Ogg build. The full benchmark uses the pinned CMake separately to check version selection and compile, link and run a small C consumer of `Ogg::ogg`.
 
 ### Scheduling independent work
 
@@ -300,8 +305,8 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Equality](Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
-| [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `commands` |
-| [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `layout`, `commands` |
+| [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
+| [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |

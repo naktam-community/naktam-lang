@@ -69,14 +69,15 @@ check = names => L.concat [checkVariant names.archive [], checkVariant names.sha
 
 headers = ["zlib.h", "zconf.h"]
 
-plan : S.LibraryPlan "zlib" "z" headers
+plan : S.LibraryPlan "zlib" "z" headers Lib.Both
 plan = {
   share = P.dir P.output "share";
-  data = name => dir => { source = P.file P.work name, destination = P.file dir name };
+  data = name => dir => Native.Copy { source = P.file P.work name, destination = P.file dir name };
   {
     src = Src.zlib, api = S.interface "z" headers, abi = "1",
+    binaryVersion = version => version, headerRoot = P.work,
     products = products, configure = configure, check = check,
-    files = [
+    files = version => names => [
       data "zlib.3" (P.dir (P.dir share "man") "man3"),
       data "zlib.pc" (P.dir share "pkgconfig")],
   }

@@ -30,7 +30,7 @@ def measure(label, command, runs, cwd=HERE):
     print(f'{label:34} {median(samples):8.3f} s  (n={runs})', flush=True)
 
 
-def compare_sources(direct, upstream):
+def compare_sources(direct, upstream, base, pins):
     # Nix gives equal store paths to equal flat pins with the same file name.
     # GitHub/GitLab recipes instead pin the unpacked tree. Check those after
     # realization, outside the timers, without building the upstream fetcher.
@@ -38,10 +38,12 @@ def compare_sources(direct, upstream):
     deps = {'/nix/store/' + dep for d in data.values() for dep in d['inputs']['drvs']}
     inputs = json.loads(run(['nix', 'derivation', 'show', *sorted(deps)]))['derivations']
     trees = {}
+    fetches = set()
     for name, drv in direct.items():
         recipe = data[Path(drv).name]
         src = recipe['env']['src']
         fetch, = (dep for dep in recipe['inputs']['drvs'] if inputs[dep]['env']['out'] == src)
+        fetches.add(fetch)
         if inputs[fetch]['builder'] != 'builtin:fetchurl':
             raise SystemExit(f'{name}: expected a native source fetcher')
         pin = upstream[name]
@@ -49,6 +51,12 @@ def compare_sources(direct, upstream):
             trees[name] = ('/nix/store/' + fetch, src, pin['outputHash'])
         elif src != pin['path']:
             raise SystemExit(f'{name}: archive differs from the upstream fixed output')
+    # Check actual store edges, not just the arguments supplied to the CLI.
+    base_drvs = {Path(path).name for path in base.values()}
+    base_deps = {dep for drv in base_drvs for dep in data[drv]['inputs']['drvs']}
+    external = base_deps - base_drvs - fetches
+    if external != {Path(pins[name]).name for name in ('bash', 'stdenv')}:
+        raise SystemExit(f'unexpected external base dependencies: {sorted(external)}')
     return trees
 
 
@@ -64,7 +72,39 @@ def check_trees(trees):
                 raise SystemExit(f'{name}: unpacked source differs from the upstream tree')
 
 
-def smoke(drvs, results):
+def check_ogg_consumer(ogg, cmake_drv):
+    # CMake is a consumer here, never a build input of the Ogg recipe.
+    cmake = Path(run(BUILD + ['--print-out-paths', cmake_drv + '^out']).strip()) / 'bin/cmake'
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.19)
+project(consumer C)
+find_package(Ogg 2 QUIET CONFIG PATHS "${PREFIX}" NO_DEFAULT_PATH)
+if(Ogg_FOUND)
+  message(FATAL_ERROR "incompatible Ogg version accepted")
+endif()
+find_package(Ogg 1.3...<2 REQUIRED CONFIG PATHS "${PREFIX}" NO_DEFAULT_PATH)
+find_package(Ogg ${EXPECTED} EXACT REQUIRED CONFIG PATHS "${PREFIX}" NO_DEFAULT_PATH)
+get_target_property(location Ogg::ogg IMPORTED_LOCATION_RELEASE)
+if(NOT location STREQUAL "${PREFIX}/lib/libogg.so.0.8.6")
+  message(FATAL_ERROR "unexpected Ogg library: ${location}")
+endif()
+add_executable(consumer main.c)
+target_link_libraries(consumer PRIVATE Ogg::ogg)
+''')
+        (root / 'main.c').write_text('''#include <ogg/ogg.h>
+int main(void) {
+    ogg_sync_state state;
+    return ogg_sync_init(&state) || ogg_sync_clear(&state);
+}
+''')
+        version = ogg.name.split('-libogg-')[1]
+        run([cmake, '-S', '.', '-B', 'build', f'-DPREFIX={ogg}', f'-DEXPECTED={version}'], root)
+        run([cmake, '--build', 'build'], root)
+        run([root / 'build/consumer'], root)
+
+
+def smoke(drvs, results, cmake_drv):
     paths = {r['drvPath']: Path(r['outputs']['out']) for r in results}
     packages = {name: paths[drv] for name, drv in drvs.items()}
     binaries = {
@@ -85,6 +125,15 @@ def smoke(drvs, results):
     with gzip.open(packages['gnused'] / 'share/man/man1/sed.1.gz', 'rt') as page:
         if '.SH SYNOPSIS' not in page.read():
             raise SystemExit('sed installed a placeholder manual')
+    ogg = packages['libogg']
+    if (ogg / 'lib/libogg.a').exists() or not (ogg / 'lib/libogg.so.0').samefile(ogg / 'lib/libogg.so'):
+        raise SystemExit('unexpected Ogg linkage')
+    if f'prefix={ogg}' not in (ogg / 'lib/pkgconfig/ogg.pc').read_text().splitlines():
+        raise SystemExit('incorrect Ogg pkg-config prefix')
+    for doc in ('index.html', 'libogg/index.html', 'rfc3533.txt'):
+        if not (ogg / 'share/doc/ogg/html' / doc).is_file():
+            raise SystemExit(f'missing Ogg documentation: {doc}')
+    check_ogg_consumer(ogg, cmake_drv)
     zlib = packages['zlib']
     version = zlib.name.split('-zlib-')[1]
     shared = zlib / 'lib' / ('libz.so.' + version)
@@ -133,7 +182,7 @@ def main():
     direct = json.loads(run(add))
     native_inputs = [f'{key}={pins[key]}' for key in ('bash', 'stdenv')]
     base = json.loads(run([cli, 'add', 'base.nk', *native_inputs]))
-    extra = {'libdeflate', 'libogg', 'libvorbis', 'xxhash'}
+    extra = {'libdeflate', 'xxhash'}
     if base != {key: path for key, path in direct.items() if key not in extra}:
         raise SystemExit('two-input base catalog differs from the full catalog')
     for name in ('tree', 'zlib'):
@@ -151,12 +200,13 @@ def main():
       else pkgs.${name}))'''
     upstream = EVAL + [prefix + selection]
     sources = 'builtins.mapAttrs (_: p: { path = p.src.outPath; inherit (p.src) outputHashMode outputHash; }) '
-    trees = compare_sources(direct, json.loads(run(EVAL + [prelude + sources + selection])))
+    trees = compare_sources(direct, json.loads(run(EVAL + [prelude + sources + selection])), base, pins)
     native = json.loads(run(upstream))
     for name, drv in direct.items():
         if drv == native[name] or drv.split('-', 1)[1] != native[name].split('-', 1)[1]:
             raise SystemExit(f'{name}: expected an independent build of the same version')
-    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs: lock, versions, '
+    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs ({len(base)-1} with just bash and stdenv): '
+          'lock, versions, '
           f'{len(direct) - len(trees)} flat sources and emitted derivations agree', flush=True)
     if args.verify:
         return
@@ -167,7 +217,7 @@ def main():
     # even when all upstream binaries are already in the local store.
     results = json.loads(run(BUILD + ['--json', *port]))
     check_trees(trees)
-    smoke(direct, results)
+    smoke(direct, results, pins['cmake'])
     print(f'{len(trees)} unpacked sources match; smoke tests passed', flush=True)
     run(BUILD + original)
     if args.rebuild:

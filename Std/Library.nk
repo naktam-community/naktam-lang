@@ -40,6 +40,12 @@ defaults : SharedOptions
 defaults = { versionScript = None, flags = [] }
 
 Linkage ::= { Static : Linkage; Shared : Linkage; Both : Linkage; }
+hasArchive : Linkage -> Bool
+hasArchive = \{ Static => True; Shared => False; Both => True; }
+
+hasShared : Linkage -> Bool
+hasShared = \{ Static => False; Shared => True; Both => True; }
+
 Plan : T.Platform -> Linkage -> Type
 Plan ::= {
   Archive : {target : T.Platform} -> {mode : C.Relocation}
@@ -88,6 +94,7 @@ commands = names => plan => Task.flatten (schedule names plan)
   Objects = Objects, Inputs = Inputs, Archiver = Archiver, archiver = archiver,
   archiveName = archiveName, linkName = linkName,
   Layout = Layout, layout = layout, SharedOptions = SharedOptions, defaults = defaults,
+  hasArchive = hasArchive, hasShared = hasShared,
   Linkage = Linkage, Static = Static, Shared = Shared, Both = Both, Plan = Plan,
   Archive = Archive, Dynamic = Dynamic, Dual = Dual, schedule = schedule, commands = commands,
 }

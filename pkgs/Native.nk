@@ -14,6 +14,25 @@ installData : DataFile -> Process.Command P.Search
 installData = file => Process.command (P.tool "install")
   ["-Dm644", "--", P.render file.source, B.destination file.destination]
 
+-- Resources use relative source paths and typed output destinations. A
+-- directory selection covers regular files immediately inside one directory.
+Resource ::= {
+  Copy : DataFile -> Resource;
+  Document : P.Path P.Output P.File -> Text -> Resource;
+  Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Resource;
+}
+
+installResource : Resource -> List (Process.Command P.Search)
+installResource = \{
+  Copy file => [installData file];
+  Document dest text => [Process.command (P.tool "writeText") [B.destination dest, text]];
+  Directory src dest exclude => [
+    Process.command (P.tool "mkdir") ["-p", "--", B.destination dest],
+    Process.command (P.tool "find") [P.render src, "-maxdepth", "1", "-type", "f",
+      "!", "-name", exclude, "-exec", "install", "-m644", "-t", B.destination dest, "--", "{}", "+"],
+  ];
+}
+
 changeArgs : File.Substitution -> List Text
 changeArgs = \{ File.Change before after => ["--replace-fail", before, after]; }
 
@@ -34,17 +53,20 @@ schedule = name => exe => files => {
 
 -- Relative symlinks keep the installed directory relocatable. The same
 -- layout is used by the linker, the installation and the test programs.
-installLibraries : Lib.Layout -> List (Process.Command P.Search)
-installLibraries = names => {
+installLibraries : Lib.Linkage -> Lib.Layout -> List (Process.Command P.Search)
+installLibraries = kind => names => {
   lib = P.dir P.output "lib";
   dest = name => B.destination (P.file lib name);
   alias = name => Process.command (P.tool "ln") ["-s", "--", names.shared, dest name];
   links = (\{ True => []; False => [alias names.soname]; }) (names.shared == names.soname);
-  L.append [
-    installData { source = P.file P.work names.archive, destination = P.file lib names.archive },
+  archive = [installData { source = P.file P.work names.archive, destination = P.file lib names.archive }];
+  shared = L.append [
     Process.command (P.tool "install") ["-Dm755", "--", "./${names.shared}", dest names.shared],
     alias names.link,
-  ] links
+  ] links;
+  -- Use the same predicates that guard the consumer projections.
+  L.append ((\{ True => archive; False => []; }) (Lib.hasArchive kind))
+    ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }
 
 -- The adapter knows nothing about C, compiler flags or the files to install.
@@ -65,6 +87,10 @@ launcher = """
   source "$stdenv/setup"
   export GZIP_NO_TIMESTAMPS=1
   runPhase unpackPhase
+  writeText() {
+    mkdir -p -- "$(dirname -- "$1")"
+    printf '%s' "$2" > "$1"
+  }
   limit=${cores}
   [[ $limit =~ ^[1-9][0-9]*$ ]] || limit=1
   declare -A pending=()
@@ -100,6 +126,8 @@ prepare = shell => steps => Process.command shell
   (L.append ["-ec", launcher, "naktam-native"] (Task.interpret (encode "run") batch steps))
 
 {
+  Resource = Resource, Copy = Copy, Document = Document, Directory = Directory,
+  installResource = installResource,
   host = host, DataFile = DataFile, schedule = schedule, prepare = prepare,
   rewriteFile = rewriteFile, installData = installData, installLibraries = installLibraries,
 }

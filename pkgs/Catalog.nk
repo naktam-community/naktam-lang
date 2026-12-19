@@ -1,5 +1,6 @@
 !{
-  Zlib = "ZlibRecipe.nk", C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
+  Ogg = "OggRecipe.nk", Lib = "Std/Library.nk", Zlib = "ZlibRecipe.nk",
+  C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
   S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk",
   Path = "Std/Path.nk", File = "Std/File.nk",
 }
@@ -61,13 +62,13 @@ ed = (lzip : S.Artifact S.Program "lzip") => override (S.plan (Src.ed lzip)) {
 zlib = Zlib.plan
 
 libpng : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
-       -> S.Installed "zlib" "z" headers -> S.Plan S.Library "libpng"
+       -> S.Installed "zlib" "z" headers Lib.Both -> S.Plan S.Library "libpng"
 libpng = zlib => override (S.plan Src.libpng) {
   propagates = [S.Link (S.artifact zlib)], checks = S.Test,
 }
 
 libdeflate : P.CMakeTool -> {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
-           -> S.Installed "zlib" "z" headers -> S.Plan S.Library "libdeflate"
+           -> S.Installed "zlib" "z" headers Lib.Both -> S.Plan S.Library "libdeflate"
 libdeflate = cmake => zlib => override (S.plan Src.libdeflate) {
   links = [S.Link (S.artifact zlib)], checks = S.Test,
   backend = P.CMake cmake ".." [{ key = "LIBDEFLATE_BUILD_TESTS", enabled = True }],
@@ -77,13 +78,15 @@ xxhash = (cmake : P.CMakeTool) => override (S.plan Src.xxhash) {
   backend = P.CMake cmake "../build/cmake" [],
 }
 
-libogg = (cmake : P.CMakeTool) => override (S.plan Src.libogg) {
-  backend = P.CMake cmake ".." [{ key = "BUILD_SHARED_LIBS", enabled = True }],
-}
+libogg = Ogg.plan
 
-libvorbis = (libogg : S.Artifact S.Library "libogg") => override (S.plan Src.libvorbis) {
-  backend = P.Configure ["--with-ogg=${(S.output libogg).out}"] [],
-  propagates = [S.Link libogg], checks = S.Test,
+libvorbis : {headers : List Text} -> {kind : Lib.Linkage}
+          -> ?{Requires ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"] headers}
+          -> ?{Lib.hasShared kind === True}
+          -> S.Installed "libogg" "ogg" headers kind -> S.Plan S.Library "libvorbis"
+libvorbis = ogg => override (S.plan Src.libvorbis) {
+  backend = P.Configure ["--with-ogg=${(S.output (S.artifact ogg)).out}"] [],
+  propagates = [S.Link (S.artifact ogg)], checks = S.Test,
 }
 
 -- The base set has no CMake capability. Keep zlib indexed for consumers
@@ -91,6 +94,7 @@ libvorbis = (libogg : S.Artifact S.Library "libogg") => override (S.plan Src.lib
 base = (tools : S.NativeTools) => {
   lzipPkg = S.build tools lzip;
   zlibPkg = S.buildLibrary tools zlib;
+  ogg = S.buildLibrary tools libogg;
   { zlib = zlibPkg, outputs = {
     hello = S.output (S.build tools hello),
     tree = S.output (S.buildNative tools tree),
@@ -101,18 +105,17 @@ base = (tools : S.NativeTools) => {
     ed = S.output (S.build tools (ed lzipPkg)),
     zlib = S.output (S.artifact zlibPkg),
     libpng = S.output (S.build tools (libpng zlibPkg)),
+    libogg = S.output (S.artifact ogg),
+    libvorbis = S.output (S.build tools (libvorbis ogg)),
   } }
 }
 
 build = (all : S.Toolchain) => {
   tools = all.native;
   core = base tools;
-  ogg = S.build tools (libogg all.cmake);
   merge core.outputs {
     libdeflate = S.output (S.build tools (libdeflate all.cmake core.zlib)),
     xxhash = S.output (S.build tools (xxhash all.cmake)),
-    libogg = S.output ogg,
-    libvorbis = S.output (S.build tools (libvorbis ogg)),
   }
 }
 

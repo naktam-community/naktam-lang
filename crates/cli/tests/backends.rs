@@ -184,10 +184,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             .unwrap()
             .iter()
             .any(|part| part["Output"]["Input"] == "cmake");
-        assert_eq!(
-            cmake,
-            matches!(name.as_str(), "libdeflate" | "libogg" | "xxhash")
-        );
+        assert_eq!(cmake, matches!(name.as_str(), "libdeflate" | "xxhash"));
     }
     // Native builds should not fall back to configure, Make or genericBuild.
     let native_args = |name: &str| {
@@ -212,6 +209,11 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
     assert_eq!(tree.iter().filter(|a| *a == "install").count(), 2);
+    let ogg = native_args("libogg");
+    assert_eq!(ogg.iter().filter(|a| *a == "spawn").count(), 2);
+    assert_eq!(ogg.iter().filter(|a| *a == "-D_V_SELFTEST").count(), 2);
+    assert_eq!(ogg.iter().filter(|a| *a == "-shared").count(), 1);
+    assert!(!ogg.iter().any(|a| a == "ar" || a == "cmake"));
     let zlib = native_args("zlib");
     assert_eq!(zlib.iter().filter(|a| *a == "spawn").count(), 15);
     assert_eq!(zlib.iter().filter(|a| *a == "join").count(), 1);
@@ -251,9 +253,10 @@ fn base_catalog_needs_only_bash_and_stdenv() {
         String::from_utf8_lossy(&result.stderr)
     );
     let base: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(base["nodes"].as_array().unwrap().len(), 18);
+    assert_eq!(base["nodes"].as_array().unwrap().len(), 22);
     let exports = base["outputs"].as_object().unwrap();
-    assert_eq!(exports.len(), 10);
+    assert_eq!(exports.len(), 12);
+    assert!(exports.contains_key("libogg") && exports.contains_key("libvorbis"));
     assert_eq!(exports["default"], exports["hello"]);
     assert!(exports.contains_key("libpng") && exports.contains_key("ed"));
     let result = graph("main.nk");
@@ -274,17 +277,22 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "Phases.nk",
         "Native.nk",
         "ZlibRecipe.nk",
+        "OggRecipe.nk",
+        "CMakeExport.nk",
         "naktam.lock",
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    let program = r#"!{ Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
   cmake = P.cmakeTool inputs;
   z = S.buildLibrary tools C.zlib;
   hello = S.build tools C.hello;
-  ogg = S.build tools (C.libogg cmake);
+  ogg = S.buildLibrary tools C.libogg;
+  zstatic = S.staticLibrary z;
+  zshared = S.sharedLibrary z;
+  oggshared = S.sharedLibrary ogg;
   cross = CC.compiler (T.Linux T.AArch64) (Path.tool "cross-cc") CC.defaults;
   obj = CC.compile cross (CC.Unit Path.work "main");
   arm = CC.link cross (Path.executable Path.work "app") obj [] [];
@@ -301,29 +309,50 @@ main = inputs => {
         ),
         (r#"S.header z "absent.h""#, r#"Member "absent.h""#),
         (
-            r#"(x : S.Installed "zlib" "z" ["zconf.h"]) => C.libpng x"#,
+            r#"(x : S.Installed "zlib" "z" ["zconf.h"] Lib.Both) => C.libpng x"#,
             r#"Requires ["zlib.h", "zconf.h"]"#,
         ),
         (
-            r#"(x : S.Installed "zlib" "z" ["zlib.h"]) => C.libdeflate cmake x"#,
+            r#"(x : S.Installed "zlib" "z" ["zlib.h"] Lib.Both) => C.libdeflate cmake x"#,
             r#"Requires ["zlib.h", "zconf.h"]"#,
         ),
         (
-            r#"(x : S.Installed "zlib" "other" ["zlib.h", "zconf.h"]) => C.libpng x"#,
+            r#"(x : S.Installed "zlib" "other" ["zlib.h", "zconf.h"] Lib.Both) => C.libpng x"#,
             r#"Installed "zlib" "z""#,
         ),
         ("S.TestVersion tools.bash", "Path.Output"),
         ("C.gnum4 tools.stdenv", "Path.Executable"),
-        ("C.libogg tools.stdenv", "Phases.CMakeTool"),
+        ("C.libdeflate tools.stdenv z", "Phases.CMakeTool"),
+        ("S.staticLibrary ogg", "cannot establish evidence"),
+        (
+            r#"(p : S.Installed "libogg" "ogg" ["ogg/config_types.h", "ogg/ogg.h", "ogg/os_types.h"] Lib.Static) => C.libvorbis p"#,
+            "cannot establish evidence",
+        ),
+        (
+            r#"(p : S.Installed "x" "x" [] Lib.Static) => S.sharedLibrary p"#,
+            "cannot establish evidence",
+        ),
+        (
+            "override C.libogg { products = C.zlib.products }",
+            "Std.Library.Shared",
+        ),
+        (
+            "C.libvorbis (S.artifact ogg)",
+            r#"Installed "libogg" "ogg""#,
+        ),
+        (
+            r#"(p : S.Installed "libogg" "ogg" ["ogg/ogg.h", "ogg/os_types.h"] Lib.Shared) => C.libvorbis p"#,
+            r#""ogg/config_types.h""#,
+        ),
         ("C.xxhash tools.bash", "Phases.CMakeTool"),
         ("S.Link hello", "Artifact Stdenv.Library"),
-        ("S.Link (S.output ogg)", "found Drv"),
+        ("S.Link (S.output (S.artifact ogg))", "found Drv"),
         (
             "override C.lzip { src = C.hello.src }",
             r#"Source Stdenv.Program "lzip""#,
         ),
         (
-            r#"override (C.libogg cmake) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
+            r#"override (C.xxhash cmake) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
             "Checks Stdenv.Library",
         ),
         (
