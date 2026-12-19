@@ -1,0 +1,17 @@
+Tree a ::= Leaf a | Node (Tree a) (Tree a)
+sum : Tree Nat -> Nat
+rec sum = \{ Leaf n => n; Node l r => sum l + sum r; }
+left : Tree Nat -> Nat
+left = \{ Leaf n => n; Node (Leaf x) _ => x; Node (Node _ _) _ => 0; }
+xs = Node (Leaf 4) (Node (Leaf 2) (Leaf 9))
+count = foldTree (x => 1) (a => b => a + b) xs
+size = recTree (t => Nat) (x => 1) (l => r => il => ir => il + ir) xs
+proof : sum xs === 15
+proof = Refl
+proof2 : count === 3
+proof2 = Refl
+proof3 : size === 3
+proof3 = Refl
+main = [sum xs, count, size, left xs]
+nonempty : (tree : Tree Nat) -> foldTree (v => 1) (x => y => x + y) tree > 0
+nonempty = tree => inductTree (t => foldTree (v => 1) (x => y => x + y) t > 0) (v => evidence) (l => r => hl => hr => evidence) tree

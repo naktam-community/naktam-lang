@@ -1,0 +1,49 @@
+module Main
+
+import Prelude
+
+makeGreeting : {keys : List Text}
+            -> ?{Requires ["bash", "hello"] keys}
+            -> Packages keys
+            -> Drv
+
+makeGreeting = pkgs => {
+  shell = "${pkgs.bash.out}/bin/bash";
+  hello = "${pkgs.hello.out}/bin/hello";
+
+  drv {
+    name = "greeting",
+    system = "x86_64-linux",
+    builder = shell,
+
+    args = [
+      "-c",
+      "${hello} > $out",
+    ],
+  }
+}
+
+main = pkgs => {
+  greeting = makeGreeting pkgs;
+  shell = "${pkgs.bash.out}/bin/bash";
+
+  final = drv {
+    name = "final-greeting",
+    system = "x86_64-linux",
+    builder = shell,
+
+    args = [
+      "-c",
+      """
+      while IFS= read -r line; do
+        printf '%s\n' "$line"
+      done < ${greeting.out} > "$out"
+      """,
+    ],
+  };
+
+  {
+    default = final,
+    greeting = greeting,
+  }
+}

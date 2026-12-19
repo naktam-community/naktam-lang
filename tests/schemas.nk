@@ -1,0 +1,5 @@
+getName : {s : Schema} -> ?{HasField s "name" Text} -> Record s -> Text
+getName = config => config.name
+withVersion : {s : Schema} -> ?{Missing s "version"} -> Record s -> Text -> Record (extend "version" Text s)
+withVersion = pkg => version => insert "version" version pkg
+main = getName (withVersion { name = "test" } "1")

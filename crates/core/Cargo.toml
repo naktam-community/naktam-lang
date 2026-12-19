@@ -1,0 +1,9 @@
+[package]
+name = "naktam-core"
+version = "0.1.0"
+edition = "2024"
+
+
+[dependencies]
+naktam-syntax.workspace = true
+num-bigint.workspace = true

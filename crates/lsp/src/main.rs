@@ -1,0 +1,621 @@
+use anyhow::Result;
+use lsp_server::{Connection, Message, Notification, Response};
+use naktam_core::Span;
+use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Mode, Program, spine};
+use naktam_db::{Bundle, Database, Source, Workspace, check_project, link};
+use naktam_verify::{Analysis, Info};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn show(t: &Expr) -> String {
+    match &t.kind {
+        Var(n) | Num(n) => n.clone(),
+        Text(s) => format!("{s:?}"),
+        App(f, x) => format!("{} {}", show(f), show(x)),
+        Pi(m, n, a, b) => {
+            let arg = if n.is_empty() {
+                show(a)
+            } else {
+                format!("{n} : {}", show(a))
+            };
+            let arg = match m {
+                Mode::Explicit => arg,
+                Mode::Implicit => format!("{{{arg}}}"),
+                Mode::Evidence => format!("?{{{arg}}}"),
+            };
+            format!("{arg} -> {}", show(b))
+        }
+        List(xs) => format!("[{}]", xs.iter().map(show).collect::<Vec<_>>().join(", ")),
+        Binary(op, x, y) => format!("{} {op} {}", show(x), show(y)),
+        Record(_, fs) => format!(
+            "{{ {} }}",
+            fs.iter()
+                .map(|(k, v)| format!("{k} : {}", show(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => "?".into(),
+    }
+}
+fn offset(text: &str, pos: &Value) -> usize {
+    let line = pos["line"].as_u64().unwrap_or(0) as usize;
+    let start = text
+        .split_inclusive('\n')
+        .take(line)
+        .map(str::len)
+        .sum::<usize>();
+    let mut units = pos["character"].as_u64().unwrap_or(0) as usize;
+    let mut i = start;
+    for c in text[start..].chars() {
+        if c == '\n' || units < c.len_utf16() {
+            break;
+        }
+        i += c.len_utf8();
+        units -= c.len_utf16()
+    }
+    i
+}
+fn fields(t: &Expr, out: &mut BTreeSet<String>) {
+    match &t.kind {
+        Pi(mode, _, a, b) => {
+            if *mode == Mode::Evidence {
+                fields(a, out)
+            }
+            if matches!(&b.kind, Pi(..)) {
+                fields(b, out)
+            }
+        }
+        Record(_, fs) => out.extend(fs.iter().map(|(k, _)| k.clone())),
+        Var(n) if n == "Drv" => {
+            out.insert("out".into());
+        }
+        App(..) => {
+            let (f, args) = spine(t);
+            if let Var(n) = &f.kind {
+                match n.as_str() {
+                    "Requires" | "Packages" | "KnownMap" => {
+                        for a in args {
+                            if let List(keys) = &a.kind {
+                                for k in keys {
+                                    if let Text(k) = &k.kind {
+                                        out.insert(k.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "HasField" | "Member" => {
+                        for a in args {
+                            if let Text(k) = &a.kind {
+                                out.insert(k.clone());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+// A binding becomes visible only after its semicolon. Scope stacks allow completion even mid-edit.
+fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
+    let ts = naktam_syntax::tokens(text);
+    let mut scopes = vec![BTreeMap::new()];
+    let mut pending = vec![None];
+    let mut goal = None;
+    let mut ty = None;
+    for (i, &(pos, x)) in ts.iter().enumerate() {
+        if pos >= at {
+            break;
+        }
+        let next = ts.get(i + 1).map(|x| x.1);
+        let prev = i.checked_sub(1).map(|i| ts[i].1);
+        match x {
+            "{" | "\\{" | "(" | "[" => {
+                scopes.push(BTreeMap::new());
+                pending.push(None)
+            }
+            "}" | ")" | "]" if scopes.len() > 1 => {
+                scopes.pop();
+                pending.pop();
+            }
+            ";" => {
+                if let Some((name, t)) = pending.last_mut().unwrap().take() {
+                    scopes.last_mut().unwrap().insert(name, t);
+                }
+            }
+            "=" if scopes.len() == 1 => {
+                scopes[0].clear();
+                ty = p.and_then(|p| p.types.get(prev?));
+                goal = ty.cloned();
+            }
+            _ if next == Some("=") && scopes.len() > 1 => {
+                let rhs = ts.get(i + 2).map(|t| t.1).unwrap_or_default();
+                let t = if rhs.starts_with('"') {
+                    Var("Text".into())
+                } else if rhs.parse::<u64>().is_ok() {
+                    Var("Nat".into())
+                } else if rhs == "drv" {
+                    Var("Drv".into())
+                } else {
+                    Hole
+                };
+                *pending.last_mut().unwrap() = Some((x.to_owned(), t.into()));
+            }
+            _ if next == Some("=>") => {
+                while let Some(Pi(mode, _, _, b)) = ty.map(|t| &t.kind) {
+                    if *mode == Mode::Explicit {
+                        break;
+                    }
+                    ty = Some(b)
+                }
+                let t = if let Some(Pi(_, _, a, b)) = ty.map(|t| &t.kind) {
+                    ty = Some(b);
+                    a.as_ref().clone()
+                } else {
+                    Hole.into()
+                };
+                scopes.last_mut().unwrap().insert(x.to_owned(), t);
+            }
+            _ => {}
+        }
+    }
+    let mut visible = p.map(|p| p.types.clone()).unwrap_or_default();
+    for s in scopes {
+        visible.extend(s)
+    }
+    (visible, goal)
+}
+fn answer(method: &str, text: &str, at: usize, p: Option<&Program>, keys: &[String]) -> Value {
+    let start = text[..at]
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        .len();
+    let end = text.len()
+        - text[at..]
+            .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            .len();
+    let word = &text[start..end];
+    let (visible, goal) = scope(text, at, p);
+    if method == "textDocument/hover" {
+        if (text[at..].starts_with('?') || text[..at].ends_with('?'))
+            && naktam_syntax::tokens(text)
+                .iter()
+                .any(|&(i, token)| token == "?" && (at == i || at == i + 1))
+        {
+            return goal.as_ref().map_or(
+                Value::Null,
+                |ty| json!({"contents":format!("Enclosing type: {}", show(ty))}),
+            );
+        }
+        return visible.get(word).map_or(
+            Value::Null,
+            |t| json!({"contents":format!("{word} : {}",show(t))}),
+        );
+    }
+    let mut names = BTreeSet::new();
+    if let Some(left) = text[..start].strip_suffix('.') {
+        let receiver = left
+            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or_default();
+        if let Some(ty) = visible.get(receiver) {
+            fields(ty, &mut names)
+        }
+        if let Some(t) = goal {
+            fields(&t, &mut names)
+        }
+        if names.is_empty() {
+            names.extend(keys.iter().cloned())
+        }
+    } else {
+        names.extend(visible.keys().cloned());
+        if let Some(p) = p {
+            for item in &p.items {
+                if let ItemKind::Def(n, _) = &item.kind {
+                    names.insert(n.clone());
+                }
+            }
+        }
+    }
+    json!(
+        names
+            .into_iter()
+            .map(|label| json!({"label":label}))
+            .collect::<Vec<_>>()
+    )
+}
+fn position(text: &str, at: usize) -> Value {
+    let before = &text[..at];
+    let line = before.bytes().filter(|&b| b == b'\n').count();
+    let character = before.rsplit('\n').next().unwrap().encode_utf16().count();
+    json!({"line":line,"character":character})
+}
+fn diagnostic(text: &str, d: &Diagnostic) -> Value {
+    let span = d.span.clone().unwrap_or(0..0);
+    json!({"range":{"start":position(text,span.start),"end":position(text,span.end)},
+        "severity":1,"source":"naktam","message":d.message})
+}
+struct Document {
+    src: Source,
+    version: Value,
+    last: Option<Program>,
+    published: Option<Value>,
+}
+fn info_at(analysis: &Analysis, at: usize) -> Option<&Info> {
+    analysis
+        .info
+        .iter()
+        .filter(|i| i.span.contains(&at))
+        .min_by_key(|i| i.span.len())
+}
+fn location(bundle: &Bundle, span: &Span) -> Value {
+    let (unit, s) = bundle.locate(span);
+    json!({"uri":unit.path,"range":{"start":position(&unit.text,s.start),"end":position(&unit.text,s.end)}})
+}
+fn diagnostic_for(bundle: &Bundle, d: &Diagnostic) -> Value {
+    if let Some(span) = &d.span {
+        let (file, _) = bundle.locate(span);
+        if let Some(import) = &file.imported_at {
+            let error = Diagnostic::new(import.clone(), bundle.render(d));
+            return diagnostic(&bundle.files[0].text, &error);
+        }
+    }
+    diagnostic(&bundle.files[0].text, d)
+}
+const TOKEN_TYPES: [&str; 10] = [
+    "keyword",
+    "namespace",
+    "type",
+    "function",
+    "parameter",
+    "variable",
+    "property",
+    "number",
+    "string",
+    "operator",
+];
+fn semantic(text: &str, analysis: &Analysis) -> Value {
+    let tokens = naktam_syntax::tokens(text);
+    let mut data = vec![];
+    let (mut prev_line, mut prev_col) = (0, 0);
+    for (j, &(start, t)) in tokens.iter().enumerate() {
+        let before = j.checked_sub(1).map(|i| tokens[i].1).unwrap_or("");
+        let after = tokens.get(j + 1).map(|t| t.1).unwrap_or("");
+        let ty = info_at(analysis, start)
+            .map(|i| i.ty.as_str())
+            .unwrap_or("");
+        let kind = match t {
+            "module" | "import" | "export" | "rec" | "as" => 0,
+            _ if matches!(before, "module" | "import" | "as") => 1,
+            _ if t.starts_with('"') => 8,
+            _ if t.as_bytes()[0].is_ascii_digit() => 7,
+            "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
+            _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 9,
+            _ if matches!(ty, "Type" | "Prop" | "#Kind")
+                || matches!(t, "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv") =>
+            {
+                2
+            }
+            _ if ty.contains(" -> ") => 3,
+            _ if before == "." => 6,
+            _ if after == "=>" => 4,
+            _ => 5,
+        };
+        let pos = position(text, start);
+        let mut line = pos["line"].as_u64().unwrap() as usize;
+        let mut col = pos["character"].as_u64().unwrap() as usize;
+        for part in t.split('\n') {
+            let len = part.trim_end_matches('\r').encode_utf16().count();
+            if len > 0 {
+                data.extend([
+                    line - prev_line,
+                    if line == prev_line {
+                        col - prev_col
+                    } else {
+                        col
+                    },
+                    len,
+                    kind,
+                    0,
+                ]);
+                (prev_line, prev_col) = (line, col);
+            }
+            line += 1;
+            col = 0;
+        }
+    }
+    json!({"data":data})
+}
+struct Server {
+    db: Database,
+    ws: Workspace,
+    docs: BTreeMap<String, Document>,
+    keys: Vec<String>,
+}
+impl Server {
+    fn refresh(&mut self, conn: &Connection) -> Result<()> {
+        let open = self.docs.keys().cloned().collect::<BTreeSet<_>>();
+        for uri in &open {
+            self.ws.load(&mut self.db, uri, &open)
+        }
+        for (uri, doc) in &mut self.docs {
+            let bundle = link(&self.db, self.ws, doc.src);
+            if let Ok(p) = &bundle.program {
+                doc.last = Some(p.clone())
+            }
+            let checked = check_project(&self.db, self.ws, doc.src);
+            let diagnostics: Vec<_> = checked
+                .errors
+                .iter()
+                .map(|d| diagnostic_for(bundle, d))
+                .collect();
+            let params = json!({"uri":uri,"version":doc.version,"diagnostics":diagnostics});
+            if doc.published.as_ref() != Some(&params) {
+                conn.sender.send(Message::Notification(Notification::new(
+                    "textDocument/publishDiagnostics".into(),
+                    params.clone(),
+                )))?;
+                doc.published = Some(params);
+            }
+        }
+        Ok(())
+    }
+    fn references(&self, target: &Value, include: bool) -> Value {
+        let mut locations = vec![];
+        for doc in self.docs.values() {
+            let bundle = link(&self.db, self.ws, doc.src);
+            for info in &check_project(&self.db, self.ws, doc.src).info {
+                if let Some(def) = &info.definition
+                    && location(bundle, def) == *target
+                {
+                    let loc = location(bundle, &info.span);
+                    if (include || loc != *target) && !locations.contains(&loc) {
+                        locations.push(loc)
+                    }
+                }
+            }
+        }
+        json!(locations)
+    }
+    fn request(&self, method: &str, params: &Value) -> Value {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return Value::Null;
+        };
+        let Some(doc) = self.docs.get(uri) else {
+            return Value::Null;
+        };
+        let text = doc.src.text(&self.db);
+        let bundle = link(&self.db, self.ws, doc.src);
+        let report = check_project(&self.db, self.ws, doc.src);
+        let at = offset(text, &params["position"]);
+        let info = info_at(report, at);
+        match method {
+            "textDocument/definition" | "textDocument/references" => {
+                let Some(def) = info.and_then(|i| i.definition.as_ref()) else {
+                    return Value::Null;
+                };
+                let loc = location(bundle, def);
+                if method.ends_with("references") {
+                    self.references(&loc, params["context"]["includeDeclaration"] == true)
+                } else {
+                    loc
+                }
+            }
+            "textDocument/semanticTokens/full" => semantic(text, report),
+            "textDocument/codeAction" => {
+                let start = offset(text, &params["range"]["start"]);
+                let end = offset(text, &params["range"]["end"]);
+                let mut actions = vec![];
+                for i in &report.info {
+                    if i.span.start > end || i.span.end < start || i.span.end > text.len() {
+                        continue;
+                    }
+                    for replacement in &i.suggestions {
+                        let range = &location(bundle, &i.span)["range"];
+                        actions.push(json!({"title":format!("Fill hole with {replacement}"),"kind":"quickfix",
+                            "edit":{"changes":{(uri):[{"range":range,"newText":replacement}]}}}));
+                    }
+                }
+                json!(actions)
+            }
+            "textDocument/hover" => {
+                if let Some(goal) = report.errors.iter().find_map(|e| {
+                    let r = e.span.as_ref()?;
+                    if r.start <= at && at <= r.end {
+                        e.goal.as_ref()
+                    } else {
+                        None
+                    }
+                }) {
+                    return json!({"contents":{"kind":"plaintext","value":goal}});
+                }
+                if let Some(i) = info {
+                    let name = &text[i.span.clone()];
+                    let value = if name.len() <= 60 && !name.contains('\n') {
+                        format!("{name} : {}", i.ty)
+                    } else {
+                        i.ty.clone()
+                    };
+                    return json!({"contents":{"kind":"plaintext","value":value},"range":location(bundle,&i.span)["range"]});
+                }
+                answer(method, text, at, doc.last.as_ref(), &self.keys)
+            }
+            "textDocument/completion" => {
+                let prefix =
+                    text[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                if let Some(left) = prefix.strip_suffix('.') {
+                    let name = left
+                        .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .next()
+                        .unwrap_or("");
+                    if let Some(exports) = bundle.exports.get(name) {
+                        return labels(exports.iter());
+                    }
+                    let receiver = report
+                        .info
+                        .iter()
+                        .filter(|i| i.span.end == left.len() && !i.fields.is_empty())
+                        .min_by_key(|i| i.span.len());
+                    if let Some(i) = receiver {
+                        return labels(i.fields.iter());
+                    }
+                    // An unfinished projection has no AST. Check the same document with
+                    // just the trailing dot removed, without changing its Salsa revision.
+                    if bundle.program.is_err() {
+                        let mut scratch = text.to_owned();
+                        scratch.remove(left.len());
+                        let mut db = Database::default();
+                        let ws = Workspace::new(&db, Default::default());
+                        for (path, src) in self.ws.sources(&self.db) {
+                            if path != uri {
+                                ws.put(&mut db, path.clone(), src.text(&self.db).clone(), vec![]);
+                            }
+                        }
+                        let root = ws.put(&mut db, uri.into(), scratch, self.keys.clone());
+                        let open = self.docs.keys().cloned().collect();
+                        ws.load(&mut db, uri, &open);
+                        let b = link(&db, ws, root);
+                        if let Some(exports) = b.exports.get(name) {
+                            return labels(exports.iter());
+                        }
+                        let r = check_project(&db, ws, root);
+                        if let Some(i) = r
+                            .info
+                            .iter()
+                            .find(|i| i.span.end == left.len() && !i.fields.is_empty())
+                        {
+                            return labels(i.fields.iter());
+                        }
+                    }
+                }
+                if let Some(i) = info
+                    && !i.suggestions.is_empty()
+                {
+                    return labels(i.suggestions.iter());
+                }
+                answer(method, text, at, doc.last.as_ref(), &self.keys)
+            }
+            _ => Value::Null,
+        }
+    }
+}
+fn labels<'a>(items: impl Iterator<Item = &'a String>) -> Value {
+    json!(
+        items
+            .map(|label| json!({"label":label}))
+            .collect::<Vec<_>>()
+    )
+}
+fn main() -> Result<()> {
+    let (conn, io) = Connection::stdio();
+    let init=conn.initialize(json!({"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".","?"]},
+        "definitionProvider":true,"referencesProvider":true,"codeActionProvider":true,
+        "semanticTokensProvider":{"legend":{"tokenTypes":TOKEN_TYPES,"tokenModifiers":[]},"full":true}}))?;
+    let keys =
+        serde_json::from_value(init["initializationOptions"]["inputs"].clone()).unwrap_or_default();
+    let db = Database::default();
+    let ws = Workspace::new(&db, Default::default());
+    let mut server = Server {
+        db,
+        ws,
+        docs: BTreeMap::new(),
+        keys,
+    };
+    for msg in &conn.receiver {
+        match msg {
+            Message::Request(req) => {
+                if conn.handle_shutdown(&req)? {
+                    break;
+                }
+                let response = if matches!(
+                    req.method.as_str(),
+                    "textDocument/hover"
+                        | "textDocument/completion"
+                        | "textDocument/definition"
+                        | "textDocument/references"
+                        | "textDocument/codeAction"
+                        | "textDocument/semanticTokens/full"
+                ) {
+                    Response::new_ok(req.id, server.request(&req.method, &req.params))
+                } else {
+                    Response::new_err(req.id, -32601, "unsupported method".into())
+                };
+                conn.sender.send(Message::Response(response))?;
+            }
+            Message::Notification(n) => {
+                if n.method == "workspace/didChangeWatchedFiles" {
+                    server.refresh(&conn)?;
+                    continue;
+                }
+                let d = &n.params["textDocument"];
+                let Some(uri) = d["uri"].as_str() else {
+                    continue;
+                };
+                let text = match n.method.as_str() {
+                    "textDocument/didOpen" => d["text"].as_str(),
+                    "textDocument/didChange" => n.params["contentChanges"]
+                        .as_array()
+                        .and_then(|c| c.last())
+                        .and_then(|x| x["text"].as_str()),
+                    "textDocument/didClose" => {
+                        if server.docs.remove(uri).is_some() {
+                            server.ws.remove(&mut server.db, uri);
+                            conn.sender.send(Message::Notification(Notification::new(
+                                "textDocument/publishDiagnostics".into(),
+                                json!({"uri":uri,"diagnostics":[]}),
+                            )))?;
+                            server.refresh(&conn)?;
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let Some(text) = text else { continue };
+                let src =
+                    server
+                        .ws
+                        .put(&mut server.db, uri.into(), text.into(), server.keys.clone());
+                let doc = server.docs.entry(uri.into()).or_insert_with(|| Document {
+                    src,
+                    version: Value::Null,
+                    last: None,
+                    published: None,
+                });
+                doc.version = d["version"].clone();
+                server.refresh(&conn)?;
+            }
+            _ => (),
+        }
+    }
+    drop(conn);
+    io.join()?;
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_scope() {
+        let text = "main = { x = 2; { y = x; y }; }";
+        let (s, _) = scope(text, text.find("y }").unwrap(), None);
+        assert!(s.contains_key("x") && s.contains_key("y"));
+        let (s, _) = scope(text, text.len(), None);
+        assert!(!s.contains_key("y"));
+    }
+    #[test]
+    fn membership() {
+        let text = "f : {k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Drv\nf = p => p.hello";
+        let program = naktam_db::compile(text.into(), vec![]).unwrap();
+        assert_eq!(
+            answer(
+                "textDocument/completion",
+                text,
+                text.len() - 5,
+                Some(&program),
+                &[]
+            ),
+            json!([{"label":"hello"}])
+        )
+    }
+}

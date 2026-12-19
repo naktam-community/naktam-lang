@@ -1,0 +1,10 @@
+[package]
+name = "naktam-verify"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow.workspace = true
+naktam-core.workspace = true
+naktam-syntax.workspace = true
+num-bigint.workspace = true

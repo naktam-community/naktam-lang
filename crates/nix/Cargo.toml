@@ -1,0 +1,11 @@
+[package]
+name = "naktam-nix"
+version = "0.1.0"
+edition = "2024"
+
+
+[dependencies]
+anyhow.workspace = true
+naktam-eval.workspace = true
+naktam-verify.workspace = true
+serde_json.workspace = true

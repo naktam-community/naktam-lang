@@ -1,0 +1,138 @@
+use lsp_server::Message;
+use serde_json::{Value, json};
+use std::{
+    io::BufReader,
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+
+#[test]
+fn versioned_diagnostics_and_goal_hover() {
+    let mut server = Command::new(env!("CARGO_BIN_EXE_naktam-lsp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let mut output = BufReader::new(server.stdout.take().unwrap());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        while let Some(message) = Message::read(&mut output).unwrap() {
+            tx.send(serde_json::to_value(message).unwrap()).unwrap();
+        }
+    });
+    let mut send = |msg: Value| {
+        serde_json::from_value::<Message>(msg)
+            .unwrap()
+            .write(&mut input)
+            .unwrap()
+    };
+    let recv = || rx.recv_timeout(Duration::from_secs(30)).unwrap();
+    send(json!({"id":1,"method":"initialize","params":{}}));
+    assert_eq!(recv()["id"], 1);
+    send(json!({"method":"initialized","params":{}}));
+
+    let uri = "file:///test.nk";
+    let prefix = "proof = n => { label = \"🍵\"; ";
+    let col = prefix.encode_utf16().count();
+    let src = format!("proof : (n : Nat) -> n === n\r\n{prefix}? }}");
+    send(
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,"text":src}}}),
+    );
+    let published = recv();
+    assert_eq!(published["method"], "textDocument/publishDiagnostics");
+    assert_eq!(published["params"]["version"], 1);
+    let d = &published["params"]["diagnostics"][0];
+    let pos = json!({"line":1,"character":col});
+    assert_eq!(
+        d["range"],
+        json!({"start":pos,"end":{"line":1,"character":col+1}})
+    );
+    let hover = json!({"id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":pos}});
+    send(hover.clone());
+    let response = recv();
+    let goal = response["result"]["contents"]["value"].as_str().unwrap();
+    assert!(
+        goal.contains("n : Nat") && goal.contains("⊢ n = n"),
+        "{goal}"
+    );
+
+    send(
+        json!({"id":4,"method":"textDocument/codeAction","params":{"textDocument":{"uri":uri},"range":{"start":pos,"end":pos}}}),
+    );
+    let actions = recv();
+    let edit = &actions["result"][0]["edit"]["changes"][uri][0];
+    assert_eq!(edit["newText"], "Refl");
+    assert_eq!(edit["range"], d["range"]);
+    send(
+        json!({"id":5,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":uri}}}),
+    );
+    let tokens = recv();
+    let data = tokens["result"]["data"].as_array().unwrap();
+    assert!(!data.is_empty() && data.len() % 5 == 0);
+    assert!(data.chunks(5).any(|t| t[3] == 8 && t[2] == 4)); // quoted non-BMP character
+    let change = |version, text: String| {
+        json!({"method":"textDocument/didChange","params":{
+            "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+        }})
+    };
+    send(change(2, src.replace('?', ";")));
+    let syntax = recv();
+    assert_eq!(syntax["params"]["version"], 2);
+    assert_eq!(syntax["params"]["diagnostics"][0]["range"]["start"], pos);
+    send(hover);
+    assert_eq!(recv()["result"], Value::Null);
+    send(change(3, src.replace('?', "Refl")));
+    let fixed = recv();
+    assert_eq!(fixed["params"]["version"], 3);
+    assert_eq!(fixed["params"]["diagnostics"], json!([]));
+    send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    let lib = "file:///Lib.nk";
+    for (file, text) in [
+        (lib, "module Lib\nexport answer = 42"),
+        (uri, "import Lib as L\nmain = L.answer + L.answer"),
+    ] {
+        send(
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":file,"version":1,"text":text}}}),
+        );
+        assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    }
+    let target = json!({"line":1,"character":10});
+    for (id, method) in [(6, "definition"), (7, "references"), (8, "hover")] {
+        send(
+            json!({"id":id,"method":format!("textDocument/{method}"),"params":{"textDocument":{"uri":uri},"position":target,"context":{"includeDeclaration":false}}}),
+        );
+        let result = recv();
+        let r = &result["result"];
+        match method {
+            "definition" => {
+                assert_eq!(r["uri"], lib);
+                assert_eq!(r["range"]["start"], json!({"line":1,"character":7}));
+            }
+            "references" => assert_eq!(r.as_array().unwrap().len(), 2),
+            _ => assert_eq!(r["contents"]["value"], "L.answer : Nat"),
+        }
+    }
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":lib,"version":2},"contentChanges":[{"text":"export answer = True"}]}}),
+    );
+    let mut updates = vec![recv(), recv()];
+    let importer = updates
+        .iter_mut()
+        .find(|update| update["params"]["uri"] == uri)
+        .unwrap();
+    assert!(
+        importer["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Type mismatch")
+    );
+    send(json!({"id":3,"method":"shutdown","params":null}));
+    assert_eq!(recv()["id"], 3);
+    send(json!({"method":"exit","params":null}));
+    drop(input);
+    assert!(server.wait().unwrap().success());
+}

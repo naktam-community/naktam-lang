@@ -1,0 +1,100 @@
+use anyhow::Result;
+fn eval(s: &str) -> Result<String> {
+    let p = naktam_db::compile(s.into(), vec![])?;
+    let v = naktam_verify::verify(p)?;
+    naktam_eval::evaluate(&v)
+}
+#[test]
+fn positive() {
+    for (src, want) in [
+        (include_str!("../../../tests/indexed.nk"), "2"),
+        (include_str!("../../../tests/schemas.nk"), "\"test\""),
+        (include_str!("../../../tests/option.nk"), "4"),
+        (
+            r"main = \{ None => 0; Some x => { doubled = x * 2; doubled + 1 }; } (Some 8)",
+            "17",
+        ),
+        ("main = { x = 2; x = x * 3; x; }", "6"),
+        ("main = { x = 2; y = x + 5; y }", "7"),
+        ("main = { x = 3; { x = 1, y = x }.y }", "3"),
+        (
+            "main = 99999999999999999999999999 + 1",
+            "100000000000000000000000000",
+        ),
+        ("main = (divide 10 2) == 5", "True"),
+        ("main = 5 === 5", "<erased>"),
+        ("main = foldNat 0 (i => a => a + i) 5", "10"),
+        ("main = foldList (x => a => x + a) 0 [1,2,3]", "6"),
+        ("main = (overlay { x = 1 } { x = 2 }).x", "2"),
+        ("main = (merge { x = 1 } { y = 2 }).y", "2"),
+    ] {
+        assert_eq!(
+            eval(src).unwrap_or_else(|e| panic!("{src}: {e:#}")),
+            want,
+            "{src}"
+        )
+    }
+}
+#[test]
+fn negative() {
+    for src in [
+        "main = divide 10 0",
+        "main = 10 / 0",
+        "main = ?",
+        "main = { x = 1, y = x }",
+        "main = { x = x; x }",
+        "main = 1 + True",
+        "main : 0 === 1\nmain = Refl",
+        "main : Bool -> Nat\nmain = \\{ True => 1; }",
+        "main : Nat -> Nat\nmain = n => main n",
+        "main : Nat",
+        "main = insert \"a\" 2 { a = 1 }",
+        "main = merge { x = 1 } { x = 2 }",
+        "main = { x = 1 }.y",
+        "Bad : Type\nBad ::= { Roll : (Bad -> Nat) -> Bad; }\nmain = 1",
+    ] {
+        let p = naktam_db::compile(src.into(), vec![]);
+        if let Ok(p) = p {
+            assert!(naktam_verify::verify(p).is_err(), "{src}")
+        }
+    }
+}
+#[test]
+fn missing_input() {
+    let p = naktam_db::compile(
+        include_str!("../../../examples/main.nk").into(),
+        vec!["bash".into()],
+    )
+    .unwrap();
+    assert!(naktam_verify::verify(p).is_err())
+}
+#[test]
+fn entry_requires_evidence_even_for_an_unused_key() {
+    let source = r#"main : {keys : List Text} -> ?{Requires ["gcc"] keys} -> Packages keys -> Nat
+main = pkgs => 5"#;
+    assert!(eval(source).is_err());
+    let v = naktam_verify::verify(naktam_db::compile(source.into(), vec!["gcc".into()]).unwrap())
+        .unwrap();
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "5");
+}
+#[test]
+fn dynamic_package_lookup() {
+    let s = r#"main = p => \{ None => 0; Some d => 1; } p["bash"]"#;
+    for (keys, want) in [(vec![], "0"), (vec!["bash".into()], "1")] {
+        let v = naktam_verify::verify(naktam_db::compile(s.into(), keys).unwrap()).unwrap();
+        assert_eq!(naktam_eval::evaluate(&v).unwrap(), want)
+    }
+}
+#[test]
+fn induction() {
+    let s = "proof : (n : Nat) -> n === n\nproof = n => inductNat (k => k === k) Refl (k => ih => Refl) n\nmain = 1";
+    assert_eq!(eval(s).unwrap(), "1");
+}
+#[test]
+fn dependent_pairs() {
+    let s = "p : Sigma Nat (n => Nat)\np = Pair 3 4\nmain = fst p + snd p";
+    assert_eq!(eval(s).unwrap(), "7");
+    let s = "p : Sigma Nat (n => n > 0)\np = certify 7\nmain = fst p";
+    assert_eq!(eval(s).unwrap(), "7");
+    assert!(eval(&s.replace("certify 7", "certify 0")).is_err());
+}

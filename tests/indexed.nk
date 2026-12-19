@@ -1,0 +1,22 @@
+identity : {a : Type} -> a -> a
+identity = x => x
+reflexivity : {a : Type} -> (x : a) -> x === x
+reflexivity = x => Refl
+positiveSum : (x : Nat) -> (y : Nat) -> ?{x > 0} -> ?{y > 0} -> x + y > 0
+positiveSum = x => y => evidence
+Positive : Type
+Positive = Sigma Nat (n => n > 0)
+jobs : Positive
+jobs = certify 8
+not : Bool -> Bool
+not = \{True => False; False => True;}
+fromOption : {a : Type} -> a -> Option a -> a
+fromOption = fallback => \{ None => fallback; Some x => x; }
+Vec : Type -> Nat -> Type
+Vec ::= {
+ Nil : {a : Type} -> Vec a 0;
+ Cons : {a : Type} -> {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+}
+head : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> a
+head = \{ Cons x xs => x; }
+main = head (Cons 2 Nil)

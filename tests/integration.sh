@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export NIX_CONFIG="plugin-files = $PWD/target/debug/naktam.so
+allow-import-from-derivation = false
+pure-eval = true
+eval-cache = false"
+[[ $(nix eval --expr 'builtins ? naktam') == true ]]
+# The native entry point must preserve source locations on verifier failures.
+if error=$(nix eval --expr 'builtins.naktam {
+    src = builtins.toFile "invalid.nk" "main : Nat\nmain = True";
+    inputs = {};
+}' 2>&1); then
+    echo "invalid program was accepted" >&2
+    exit 1
+fi
+[[ $error == *'<naktam>:2:8: Type mismatch'* ]] || { echo "$error" >&2; exit 1; }
+for name in default greeting modular; do
+    result=$(nix build --no-link --print-out-paths "./examples#$name")
+    [[ $(cat "$result") == 'Hello, world!' ]]
+done
+# Read package inputs directly from the same lock, independently of the native graph.
+input() {
+    nix eval --raw --expr "(builtins.getFlake \"$(nix flake metadata --json ./examples | python3 -c 'import sys,json;print(json.load(sys.stdin)["url"])')\").inputs.nixpkgs.legacyPackages.x86_64-linux.$1.drvPath"
+}
+bash_drv=$(input bash)
+hello_drv=$(input hello)
+standalone=$(target/debug/naktam add examples/main.nk bash="$bash_drv" hello="$hello_drv")
+for name in default greeting modular; do
+    if [[ $name == modular ]]; then
+        standalone=$(target/debug/naktam add examples/modular.nk bash="$bash_drv" hello="$hello_drv")
+    fi
+    plugin=$(nix eval --raw "./examples#$name.drvPath")
+    other=$(python3 -c 'import json,sys;print(json.load(sys.stdin)[sys.argv[1]])' "$name" <<<"$standalone")
+    [[ $plugin == "$other" ]] || { echo "$name: $plugin != $other"; exit 1; }
+    echo "$name: $plugin"
+done

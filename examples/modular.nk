@@ -1,0 +1,8 @@
+module Modular
+import Build as Recipe
+
+main = pkgs => {
+  recipe = Recipe.greeting pkgs.bash pkgs.hello;
+  result = package (override recipe { name = "modular-greeting" });
+  { modular = result }
+}

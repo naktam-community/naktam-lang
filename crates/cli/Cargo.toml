@@ -1,0 +1,19 @@
+[package]
+name = "naktam-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "naktam"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+naktam-db.workspace = true
+naktam-nix.workspace = true
+naktam-eval.workspace = true
+naktam-verify.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

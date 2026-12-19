@@ -1,0 +1,217 @@
+//! Internal terms use fresh binder identities, never textual substitution. Applications
+//! include inferred arguments; surface syntax and source ranges are kept separately.
+use crate::{Mode, Pattern};
+use num_bigint::BigUint;
+use std::{collections::BTreeMap, fmt};
+
+pub type Id = u32;
+pub type Fields = BTreeMap<String, Term>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Term {
+    Const(String),
+    Local(Id, String),
+    Meta(Id),
+    Pi(Mode, Id, String, Box<Term>, Box<Term>),
+    Lam(Id, String, Box<Term>),
+    App(Box<Term>, Vec<Term>),
+    Case(Vec<(Pattern, Term)>),
+    Nat(BigUint),
+    Text(String),
+    List(Vec<Term>),
+    Row(Fields),
+    Record(Fields),
+    Proj(Box<Term>, String),
+}
+use Term::*;
+
+pub fn c(name: &str) -> Term {
+    Const(name.into())
+}
+pub fn call(name: &str, args: impl IntoIterator<Item = Term>) -> Term {
+    args.into_iter().fold(c(name), Term::app)
+}
+pub fn arrow(domain: Term, range: Term) -> Term {
+    Pi(
+        Mode::Explicit,
+        0,
+        String::new(),
+        Box::new(domain),
+        Box::new(range),
+    )
+}
+impl Term {
+    pub fn app(self, x: Term) -> Term {
+        match self {
+            App(f, mut xs) => {
+                xs.push(x);
+                App(f, xs)
+            }
+            f => App(Box::new(f), vec![x]),
+        }
+    }
+    pub fn split(&self) -> (&Term, &[Term]) {
+        match self {
+            App(f, xs) => (f, xs),
+            _ => (self, &[]),
+        }
+    }
+    pub fn named(&self) -> (&str, &[Term]) {
+        let (head, xs) = self.split();
+        if let Const(n) = head {
+            (n, xs)
+        } else {
+            ("", xs)
+        }
+    }
+    pub fn map_children(&self, mut f: impl FnMut(&Self) -> Self) -> Self {
+        match self {
+            Pi(m, i, n, a, b) => Pi(m.clone(), *i, n.clone(), Box::new(f(a)), Box::new(f(b))),
+            Lam(i, n, b) => Lam(*i, n.clone(), Box::new(f(b))),
+            App(g, xs) => {
+                let head = f(g);
+                xs.iter().map(f).fold(head, Term::app)
+            }
+            Case(arms) => Case(arms.iter().map(|(p, b)| (p.clone(), f(b))).collect()),
+            List(xs) => List(xs.iter().map(f).collect()),
+            Record(fs) => Record(fs.iter().map(|(k, v)| (k.clone(), f(v))).collect()),
+            Row(fs) => Row(fs.iter().map(|(k, v)| (k.clone(), f(v))).collect()),
+            Proj(r, k) => Proj(Box::new(f(r)), k.clone()),
+            x => x.clone(),
+        }
+    }
+    pub fn subst(&self, id: Id, value: &Term) -> Term {
+        if id == 0 {
+            return self.clone();
+        }
+        match self {
+            Local(i, _) if *i == id => value.clone(),
+            Lam(i, ..) | Pi(_, i, ..) if *i == id => self.clone(),
+            _ => self.map_children(|x| x.subst(id, value)),
+        }
+    }
+    pub fn children(&self, mut f: impl FnMut(&Term)) {
+        match self {
+            Pi(_, _, _, a, b) => {
+                f(a);
+                f(b)
+            }
+            Lam(_, _, b) | Proj(b, _) => f(b),
+            App(g, xs) => {
+                f(g);
+                xs.iter().for_each(f)
+            }
+            Case(arms) => arms.iter().for_each(|(_, b)| f(b)),
+            List(xs) => xs.iter().for_each(f),
+            Record(fs) | Row(fs) => fs.values().for_each(f),
+            _ => (),
+        }
+    }
+    pub fn any(&self, p: &impl Fn(&Self) -> bool) -> bool {
+        let mut found = p(self);
+        self.children(|x| found = found || x.any(p));
+        found
+    }
+    /// All free locals must have been introduced before `limit`. At a module
+    /// boundary no free locals are allowed, so the limit is zero.
+    pub fn scoped(&self, limit: Id) -> bool {
+        fn go(t: &Term, limit: Id, bound: &mut Vec<Id>) -> bool {
+            match t {
+                Local(i, _) => *i < limit || bound.contains(i),
+                Lam(i, _, b) | Pi(_, i, _, _, b) => {
+                    if let Pi(_, _, _, a, _) = t
+                        && !go(a, limit, bound)
+                    {
+                        return false;
+                    }
+                    bound.push(*i);
+                    let ok = go(b, limit, bound);
+                    bound.pop();
+                    ok
+                }
+                _ => {
+                    let mut ok = true;
+                    t.children(|x| ok = ok && go(x, limit, bound));
+                    ok
+                }
+            }
+        }
+        go(self, limit, &mut vec![])
+    }
+    pub fn metas(&self) -> bool {
+        self.any(&|x| matches!(x, Meta(_)))
+    }
+}
+impl fmt::Display for Term {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Const(n) | Local(_, n) => write!(f, "{n}"),
+            Meta(i) => write!(f, "?{i}"),
+            Pi(m, _, n, a, b) => {
+                match m {
+                    Mode::Explicit if n.is_empty() => {
+                        if matches!(**a, Pi(..)) {
+                            write!(f, "({a})")?
+                        } else {
+                            write!(f, "{a}")?
+                        }
+                    }
+                    Mode::Explicit => write!(f, "({n} : {a})")?,
+                    Mode::Implicit => write!(f, "{{{n} : {a}}}")?,
+                    Mode::Evidence if n.is_empty() => write!(f, "?{{{a}}}")?,
+                    Mode::Evidence => write!(f, "?{{{n} : {a}}}")?,
+                }
+                write!(f, " -> {b}")
+            }
+            Lam(_, n, b) => write!(f, "{n} => {b}"),
+            App(g, xs) => {
+                if let ("=", [_, a, b]) = self.named() {
+                    return write!(f, "{a} = {b}");
+                }
+                if let Const(op) = &**g
+                    && let [a, b] = xs.as_slice()
+                    && matches!(
+                        &**op,
+                        "==" | "!=" | "+" | "-" | "*" | "/" | ">" | ">=" | "<" | "<="
+                    )
+                {
+                    return write!(f, "{a} {op} {b}");
+                }
+                if let ("Record", [row @ Row(_)]) = self.named() {
+                    return write!(f, "{row}");
+                }
+                write!(f, "{g}")?;
+                for x in xs {
+                    if matches!(x, App(..) | Lam(..) | Pi(..)) {
+                        write!(f, " ({x})")?
+                    } else {
+                        write!(f, " {x}")?
+                    }
+                }
+                Ok(())
+            }
+            Nat(n) => write!(f, "{n}"),
+            Text(s) => write!(f, "{s:?}"),
+            List(xs) => write!(
+                f,
+                "[{}]",
+                xs.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Row(fs) | Record(fs) => {
+                let sep = if matches!(self, Row(_)) { ":" } else { "=" };
+                write!(
+                    f,
+                    "{{ {} }}",
+                    fs.iter()
+                        .map(|(k, v)| format!("{k} {sep} {v}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+            Proj(r, k) => write!(f, "{r}.{k}"),
+            Case(_) => write!(f, "<match>"),
+        }
+    }
+}

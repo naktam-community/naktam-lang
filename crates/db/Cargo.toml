@@ -1,0 +1,13 @@
+[package]
+name = "naktam-db"
+version = "0.1.0"
+edition = "2024"
+
+
+[dependencies]
+anyhow.workspace = true
+naktam-syntax.workspace = true
+naktam-core.workspace = true
+naktam-elab.workspace = true
+salsa.workspace = true
+naktam-verify.workspace = true

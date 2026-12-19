@@ -1,0 +1,11 @@
+module Build
+
+-- A reusable recipe. Its result schema is inferred; callers may override fields
+-- without changing the type of the recipe or dropping string dependencies.
+export greeting = (shell : Drv) => (tool : Drv) => {
+  name = "greeting-template",
+  system = "x86_64-linux",
+  builder = "${shell.out}/bin/bash",
+  args = ["-c", "\"$GREETER\" > \"$out\""],
+  env = { GREETER = "${tool.out}/bin/hello" },
+}

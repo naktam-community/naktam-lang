@@ -1,0 +1,74 @@
+use naktam_verify::{diagnostics, verify};
+
+#[test]
+fn syntax_and_elaboration_errors_point_to_original_tokens() {
+    for (src, token) in [
+        ("main = 1\nmain = 2", "main"),
+        ("main = { x = 1, x = 2 }", "x"),
+        ("main = \"🍵 ${n + ;}\"", ";"),
+        ("main = 🍵", "🍵"),
+        ("main = (42", ""),
+    ] {
+        let error = naktam_db::compile(src.into(), vec![]).unwrap_err();
+        let start = src.rfind(token).unwrap();
+        assert_eq!(
+            diagnostics(error)[0].span,
+            Some(start..start + token.len()),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn checker_ranges_cover_whole_expressions_and_reordered_fields() {
+    let src = r#"Bad : Type
+Bad ::= { Roll : (Bad -> Nat) -> Bad; }
+wrong = { x = 1; x + True }
+str = "🍵 ${missing}"
+main = drv { args = ["test"], name = "ok", system = "ok", builder = False }"#;
+    let p = naktam_db::compile(src.into(), vec![]).unwrap();
+    let errors = diagnostics(verify(p).unwrap_err());
+    let spans: Vec<_> = errors
+        .iter()
+        .map(|d| &src[d.span.clone().unwrap()])
+        .collect();
+    assert_eq!(spans, ["Bad", "True", "missing", "False"], "{errors:?}");
+    assert_eq!(
+        errors[0].span.as_ref().unwrap().start,
+        src.find("Bad ::=").unwrap()
+    );
+    assert!(errors[2].message.contains("`missing`"));
+}
+
+#[test]
+fn dependent_and_argument_holes_are_distinct_and_never_accepted() {
+    let src = "refl : (n : Nat) -> n === n\nrefl = n => ?\nmain = divide (?) 2";
+    let p = naktam_db::compile(src.into(), vec![]).unwrap();
+    let errors = diagnostics(verify(p).unwrap_err());
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for ((at, _), error) in src.match_indices('?').zip(&errors) {
+        assert_eq!(error.span, Some(at..at + 1));
+    }
+    assert_eq!(errors[0].goal.as_deref(), Some("n : Nat\n⊢ n = n"));
+    assert_eq!(errors[1].goal.as_deref(), Some("⊢ Nat"));
+}
+
+#[test]
+fn cli_reports_input_location_not_temp_file() {
+    let src = "-- test\nmain : Nat\nmain = True\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("example.nk");
+    std::fs::write(&path, src).unwrap();
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_naktam"))
+        .arg("check")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let output = String::from_utf8(run.stderr).unwrap();
+    assert!(!run.status.success());
+    assert!(
+        output.contains(&format!("{}:3:8: Type mismatch", path.display())),
+        "{output}"
+    );
+    assert!(output.contains("main = True\n         ^^^^"));
+}

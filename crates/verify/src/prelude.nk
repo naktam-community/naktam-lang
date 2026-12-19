@@ -1,0 +1,26 @@
+Bool : Type
+Nat : Type
+Text : Type
+Drv : Type
+Schema : Type
+List : Type -> Type
+Option : Type -> Type
+True : Bool
+False : Bool
+Some : {a : Type} -> a -> Option a
+None : {a : Type} -> Option a
+Record : Schema -> Type
+extend : Text -> Type -> Schema -> Schema
+HasField : Schema -> Text -> Type -> Prop
+Missing : Schema -> Text -> Prop
+Packages : List Text -> Type
+KnownMap : Type -> List Text -> Type
+Requires : List Text -> List Text -> Prop
+Member : Text -> List Text -> Prop
+All : {a : Type} -> (a -> Prop) -> List a -> Prop
+divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
+foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
+foldList : {a : Type} -> {b : Type} -> (a -> b -> b) -> b -> List a -> b
+inductNat : (p : Nat -> Prop) -> p 0 -> ((n : Nat) -> p n -> p (n + 1)) -> (n : Nat) -> p n
+listCons : {a : Type} -> a -> List a -> List a
+inductList : {a : Type} -> (p : List a -> Prop) -> p [] -> ((x : a) -> (xs : List a) -> p xs -> p (listCons x xs)) -> (xs : List a) -> p xs

@@ -1,0 +1,178 @@
+//! Programs that previously passed verification despite a false conclusion or a
+//! non-decreasing recursive call. Require a checker error, not a parse error.
+use naktam_verify::{diagnostics, verify};
+
+fn reject(src: &str, message: &str) {
+    let program = naktam_db::compile(src.into(), vec![]).unwrap();
+    let errors = diagnostics(verify(program).expect_err(src));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.span.is_some() && e.message.contains(message)),
+        "{src}\n{errors:?}"
+    );
+}
+fn eval(src: &str) -> String {
+    let verified = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    naktam_eval::evaluate(&verified).unwrap()
+}
+
+#[test]
+fn equality_retains_its_carrier_during_inference() {
+    let src = r#"fake : {p : 1 === 0} -> (p === p) -> 1 === 0
+fake = eq => p
+ok : 1 === 1
+ok = Refl
+ok2 : ok === ok
+ok2 = Refl
+bad : 1 === 0
+bad = fake ok2
+main = 1"#;
+    reject(
+        src,
+        "expected equality over (1 = 0), found equality over (1 = 1)",
+    );
+    assert_eq!(eval(&src.replace("1 === 0", "1 === 1")), "1");
+}
+
+#[test]
+fn a_stuck_nested_pattern_cannot_fall_through() {
+    let src = r#"choose : Option Bool -> Nat
+choose = \{ Some True => 1; _ => 0; }
+p : choose (Some ([1] == [1])) === 0
+p = Refl
+main = choose (Some ([1] == [1]))"#;
+    reject(src, "cannot establish evidence");
+    assert_eq!(eval(&src.replace("=== 0", "=== 1")), "1");
+}
+
+#[test]
+fn subtraction_does_not_determine_a_hidden_index() {
+    let src = r#"Tag : Nat -> Type
+Tag ::= { Mk : {n : Nat} -> (x : Nat) -> (x === n) -> Tag (n - 1); }
+get : (k : Nat) -> Tag (k - 1) -> Sigma Nat (x => x === k)
+get = k => \{ Mk x p => Pair x p; }
+eq : 1 === 1
+eq = Refl
+w = get 0 (Mk 1 eq)
+bad : 1 === 0
+bad = snd w
+main = fst w"#;
+    reject(src, "does not match");
+    let good = src
+        .replace("- 1", "+ 1")
+        .replace("get 0", "get 1")
+        .replace("1 === 0", "1 === 1");
+    assert_eq!(eval(&good), "1");
+}
+
+#[test]
+fn inferred_binders_cannot_impersonate_a_smaller_field() {
+    let src = r#"D ::= Z | S D
+f : D -> {x : D} -> (x === x) -> Nat
+rec f = \{ Z => p => 0; S x => p => f x p; }
+main = 1"#;
+    reject(src, "does not decrease");
+    assert_eq!(
+        eval(&src.replace("S x => p => f x", "S y => p => f y")),
+        "1"
+    );
+}
+
+#[test]
+fn equal_results_do_not_determine_function_or_record_domains() {
+    for src in [
+        r#"refl : (n : Nat) -> n === n
+refl = n => Refl
+fake : {p : 1 === 0} -> {f : (1 === 0) -> Nat} -> (f p === f p) -> 1 === 0
+fake = eq => p
+bad : (g : Nat -> Nat) -> 1 === 0
+bad = g => fake (refl (g 1))"#,
+        r#"fake : {r : {x : Nat, p : 1 === 0}} -> (r.x === r.x) -> 1 === 0
+fake = eq => r.p
+refl : (n : Nat) -> n === n
+refl = n => Refl
+bad : (r : {x : Nat}) -> 1 === 0
+bad = r => fake (refl r.x)"#,
+    ] {
+        reject(src, "Type mismatch");
+    }
+}
+
+#[test]
+fn recursion_can_follow_nested_recursive_children_but_not_other_fields() {
+    let src = r#"Tree ::= Leaf Nat | Node Tree Tree
+left : Tree -> Nat
+rec left = \{ Leaf n => n; Node (Leaf n) _ => n; Node (Node x _) _ => left x; }
+main = left (Node (Node (Leaf 5) (Leaf 4)) (Leaf 2))"#;
+    assert_eq!(eval(src), "5");
+    reject(
+        r#"Tree a ::= Leaf a | Node (Tree a) (Tree a)
+f : Tree (Tree Nat) -> Nat
+rec f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
+        "does not decrease",
+    );
+}
+
+#[test]
+fn computational_equality_agrees_with_evaluation_on_nested_values() {
+    for (expr, want) in [
+        ("[Some 1, None] == [Some 1, None]", "True"),
+        ("[Some 1] == [None]", "False"),
+        ("Some [1] != Some [1, 2]", "True"),
+        (r#"Some ["hi"] != Some ["hi"]"#, "False"),
+    ] {
+        let src = format!("p : ({expr}) === {want}\np = Refl\nmain = {expr}");
+        assert_eq!(eval(&src), want);
+    }
+}
+
+#[test]
+fn equality_chains_are_local_and_do_not_change_conversion() {
+    let src = include_str!("../../../tests/equality.nk");
+    assert_eq!(eval(src), "True");
+    for bad in [
+        src.replace("=> evidence", "=> Refl"),
+        src.replace("(z === y)", "(y === x)"),
+    ] {
+        reject(&bad, "cannot establish evidence");
+    }
+    let hole = src.replace("=> evidence", "=> ?");
+    let report = naktam_verify::analyze(&naktam_db::compile(hole, vec![]).unwrap());
+    assert!(report.info.iter().any(|i| i.suggestions == ["evidence"]));
+    let branches = r#"f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (y === z) -> Option (Sigma Nat (n => x === y)) -> x === z
+f = x => y => z => yz => \{ Some xy => { p = snd xy; evidence }; None => evidence; }"#;
+    let errors =
+        diagnostics(verify(naktam_db::compile(branches.into(), vec![]).unwrap()).unwrap_err());
+    assert_eq!(errors.len(), 1);
+    let last = branches.rfind("evidence").unwrap();
+    assert_eq!(
+        errors[0].span,
+        Some(last..last + "evidence".len()),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn insert_enforces_the_same_universe_as_record_literals() {
+    reject(r#"main = insert "ty" Nat { n = 1 }"#, "small types");
+}
+
+#[test]
+fn function_valued_folds_reduce_before_trailing_arguments() {
+    let src = r#"Bit ::= On | Off
+id = (x : Bool) => x
+choose : Option Bool -> Nat
+choose = \{ Some True => 1; _ => 0; }
+a = choose (Some (foldNat id (n => f => f) 2 True))
+b = choose (Some (foldList (x => f => f) id [0] True))
+c = choose (Some (foldBit id id Off True))
+proof : [a, b, c] === [1, 1, 1]
+proof = Refl
+main = [a, b, c]"#;
+    assert_eq!(eval(src), "[1, 1, 1]");
+    reject(
+        &src.replace("[1, 1, 1]", "[0, 0, 0]"),
+        "cannot establish evidence",
+    );
+}
