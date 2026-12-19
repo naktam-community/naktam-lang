@@ -1,24 +1,29 @@
-module Std.Build
-import Std.List
+!{ List = "Std/List.nk" }
 
 -- Build specs are ordinary records until passed to package.
-export Recipe : Type
+Recipe : Type
 Recipe = { name : Text, system : Text, builder : Text, args : List Text }
 
-export recipe : Text -> Text -> Text -> List Text -> Recipe
+recipe : Text -> Text -> Text -> List Text -> Recipe
 recipe = name => system => builder => args => { name = name, system = system, builder = builder, args = args }
 
-export rename : Text -> Recipe -> Recipe
+rename : Text -> Recipe -> Recipe
 rename = name => r => override r { name = name }
 
-export appendArgs : List Text -> Recipe -> Recipe
+appendArgs : List Text -> Recipe -> Recipe
 appendArgs = args => r => override r { args = List.append r.args args }
 
-export withEnv : {s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
+withEnv : {s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
 withEnv = env => r => merge r { env = env }
 
-export bash : Drv -> Text -> Text -> Text -> Recipe
+bash : Drv -> Text -> Text -> Text -> Recipe
 bash = shell => system => name => script => recipe name system "${shell.out}/bin/bash" ["-c", script]
 
-export runCommand : {keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Drv
+runCommand : {keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Drv
 runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
+
+{
+  Recipe = Recipe, recipe = recipe, rename = rename,
+  appendArgs = appendArgs, withEnv = withEnv, bash = bash,
+  runCommand = runCommand,
+}

@@ -70,7 +70,7 @@ main = fst w"#;
 fn inferred_binders_cannot_impersonate_a_smaller_field() {
     let src = r#"D ::= Z | S D
 f : D -> {x : D} -> (x === x) -> Nat
-rec f = \{ Z => p => 0; S x => p => f x p; }
+f = \{ Z => p => 0; S x => p => f x p; }
 main = 1"#;
     reject(src, "does not decrease");
     assert_eq!(
@@ -103,13 +103,13 @@ bad = r => fake (refl r.x)"#,
 fn recursion_can_follow_nested_recursive_children_but_not_other_fields() {
     let src = r#"Tree ::= Leaf Nat | Node Tree Tree
 left : Tree -> Nat
-rec left = \{ Leaf n => n; Node (Leaf n) _ => n; Node (Node x _) _ => left x; }
+left = \{ Leaf n => n; Node (Leaf n) _ => n; Node (Node x _) _ => left x; }
 main = left (Node (Node (Leaf 5) (Leaf 4)) (Leaf 2))"#;
     assert_eq!(eval(src), "5");
     reject(
         r#"Tree a ::= Leaf a | Node (Tree a) (Tree a)
 f : Tree (Tree Nat) -> Nat
-rec f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
+f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
         "does not decrease",
     );
 }

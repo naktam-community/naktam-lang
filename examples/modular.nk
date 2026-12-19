@@ -1,5 +1,4 @@
-module Modular
-import Build as Recipe
+!{ Recipe = "Build.nk" }
 
 main = pkgs => {
   recipe = Recipe.greeting pkgs.bash pkgs.hello;

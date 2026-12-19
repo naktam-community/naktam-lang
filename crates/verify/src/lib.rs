@@ -316,6 +316,11 @@ impl Checker {
                 }
             }
         }
+        for (span, name) in &p.export_refs {
+            if let Some(binding) = self.globals.get(name).cloned() {
+                self.record(span.clone(), &binding.ty, binding.span);
+            }
+        }
         for (index, ty) in std::mem::take(&mut self.deferred_info) {
             self.report.info[index].ty = self.zonk(&ty).to_string();
         }
@@ -356,10 +361,6 @@ impl Checker {
                 // its signature: this permits self-calls but not forward calls.
                 if let Some(ty) = &sig {
                     self.global(n, ty.clone(), span.clone());
-                } else if item.recursive {
-                    return Err(bad(format!(
-                        "recursive definition `{n}` requires a signature"
-                    )));
                 }
                 if n == "main"
                     && sig.is_none()
@@ -386,7 +387,7 @@ impl Checker {
                         format!("ambiguous implicit argument in {n} : {ty}; add a signature or local annotation"),
                     ));
                 }
-                if item.recursive || v.references_global(n) {
+                if v.references_global(n) {
                     let index = self.structural(n, Some(e), &v, &ty)?;
                     self.recursive.insert(n.clone(), index);
                 }
@@ -426,6 +427,11 @@ const SPECIAL: &[&str] = &[
 ];
 fn special(n: &str) -> bool {
     SPECIAL.contains(&n)
+}
+
+/// Only actual globals can be re-exported by reference, not special forms.
+pub fn is_prelude_global(name: &str) -> bool {
+    PRELUDE.with(|p| p.globals.contains_key(name))
 }
 
 /// Completion names come from the same checked prelude as verification.

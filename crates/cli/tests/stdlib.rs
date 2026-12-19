@@ -21,11 +21,79 @@ fn standard_modules_work_together_without_a_workspace() {
 }
 
 #[test]
+fn open_imports_preserve_local_scope_and_reject_collisions() {
+    let src = r#"!{ _ = "Std/List.nk", _ = "Std/Nat.nk" }
+main = { xs = map succ [1, 2]; n = sum xs; sum = 3; n + sum }"#;
+    assert_eq!(eval(src), "8");
+    reject(
+        r#"!{ _ = "Std/List.nk", _ = "Std/Option.nk" }"#,
+        "conflicting unqualified import `map`",
+    );
+    reject(
+        r#"!{ _ = "Std/List.nk" } sum = 0"#,
+        "conflicting unqualified import `sum`",
+    );
+}
+
+#[test]
+fn export_records_preserve_declaration_identity_and_check_inline_values() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("Api.nk"),
+        r#"!{ V = "Std/Vec.nk" }
+private = 20
+valid : private === 20
+valid = Refl
+{
+  Vector = V.Vec, Empty = V.Nil, Add = V.Cons, transform = V.map,
+  Just = Some, Nothing = None,
+  proof = valid, n = private, answer = private + 22, id = x => x,
+}"#,
+    )
+    .unwrap();
+    let run = |text: &str| {
+        std::fs::write(dir.path().join("Main.nk"), text).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_naktam"))
+            .current_dir(dir.path())
+            .args(["eval", "Main.nk"])
+            .output()
+            .unwrap()
+    };
+    let result = run(r#"!{ A = "Api.nk" }
+xs : A.Vector Nat 1
+xs = A.transform (x => x + 1) (A.Add 2 A.Empty)
+first : A.Vector Nat 1 -> Nat
+first = \{ A.Add n _ => n; }
+p : A.n === 20
+p = A.proof
+get : Option Nat -> Nat
+get = \{ A.Just n => n; A.Nothing => 0; }
+main = { n = A.id (first xs + get (A.Just A.answer)), flag = A.id True }"#);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"{ flag = True, n = 45 }\n");
+    let result = run("!{ A = \"Api.nk\" }\nmain = A.private");
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("does not export `private`"));
+    reject(
+        "{ first = 1, second = first }",
+        "Unknown identifier `first`",
+    );
+    reject("{ answer = 1 + True }", "Type mismatch");
+    reject("{ answer = missing }", "Unknown identifier `missing`");
+}
+
+#[test]
 fn folds_options_and_boolean_proofs_compute() {
-    let src = r#"import Std.Nat
-import Std.Bool
-import Std.List as L
-import Std.Option as O
+    let src = r#"!{
+  Nat = "Std/Nat.nk",
+  Bool = "Std/Bool.nk",
+  L = "Std/List.nk",
+  O = "Std/Option.nk",
+}
 -- These inferred dependent types must retain their named matches for replay.
 doubleNegation = (x : Bool) => Bool.notNot x
 identity = (x : Option Nat) => O.mapIdentity x
@@ -42,14 +110,15 @@ main = [L.sum (L.map Nat.factorial numbers), Nat.pow 2 5,
         &src.replace("=== 123", "=== 321"),
         "cannot establish evidence",
     );
-    reject("import Std.List\nmain = List.sum [True]", "expected Nat");
+    reject(
+        "!{ List = \"Std/List.nk\" }\nmain = List.sum [True]",
+        "expected Nat",
+    );
 }
 
 #[test]
 fn vectors_keep_their_indices_across_aliases_patterns_and_folds() {
-    let src = r#"import Std.Vec as V
-import Std.Vec as W
-import Std.Nat
+    let src = r#"!{ V = "Std/Vec.nk", W = "Std/Vec.nk", Nat = "Std/Nat.nk" }
 first : W.Vec Nat 2 -> Nat
 first = \{ V.Cons x _ => x; }
 xs = W.Cons 4 (V.singleton 9)
@@ -62,7 +131,7 @@ main = [first ys, V.head (W.tail ys), W.foldVec 0 (x => n => x + n) ys]"#;
         "Type mismatch",
     );
     reject(
-        "import Std.Vec as V\nxs : V.Vec Nat 0\nxs = V.Nil\nmain = V.head xs",
+        "!{ V = \"Std/Vec.nk\" }\nxs : V.Vec Nat 0\nxs = V.Nil\nmain = V.head xs",
         "Type mismatch",
     );
 }
@@ -70,15 +139,15 @@ main = [first ys, V.head (W.tail ys), W.foldVec 0 (x => n => x + n) ys]"#;
 #[test]
 fn record_and_build_helpers_enforce_evidence_and_keep_dependencies() {
     reject(
-        "import Std.Record\nmain = Record.name { name = 1 }",
+        "!{ Record = \"Std/Record.nk\" }\nmain = Record.name { name = 1 }",
         "HasField",
     );
     reject(
-        r#"import Std.Record
+        r#"!{ Record = "Std/Record.nk" }
 main = Record.withVersion "new" { version = "old" }"#,
         "Missing",
     );
-    let src = r#"import Std.Build as B
+    let src = r#"!{ B = "Std/Build.nk" }
 main = pkgs => {
   r = B.bash pkgs.bash "x86_64-linux" "base" "echo hi";
   spec = B.appendArgs [pkgs.tool.out] (B.rename "changed" r);
@@ -110,7 +179,7 @@ main = pkgs => {
             .contains("reserved environment")
     );
     reject(
-        r#"import Std.Build
+        r#"!{ Build = "Std/Build.nk" }
 main = p => Build.runCommand p "x86_64-linux" "test" "echo hi""#,
         "Member \"bash\"",
     );
@@ -135,7 +204,7 @@ fn cli_bundles_source_and_does_not_load_a_lookalike_module() {
     std::fs::write(dir.path().join("Std.List.nk"), "invalid syntax!").unwrap();
     std::fs::write(
         dir.path().join("main.nk"),
-        "import Std.List\nmain = List.sum [1, 2]",
+        "!{ List = \"Std/List.nk\" }\nmain = List.sum [1, 2]",
     )
     .unwrap();
     let output = cmd(&["eval", "main.nk"]);

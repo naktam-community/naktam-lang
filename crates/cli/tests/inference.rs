@@ -13,7 +13,7 @@ fn reject(src: &str, message: &str) {
 
 #[test]
 fn typed_and_inferred_bindings_share_sequential_scope() {
-    let src = r#"import Std.Vec as V
+    let src = r#"!{ V = "Std/Vec.nk" }
 main = {
   xs : List Nat = [];
   n = 1;
@@ -91,7 +91,7 @@ fn inferred_locals_share_constraints_but_never_guess() {
 
 #[test]
 fn data_guides_callbacks_and_partial_applications() {
-    let src = r#"import Std.List as L
+    let src = r#"!{ L = "Std/List.nk" }
 main = {
   names = L.map (x => x.name) [{ name = "Naktam" }];
   getNames : List ({ name : Text }) -> List Text = L.map (x => x.name);
@@ -112,7 +112,7 @@ main = {
 
 #[test]
 fn result_guides_constructor_checking_but_cannot_supply_false_evidence() {
-    let src = r#"import Std.List
+    let src = r#"!{ List = "Std/List.nk" }
 main : List (Sigma Nat (n => n > 0))
 main = List.map (x => certify 3) [1, 2]"#;
     assert_eq!(eval(src), "[Pair 3 <erased>, Pair 3 <erased>]");

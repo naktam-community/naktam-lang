@@ -45,7 +45,7 @@ The release plugin is `result/lib/naktam.so`; keep its package rooted. See [exam
 
 ## Minimal grammar
 
-Keep the grammar small: prefer existing expressions and library functions to new keywords. No word is globally reserved by the parser. `module`, `import`, `as`, `export` and `rec` are contextual markers. Module headers and the `rec` marker are optional. For example, `rec = 1` defines an ordinary name. Prelude names and special operations still have their own binding rules.
+The parser has no keywords, including contextual declaration words. `module`, `import`, `as`, `export` and `rec` are ordinary identifiers. Files define modules, records describe their public interfaces, and the checker detects recursion. Prelude names and special operations still have their own binding rules.
 
 Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. `Bool.choose` in `Std.Bool` is an ordinary function, so it evaluates both arguments.
 
@@ -64,7 +64,7 @@ The block binds `x` and then `y` with inferred types, and returns its last expre
 Use `name : Type = value;` to check a local binding against a type. An annotation can refer to earlier bindings, just like the value. You can mix typed and inferred bindings:
 
 ```haskell
-import Std.List as L
+!{ L = "Std/List.nk" }
 
 identity = x => x
 
@@ -144,7 +144,7 @@ main = [sum xs, count]
 
 Each data declaration generates three eliminators, with handlers in constructor order. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
 
-Naktam detects self-calls in a top-level definition. Recursive functions still need a signature, but `sum = ...` needs no special marker. The older `rec sum = ...` spelling remains valid. A local binding named `sum` shadows the function and does not count as a self-call.
+Naktam detects self-calls in a top-level definition. Recursive functions need a signature and use the same `=` as any other definition. A local binding named `sum` shadows the function and does not count as a self-call.
 
 After any leading lambdas, match on the decreasing argument. Recursive calls must pass a child reached through one or more recursive fields at that position. For example, in `Node (Node x _) _` a recursive call on `x` is allowed, but rebuilding the node and calling `sum` on it is not. Both verification passes check the elaborated calls, including implicit arguments. Wildcards are `_`; use lowercase field binders. See [tests/tree.nk](tests/tree.nk) and [core tests](crates/cli/tests/core.rs).
 
@@ -153,9 +153,7 @@ Coverage excludes only constructors with provably incompatible indices. The chec
 ## Standard library
 
 ```haskell
-import Std.List as L
-import Std.Nat
-import Std.Vec as V
+!{ L = "Std/List.nk", Nat = "Std/Nat.nk", V = "Std/Vec.nk" }
 
 xs : V.Vec Nat 3
 xs = V.Cons 1 (V.Cons 2 (V.singleton 3))
@@ -164,7 +162,7 @@ main = L.sum (L.filter Nat.even (V.toList ys))
 -- 6
 ```
 
-`import Std.List` makes `List.map` available; `import Std.List as L` uses `L.map` instead. `List` is still the prelude type constructor. Only directly imported modules introduce aliases. Dependencies are linked once even if several modules import them. The [sources](Std/) are embedded in the CLI, language server and Nix plugin. They use the same elaborator and core rechecker as your own modules. `Std.*` never falls back to a workspace file. Rebuild after editing the bundled sources.
+The import map binds `L` to the bundled `Std.List` module, so `L.map` is available and `List` remains the prelude type constructor. Only direct imports introduce aliases. Dependencies are linked once even if several modules import them. The [sources](Std/) are embedded in the CLI, language server and Nix plugin. They use the same elaborator and core rechecker as your own modules. `Std/` never falls back to a workspace file. Rebuild after editing the bundled sources.
 
 | Module | Examples |
 |---|---|
@@ -181,13 +179,35 @@ main = L.sum (L.filter Nat.even (V.toList ys))
 
 ## Modules and packages
 
-`import Build as Recipe` reads the sibling `Build.nk`. `import Build` uses `Build` as the namespace. Module headers are optional; if present on an imported file they must match the import. Only names marked `export` are available to importers. Mark the signature or definition of a function, or the data declaration to export its constructors and generated eliminators. The prelude is implicit; `import Prelude` is also accepted. Imports are transitive and must be acyclic.
+Each file is a module. A leading `!{ ... }` map names dependencies and a final record defines the public interface. Both are optional. For example, `Totals.nk` can expose a function under a different name, re-export a polymorphic function, and publish a computed value:
+
+```haskell
+!{ L = "Std/List.nk" }
+
+offset = 2
+adjust = xs => L.sum xs + offset
+
+{ total = adjust, map = L.map, answer = 40 + offset }
+```
+
+Its sibling `Main.nk` can use all three fields, but cannot access `offset` or `adjust` directly:
+
+```haskell
+!{ T = "Totals.nk" }
+main = T.total (T.map (n => n + 1) [1, 2]) + T.answer
+```
+
+- Paths are literal sibling filenames such as `"Totals.nk"` or bundled paths such as `"Std/List.nk"`. The stem must be an identifier. Imports are transitive and must be acyclic. The prelude is implicit.
+- `!{ _ = "Totals.nk" }` brings the public names into scope without a prefix. Multiple `_` imports must have disjoint names and cannot conflict with local top-level declarations.
+- Start the final record at column one on its own line. Indent a record argument when continuing an application on a new line. Export fields do not bind names for one another. A file without an export record is private by default.
+- Direct references preserve declaration identity, including types, constructors, generated eliminators and proofs. List each public name explicitly, as in [Std/Vec.nk](Std/Vec.nk). Inline expressions are checked like ordinary definitions. The executable entry point is still a top-level `main`.
+
+**Migrating older programs:** delete module headers, explicit prelude imports and `rec` prefixes. Replace `import Build as Recipe` with `!{ Recipe = "Build.nk" }`. Move `export` annotations to a final record, for example `{ greeting = greeting }`. The old declaration syntax is no longer accepted.
 
 [examples/Build.nk](examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](examples/modular.nk) uses the inferred record schema:
 
 ```haskell
-module Modular
-import Build as Recipe
+!{ Recipe = "Build.nk" }
 
 main = pkgs => {
   recipe = Recipe.greeting pkgs.bash pkgs.hello;
@@ -203,7 +223,7 @@ main = pkgs => {
 For a simple build, `Build.runCommand` checks that `bash` is among the inputs. For a customizable recipe, use `Build.bash`, then `Build.rename` or `Build.appendArgs`, optionally add `Build.withEnv`, and pass the result to `package`.
 
 ```haskell
-import Std.Build
+!{ Build = "Std/Build.nk" }
 main = pkgs => { default = Build.runCommand pkgs "x86_64-linux" "hello" "echo hello > $out" }
 ```
 
@@ -240,7 +260,7 @@ Replace `?` with `Refl`. Holes always block verification. The CLI reports the or
 
 Run `naktam-lsp` over stdio with full-document sync. Set `initializationOptions.inputs` to an array of package names. It provides versioned UTF-16 diagnostics, expression types and hole goals on hover, completion, definition and references, full semantic tokens and quick fixes for holes. Suggestions include matching locals, `Refl` and `evidence` when applicable. Open buffers take precedence over disk. Editing a dependency invalidates importing roots through Salsa; the editor can also send `workspace/didChangeWatchedFiles` for external edits. The server never registers derivations.
 
-Complete module names after `import Std.` and exported members after an alias such as `L.`. Definitions in the standard library use virtual URIs such as `naktam-std:///Std/List.nk`. Clients can fetch the read-only source string with the `naktam/stdlibSource` request and parameters `{"textDocument":{"uri":"naktam-std:///Std/List.nk"}}`.
+Complete bundled filenames after `"Std/` in the import map and exported members after an alias such as `L.`. Definitions in the standard library use virtual URIs such as `naktam-std:///Std/List.nk`. Clients can fetch the read-only source string with the `naktam/stdlibSource` request and parameters `{"textDocument":{"uri":"naktam-std:///Std/List.nk"}}`.
 
 ## Trust boundary and limits
 

@@ -4,6 +4,7 @@ use super::*;
 
 fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
     let p = Program {
+        export_refs: vec![],
         items: naktam_syntax::parse(src).unwrap().items,
         types: BTreeMap::new(),
         constructors: BTreeMap::new(),

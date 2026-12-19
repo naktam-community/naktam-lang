@@ -30,7 +30,7 @@ pub fn parse(db: &dyn salsa::Database, src: Source) -> Result<naktam_syntax::Fil
 #[salsa::tracked(returns(ref))]
 pub fn analyze(db: &dyn salsa::Database, src: Source) -> Result<Program, Diagnostic> {
     let file = parse(db, src).as_ref().map_err(Clone::clone)?;
-    if file.imports.is_empty() {
+    if file.imports.is_empty() && file.exports.is_empty() {
         naktam_elab::elaborate(file, src.keys(db).clone())
     } else {
         project::bundle(db, &Default::default(), "<input>", src).program

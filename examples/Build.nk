@@ -1,8 +1,9 @@
-module Build
-import Std.Build as B
+!{ B = "Std/Build.nk" }
 
 -- The recipe stays a record until the client has applied its overrides.
-export greeting = (shell : Drv) => (tool : Drv) => {
+greeting = (shell : Drv) => (tool : Drv) => {
   base = B.bash shell "x86_64-linux" "greeting-template" "\"$GREETER\" > \"$out\"";
   B.withEnv { GREETER = "${tool.out}/bin/hello" } base
 }
+
+{ greeting = greeting }

@@ -8,14 +8,17 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
             format!("module `{}` requires a workspace", import.name),
         ));
     }
+    if let Some((_, value)) = file.exports.first() {
+        return Err(Diagnostic::new(
+            value.binding.clone(),
+            "link the module's export record before elaboration",
+        ));
+    }
     let mut types = BTreeMap::new();
     let mut defined = BTreeSet::new();
     let mut constructors = BTreeMap::new();
     for item in &file.items {
         let error = |message| Diagnostic::new(item.name_span.clone(), message);
-        if item.recursive && !matches!(item.kind, ItemKind::Def(..)) {
-            return Err(error("rec belongs on a definition".into()));
-        }
         match &item.kind {
             ItemKind::Signature(n, t) => {
                 if defined.contains(n) || types.insert(n.clone(), t.clone()).is_some() {
@@ -44,7 +47,7 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
                     // Diagnose unsigned recursion before guessing a type, even
                     // for main. Signed bodies can have implicit binders, so
                     // detect their self-calls only after name resolution.
-                    if item.recursive || references(e, n, None) {
+                    if references(e, n, None) {
                         return Err(error(format!(
                             "recursive definition `{n}` requires a signature"
                         )));
@@ -89,6 +92,7 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
         }
     }
     Ok(Program {
+        export_refs: vec![],
         items: file.items.clone(),
         types,
         constructors,

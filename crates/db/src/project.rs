@@ -86,6 +86,7 @@ pub struct Bundle {
     pub files: Vec<Unit>,
     pub program: Result<Program, Diagnostic>,
     pub exports: BTreeMap<String, BTreeSet<String>>,
+    pub unqualified: BTreeSet<String>,
 }
 impl Bundle {
     pub fn locate(&self, span: &Span) -> (&Unit, Span) {
@@ -159,6 +160,8 @@ pub(super) fn bundle(
         exports: BTreeMap::new(),
         items: vec![],
         aliases: BTreeMap::new(),
+        unqualified: BTreeSet::new(),
+        export_refs: vec![],
     };
     let program = linker
         .visit(path, Input::Workspace(src), None, None)
@@ -166,24 +169,32 @@ pub(super) fn bundle(
             let mut file = parse(db, src).clone()?;
             file.items = linker.items;
             file.imports.clear();
-            naktam_elab::elaborate(&file, src.keys(db).clone())
+            file.exports.clear();
+            let mut program = naktam_elab::elaborate(&file, src.keys(db).clone())?;
+            program.export_refs = linker.export_refs;
+            Ok(program)
         });
     Bundle {
         files: linker.files,
         program,
         exports: linker.aliases,
+        unqualified: linker.unqualified,
     }
 }
 enum Input {
     Workspace(Source),
     Standard(&'static str),
 }
+// Public spelling -> canonical name, including across re-exports.
+type Exports = BTreeMap<String, String>;
 struct Linker<'a> {
     db: &'a dyn salsa::Database,
     map: &'a BTreeMap<String, Source>,
     files: Vec<Unit>,
     visiting: BTreeSet<String>,
-    exports: BTreeMap<String, BTreeSet<String>>,
+    exports: BTreeMap<String, Exports>,
+    unqualified: BTreeSet<String>,
+    export_refs: Vec<(Span, String)>,
     aliases: BTreeMap<String, BTreeSet<String>>,
     items: Vec<naktam_core::Item>,
 }
@@ -219,14 +230,7 @@ impl Linker<'_> {
             }
             d
         })?;
-        if let (Some(want), Some(found)) = (namespace, file.module.as_deref())
-            && want != found
-        {
-            return Err(Diagnostic::new(
-                at,
-                format!("expected module {want}, found {found}"),
-            ));
-        }
+        let mut names = declarations(&file, namespace);
         let mut imports = BTreeMap::new();
         for imp in &file.imports {
             let mut span = imp.span.clone();
@@ -263,23 +267,34 @@ impl Linker<'_> {
                     at.clone().or(Some(span.clone())),
                 )?;
             }
-            let exports = self.exports[&dep].clone();
-            if namespace.is_none() {
-                self.aliases.insert(imp.alias.clone(), exports.clone());
-            }
-            if imports
-                .insert(imp.alias.clone(), (imp.name.clone(), exports))
-                .is_some()
-            {
-                return Err(Diagnostic::new(span, "duplicate import alias"));
+            let exports = &self.exports[&dep];
+            if imp.alias == "_" {
+                for (name, target) in exports {
+                    if names.insert(name.clone(), target.clone()).is_some() {
+                        return Err(Diagnostic::new(
+                            span,
+                            format!("conflicting unqualified import `{name}`"),
+                        ));
+                    }
+                }
+                if namespace.is_none() {
+                    self.unqualified.extend(exports.keys().cloned());
+                }
+            } else {
+                if imports.insert(imp.alias.clone(), exports.clone()).is_some() {
+                    let mut alias = imp.alias_span.clone();
+                    shift(&mut alias, base);
+                    return Err(Diagnostic::new(alias, "duplicate import alias"));
+                }
+                if namespace.is_none() {
+                    self.aliases
+                        .insert(imp.alias.clone(), exports.keys().cloned().collect());
+                }
             }
         }
-        let names = declarations(&file, false);
-        let exported = declarations(&file, true);
         let mut resolve = Resolver {
             base,
             names,
-            namespace,
             imports,
             locals: vec![],
         };
@@ -308,58 +323,82 @@ impl Linker<'_> {
             }
         }
         self.items.extend(file.items);
+        let mut exported = Exports::new();
+        for (key, mut value) in file.exports {
+            resolve.expr(&mut value)?;
+            // Keep the identity of polymorphic functions, types, constructors
+            // and proofs. Wrapping a reference would instantiate implicits.
+            let target = if let Var(n) = &value.kind
+                && (n.contains('.')
+                    || resolve.names.contains_key(n)
+                    || naktam_verify::is_prelude_global(n))
+            {
+                self.export_refs.push((value.span.unwrap(), n.clone()));
+                n.clone()
+            } else {
+                // Check inline expressions like ordinary definitions. Use an
+                // unspellable name: record siblings are not in scope here.
+                let name = match namespace {
+                    Some(ns) => format!("{ns}.#{key}"),
+                    None => format!("#exports.{key}"),
+                };
+                self.items.push(naktam_core::Item {
+                    name_span: value.binding.take().unwrap(),
+                    kind: ItemKind::Def(name.clone(), value),
+                });
+                name
+            };
+            exported.insert(key, target);
+        }
         self.exports.insert(path.into(), exported);
         self.visiting.remove(path);
         Ok(())
     }
 }
-fn declarations(file: &File, public: bool) -> BTreeSet<String> {
-    let mut result = BTreeSet::new();
+fn declarations(file: &File, namespace: Option<&str>) -> Exports {
+    let mut result = Exports::new();
+    let mut add = |n: &str| {
+        let qualified = namespace.map_or_else(|| n.to_owned(), |ns| format!("{ns}.{n}"));
+        result.insert(n.to_owned(), qualified);
+    };
     for item in &file.items {
-        if public && !item.exported {
-            continue;
-        }
         match &item.kind {
             ItemKind::Signature(n, _) | ItemKind::Def(n, _) => {
-                result.insert(n.clone());
+                add(n);
             }
             ItemKind::Data(n, _, cs) => {
-                result.insert(n.clone());
-                result.extend(cs.iter().map(|(k, _)| k.clone()));
+                add(n);
+                for (k, _) in cs {
+                    add(k);
+                }
                 for prefix in ["fold", "rec", "induct"] {
-                    result.insert(format!("{prefix}{n}"));
+                    add(&format!("{prefix}{n}"));
                 }
             }
         }
     }
     result
 }
-struct Resolver<'a> {
+struct Resolver {
     base: usize,
-    names: BTreeSet<String>,
-    namespace: Option<&'a str>,
-    imports: BTreeMap<String, (String, BTreeSet<String>)>,
+    names: Exports,
+    imports: BTreeMap<String, Exports>,
     locals: Vec<String>,
 }
-impl Resolver<'_> {
+impl Resolver {
     fn qualify(&self, n: &mut String) {
-        if let Some(ns) = self.namespace
-            && self.names.contains(n)
-        {
-            *n = format!("{ns}.{n}")
+        if let Some(target) = self.names.get(n) {
+            *n = target.clone();
         }
     }
     fn imported(&self, alias: &str, n: &str, span: Option<Span>) -> Result<String, Diagnostic> {
-        let Some((namespace, names)) = self.imports.get(alias) else {
+        let Some(names) = self.imports.get(alias) else {
             return Err(Diagnostic::new(span, format!("unknown module `{alias}`")));
         };
-        if !names.contains(n) {
-            return Err(Diagnostic::new(
-                span,
-                format!("{alias} does not export `{n}`"),
-            ));
-        }
-        Ok(format!("{namespace}.{n}"))
+        names
+            .get(n)
+            .cloned()
+            .ok_or_else(|| Diagnostic::new(span, format!("{alias} does not export `{n}`")))
     }
     fn pattern(&self, p: &mut Pattern) -> Result<(), Diagnostic> {
         shift(&mut p.span, self.base);
@@ -458,18 +497,19 @@ mod tests {
         let lib = ws.put(
             &mut db,
             "Lib.nk".into(),
-            r"export id : {id : Type} -> id -> id
+            r"id : {id : Type} -> id -> id
 id = (x : id) => x
-export pick : Bool -> {id : Type} -> id -> id
+pick : Bool -> {id : Type} -> id -> id
 pick = \{ True => (x : id) => x; False => (y : id) => y; }
-export answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }"
+answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }
+{ id = id, pick = pick, answer = answer }"
                 .into(),
             vec![],
         );
         let root = ws.put(
             &mut db,
             "Root.nk".into(),
-            "import Lib as L\np : L.pick True (L.id L.answer) === 42\np = Refl".into(),
+            "!{ L = \"Lib.nk\" }\np : L.pick True (L.id L.answer) === 42\np = Refl".into(),
             vec![],
         );
         link(&db, ws, lib).verify().unwrap();
@@ -483,7 +523,7 @@ export answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }"
         let root = ws.put(
             &mut db,
             "Root.nk".into(),
-            "import Std.List as L\nimport Std.Nat\nimport Std.Build\nmain = L.map Nat.succ [1]"
+            "!{ L = \"Std/List.nk\", Nat = \"Std/Nat.nk\", Build = \"Std/Build.nk\" }\nmain = L.map Nat.succ [1]"
                 .into(),
             vec![],
         );
@@ -503,19 +543,19 @@ export answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }"
         assert_eq!(ws.sources(&db).len(), 1);
         for (text, msg, token) in [
             (
-                "import Std.Unknown\nmain = 1",
+                "!{ Unknown = \"Std/Unknown.nk\" }\nmain = 1",
                 "unknown standard module",
-                "Std.Unknown",
+                "\"Std/Unknown.nk\"",
             ),
             (
-                "import Std.List as L\nmain = L.missing",
+                "!{ L = \"Std/List.nk\" }\nmain = L.missing",
                 "does not export",
                 "L.missing",
             ),
             (
-                "import Std.List as L\nimport Std.Option as L\nmain = 1",
+                "!{ L = \"Std/List.nk\", L = \"Std/Option.nk\" }\nmain = 1",
                 "duplicate import alias",
-                "Std.Option",
+                "L",
             ),
         ] {
             root.edit(&mut db, text.into());
@@ -532,44 +572,47 @@ export answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }"
         let lib = ws.put(
             &mut db,
             "Lib.nk".into(),
-            "module Lib\nprivate = 2\nexport value = private + 1".into(),
+            "private = 2\nvalue = private + 1\n{ value = value }".into(),
             vec![],
         );
         let mid = ws.put(
             &mut db,
             "Mid.nk".into(),
-            "import Lib as L\nexport n = L.value".into(),
+            "!{ L = \"Lib.nk\" }\n{ n = L.value }".into(),
             vec![],
         );
         let root = ws.put(
             &mut db,
             "Root.nk".into(),
-            "import Mid\nmain = Mid.n + 1".into(),
+            "!{ Mid = \"Mid.nk\" }\nmain = Mid.n + 1".into(),
             vec![],
         );
         let other = ws.put(&mut db, "Other.nk".into(), "main = 3".into(), vec![]);
         assert!(check_project(&db, ws, root).errors.is_empty());
         let unaffected = check_project(&db, ws, other).clone();
-        lib.edit(&mut db, "export value = True".into());
+        lib.edit(&mut db, "value = True\n{ value = value }".into());
         assert!(!check_project(&db, ws, root).errors.is_empty());
         assert_eq!(&unaffected, check_project(&db, ws, other));
-        lib.edit(&mut db, "export value = 8\nprivate = 9".into());
+        lib.edit(&mut db, "value = 8\nprivate = 9\n{ value = value }".into());
         assert!(link(&db, ws, root).verify().is_ok());
-        mid.edit(&mut db, "import Lib\nexport n = Lib.private".into());
+        mid.edit(&mut db, "!{ Lib = \"Lib.nk\" }\n{ n = Lib.private }".into());
         assert!(
             link(&db, ws, root)
                 .verify()
                 .unwrap_err()
                 .to_string()
-                .contains("Mid.nk:2:12: Lib does not export")
+                .contains("Mid.nk:2:7: Lib does not export")
         );
-        mid.edit(&mut db, "import Root\nexport n = 1".into());
+        mid.edit(&mut db, "!{ Root = \"Root.nk\" }\nn = 1\n{ n = n }".into());
         assert!(
             check_project(&db, ws, root).errors[0]
                 .message
                 .contains("cyclic")
         );
-        mid.edit(&mut db, "import Missing\nexport n = 1".into());
+        mid.edit(
+            &mut db,
+            "!{ Missing = \"Missing.nk\" }\nn = 1\n{ n = n }".into(),
+        );
         assert!(
             check_project(&db, ws, root).errors[0]
                 .message

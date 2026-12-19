@@ -1,10 +1,12 @@
-import Std.Bool
-import Std.Equality as Eq
-import Std.List
-import Std.Nat
-import Std.Option
-import Std.Record
-import Std.Vec as V
+!{
+  Bool = "Std/Bool.nk",
+  Eq = "Std/Equality.nk",
+  List = "Std/List.nk",
+  Nat = "Std/Nat.nk",
+  Option = "Std/Option.nk",
+  Record = "Std/Record.nk",
+  V = "Std/Vec.nk",
+}
 
 xs : V.Vec Nat 3
 xs = V.Cons 1 (V.Cons 2 (V.singleton 3))

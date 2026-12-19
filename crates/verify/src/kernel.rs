@@ -117,7 +117,7 @@ impl Kernel {
                 }
                 // Rediscover self-calls in the executable term, without
                 // trusting the elaborator's decreasing-argument table.
-                let recursive = item.recursive || body.references_global(n);
+                let recursive = body.references_global(n);
                 if recursive {
                     ensure!(
                         self.env.signatures.contains_key(n),

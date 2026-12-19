@@ -50,7 +50,7 @@ count = foldVec 0 (x => acc => acc + 1) xs
 p : count === 2
 p = Refl
 length : {a : Type} -> {n : Nat} -> Vec a n -> Nat
-rec length = \{ Nil => 0; Cons x tail => 1 + length tail; }
+length = \{ Nil => 0; Cons x tail => 1 + length tail; }
 main = [len xs, count, length xs]"#;
     assert_eq!(eval(src), "[2, 2, 2]");
 }
@@ -92,18 +92,16 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
 }
 
 #[test]
-fn inferred_and_marked_recursion_have_the_same_termination_rules() {
+fn recursion_requires_a_signature_and_structural_decrease() {
     let data = "Tree ::= Leaf Nat | Node Tree Tree\n";
-    for marker in ["", "rec "] {
-        let def = format!(r"{marker}f = \{{ Leaf x => x; Node l r => f l; }}");
-        let src = format!("{data}f : Tree -> Nat\n{def}\nmain = f (Node (Leaf 5) (Leaf 7))");
-        assert_eq!(eval(&src), "5");
-        let err = checked(&format!("{data}{def}")).unwrap_err();
-        assert!(err.to_string().contains("requires a signature"), "{err}");
-        for call in ["f (Node l r)", "{ l = Node l r; f l }", "{ g = f; g l }"] {
-            let err = checked(&src.replace("f l;", &format!("{call};"))).unwrap_err();
-            assert!(err.to_string().contains("does not decrease"), "{err}");
-        }
+    let def = r"f = \{ Leaf x => x; Node l r => f l; }";
+    let src = format!("{data}f : Tree -> Nat\n{def}\nmain = f (Node (Leaf 5) (Leaf 7))");
+    assert_eq!(eval(&src), "5");
+    let err = checked(&format!("{data}{def}")).unwrap_err();
+    assert!(err.to_string().contains("requires a signature"), "{err}");
+    for call in ["f (Node l r)", "{ l = Node l r; f l }", "{ g = f; g l }"] {
+        let err = checked(&src.replace("f l;", &format!("{call};"))).unwrap_err();
+        assert!(err.to_string().contains("does not decrease"), "{err}");
     }
     for src in ["x : Nat\nx = x", "f : Nat -> Nat\nf = x => f x"] {
         let err = checked(src).unwrap_err();

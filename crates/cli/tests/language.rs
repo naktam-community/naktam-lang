@@ -6,7 +6,7 @@ fn eval(s: &str) -> Result<String> {
 }
 #[test]
 fn declaration_words_can_be_used_as_names() {
-    let src = r#"import Std.Nat as import
+    let src = r#"!{ import = "Std/Nat.nk" }
 module = 1
 export = import.succ module
 rec = (x : Nat) => (y : Nat) => x + y

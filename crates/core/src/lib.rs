@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     pub items: Vec<Item>,
+    /// Source references in export records, resolved without wrapper definitions.
+    pub export_refs: Vec<(Span, String)>,
     pub types: BTreeMap<String, Expr>,
     pub constructors: BTreeMap<String, (String, usize)>,
     pub keys: Vec<String>,

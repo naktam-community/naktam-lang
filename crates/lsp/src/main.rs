@@ -116,7 +116,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         let next = ts.get(i + 1).map(|x| x.1);
         let prev = i.checked_sub(1).map(|i| ts[i].1);
         match x {
-            "{" | "\\{" | "?{" | "(" | "[" => {
+            "{" | "!{" | "\\{" | "?{" | "(" | "[" => {
                 scopes.push(BTreeMap::new());
                 pending.push(None)
             }
@@ -293,8 +293,7 @@ fn diagnostic_for(bundle: &Bundle, d: &Diagnostic) -> Value {
     }
     diagnostic(&bundle.files[0].text, d)
 }
-const TOKEN_TYPES: [&str; 10] = [
-    "keyword",
+const TOKEN_TYPES: [&str; 9] = [
     "namespace",
     "type",
     "function",
@@ -305,9 +304,8 @@ const TOKEN_TYPES: [&str; 10] = [
     "string",
     "operator",
 ];
-fn semantic(text: &str, analysis: &Analysis, markers: &[usize]) -> Value {
+fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) -> Value {
     let tokens = naktam_syntax::tokens(text);
-    let is_marker = |at| markers.binary_search(&at).is_ok();
     let mut data = vec![];
     let (mut prev_line, mut prev_col) = (0, 0);
     for (j, &(start, t)) in tokens.iter().enumerate() {
@@ -317,21 +315,25 @@ fn semantic(text: &str, analysis: &Analysis, markers: &[usize]) -> Value {
             .map(|i| i.ty.as_str())
             .unwrap_or("");
         let kind = match t {
-            _ if is_marker(start) => 0,
-            _ if matches!(before, "module" | "import" | "as") && is_marker(tokens[j - 1].0) => 1,
-            _ if t.starts_with('"') => 8,
-            _ if t.as_bytes()[0].is_ascii_digit() => 7,
+            _ if imports
+                .iter()
+                .any(|i| i.alias_span.start == start || (after == "." && i.alias == t)) =>
+            {
+                0
+            }
+            _ if t.starts_with('"') => 7,
+            _ if t.as_bytes()[0].is_ascii_digit() => 6,
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
-            _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 9,
+            _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 8,
             _ if matches!(ty, "Type" | "Prop" | "#Kind")
                 || matches!(t, "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv") =>
             {
-                2
+                1
             }
-            _ if ty.contains(" -> ") => 3,
-            _ if before == "." => 6,
-            _ if after == "=>" => 4,
-            _ => 5,
+            _ if ty.contains(" -> ") => 2,
+            _ if before == "." => 5,
+            _ if after == "=>" => 3,
+            _ => 4,
         };
         let pos = position(text, start);
         let mut line = pos["line"].as_u64().unwrap() as usize;
@@ -434,7 +436,7 @@ impl Server {
                 at,
                 doc.last.as_ref(),
                 &self.keys,
-                bundle.exports.keys().cloned(),
+                bundle.exports.keys().chain(&bundle.unqualified).cloned(),
             )
         };
         match method {
@@ -450,10 +452,10 @@ impl Server {
                 }
             }
             "textDocument/semanticTokens/full" => {
-                let markers = naktam_db::parse(&self.db, doc.src)
+                let imports = naktam_db::parse(&self.db, doc.src)
                     .as_ref()
-                    .map_or(&[][..], |file| file.markers.as_slice());
-                semantic(text, report, markers)
+                    .map_or(&[][..], |file| file.imports.as_slice());
+                semantic(text, report, imports)
             }
             "textDocument/codeAction" => {
                 let start = offset(text, &params["range"]["start"]);
@@ -496,13 +498,15 @@ impl Server {
             "textDocument/completion" => {
                 let prefix =
                     text[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
-                if let Some(before) = prefix.strip_suffix("Std.")
-                    && before.rsplit('\n').next().unwrap_or("").trim() == "import"
+                if let Some(before) = prefix.strip_suffix("\"Std/")
+                    && let tokens = naktam_syntax::tokens(before)
+                    && matches!(tokens.as_slice(), [(_, "!{"), .., (_, "=")])
+                    && !tokens.iter().any(|(_, t)| *t == "}")
                 {
                     return json!(
                         naktam_db::STANDARD_LIBRARY
                             .iter()
-                            .map(|m| json!({"label": m.name.trim_start_matches("Std.")}))
+                            .map(|m| json!({"label": m.uri.rsplit('/').next().unwrap()}))
                             .collect::<Vec<_>>()
                     );
                 }
@@ -571,7 +575,7 @@ fn labels<'a>(items: impl Iterator<Item = &'a String>) -> Value {
 }
 fn main() -> Result<()> {
     let (conn, io) = Connection::stdio();
-    let init=conn.initialize(json!({"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".","?"]},
+    let init=conn.initialize(json!({"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".","?","/"]},
         "definitionProvider":true,"referencesProvider":true,"codeActionProvider":true,
         "semanticTokensProvider":{"legend":{"tokenTypes":TOKEN_TYPES,"tokenModifiers":[]},"full":true}}))?;
     let keys =
@@ -659,17 +663,17 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     #[test]
-    fn only_declaration_markers_are_highlighted_as_keywords() {
-        let text = "module Demo\nexport rec = 1\nmain = rec";
+    fn module_aliases_are_namespaces_and_former_keywords_are_names() {
+        let text = "!{ import = \"Lib.nk\" }\nrec = 1\nmodule = import.as\n{ export = rec }";
         let file = naktam_syntax::parse(text).unwrap();
-        let result = semantic(text, &Analysis::default(), &file.markers);
+        let result = semantic(text, &Analysis::default(), &file.imports);
         let kinds: Vec<_> = result["data"]
             .as_array()
             .unwrap()
             .chunks_exact(5)
             .map(|token| token[3].as_u64().unwrap())
             .collect();
-        assert_eq!(kinds, [0, 1, 0, 5, 9, 7, 5, 9, 5]);
+        assert_eq!(kinds, [8, 0, 8, 7, 4, 8, 6, 4, 8, 0, 8, 5, 4, 8, 4]);
     }
     #[test]
     fn completion_includes_checked_equality_lemmas() {

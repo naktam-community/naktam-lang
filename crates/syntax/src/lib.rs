@@ -6,9 +6,7 @@ use rowan::{GreenNode, GreenNodeBuilder, SyntaxKind};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub tree: GreenNode,
-    /// Byte offsets of contextual markers, in source order, for highlighting.
-    pub markers: Vec<usize>,
-    pub module: Option<String>,
+    pub exports: Fields,
     pub imports: Vec<Import>,
     pub items: Vec<Item>,
 }
@@ -16,6 +14,7 @@ pub struct File {
 pub struct Import {
     pub name: String,
     pub alias: String,
+    pub alias_span: Span,
     pub span: Span,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,9 +38,6 @@ impl Pattern {
 pub struct Item {
     pub kind: ItemKind,
     pub name_span: Span,
-    pub exported: bool,
-    /// Whether the optional `rec` marker was written, not inferred recursion.
-    pub recursive: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemKind {
@@ -164,7 +160,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
             }
             4
         } else if let Some(op) = [
-            "::=", "===", "==", "=>", "->", "?{", "\\{", ">=", "<=", "!=", "|{",
+            "::=", "===", "==", "=>", "->", "?{", "\\{", ">=", "<=", "!=", "!{", "|{",
         ]
         .into_iter()
         .find(|op| s.starts_with(op))
@@ -197,7 +193,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
 }
 struct Parser<'a> {
     ts: Vec<Token<'a>>,
-    markers: Vec<usize>,
+    delimiters: usize,
     in_field_type: bool,
     i: usize,
     b: GreenNodeBuilder<'static>,
@@ -208,7 +204,7 @@ impl<'a> Parser<'a> {
     fn new(src: &'a str, base: usize) -> Result<Self> {
         let mut p = Self {
             ts: lex(src, base)?,
-            markers: vec![],
+            delimiters: 0,
             in_field_type: false,
             end: base,
             i: 0,
@@ -246,6 +242,11 @@ impl<'a> Parser<'a> {
     }
     fn bump(&mut self) -> &'a str {
         let t = self.ts[self.i];
+        match t.text {
+            "(" | "[" | "{" | "!{" | "?{" | "\\{" => self.delimiters += 1,
+            ")" | "]" | "}" => self.delimiters = self.delimiters.saturating_sub(1),
+            _ => (),
+        }
         self.end = t.at + t.text.len();
         self.b.token(SyntaxKind(t.kind), t.text);
         self.i += 1;
@@ -268,62 +269,56 @@ impl<'a> Parser<'a> {
         ensure!(ident(self.peek()), "expected identifier");
         Ok(self.bump().into())
     }
-    // Each declaration marker introduces a name. In `rec = 1`, for
-    // example, rec is the name itself; no word is globally reserved.
-    fn marker(&mut self, word: &str) -> bool {
-        if self.peek() == word && ident(self.next()) {
-            self.markers.push(self.at());
-            self.bump();
-            true
-        } else {
-            false
+    fn imports(&mut self) -> Result<Vec<Import>> {
+        let mut imports = vec![];
+        if self.eat("!{") {
+            while !self.eat("}") {
+                let alias_span = self.token_span();
+                let alias = self.name()?;
+                self.need("=")?;
+                // File discovery is static: only a sibling or a bundled Std
+                // source, never an expression, interpolation or arbitrary path.
+                let path = self
+                    .peek()
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix(".nk\""));
+                let Some(path) = path else {
+                    bail!("expected a quoted .nk module path")
+                };
+                let stem = path.strip_prefix("Std/").unwrap_or(path);
+                ensure!(
+                    ident(stem) && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                    "expected a sibling or Std/ module path"
+                );
+                let name = path.replace('/', ".");
+                let span = self.token_span();
+                self.bump();
+                imports.push(Import {
+                    name,
+                    alias,
+                    alias_span,
+                    span,
+                });
+                if !self.eat(",") {
+                    self.need("}")?;
+                    break;
+                }
+            }
         }
-    }
-    fn module_name(&mut self) -> Result<String> {
-        let mut name = self.name()?;
-        if name == "Std" && self.eat(".") {
-            name.push('.');
-            name.push_str(&self.name()?);
-        }
-        Ok(name)
+        Ok(imports)
     }
     fn adjacent(&self) -> bool {
         self.i > 0 && self.ts[self.i - 1].kind != 1
     }
     fn top_boundary(&self) -> bool {
-        !self.in_field_type
-            && self.i > 0
-            && ident(self.peek())
-            && (matches!(self.next(), "=" | ":" | "::=")
-                || self.ts[self.i - 1].text.ends_with('\n')
-                || self.starts_modified_item())
-    }
-    // Preserve same-line and indented declarations without treating ordinary
-    // applications such as `f rec x` as the start of another definition.
-    fn starts_modified_item(&self) -> bool {
-        if !matches!(self.peek(), "export" | "rec") {
+        if self.i == 0 || self.in_field_type {
             return false;
         }
-        let mut rest = self.ts[self.i + 1..]
-            .iter()
-            .take_while(|t| !t.text.ends_with('\n'))
-            .filter(|t| t.kind != 1)
-            .map(|t| t.text);
-        let Some(name) = rest.next().filter(|s| ident(s)) else {
-            return false;
-        };
-        let mut next = rest.next();
-        if self.peek() == "export" && name == "rec" && next.is_some_and(ident) {
-            next = rest.next();
-        }
-        if matches!(next, Some("=" | ":")) {
-            return true;
-        }
-        // An exported data family can have parameters before ::=.
-        while next.is_some_and(ident) {
-            next = rest.next();
-        }
-        next == Some("::=")
+        let newline = self.ts[self.i - 1].text.ends_with('\n');
+        // A final record at column one is the module interface. Indented
+        // record arguments and records inside delimiters remain expressions.
+        (self.peek() == "{" && newline && self.delimiters == 0)
+            || (ident(self.peek()) && (newline || matches!(self.next(), "=" | ":" | "::=")))
     }
     fn expr(&mut self, min: u8) -> Result<Expr> {
         self.b.start_node(SyntaxKind(12));
@@ -666,42 +661,34 @@ pub fn parse_at(src: &str, base: usize) -> Result<File, Diagnostic> {
             .unwrap_or_else(|e| Diagnostic::new(None, e.to_string()))
     })?;
     let mut items = vec![];
-    let module = if p.marker("module") {
-        Some(p.module_name().map_err(|e| p.error(e))?)
-    } else {
-        None
-    };
-    let mut imports = vec![];
-    while p.marker("import") {
-        let start = p.at();
-        let name = p.module_name().map_err(|e| p.error(e))?;
-        let span = start..p.end;
-        let alias = if p.marker("as") {
-            p.name().map_err(|e| p.error(e))?
-        } else {
-            name.rsplit('.').next().unwrap().to_string()
-        };
-        if name != "Prelude" {
-            imports.push(Import { name, alias, span });
-        }
-    }
-    while !p.peek().is_empty() {
+    let imports = p.imports().map_err(|e| p.error(e))?;
+    while !matches!(p.peek(), "" | "{") {
         p.b.start_node(SyntaxKind(11));
-        let exported = p.marker("export");
-        let recursive = p.marker("rec");
         items.push(Item {
-            exported,
-            recursive,
             name_span: p.token_span(),
             kind: p.item().map_err(|e| p.error(e))?,
         });
         p.b.finish_node();
     }
+    let exports = if p.peek() == "{" {
+        let map = p.expr(0).map_err(|e| p.error(e))?;
+        let Record(false, fields) = map.kind else {
+            return Err(Diagnostic::new(map.span, "expected a final export record"));
+        };
+        if !p.peek().is_empty() {
+            return Err(Diagnostic::new(
+                p.token_span(),
+                "export record must be last",
+            ));
+        }
+        fields
+    } else {
+        vec![]
+    };
     p.b.finish_node();
     Ok(File {
         tree: p.b.finish(),
-        markers: p.markers,
-        module,
+        exports,
         imports,
         items,
     })
@@ -722,28 +709,45 @@ mod tests {
         }
     }
     #[test]
-    fn declaration_markers_are_contextual() {
-        let src = "module module import import as as export rec = 1 export rec f = rec";
+    fn module_maps_are_lossless_and_words_are_ordinary_names() {
+        let src = r#"!{ import = "Std/List.nk", as = "Lib.nk", }
+module = 1
+export = module
+rec = export
+{ rec = rec, module = import.map, as = as.name, }"#;
         let file = parse(src).unwrap();
         assert_eq!(file.tree.to_string(), src);
-        assert_eq!(file.module.as_deref(), Some("module"));
-        assert_eq!(file.imports[0].name, "import");
-        assert_eq!(file.imports[0].alias, "as");
-        assert!(file.items[0].exported && !file.items[0].recursive);
-        assert!(file.items[1].exported && file.items[1].recursive);
-        assert_eq!(file.markers.len(), 6);
-        let file =
-            parse("module = 1 import = module export = import rec = export as = rec").unwrap();
-        assert!(file.markers.is_empty());
-        assert_eq!(file.items.len(), 5);
-        let file = parse("x = 1 export Box a ::= Wrap a export get : Box Nat -> Nat").unwrap();
+        assert_eq!(file.imports[0].name, "Std.List");
+        assert_eq!(file.imports[1].alias, "as");
         assert_eq!(file.items.len(), 3);
-        let file = parse("x = f rec\nTree a ::= Leaf a\nmain = x").unwrap();
-        assert!(file.markers.is_empty());
+        assert_eq!(file.exports.len(), 3);
+        assert_eq!(
+            parse("module = 1 import = module export = import rec = export as = rec")
+                .unwrap()
+                .items
+                .len(),
+            5
+        );
+        let file = parse("x = f\n  { a = 1 }\n{ y = x }").unwrap();
+        assert!(matches!(
+            &file.items[0].kind,
+            ItemKind::Def(_, Expr { kind: App(..), .. })
+        ));
+        assert_eq!(file.exports.len(), 1);
     }
     #[test]
     fn invalid() {
         for src in [
+            "module Foo\nx = 1",
+            "import Lib as L\nmain = L.x",
+            "export x = 1",
+            "rec f = x => f x",
+            r#"!{ L = "../Lib.nk" }"#,
+            r#"!{ L = "${name}.nk" }"#,
+            r#"!{ L = "Std/../Lib.nk" }"#,
+            "!{ L = other }",
+            "{ x = x, x = y }",
+            "{ x = x }\nx = 1",
             "x = |{ X => 1 }",
             "x : {?P} -> T",
             "x : {?p : P} -> T",

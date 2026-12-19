@@ -72,7 +72,7 @@ fn versioned_diagnostics_and_goal_hover() {
     let tokens = recv();
     let data = tokens["result"]["data"].as_array().unwrap();
     assert!(!data.is_empty() && data.len() % 5 == 0);
-    assert!(data.chunks(5).any(|t| t[3] == 8 && t[2] == 4)); // quoted non-BMP character
+    assert!(data.chunks(5).any(|t| t[3] == 7 && t[2] == 4)); // quoted non-BMP character
     let change = |version, text: String| {
         json!({"method":"textDocument/didChange","params":{
             "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
@@ -89,8 +89,8 @@ fn versioned_diagnostics_and_goal_hover() {
     assert_eq!(fixed["params"]["version"], 3);
     assert_eq!(fixed["params"]["diagnostics"], json!([]));
     for (version, text, line, col, label) in [
-        (4, "import Std.", 0, 11, "List"),
-        (5, "import Std.List as L\nmain = L.", 1, 9, "sum"),
+        (4, "!{ L = \"Std/", 0, 12, "List.nk"),
+        (5, "!{ L = \"Std/List.nk\" }\nmain = L.", 1, 9, "sum"),
     ] {
         send(change(version, text.into()));
         assert_eq!(recv()["params"]["version"], version);
@@ -107,7 +107,10 @@ fn versioned_diagnostics_and_goal_hover() {
                 .any(|item| item["label"] == label)
         );
     }
-    send(change(6, "import Std.List as L\nmain = L.sum [1,2]".into()));
+    send(change(
+        6,
+        "!{ L = \"Std/List.nk\" }\nmain = L.sum [1,2]".into(),
+    ));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
     send(json!({"id":18,"method":"textDocument/completion","params":{
         "textDocument":{"uri":uri},"position":{"line":1,"character":7}
@@ -148,8 +151,8 @@ fn versioned_diagnostics_and_goal_hover() {
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
     let lib = "file:///Lib.nk";
     for (file, text) in [
-        (lib, "module Lib\nexport answer = 42"),
-        (uri, "import Lib as L\nmain = L.answer + L.answer"),
+        (lib, "n = 42\n{ answer = n }"),
+        (uri, "!{ L = \"Lib.nk\" }\nmain = L.answer + L.answer"),
     ] {
         send(
             json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":file,"version":1,"text":text}}}),
@@ -166,14 +169,14 @@ fn versioned_diagnostics_and_goal_hover() {
         match method {
             "definition" => {
                 assert_eq!(r["uri"], lib);
-                assert_eq!(r["range"]["start"], json!({"line":1,"character":7}));
+                assert_eq!(r["range"]["start"], json!({"line":0,"character":0}));
             }
-            "references" => assert_eq!(r.as_array().unwrap().len(), 2),
+            "references" => assert_eq!(r.as_array().unwrap().len(), 3),
             _ => assert_eq!(r["contents"]["value"], "L.answer : Nat"),
         }
     }
     send(
-        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":lib,"version":2},"contentChanges":[{"text":"export answer = True"}]}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":lib,"version":2},"contentChanges":[{"text":"n = True\n{ answer = n }"}]}}),
     );
     let mut updates = vec![recv(), recv()];
     let importer = updates
