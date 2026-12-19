@@ -379,3 +379,32 @@ main = {
         "{ same = True, shorter = False, tail = [2, 3, 4] }"
     );
 }
+
+#[test]
+fn task_plans_preserve_barriers_and_serialize_duplicate_output_keys() {
+    let program = r#"!{ T = "Std/Task.nk", L = "Std/List.nk", Cmd = "Std/Process.nk", P = "Std/Path.nk" }
+plan = (tail : List Text) => L.concat [T.serial ["before"],
+  T.parallelBy (x => x) "a" tail, T.serial ["after"]]
+show = (xs : T.Plan Text) => T.interpret (x => [x])
+  (first => rest => L.concat [["[", first], rest, ["]"]]) xs
+main = EXPR"#;
+    let src = |expr: &str| program.replace("EXPR", expr);
+    assert_eq!(
+        eval(&src(r#"show (T.map (x => "${x}!") (plan ["b", "c"]))"#)),
+        r#"["before!", "[", "a!", "b!", "c!", "]", "after!"]"#
+    );
+    assert_eq!(
+        eval(&src(r#"show (plan ["b", "a"])"#)),
+        r#"["before", "a", "b", "a", "after"]"#
+    );
+    assert_eq!(
+        eval(&src(r#"T.flatten (plan ["b"])"#)),
+        r#"["before", "a", "b", "after"]"#
+    );
+    reject(
+        &src(
+            r#"{ p : T.Plan (Cmd.Command P.Search) = T.serial [Cmd.command (P.bin P.output "x") []]; p }"#,
+        ),
+        "Type mismatch",
+    );
+}

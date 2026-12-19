@@ -208,10 +208,13 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         args
     };
     let tree = native_args("tree");
+    assert_eq!(tree.iter().filter(|a| *a == "spawn").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
     assert_eq!(tree.iter().filter(|a| *a == "install").count(), 2);
     let zlib = native_args("zlib");
+    assert_eq!(zlib.iter().filter(|a| *a == "spawn").count(), 15);
+    assert_eq!(zlib.iter().filter(|a| *a == "join").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-fPIC").count(), 15);
     assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-shared").count(), 1);

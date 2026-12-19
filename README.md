@@ -120,7 +120,7 @@ main = {
 
 `C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native adapter accepts only `Linux X86_64`.
 
-[Native.nk](pkgs/Native.nk) runs the planned compiler, linker and install commands in order in one derivation. It still uses Bash and the pinned stdenv for tool lookup, unpacking and output fixups. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog with only two input names. After provisioning the pins above:
+[Native.nk](pkgs/Native.nk) executes the plan in one derivation. It still uses Bash and the pinned stdenv for tool lookup, unpacking and output fixups. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog with only two input names. After provisioning the pins above:
 
 ```sh
 target/release/naktam graph pkgs/tree.nk bash stdenv
@@ -134,12 +134,18 @@ result/bin/tree -J --noreport result/bin
 
 [ZlibRecipe.nk](pkgs/ZlibRecipe.nk) specifies 15 translation units, a linker version script, the Linux/glibc configuration and template substitutions. One layout derives `libz.a`, `libz.so`, the SONAME `libz.so.1` and the release filename `libz.so.1.4`. The declared headers also drive installation. `S.header pkg "zlib.h"` needs membership evidence; `S.staticLibrary pkg` and `S.sharedLibrary pkg` select the corresponding files for a native C link.
 
-The build compiles and runs upstream's `example` and `minigzip` against the installed library in three configurations: static, shared and static with 64-bit file offsets. Each also checks a compression round trip. The adapter runs commands serially, so it can take longer than a parallel Make build. As with `tree`, the [standalone zlib entry](pkgs/zlib.nk) needs no CMake pin. `bench.py --verify` checks that both standalone derivations match the catalog.
+The build compiles and runs upstream's `example` and `minigzip` against the installed library in three configurations: static, shared and static with 64-bit file offsets. Each also checks a compression round trip. As with `tree`, the [standalone zlib entry](pkgs/zlib.nk) needs no CMake pin. `bench.py --verify` checks that both standalone derivations match the catalog.
 
 ```sh
 target/release/naktam build pkgs/zlib.nk $(grep -E '^(bash|stdenv)=' pkgs/naktam.lock)
 ls -l result/lib
 ```
+
+### Scheduling independent work
+
+[Std.Task](Std/Task.nk) represents a `Plan a` as an ordered list of nonempty stages. `Task.serial` makes one stage per action; `Task.parallelBy key first rest` groups independent actions into one stage, falling back to serial order if two keys match. A stage must finish before the next can start. `Task.map` transforms actions without losing these boundaries. `Task.interpret` takes separate handlers for single actions and batches; `Task.flatten` gives a deterministic serial view.
+
+`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Code target mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The native adapter limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
 
 ### Measuring build speed
 
@@ -297,6 +303,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `commands` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `layout`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
+| [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |
 | [Std.File](Std/File.nk) | `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |
 | [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `capture`, `bash`, `runCommand`, `fetchurl` |

@@ -1,0 +1,57 @@
+!{ L = "Std/List.nk", B = "Std/Bool.nk" }
+
+-- A plan is a sequence of barriers. Every stage is nonempty and completes
+-- before the next one starts. Keep the actions typed until interpretation.
+Stage : Type -> Type
+Stage a ::= {
+  One : a -> Stage a;
+  Batch : a -> List a -> Stage a;
+}
+
+Plan : Type -> Type
+Plan = a => List (Stage a)
+
+serial : {a : Type} -> List a -> Plan a
+serial = xs => L.map One xs
+
+-- Equal declared output names must not race. Preserve the original order
+-- in that case. Callers still own dependencies not represented by the key.
+distinct : List Text -> Bool
+distinct = keys => {
+  add = (key : Text) => (acc : { seen : List Text, ok : Bool }) => {
+    seen = listCons key acc.seen,
+    ok = B.and acc.ok (B.not (L.any (x => x == key) acc.seen)),
+  };
+  (foldList add { seen = [], ok = True } keys).ok
+}
+
+parallelBy : {a : Type} -> (a -> Text) -> a -> List a -> Plan a
+parallelBy = key => first => rest => {
+  all = listCons first rest;
+  (\{ True => [Batch first rest]; False => serial all; }) (distinct (L.map key all))
+}
+
+map : {a : Type} -> {b : Type} -> (a -> b) -> Plan a -> Plan b
+map = f => steps => {
+  stage : Stage a -> Stage b = \{
+    One x => One (f x);
+    Batch x xs => Batch (f x) (L.map f xs);
+  };
+  L.map stage steps
+}
+
+-- Separate interpreters can preserve the barriers or choose serial execution.
+interpret : {a : Type} -> {b : Type} -> (a -> List b) -> (a -> List a -> List b)
+          -> Plan a -> List b
+interpret = one => batch => steps => {
+  stage : Stage a -> List b = \{ One x => one x; Batch x xs => batch x xs; };
+  L.concat (L.map stage steps)
+}
+
+flatten : {a : Type} -> Plan a -> List a
+flatten = steps => interpret (x => [x]) listCons steps
+
+{
+  Stage = Stage, Plan = Plan, serial = serial, parallelBy = parallelBy,
+  map = map, interpret = interpret, flatten = flatten,
+}

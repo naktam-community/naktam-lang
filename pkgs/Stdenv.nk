@@ -1,5 +1,5 @@
 !{
-  Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
+  Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
   File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", O = "Std/Option.nk",
 }
@@ -121,7 +121,7 @@ native = src => exe => files => { src = src, executable = exe, files = files }
 buildNative : NativeTools -> {name : Text} -> NativePlan name -> Artifact Program name
 buildNative = tools => spec => {
   env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
-  steps = Native.commands name spec.executable spec.files;
+  steps = Native.schedule name spec.executable spec.files;
   recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
   Built (package (B.withEnv env recipe))
 }
@@ -177,10 +177,10 @@ buildLibrary = tools => spec => {
   installHeader = file => Native.installData {
     source = Path.file Path.work file, destination = Path.file include file,
   };
-  steps = L.concat [L.map Native.rewriteFile (spec.configure env.version),
-    Lib.commands names spec.products,
-    Native.installLibraries names, L.map installHeader headers,
+  configure = L.map Native.rewriteFile (spec.configure env.version);
+  install = L.concat [Native.installLibraries names, L.map installHeader headers,
     L.map Native.installData spec.files, spec.check names];
+  steps = L.concat [Task.serial configure, Lib.schedule names spec.products, Task.serial install];
   recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
   Provided (Built (package (B.withEnv env recipe)))
 }

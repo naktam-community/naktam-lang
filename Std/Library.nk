@@ -1,6 +1,6 @@
 !{
   C = "Std/C.nk", T = "Std/Platform.nk", L = "Std/List.nk",
-  P = "Std/Path.nk", Process = "Std/Process.nk",
+  Task = "Std/Task.nk", P = "Std/Path.nk", Process = "Std/Process.nk",
 }
 
 -- A nonempty collection with one target and relocation mode. A dual
@@ -54,8 +54,8 @@ paths : {target : T.Platform} -> {mode : C.Relocation} -> Objects target mode ->
 paths = objs => L.map (obj => P.render (C.objectPath obj)) (members objs)
 
 compile : {target : T.Platform} -> {mode : C.Relocation}
-        -> Objects target mode -> List (Process.Command P.Search)
-compile = \{ Inputs first rest => C.compileCommands first rest; }
+        -> Objects target mode -> Task.Plan (Process.Command P.Search)
+compile = \{ Inputs first rest => C.compilePlan first rest; }
 
 archive : {target : T.Platform} -> {mode : C.Relocation} -> Layout
         -> Archiver target -> Objects target mode -> Process.Command P.Search
@@ -71,18 +71,23 @@ shared = names => cc => opts => objs => Process.command (C.tool cc)
   (L.concat [["-shared", "-Xlinker", "-soname", "-Xlinker", names.soname],
     scriptFlags opts.versionScript, opts.flags, ["-o", "./${names.shared}"], paths objs])
 
+schedule : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target kind
+         -> Task.Plan (Process.Command P.Search)
+schedule = names => \{
+  Archive ar objs => L.append (compile objs) (Task.serial [archive names ar objs]);
+  Dynamic cc opts objs => L.append (compile objs) (Task.serial [shared names cc opts objs]);
+  Dual ar cc opts objs => L.append (compile objs)
+    (Task.serial [archive names ar objs, shared names cc opts objs]);
+}
+
 commands : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target kind
          -> List (Process.Command P.Search)
-commands = names => \{
-  Archive ar objs => L.append (compile objs) [archive names ar objs];
-  Dynamic cc opts objs => L.append (compile objs) [shared names cc opts objs];
-  Dual ar cc opts objs => L.append (compile objs) [archive names ar objs, shared names cc opts objs];
-}
+commands = names => plan => Task.flatten (schedule names plan)
 
 {
   Objects = Objects, Inputs = Inputs, Archiver = Archiver, archiver = archiver,
   archiveName = archiveName, linkName = linkName,
   Layout = Layout, layout = layout, SharedOptions = SharedOptions, defaults = defaults,
   Linkage = Linkage, Static = Static, Shared = Shared, Both = Both, Plan = Plan,
-  Archive = Archive, Dynamic = Dynamic, Dual = Dual, commands = commands,
+  Archive = Archive, Dynamic = Dynamic, Dual = Dual, schedule = schedule, commands = commands,
 }
