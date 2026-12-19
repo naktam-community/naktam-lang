@@ -115,15 +115,23 @@ impl Kernel {
                 if let Some(sig) = self.env.signatures.get(n) {
                     self.convert(ty, sig)?;
                 }
-                if item.recursive {
+                // Rediscover self-calls in the executable term, without
+                // trusting the elaborator's decreasing-argument table.
+                let recursive = item.recursive || body.references_global(n);
+                if recursive {
+                    ensure!(
+                        self.env.signatures.contains_key(n),
+                        "missing signature for recursive definition `{n}`"
+                    );
                     self.env.global(n, ty.clone(), None);
                 }
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
-                if item.recursive {
+                if recursive {
                     let index = self.env.structural(n, None, body, ty)?;
                     self.env.recursive.insert(n.clone(), index);
+                } else {
+                    self.env.global(n, ty.clone(), None);
                 }
-                self.env.global(n, ty.clone(), None);
                 self.env.defs.insert(n.clone(), body.clone());
                 if n == "main" {
                     self.entry(ty, core.entry.as_ref(), keys)?;

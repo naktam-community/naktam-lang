@@ -10,6 +10,24 @@ pub struct Program {
     pub keys: Vec<String>,
 }
 
+/// Implicit lambdas have no source node. Expose their binders to scope
+/// walkers and pass the remaining expected type down to the body.
+pub fn body_type<'a>(
+    e: &Expr,
+    mut ty: Option<&'a Expr>,
+    mut bind: impl FnMut(&str),
+) -> Option<&'a Expr> {
+    while let Some(Pi(Mode::Implicit | Mode::Evidence, n, _, rest)) = ty.map(|t| &t.kind) {
+        bind(n);
+        ty = Some(rest);
+    }
+    match (&e.kind, ty.map(|t| &t.kind)) {
+        (Lambda(..) | Match(_), Some(Pi(Mode::Explicit, _, _, rest))) => Some(rest),
+        (Block(..), _) => ty,
+        _ => None,
+    }
+}
+
 pub fn spine(mut e: &Expr) -> (&Expr, Vec<&Expr>) {
     let mut args = vec![];
     while let App(f, x) = &e.kind {

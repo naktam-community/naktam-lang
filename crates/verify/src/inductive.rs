@@ -102,7 +102,7 @@ impl Checker {
             if family != n
                 || actual.len() != params.len() + indices.len()
                 || !actual.starts_with(&vars(&telescope))
-                || actual.iter().any(|x| x.any(&|t| *t == c(n)))
+                || actual.iter().any(|x| x.references_global(n))
             {
                 return Err(err(format!(
                     "invalid result type of `{ctor}`; expected {n} with uniform parameters"
@@ -114,12 +114,12 @@ impl Checker {
                 if *m == Mode::Evidence {
                     return Err(err("constructor evidence must be an explicit field".into()));
                 }
-                if a.any(&|t| *t == c(n)) {
+                if a.references_global(n) {
                     let (head, xs) = a.named();
                     if *m != Mode::Explicit
                         || head != n
                         || !xs.starts_with(&vars(&telescope))
-                        || xs.iter().any(|x| x.any(&|t| *t == c(n)))
+                        || xs.iter().any(|x| x.references_global(n))
                     {
                         return Err(err(format!(
                             "{ctor}: recursive occurrence of {n} must be a strictly positive direct field"
@@ -642,7 +642,7 @@ impl Checker {
         let Case(arms) = body else {
             return Err(Diagnostic::new(
                 source.and_then(|e| e.span.clone()),
-                "rec requires a matching lambda on the decreasing parameter",
+                "recursion requires a matching lambda on the decreasing parameter",
             ));
         };
         let (params, _) = peel(self.nf(ty));

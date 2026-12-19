@@ -128,9 +128,10 @@ f = \{ None => 0; Some x => x; }";
 
 #[test]
 fn rechecks_decrease_on_the_executable_body() {
+    replace("main = 1", c("main"), "missing signature");
     let src = r"D ::= Z | S D
 f : D -> Nat
-rec f = \{ Z => 0; S x => f x; }";
+f = \{ Z => 0; S x => 1; }";
     reject(
         src,
         |core| {

@@ -45,7 +45,7 @@ The release plugin is `result/lib/naktam.so`; keep its package rooted. See [exam
 
 ## Minimal grammar
 
-Keep the grammar small: prefer existing expressions and library functions to new keywords. No word is globally reserved by the parser. `module`, `import`, `as`, `export` and `rec` are contextual markers. For example, `rec f = ...` declares a recursive function, but `rec = 1` defines an ordinary name. Prelude names and special operations still have their own binding rules.
+Keep the grammar small: prefer existing expressions and library functions to new keywords. No word is globally reserved by the parser. `module`, `import`, `as`, `export` and `rec` are contextual markers. Module headers and the `rec` marker are optional. For example, `rec = 1` defines an ordinary name. Prelude names and special operations still have their own binding rules.
 
 Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. `Bool.choose` in `Std.Bool` is an ordinary function, so it evaluates both arguments.
 
@@ -133,7 +133,7 @@ The [primitive signatures](crates/verify/src/prelude.nk) for `rewrite`, `transpo
 Tree a ::= Leaf a | Node (Tree a) (Tree a)
 
 sum : Tree Nat -> Nat
-rec sum = \{ Leaf n => n; Node l r => sum l + sum r; }
+sum = \{ Leaf n => n; Node l r => sum l + sum r; }
 
 xs = Node (Leaf 4) (Node (Leaf 2) (Leaf 9))
 count = foldTree (x => 1) (l => r => l + r) xs
@@ -144,7 +144,9 @@ main = [sum xs, count]
 
 Each data declaration generates three eliminators, with handlers in constructor order. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
 
-`rec` belongs on a definition with a signature. After any leading lambdas, match on the decreasing argument. Recursive calls must pass a child reached through one or more recursive fields at that position. For example, in `Node (Node x _) _` a recursive call on `x` is allowed. The checker tracks binder identities in the elaborated term, including implicit arguments; rebinding the same name does not count. Wildcards are `_`; use lowercase field binders. See [tests/tree.nk](tests/tree.nk) and [core tests](crates/cli/tests/core.rs).
+Naktam detects self-calls in a top-level definition. Recursive functions still need a signature, but `sum = ...` needs no special marker. The older `rec sum = ...` spelling remains valid. A local binding named `sum` shadows the function and does not count as a self-call.
+
+After any leading lambdas, match on the decreasing argument. Recursive calls must pass a child reached through one or more recursive fields at that position. For example, in `Node (Node x _) _` a recursive call on `x` is allowed, but rebuilding the node and calling `sum` on it is not. Both verification passes check the elaborated calls, including implicit arguments. Wildcards are `_`; use lowercase field binders. See [tests/tree.nk](tests/tree.nk) and [core tests](crates/cli/tests/core.rs).
 
 Coverage excludes only constructors with provably incompatible indices. The checker can recover an index from `n + 1` but will not infer `n = k` from `n - 1 = k - 1`: both `0` and `1` subtract to `0` here. During normalization, a nested match that cannot yet be decided stays unevaluated rather than falling through to a wildcard.
 

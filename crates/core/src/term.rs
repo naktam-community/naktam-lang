@@ -117,6 +117,9 @@ impl Term {
         self.children(|x| found = found || x.any(p));
         found
     }
+    pub fn references_global(&self, name: &str) -> bool {
+        self.any(&|t| matches!(t, Const(n) if n == name))
+    }
     /// All free locals must have been introduced before `limit`. At a module
     /// boundary no free locals are allowed, so the limit is zero.
     pub fn scoped(&self, limit: Id) -> bool {

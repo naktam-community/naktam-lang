@@ -37,13 +37,18 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
                 }
             }
             ItemKind::Def(n, e) => {
-                if !item.recursive && references(e, n) {
-                    return Err(error(format!("recursive definition {n}")));
-                }
                 if !defined.insert(n.clone()) {
                     return Err(error(format!("duplicate definition {n}")));
                 }
                 if !types.contains_key(n) {
+                    // Diagnose unsigned recursion before guessing a type, even
+                    // for main. Signed bodies can have implicit binders, so
+                    // detect their self-calls only after name resolution.
+                    if item.recursive || references(e, n, None) {
+                        return Err(error(format!(
+                            "recursive definition `{n}` requires a signature"
+                        )));
+                    }
                     if n == "main"
                         && let Lambda(_, None, _) = &e.kind
                     {
@@ -90,19 +95,26 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
         keys,
     })
 }
-fn references(e: &Expr, name: &str) -> bool {
-    let has = |v: &Expr| references(v, name);
+fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
+    let mut shadowed = false;
+    let result = body_type(e, ty, |n| shadowed |= n == name);
+    if shadowed {
+        return false;
+    }
+    let has = |v: &Expr| references(v, name, None);
+    let in_body = |v: &Expr| references(v, name, result);
     match &e.kind {
         Var(n) => n == name,
         Pi(_, n, a, b) => has(a) || n != name && has(b),
-        Lambda(n, t, b) => t.as_deref().is_some_and(has) || n != name && has(b),
-        App(x, y) | Binary(_, x, y) | Lookup(x, y) | Annotated(x, y) => has(x) || has(y),
+        Lambda(n, t, b) => t.as_deref().is_some_and(has) || n != name && in_body(b),
+        Annotated(t, x) => has(t) || references(x, name, Some(t)),
+        App(x, y) | Binary(_, x, y) | Lookup(x, y) => has(x) || has(y),
         Field(x, _) => has(x),
         List(xs) | Concat(xs) => xs.iter().any(has),
         Match(arms) => arms.iter().any(|(pat, rhs)| {
             let mut names = vec![];
             pat.bindings(&mut names);
-            !names.iter().any(|n| n == name) && has(rhs)
+            !names.iter().any(|n| n == name) && in_body(rhs)
         }),
         Block(fs, b) => {
             for (k, v) in fs {
@@ -113,7 +125,7 @@ fn references(e: &Expr, name: &str) -> bool {
                     return false;
                 }
             }
-            has(b)
+            in_body(b)
         }
         Record(_, fs) => fs.iter().any(|(_, v)| has(v)),
         _ => false,

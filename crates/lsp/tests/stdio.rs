@@ -134,6 +134,16 @@ fn versioned_diagnostics_and_goal_hover() {
             .unwrap()
             .starts_with("sum =")
     );
+    let body = r"size = \{ Z => 0; S n => 1 + size n; }";
+    send(change(7, format!("D ::= Z | S D\nsize : D -> Nat\n{body}")));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    send(json!({"id":19,"method":"textDocument/definition","params":{
+        "textDocument":{"uri":uri},"position":{"line":2,"character":body.rfind("size").unwrap()}
+    }}));
+    assert_eq!(
+        recv()["result"]["range"]["start"],
+        json!({"line":2,"character":0})
+    );
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
     let lib = "file:///Lib.nk";

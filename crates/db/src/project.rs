@@ -1,7 +1,7 @@
 //! Import resolution is pure over a set of Salsa inputs. File I/O happens at the
 //! CLI/editor boundary only; the plugin supplies sources read by the Nix evaluator.
 use super::*;
-use naktam_core::{Expr, ExprKind::*, ItemKind, Pattern, Span};
+use naktam_core::{Expr, ExprKind::*, ItemKind, Pattern, Span, body_type};
 use naktam_syntax::File;
 use naktam_verify::{Analysis, Verified};
 use std::collections::{BTreeMap, BTreeSet};
@@ -283,12 +283,18 @@ impl Linker<'_> {
             imports,
             locals: vec![],
         };
-        for mut item in file.items.drain(..) {
+        let mut signatures = BTreeMap::new();
+        for item in &mut file.items {
             shift(&mut item.name_span, base);
             match &mut item.kind {
-                ItemKind::Signature(n, x) | ItemKind::Def(n, x) => {
+                ItemKind::Signature(n, x) => {
                     resolve.qualify(n);
                     resolve.expr(x)?;
+                    signatures.insert(n.clone(), &*x);
+                }
+                ItemKind::Def(n, x) => {
+                    resolve.qualify(n);
+                    resolve.typed_expr(x, signatures.get(n).copied())?;
                 }
                 ItemKind::Data(n, params, ctors) => {
                     resolve.qualify(n);
@@ -300,8 +306,8 @@ impl Linker<'_> {
                     resolve.locals.clear();
                 }
             }
-            self.items.push(item);
         }
+        self.items.extend(file.items);
         self.exports.insert(path.into(), exported);
         self.visiting.remove(path);
         Ok(())
@@ -370,6 +376,9 @@ impl Resolver<'_> {
         Ok(())
     }
     fn expr(&mut self, e: &mut Expr) -> Result<(), Diagnostic> {
+        self.typed_expr(e, None)
+    }
+    fn typed_expr(&mut self, e: &mut Expr, ty: Option<&Expr>) -> Result<(), Diagnostic> {
         for s in [&mut e.span, &mut e.binder, &mut e.binding]
             .into_iter()
             .flatten()
@@ -377,6 +386,7 @@ impl Resolver<'_> {
             shift(s, self.base)
         }
         let mark = self.locals.len();
+        let result = body_type(e, ty, |n| self.locals.push(n.into()));
         match &mut e.kind {
             Var(n) if !self.locals.contains(n) => self.qualify(n),
             Field(x, k) if matches!(&x.kind,Var(n) if self.imports.contains_key(n) && !self.locals.contains(n)) =>
@@ -394,14 +404,15 @@ impl Resolver<'_> {
                     self.expr(t)?
                 }
                 self.locals.push(n.clone());
-                self.expr(b)?;
+                self.typed_expr(b, result)?;
             }
             Match(arms) => {
+                let arm_mark = self.locals.len();
                 for (p, b) in arms {
                     self.pattern(p)?;
                     p.bindings(&mut self.locals);
-                    self.expr(b)?;
-                    self.locals.truncate(mark)
+                    self.typed_expr(b, result)?;
+                    self.locals.truncate(arm_mark)
                 }
             }
             Block(fs, b) => {
@@ -409,7 +420,7 @@ impl Resolver<'_> {
                     self.expr(v)?;
                     self.locals.push(k.clone())
                 }
-                self.expr(b)?;
+                self.typed_expr(b, result)?;
             }
             Record(_, fs) => {
                 for (_, x) in fs {
@@ -422,7 +433,11 @@ impl Resolver<'_> {
                 }
             }
             Field(x, _) => self.expr(x)?,
-            App(x, y) | Lookup(x, y) | Binary(_, x, y) | Annotated(x, y) => {
+            Annotated(t, x) => {
+                self.expr(t)?;
+                self.typed_expr(x, Some(t))?;
+            }
+            App(x, y) | Lookup(x, y) | Binary(_, x, y) => {
                 self.expr(x)?;
                 self.expr(y)?;
             }
@@ -436,6 +451,31 @@ impl Resolver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn implicit_binders_shadow_module_names_in_imported_bodies() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        let lib = ws.put(
+            &mut db,
+            "Lib.nk".into(),
+            r"export id : {id : Type} -> id -> id
+id = (x : id) => x
+export pick : Bool -> {id : Type} -> id -> id
+pick = \{ True => (x : id) => x; False => (y : id) => y; }
+export answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }"
+                .into(),
+            vec![],
+        );
+        let root = ws.put(
+            &mut db,
+            "Root.nk".into(),
+            "import Lib as L\np : L.pick True (L.id L.answer) === 42\np = Refl".into(),
+            vec![],
+        );
+        link(&db, ws, lib).verify().unwrap();
+        link(&db, ws, root).verify().unwrap();
+    }
+
     #[test]
     fn embedded_imports_are_closed_deduplicated_and_scoped() {
         let mut db = Database::default();

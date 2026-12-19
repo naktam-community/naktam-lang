@@ -40,6 +40,7 @@ pub struct Item {
     pub kind: ItemKind,
     pub name_span: Span,
     pub exported: bool,
+    /// Whether the optional `rec` marker was written, not inferred recursion.
     pub recursive: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

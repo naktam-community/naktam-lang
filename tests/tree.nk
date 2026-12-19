@@ -1,6 +1,6 @@
 Tree a ::= Leaf a | Node (Tree a) (Tree a)
 sum : Tree Nat -> Nat
-rec sum = \{ Leaf n => n; Node l r => sum l + sum r; }
+sum = \{ Leaf n => n; Node l r => sum l + sum r; }
 left : Tree Nat -> Nat
 left = \{ Leaf n => n; Node (Leaf x) _ => x; Node (Node _ _) _ => 0; }
 xs = Node (Leaf 4) (Node (Leaf 2) (Leaf 9))

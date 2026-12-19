@@ -55,16 +55,12 @@ main = [len xs, count, length xs]"#;
     assert_eq!(eval(src), "[2, 2, 2]");
 }
 #[test]
-fn reject_bad_induction_coverage_recursion_and_escaping_locals() {
+fn reject_bad_induction_coverage_and_escaping_locals() {
     let prefix = "Tree ::= Leaf Nat | Node Tree Tree\nf : Tree -> Nat\n";
     for rhs in [
-        r"rec f = \{ Leaf x => x; Node l r => f (Node l r); }",
-        r"rec f = \{ Leaf x => x; Node l r => { l = Node l r; f l }; }",
-        r"rec f = \{ Leaf x => x; Node l r => { g = f; g l }; }",
         r"f = \{ Leaf x => x; Node (Leaf n) _ => n; }",
         r"f = \{ Leaf x => x; Node x x => 0; }",
         r"f = \{ Leaf x => x; Node (Some n) _ => 0; _ => 1; }",
-        r"f = \{ Leaf x => x; Node l r => f l; }",
     ] {
         assert!(checked(&format!("{prefix}{rhs}")).is_err(), "{rhs}");
     }
@@ -93,6 +89,41 @@ fn reject_bad_induction_coverage_recursion_and_escaping_locals() {
     ] {
         assert!(checked(src).is_err(), "accepted: {src}");
     }
+}
+
+#[test]
+fn inferred_and_marked_recursion_have_the_same_termination_rules() {
+    let data = "Tree ::= Leaf Nat | Node Tree Tree\n";
+    for marker in ["", "rec "] {
+        let def = format!(r"{marker}f = \{{ Leaf x => x; Node l r => f l; }}");
+        let src = format!("{data}f : Tree -> Nat\n{def}\nmain = f (Node (Leaf 5) (Leaf 7))");
+        assert_eq!(eval(&src), "5");
+        let err = checked(&format!("{data}{def}")).unwrap_err();
+        assert!(err.to_string().contains("requires a signature"), "{err}");
+        for call in ["f (Node l r)", "{ l = Node l r; f l }", "{ g = f; g l }"] {
+            let err = checked(&src.replace("f l;", &format!("{call};"))).unwrap_err();
+            assert!(err.to_string().contains("does not decrease"), "{err}");
+        }
+    }
+    for src in ["x : Nat\nx = x", "f : Nat -> Nat\nf = x => f x"] {
+        let err = checked(src).unwrap_err();
+        assert!(err.to_string().contains("matching lambda"), "{err}");
+    }
+    // A signature doesn't put a sibling in scope for mutual recursion.
+    let err = checked("f : Nat\ng : Nat\nf = g\ng = f").unwrap_err();
+    assert!(err.to_string().contains("Unknown identifier `g`"), "{err}");
+}
+
+#[test]
+fn shadowed_names_do_not_trigger_recursion() {
+    let src = r"id : {id : Type} -> id -> id
+id = (x : id) => x
+get : Option Nat -> Nat
+get = \{ None => 0; Some get => get; }
+f = f => f
+n = { local : {n : Type} -> n -> n = (x : n) => x; n : Nat = local 2; n }
+main = id (get (Some (f n)))";
+    assert_eq!(eval(src), "2");
 }
 #[test]
 fn reusable_specs_and_overrides_preserve_context() {

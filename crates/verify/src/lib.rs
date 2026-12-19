@@ -352,11 +352,14 @@ impl Checker {
                     return Err(bad(format!("reserved or duplicate name `{n}`")));
                 }
                 let mut sig = self.signatures.get(n).cloned();
-                if item.recursive {
-                    let ty = sig
-                        .clone()
-                        .ok_or_else(|| bad("recursive definitions require a signature".into()))?;
-                    self.global(n, ty, span.clone());
+                // Bring a signed name into scope at its definition, not at
+                // its signature: this permits self-calls but not forward calls.
+                if let Some(ty) = &sig {
+                    self.global(n, ty.clone(), span.clone());
+                } else if item.recursive {
+                    return Err(bad(format!(
+                        "recursive definition `{n}` requires a signature"
+                    )));
                 }
                 if n == "main"
                     && sig.is_none()
@@ -383,7 +386,7 @@ impl Checker {
                         format!("ambiguous implicit argument in {n} : {ty}; add a signature or local annotation"),
                     ));
                 }
-                if item.recursive {
+                if item.recursive || v.references_global(n) {
                     let index = self.structural(n, Some(e), &v, &ty)?;
                     self.recursive.insert(n.clone(), index);
                 }
@@ -408,7 +411,9 @@ impl Checker {
                     }
                     self.entry = Some(self.zonk(&entry));
                 }
-                self.global(n, ty, span);
+                if !self.signatures.contains_key(n) {
+                    self.global(n, ty, span);
+                }
                 self.defs.insert(n.clone(), v);
             }
         }
