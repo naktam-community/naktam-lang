@@ -320,16 +320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "naktam-plugin"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "naktam-db",
- "naktam-nix",
- "serde_json",
-]
-
-[[package]]
 name = "naktam-syntax"
 version = "0.1.0"
 dependencies = [

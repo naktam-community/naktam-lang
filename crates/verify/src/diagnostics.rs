@@ -12,7 +12,7 @@ impl fmt::Display for Errors {
 }
 impl std::error::Error for Errors {}
 
-/// Shared by the CLI, plugin and language server, including front-end errors.
+/// Shared by the CLI and language server, including front-end errors.
 pub fn diagnostics(error: anyhow::Error) -> Vec<Diagnostic> {
     match error.downcast::<Errors>() {
         Ok(errors) => errors.0,

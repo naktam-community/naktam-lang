@@ -1,0 +1,3 @@
+# naktam.lock v1
+bash=/nix/store/qjlyn2swq15xn36jx4ii8xv160ivkk95-bash-interactive-5.3p20.drv
+hello=/nix/store/224sbami7hh556i3wf4rli2y8jk7ws29-hello-2.12.3.drv

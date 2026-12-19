@@ -14,6 +14,4 @@ naktam-nix.workspace = true
 naktam-eval.workspace = true
 naktam-verify.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true

@@ -1,47 +1,63 @@
 # Naktam
 
-Naktam is an experimental dependently typed build language. The parser, type checker, evidence solver, evaluator, CLI and language server run in Rust. The native Nix evaluator plugin has a small C++ shim. **No external proof assistant, generated verifier source or subprocess is used for checking.**
-
-The CLI and the plugin share one verification gate. Evaluation consumes the checked core terms, including inferred arguments, rather than reinterpreting the source syntax. `check`, `types`, `eval` and `graph` do not call Nix. The `add` command and the native plugin register derivations; neither builds them during evaluation.
+Naktam is an experimental dependently typed build language. **Naktam evaluates the program; Nix builds the derivations.** The Rust CLI checks `.nk` files, resolves imports and computes a graph of build recipes. It can register that graph directly in the Nix store or write a small Nix function for other people to import.
 
 ## Quick start
 
-With flake-enabled Nix on `x86_64-linux`:
+From the repository root on `x86_64-linux` with flake-enabled Nix:
 
 ```sh
-nix develop
-make test
-export PATH="$PWD/target/debug:$PATH"
+nix develop .#demo
+cd examples
+naktam check              # silent on success
+naktam build
+cat result                # Hello, world!
+naktam build --output greeting
+cd ..
+```
+
+The demo shell provides the CLI and makes the two pinned input derivations available in the store. `naktam build` reads [main.nk](examples/main.nk) and [naktam.lock](examples/naktam.lock) in the current directory. Edit the source and rebuild; no generated Nix file is involved.
+
+For the CLI alone, use `nix shell .` or `nix run . -- --help`. With Rust and no Nix, try `cargo run --locked -p naktam-cli -- eval tests/tree.nk`. Only `lock`, `add` and `build` invoke Nix.
+
+### Pin a project's inputs
+
+Place `main.nk` in a directory and run `naktam lock` there with the **complete** set of inputs. For example, starting from the repository root inside the demo shell:
+
+```sh
+mkdir my-project
+cp examples/main.nk my-project/
+cd my-project
+naktam lock bash="$bashDrv" hello="$helloDrv"
+naktam check
+naktam build
+cd ..
+```
+
+`bashDrv` and `helloDrv` are supplied by the demo shell, not read automatically by Naktam. You can supply any existing `/nix/store/*.drv` paths with static `out` outputs. `lock` validates all of them before atomically replacing `naktam.lock`. Run it again with the full list to update the pins.
+
+- With no filename, commands use `main.nk`. With a filename, they look for `naktam.lock` **beside that file**, not in parent directories. A missing lock means no inputs.
+- Supplying explicit inputs after the filename bypasses the entire lock for that invocation. It does not merge inputs or edit the file. For example, `naktam check examples/main.nk bash hello` only needs names.
+- Commit the lock to share exact derivation identities. **The lock does not download or retain store objects.** On a fresh machine or after garbage collection, provision those derivations again using the original provider (for the examples, `nix develop .#demo`). Checking and emitting only need the names and work without the store.
+
+### From a program to a build
+
+A derivation (`.drv`) describes one build: its system, builder, arguments, environment and dependencies. It is **not** a Nix-language program. The CLI has two ways to deliver the same graph:
+
+- **Direct build:** `naktam build` takes existing absolute `.drv` paths with static `out` outputs. It uses `nix derivation show` and `nix derivation add`, then `nix build /nix/store/….drv^out` for the selected export. It prints the output path and creates `result`. The CLI never evaluates a Nix expression to resolve a package name. The demo shell uses Nixpkgs to supply the input paths **before** the CLI runs.
+- **Distribution:** `naktam emit` takes input names, not paths. It prints an ordinary Nix function that connects the supplied packages to `builtins.derivation` calls. A consumer can run `nix build ./examples` from this repository without installing Naktam. Nix evaluates the wrapper, not the `.nk` sources. See [publishing a wrapper](#publishing-a-wrapper).
+
+Useful commands inside the demo shell:
+
+```sh
 naktam std                                # list bundled modules
 naktam std Std.List                       # print the bundled Naktam source
 naktam eval tests/stdlib.nk               # lists, vectors, records and proofs
-naktam eval tests/indexed.nk              # 2
-naktam eval tests/tree.nk                 # [15, 3, 3, 4]
-naktam eval tests/equality.nk             # True
-naktam eval tests/transport.nk            # 7
 naktam types tests/tree.nk                # includes foldTree, recTree and inductTree
-naktam check examples/main.nk bash hello
-naktam graph examples/modular.nk bash hello
+naktam graph examples/modular.nk           # inspect the graph as JSON
+naktam add examples/main.nk                # register only; print .drv paths as JSON
+naktam build examples/modular.nk --output modular
 ```
-
-For a release package run `nix build .` from the repository root and use `result/bin`. For just the Rust compiler and editor, a compatible Rust toolchain and `cargo build --locked --workspace` suffice. `cargo test --locked --workspace` includes the language, diagnostics, incremental project and stdio editor tests. `make test` additionally compiles the C++ plugin, checks a native error, builds three example outputs in pure mode with import-from-derivation disabled, checks their contents and compares their `.drv` paths to the standalone backend.
-
-The flake pins Nix **2.35.6**, including the evaluator headers. Load only `naktam.so` into the matching evaluator. After `make plugin` in the development shell:
-
-```sh
-(
-  export NIX_CONFIG="plugin-files = $PWD/target/debug/naktam.so
-pure-eval = true
-allow-import-from-derivation = false"
-  cd examples
-  nix build
-  cat result                   # Hello, world!
-  nix build .#greeting
-  nix build .#modular
-)
-```
-
-The release plugin is `result/lib/naktam.so`; keep its package rooted. See [examples/flake.nix](examples/flake.nix). The standalone command `naktam add examples/main.nk bash="$bash_drv" hello="$hello_drv"` takes existing absolute `.drv` paths with static `out` outputs. [tests/integration.sh](tests/integration.sh) shows how to obtain those paths from the locked inputs.
 
 ## Minimal grammar
 
@@ -162,7 +178,7 @@ main = L.sum (L.filter Nat.even (V.toList ys))
 -- 6
 ```
 
-The import map binds `L` to the bundled `Std.List` module, so `L.map` is available and `List` remains the prelude type constructor. Only direct imports introduce aliases. Dependencies are linked once even if several modules import them. The [sources](Std/) are embedded in the CLI, language server and Nix plugin. They use the same elaborator and core rechecker as your own modules. `Std/` never falls back to a workspace file. Rebuild after editing the bundled sources.
+The import map binds `L` to the bundled `Std.List` module, so `L.map` is available and `List` remains the prelude type constructor. Only direct imports introduce aliases. Dependencies are linked once even if several modules import them. The [sources](Std/) are embedded in the CLI and language server. They use the same elaborator and core rechecker as your own modules. `Std/` never falls back to a workspace file. Rebuild after editing the bundled sources.
 
 | Module | Examples |
 |---|---|
@@ -227,15 +243,26 @@ For a simple build, `Build.runCommand` checks that `bash` is among the inputs. F
 main = pkgs => { default = Build.runCommand pkgs "x86_64-linux" "hello" "echo hello > $out" }
 ```
 
-The plugin never discovers modules through ambient filesystem access. Supply every **local** imported source explicitly, including transitive ones. In the modular example `Build.nk` imports `Std.Build` internally; the bundled modules need no `modules` entries:
+### Publishing a wrapper
+
+Run the compiler on the entry file. It follows sibling imports and loads the bundled standard library itself. From the repository root:
+
+```sh
+naktam emit examples/main.nk > examples/main.nix
+naktam emit examples/modular.nk > examples/modular.nix
+nix build ./examples#modular
+```
+
+For example, [examples/flake.nix](examples/flake.nix) imports the generated functions like this:
 
 ```nix
-builtins.naktam {
-  src = ./modular.nk;
-  modules.Build = ./Build.nk;
-  inputs = { inherit (pkgs) bash hello; };
-}
+let inputs = { inherit (pkgs) bash hello; };
+in import ./main.nix inputs // import ./modular.nix inputs
 ```
+
+Use the exact input names from the lock or passed to `emit`: package membership tests have already run. Paths are supplied later, so the wrapper does not hard-code the author's store paths. It preserves dependency references in builders, arguments and environment values. No compiler runs inside Nix evaluation, and no import-from-derivation is needed.
+
+Commit the generated files alongside the flake. **Regenerate them after changing a source file, an imported module or the input names.** `nix build` uses the last generated version; `naktam build` always reads the sources. `make test` checks the example wrappers for drift.
 
 ## Diagnostics and editor
 
@@ -256,13 +283,21 @@ n : Nat
               ^
 ```
 
-Replace `?` with `Refl`. Holes always block verification. The CLI reports the originating file and range, including imported files. The plugin labels the entry `<naktam>`.
+Replace `?` with `Refl`. Holes always block verification. The CLI reports the originating file and range, including imported files.
 
-Run `naktam-lsp` over stdio with full-document sync. Set `initializationOptions.inputs` to an array of package names. It provides versioned UTF-16 diagnostics, expression types and hole goals on hover, completion, definition and references, full semantic tokens and quick fixes for holes. Suggestions include matching locals, `Refl` and `evidence` when applicable. Open buffers take precedence over disk. Editing a dependency invalidates importing roots through Salsa; the editor can also send `workspace/didChangeWatchedFiles` for external edits. The server never registers derivations.
+Run `naktam-lsp` over stdio with full-document sync. The server reads input names from the sibling `naktam.lock` of each local document. Set `initializationOptions.inputs` to an array of package names to override lock discovery. It provides versioned UTF-16 diagnostics, expression types and hole goals on hover, completion, definition and references, full semantic tokens and quick fixes for holes. Suggestions include matching locals, `Refl` and `evidence` when applicable. Open buffers take precedence over disk. Editing a dependency invalidates importing roots through Salsa; the editor can also send `workspace/didChangeWatchedFiles` for external edits. The server never registers derivations.
 
 Complete bundled filenames after `"Std/` in the import map and exported members after an alias such as `L.`. Definitions in the standard library use virtual URIs such as `naktam-std:///Std/List.nk`. Clients can fetch the read-only source string with the `naktam/stdlibSource` request and parameters `{"textDocument":{"uri":"naktam-std:///Std/List.nk"}}`.
 
+## Development
+
+Run `nix develop` then `make test` for the Rust suite and [integration tests](tests/integration.sh). These compare the CLI and generated `.drv` paths and build all three example outputs in pure mode with import-from-derivation disabled. For just the Rust workspace use `cargo build --locked --workspace` and `cargo test --locked --workspace`. For the release package run `nix build .` and use `result/bin`.
+
+The packaged CLI includes a compatible `nix` on its search path. A Cargo-built CLI needs `nix` on `PATH` with `nix-command` enabled and support for version 4 derivation JSON to use `lock`, `add` or `build`.
+
 ## Trust boundary and limits
+
+Both backends consume the same verified graph. **No external proof assistant, generated verifier source or subprocess is used for checking.** `check`, `types`, `eval`, `graph` and `emit` do not call Nix. `add` registers derivations without building them.
 
 [Verification](crates/verify/src/lib.rs) has two passes. The elaborator resolves names, infers arguments and discharges obligations. The [core rechecker](crates/verify/src/kernel.rs) starts again from the prelude and checks declarations in order, without the elaborator's inference solutions or local facts. It checks the actual [core terms](crates/core/src/term.rs), not the source expressions. Type annotations retained for lambdas and lists are checked, then ignored by the [evaluator](crates/eval/src/lib.rs).
 

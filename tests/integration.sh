@@ -1,48 +1,55 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export NIX_CONFIG="plugin-files = $PWD/target/debug/naktam.so
-allow-import-from-derivation = false
+root=$PWD
+cli=$root/target/debug/naktam
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export NIX_CONFIG="allow-import-from-derivation = false
 pure-eval = true
 eval-cache = false"
-[[ $(nix eval --expr 'builtins ? naktam') == true ]]
-# The native entry point must preserve source locations on verifier failures.
-if error=$(nix eval --expr 'builtins.naktam {
-    src = builtins.toFile "invalid.nk" "main : Nat\nmain = True";
-    inputs = {};
-}' 2>&1); then
-    echo "invalid program was accepted" >&2
-    exit 1
-fi
-[[ $error == *'<naktam>:2:8: Type mismatch'* ]] || { echo "$error" >&2; exit 1; }
-# A bad inferred type argument must also fail at the native verification gate.
-if error=$(nix eval --expr 'builtins.naktam {
-    src = builtins.toFile "bad-implicit.nk" "discard : {a : Type} -> a -> Nat\ndiscard = x => 0\np : 0 === 0\np = Refl\nmain = discard p";
-    inputs = {};
-}' 2>&1); then
-    echo "invalid core program was accepted" >&2
-    exit 1
-fi
-[[ $error == *'<naktam>:5:1: core check failed:'* ]] || { echo "$error" >&2; exit 1; }
-for name in default greeting modular; do
-    result=$(nix build --no-link --print-out-paths "./examples#$name")
-    [[ $(cat "$result") == 'Hello, world!' ]]
+
+# The example flake must work from the checked-in wrappers alone.
+for file in main modular; do
+    "$cli" emit "examples/$file.nk" > "$tmp/$file.nix"
+    diff -u "examples/$file.nix" "$tmp/$file.nix"
 done
-# A dirty git+file URL lacks a locked revision. The path snapshot has a
-# narHash, so getFlake can still read the same examples lock in pure mode.
-examples=$(nix flake metadata --json "path:$PWD/examples" | python3 -c 'import sys,json; print(json.dumps(json.load(sys.stdin)["url"]))')
-input() {
-    nix eval --raw --expr "(builtins.getFlake $examples).inputs.nixpkgs.legacyPackages.x86_64-linux.$1.drvPath"
-}
-bash_drv=$(input bash)
-hello_drv=$(input hello)
-standalone=$(target/debug/naktam add examples/main.nk bash="$bash_drv" hello="$hello_drv")
+
+# Resolve the demo inputs once, outside Naktam. Build by .drv path first.
+inputs=(bash="$(nix eval --raw .#devShells.x86_64-linux.demo.bashDrv)"
+        hello="$(nix eval --raw .#devShells.x86_64-linux.demo.helloDrv)")
+mkdir "$tmp/project"
+cp examples/*.nk "$tmp/project/"
+(
+    cd "$tmp/project"
+    "$cli" lock "${inputs[1]}" "${inputs[0]}"
+    diff -u "$root/examples/naktam.lock" naktam.lock
+    "$cli" check
+    "$cli" emit | diff -u "$root/examples/main.nix" -
+)
 for name in default greeting modular; do
-    if [[ $name == modular ]]; then
-        standalone=$(target/debug/naktam add examples/modular.nk bash="$bash_drv" hello="$hello_drv")
-    fi
-    plugin=$(nix eval --raw "./examples#$name.drvPath")
-    other=$(python3 -c 'import json,sys;print(json.load(sys.stdin)[sys.argv[1]])' "$name" <<<"$standalone")
-    [[ $plugin == "$other" ]] || { echo "$name: $plugin != $other"; exit 1; }
-    echo "$name: $plugin"
+    file=examples/main.nk
+    args=()
+    if [[ $name == modular ]]; then file=examples/modular.nk; args=(modular.nk); fi
+    if [[ $name != default ]]; then args+=(--output "$name"); fi
+    direct=$(cd "$tmp/project" && "$cli" build "${args[@]}")
+    [[ $(readlink "$tmp/project/result") == "$direct" && $(cat "$direct") == 'Hello, world!' ]]
+    registered=$("$cli" add "$file" "${inputs[@]}" | python3 -c 'import json,sys;print(json.load(sys.stdin)[sys.argv[1]])' "$name")
+    wrapped=$(nix eval --raw "./examples#$name.drvPath")
+    [[ $wrapped == "$registered" ]] || { echo "$name: $wrapped != $registered" >&2; exit 1; }
+    [[ $(nix build --no-link --print-out-paths "./examples#$name") == "$direct" ]]
+    echo "$name: $registered"
 done
+
+# A Naktam literal must never be executed as a Nix interpolation. Check the
+# entire derivation, including escape sequences and an environment key.
+cat > "$tmp/literal.nk" <<'NK'
+main = { default = drv {
+  name = "literal", system = "x86_64-linux", builder = "/bin/false",
+  args = ["\${throw \"oops\"}", "\t\r\n\\\"🍵", "$"], env = { let = "\${1 + 1}" },
+} }
+NK
+literal=$("$cli" emit "$tmp/literal.nk")
+wrapped=$(nix eval --raw --expr "(($literal) {}).default.drvPath")
+registered=$("$cli" add "$tmp/literal.nk" | python3 -c 'import json,sys;print(json.load(sys.stdin)["default"])')
+[[ $wrapped == "$registered" ]]

@@ -1,3 +1,4 @@
+pub mod lock;
 mod project;
 mod stdlib;
 use naktam_core::{Diagnostic, Program};
@@ -21,6 +22,11 @@ pub struct Source {
 impl Source {
     pub fn edit(self, db: &mut Database, text: String) {
         self.set_text(db).to(text);
+    }
+    pub fn update_keys(self, db: &mut Database, keys: Vec<String>) {
+        if self.keys(db) != &keys {
+            self.set_keys(db).to(keys);
+        }
     }
 }
 #[salsa::tracked(returns(ref))]

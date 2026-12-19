@@ -364,7 +364,7 @@ struct Server {
     db: Database,
     ws: Workspace,
     docs: BTreeMap<String, Document>,
-    keys: Vec<String>,
+    keys: Option<Vec<String>>,
 }
 impl Server {
     fn refresh(&mut self, conn: &Connection) -> Result<()> {
@@ -373,14 +373,28 @@ impl Server {
             self.ws.load(&mut self.db, uri, &open)
         }
         for (uri, doc) in &mut self.docs {
+            let mut lock_error = None;
+            if self.keys.is_none()
+                && let Some(path) = uri.strip_prefix("file://")
+            {
+                match naktam_db::lock::read(path.as_ref()) {
+                    Ok(inputs) => doc
+                        .src
+                        .update_keys(&mut self.db, inputs.into_keys().collect()),
+                    Err(err) => {
+                        doc.src.update_keys(&mut self.db, vec![]);
+                        lock_error = Some(Diagnostic::new(None, format!("{err:#}")));
+                    }
+                }
+            }
             let bundle = link(&self.db, self.ws, doc.src);
             if let Ok(p) = &bundle.program {
                 doc.last = Some(p.clone())
             }
             let checked = check_project(&self.db, self.ws, doc.src);
-            let diagnostics: Vec<_> = checked
-                .errors
+            let diagnostics: Vec<_> = lock_error
                 .iter()
+                .chain(&checked.errors)
                 .map(|d| diagnostic_for(bundle, d))
                 .collect();
             let params = json!({"uri":uri,"version":doc.version,"diagnostics":diagnostics});
@@ -435,7 +449,7 @@ impl Server {
                 text,
                 at,
                 doc.last.as_ref(),
-                &self.keys,
+                doc.src.keys(&self.db),
                 bundle.exports.keys().chain(&bundle.unqualified).cloned(),
             )
         };
@@ -538,7 +552,8 @@ impl Server {
                                 ws.put(&mut db, path.clone(), src.text(&self.db).clone(), vec![]);
                             }
                         }
-                        let root = ws.put(&mut db, uri.into(), scratch, self.keys.clone());
+                        let root =
+                            ws.put(&mut db, uri.into(), scratch, doc.src.keys(&self.db).clone());
                         let open = self.docs.keys().cloned().collect();
                         ws.load(&mut db, uri, &open);
                         let b = link(&db, ws, root);
@@ -639,10 +654,17 @@ fn main() -> Result<()> {
                     _ => continue,
                 };
                 let Some(text) = text else { continue };
-                let src =
-                    server
-                        .ws
-                        .put(&mut server.db, uri.into(), text.into(), server.keys.clone());
+                let src = if let Some(doc) = server.docs.get(uri) {
+                    doc.src.edit(&mut server.db, text.into());
+                    doc.src
+                } else {
+                    server.ws.put(
+                        &mut server.db,
+                        uri.into(),
+                        text.into(),
+                        server.keys.clone().unwrap_or_default(),
+                    )
+                };
                 let doc = server.docs.entry(uri.into()).or_insert_with(|| Document {
                     src,
                     version: Value::Null,

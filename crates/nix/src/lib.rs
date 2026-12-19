@@ -8,6 +8,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod emit;
+pub use emit::emit;
+
 pub fn lower(program: &Verified) -> Result<Graph> {
     let g = naktam_eval::graph(program)?;
     ensure!(!g.outputs.is_empty(), "empty package collection");
@@ -56,12 +59,14 @@ struct Path {
 }
 fn inspect(drv: &str) -> Result<Path> {
     ensure!(
-        drv.starts_with("/nix/store/") && drv.ends_with(".drv"),
+        drv.strip_prefix("/nix/store/")
+            .is_some_and(|name| name.ends_with(".drv") && !name.contains(['/', '#', '^'])),
         "expected /nix/store/*.drv"
     );
     let result = Command::new("nix")
         .args(["derivation", "show", drv])
-        .output()?;
+        .output()
+        .context("failed to run nix derivation show")?;
     ensure!(
         result.status.success(),
         "cannot inspect {drv}: {}",
@@ -77,6 +82,13 @@ fn inspect(drv: &str) -> Result<Path> {
         out: format!("/nix/store/{out}"),
     })
 }
+
+/// Check that a proposed pin is available and has a static `out`, without
+/// building anything or registering new derivations.
+pub fn validate_input(drv: &str) -> Result<()> {
+    inspect(drv).map(|_| ())
+}
+
 fn resolve<'a>(r: &Ref, inputs: &'a BTreeMap<String, Path>, nodes: &'a [Path]) -> &'a Path {
     match r {
         Ref::Input(k) => &inputs[k],
@@ -87,12 +99,42 @@ pub fn register(
     program: &Verified,
     paths: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
-    let g = lower(program)?;
+    register_graph(lower(program)?, &program.program().keys, paths)
+}
+
+/// Realize one exported derivation by store path, without evaluating Nix code.
+pub fn build(program: &Verified, paths: BTreeMap<String, String>, output: &str) -> Result<()> {
+    let graph = lower(program)?;
+    ensure!(
+        graph.outputs.contains_key(output),
+        "unknown output `{output}`; choose --output from: {}",
+        graph.outputs.keys().cloned().collect::<Vec<_>>().join(", ")
+    );
+    let drvs = register_graph(graph, &program.program().keys, paths)?;
+    let status = Command::new("nix")
+        .args([
+            "build",
+            "--print-out-paths",
+            &format!("{}^out", drvs[output]),
+        ])
+        .status()
+        .context("failed to run nix build")?;
+    ensure!(status.success(), "nix build failed");
+    Ok(())
+}
+
+fn register_graph(
+    g: Graph,
+    keys: &[String],
+    paths: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
     let mut inputs = BTreeMap::new();
-    for key in &program.program().keys {
+    for key in keys {
         inputs.insert(
             key.clone(),
-            inspect(paths.get(key).context("missing input path")?)?,
+            inspect(paths.get(key).context("missing input path")?).with_context(|| {
+                format!("input `{key}`: expected {key}=/nix/store/….drv with a static out output")
+            })?,
         );
     }
     let mut nodes = vec![];

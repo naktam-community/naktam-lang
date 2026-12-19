@@ -1,10 +1,40 @@
 use anyhow::{Context, Result, bail, ensure};
-use std::collections::BTreeMap;
+use naktam_db::lock;
+use std::{collections::BTreeMap, io::Write, path::Path};
+
+const HELP: &str = "Usage: naktam COMMAND ...
+  build [FILE] [KEY=DRV ...] [--output NAME]
+                                        Build an export (default: default) and link result
+  lock KEY=DRV ...                      Validate and replace naktam.lock in this directory
+  check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
+  graph [FILE] [KEY ...]                Print the derivation graph as JSON
+  emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
+  add [FILE] [KEY=DRV ...]              Register derivations and print their paths as JSON
+  std [Std.MODULE]                      List or print bundled modules
+
+FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
+DRV is an existing /nix/store/*.drv with a static out output.";
+
+fn write_lock(inputs: &BTreeMap<String, String>) -> Result<()> {
+    ensure!(!inputs.is_empty(), "usage: naktam lock KEY=DRV ...");
+    let text = lock::encode(inputs)?;
+    for (key, drv) in inputs {
+        naktam_nix::validate_input(drv).with_context(|| format!("cannot pin `{key}`"))?;
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(".")?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.persist(lock::FILE)
+        .context("cannot replace naktam.lock")?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let cmd = args.next().context(
-        "usage: naktam check|eval|types|graph|add FILE [KEY[=DRV] ...] or naktam std [Std.MODULE]",
-    )?;
+    let cmd = args.next().unwrap_or_default();
+    if matches!(cmd.as_str(), "" | "-h" | "--help" | "help") {
+        println!("{HELP}");
+        return Ok(());
+    }
     if cmd == "std" {
         if let Some(name) = args.next() {
             ensure!(args.next().is_none(), "usage: naktam std [Std.MODULE]");
@@ -18,16 +48,46 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let file = args.next().context("expected path")?;
+    let mut args = args.peekable();
+    let file = match cmd.as_str() {
+        "lock" => None,
+        "build" | "check" | "eval" | "types" | "graph" | "emit" | "add" => {
+            args.next_if(|a| a != "--output" && !a.contains('='))
+        }
+        _ => bail!("unknown command `{cmd}`\n{HELP}"),
+    };
     let mut inputs = BTreeMap::new();
-    for input in args {
+    let mut output = None;
+    while let Some(input) = args.next() {
+        if cmd == "build" && input == "--output" {
+            ensure!(output.is_none(), "duplicate --output");
+            output = Some(args.next().context("expected --output NAME")?);
+            continue;
+        }
         let (k, path) = input.split_once('=').unwrap_or((&input, ""));
+        ensure!(
+            !k.is_empty() && !k.starts_with('-'),
+            "invalid input: {input}"
+        );
+        if cmd == "emit" {
+            ensure!(
+                !input.contains('='),
+                "emit takes input names, not paths: use `{k}`"
+            );
+        }
         ensure!(
             inputs.insert(k.to_owned(), path.to_owned()).is_none(),
             "duplicate input {k}"
         )
     }
-    let text = std::fs::read_to_string(&file)?;
+    if cmd == "lock" {
+        return write_lock(&inputs);
+    }
+    let file = file.unwrap_or_else(|| "main.nk".into());
+    let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
+    if inputs.is_empty() {
+        inputs = lock::read(Path::new(&file))?;
+    }
     let mut db = naktam_db::Database::default();
     let ws = naktam_db::Workspace::new(&db, BTreeMap::new());
     let root = ws.put(
@@ -46,6 +106,8 @@ fn main() -> Result<()> {
             }
         }
         "eval" => println!("{}", naktam_eval::evaluate(&verified)?),
+        "emit" => print!("{}", naktam_nix::emit(&verified)?),
+        "build" => naktam_nix::build(&verified, inputs, output.as_deref().unwrap_or("default"))?,
         "graph" => println!(
             "{}",
             serde_json::to_string_pretty(&naktam_nix::lower(&verified)?)?
@@ -54,7 +116,7 @@ fn main() -> Result<()> {
             "{}",
             serde_json::to_string(&naktam_nix::register(&verified, inputs)?)?
         ),
-        _ => bail!("unknown command"),
+        _ => unreachable!(),
     };
     Ok(())
 }

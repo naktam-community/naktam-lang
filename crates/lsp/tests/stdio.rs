@@ -34,6 +34,20 @@ fn versioned_diagnostics_and_goal_hover() {
     assert_eq!(recv()["id"], 1);
     send(json!({"method":"initialized","params":{}}));
 
+    // The checked-in lock supplies package names without editor configuration.
+    let example = format!(
+        "file://{}/../../examples/main.nk",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    send(
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{
+            "uri":example,"version":1,"text":"main = pkgs => { default = pkgs.hello }"
+        }}}),
+    );
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":example}}}));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+
     let uri = "file:///test.nk";
     let prefix = "proof = n => { label = \"🍵\"; ";
     let col = prefix.encode_utf16().count();

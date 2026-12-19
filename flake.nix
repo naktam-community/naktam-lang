@@ -1,15 +1,21 @@
 {
-  description = "Naktam compiler, Rust verifier and Nix 2.35.6 evaluator plugin";
+  description = "Naktam compiler, verifier and language server";
   inputs.nixpkgs.url = "nixpkgs";
-  outputs = { nixpkgs, ... }:
+  outputs = { self, nixpkgs, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      nix = pkgs.nixVersions.nix_2_35;
-      tools = [ pkgs.pkg-config nix nix.dev ];
-    in assert nix.version == "2.35.6"; {
-      devShells.${system}.default = pkgs.mkShell {
-        packages = tools ++ (with pkgs; [ cargo rustc rustfmt python3 ]);
+    in {
+      devShells.${system} = {
+        default = pkgs.mkShell {
+          packages = with pkgs; [ cargo rustc rustfmt nix python3 ];
+        };
+        # Supply real input derivations for the CLI walkthrough, not flake references.
+        demo = pkgs.mkShellNoCC {
+          packages = [ self.packages.${system}.default ];
+          bashDrv = builtins.unsafeDiscardOutputDependency pkgs.bash.drvPath;
+          helloDrv = builtins.unsafeDiscardOutputDependency pkgs.hello.drvPath;
+        };
       };
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
         pname = "naktam";
@@ -19,14 +25,9 @@
           fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./Std ./examples ./tests ];
         };
         cargoLock.lockFile = ./Cargo.lock;
-        nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
-        buildInputs = [ nix nix.dev ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
         postInstall = ''
-          mkdir -p "$out/lib"
-          cp target/${pkgs.stdenv.hostPlatform.rust.rustcTarget}/release/libnaktam_plugin.so "$out/lib/"
-          $CXX -fPIC -shared crates/plugin/shim.cc -o "$out/lib/naktam.so" \
-            $(pkg-config --cflags --libs nix-expr) -L"$out/lib" -lnaktam_plugin
-          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ nix ]}
+          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix ]}
         '';
       };
     };

@@ -1,5 +1,5 @@
 //! Import resolution is pure over a set of Salsa inputs. File I/O happens at the
-//! CLI/editor boundary only; the plugin supplies sources read by the Nix evaluator.
+//! CLI/editor boundary only.
 use super::*;
 use naktam_core::{Expr, ExprKind::*, ItemKind, Pattern, Span, body_type};
 use naktam_syntax::File;
@@ -17,9 +17,7 @@ impl Workspace {
             if src.text(db) != &text {
                 src.edit(db, text)
             }
-            if src.keys(db) != &keys {
-                src.set_keys(db).to(keys);
-            }
+            src.update_keys(db, keys);
             return src;
         }
         let mut files = self.sources(db).clone();
