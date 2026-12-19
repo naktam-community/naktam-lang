@@ -76,8 +76,8 @@ plan = {
   {
     src = Src.zlib, api = S.interface "z" headers, abi = "1",
     binaryVersion = version => version, headerRoot = P.work,
-    products = products, configure = configure, check = check,
-    files = version => names => [
+    suites = [], products = products, configure = configure, check = check,
+    exports = [], files = [
       data "zlib.3" (P.dir (P.dir share "man") "man3"),
       data "zlib.pc" (P.dir share "pkgconfig")],
   }

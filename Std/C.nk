@@ -5,11 +5,11 @@
 
 -- The driver is resolved in the build environment. Its declared target
 -- is preserved through compilation and checked again when linking.
-Standard ::= { C99 : Standard; C11 : Standard; C17 : Standard; GNU17 : Standard; }
+Standard ::= { C99 : Standard; C11 : Standard; C17 : Standard; GNU11 : Standard; GNU17 : Standard; }
 Definition ::= { Define : Text -> Definition; DefineAs : Text -> Text -> Definition; }
 
 standardFlag : Standard -> Text
-standardFlag = \{ C99 => "-std=c99"; C11 => "-std=c11"; C17 => "-std=c17"; GNU17 => "-std=gnu17"; }
+standardFlag = \{ C99 => "-std=c99"; C11 => "-std=c11"; C17 => "-std=c17"; GNU11 => "-std=gnu11"; GNU17 => "-std=gnu17"; }
 
 defineFlag : Definition -> Text
 defineFlag = \{ Define key => "-D${key}"; DefineAs key value => "-D${key}=${value}"; }
@@ -65,6 +65,7 @@ Library : T.Platform -> Type
 Library target ::= {
   External : P.Path P.Store P.File -> Library target;
   Installed : P.Path P.Output P.File -> Library target;
+  Runtime : P.Path P.Output P.Directory -> Text -> Library target;
 }
 
 library : (target : T.Platform) -> P.Path P.Store P.File -> Library target
@@ -73,6 +74,10 @@ library = target => file => External file
 -- Inside an install check the producer has not yet become a store input.
 outputLibrary : (target : T.Platform) -> P.Path P.Output P.File -> Library target
 outputLibrary = target => file => Installed file
+
+-- A companion executable must find its sibling shared object after installation.
+outputShared : (target : T.Platform) -> P.Path P.Output P.Directory -> Text -> Library target
+outputShared = target => dir => name => Runtime dir name
 
 Executable : T.Platform -> Type
 Executable target ::= {
@@ -122,13 +127,17 @@ compileCommands : {target : T.Platform} -> {mode : Relocation}
                 -> Code target mode -> List (Code target mode) -> List (Process.Command P.Search)
 compileCommands = first => rest => Task.flatten (compilePlan first rest)
 
-libraryPath : {target : T.Platform} -> Library target -> Text
-libraryPath = \{ External file => P.render file; Installed file => B.destination file; }
+libraryArgs : {target : T.Platform} -> Library target -> List Text
+libraryArgs = \{
+  External file => [P.render file];
+  Installed file => [B.destination file];
+  Runtime dir name => ["-Xlinker", "-rpath", "-Xlinker", B.destination dir, B.destination (P.file dir name)];
+}
 
 linkCommand : {target : T.Platform} -> Executable target -> Process.Command P.Search
 linkCommand = \{ Linked (Driver tool _) output first rest libraries => {
   files = L.map (obj => P.render (objectPath obj)) (listCons first rest);
-  Process.command tool (L.concat [["-o", P.render output], files, L.map libraryPath libraries])
+  Process.command tool (L.concat [["-o", P.render output], files, L.concat (L.map libraryArgs libraries)])
 }; }
 
 schedule : {target : T.Platform} -> Executable target -> Task.Plan (Process.Command P.Search)
@@ -143,11 +152,12 @@ commands : {target : T.Platform} -> Executable target -> List (Process.Command P
 commands = exe => Task.flatten (schedule exe)
 
 {
-  Standard = Standard, C99 = C99, C11 = C11, C17 = C17, GNU17 = GNU17,
+  Standard = Standard, C99 = C99, C11 = C11, C17 = C17, GNU11 = GNU11, GNU17 = GNU17,
   Definition = Definition, Define = Define, DefineAs = DefineAs,
   Options = Options, defaults = defaults, Compiler = Compiler, compiler = compiler,
   Relocation = Relocation, Ordinary = Ordinary, PIC = PIC, Code = Code,
   tool = tool, compilePIC = compilePIC, compileCommands = compileCommands,
+  outputShared = outputShared, linkCommand = linkCommand,
   outputLibrary = outputLibrary, compilePlan = compilePlan, schedule = schedule,
   Source = Source, Unit = Unit, Object = Object, compile = compile,
   Library = Library, library = library, Executable = Executable, link = link,

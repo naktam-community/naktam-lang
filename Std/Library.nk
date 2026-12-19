@@ -46,12 +46,37 @@ hasArchive = \{ Static => True; Shared => False; Both => True; }
 hasShared : Linkage -> Bool
 hasShared = \{ Static => False; Shared => True; Both => True; }
 
+-- A consumer chooses one of the products the producer actually builds.
+Selection : Linkage -> Type
+Selection kind ::= { PickArchive : Selection kind; PickShared : Selection kind; }
+
+useArchive : (kind : Linkage) -> ?{hasArchive kind === True} -> Selection kind
+useArchive = kind => PickArchive
+
+useShared : (kind : Linkage) -> ?{hasShared kind === True} -> Selection kind
+useShared = kind => PickShared
+
+isShared : {kind : Linkage} -> Selection kind -> Bool
+isShared = \{ PickArchive => False; PickShared => True; }
+
+localLibrary : (target : T.Platform) -> {kind : Linkage} -> Layout -> Selection kind -> C.Library target
+localLibrary = target => names => {
+  dir = P.dir P.output "lib";
+  \{
+    PickArchive => C.outputLibrary target (P.file dir names.archive);
+    PickShared => C.outputShared target dir names.shared;
+  }
+}
+
 Plan : T.Platform -> Linkage -> Type
 Plan ::= {
   Archive : {target : T.Platform} -> {mode : C.Relocation}
           -> Archiver target -> Objects target mode -> Plan target Static;
   Dynamic : {target : T.Platform} -> C.Compiler target -> SharedOptions
           -> Objects target C.PIC -> Plan target Shared;
+  -- Some libraries require distinct visibility or definitions for each product.
+  Separate : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
+           -> Objects target C.Ordinary -> Objects target C.PIC -> Plan target Both;
   Dual : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
        -> Objects target C.PIC -> Plan target Both;
 }
@@ -82,6 +107,8 @@ schedule : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target ki
 schedule = names => \{
   Archive ar objs => L.append (compile objs) (Task.serial [archive names ar objs]);
   Dynamic cc opts objs => L.append (compile objs) (Task.serial [shared names cc opts objs]);
+  Separate ar cc opts plain pic => L.concat [compile plain, compile pic,
+    Task.serial [archive names ar plain, shared names cc opts pic]];
   Dual ar cc opts objs => L.append (compile objs)
     (Task.serial [archive names ar objs, shared names cc opts objs]);
 }
@@ -94,7 +121,9 @@ commands = names => plan => Task.flatten (schedule names plan)
   Objects = Objects, Inputs = Inputs, Archiver = Archiver, archiver = archiver,
   archiveName = archiveName, linkName = linkName,
   Layout = Layout, layout = layout, SharedOptions = SharedOptions, defaults = defaults,
-  hasArchive = hasArchive, hasShared = hasShared,
+  Selection = Selection, useArchive = useArchive, useShared = useShared, isShared = isShared,
+  localLibrary = localLibrary,
+  Separate = Separate, hasArchive = hasArchive, hasShared = hasShared,
   Linkage = Linkage, Static = Static, Shared = Shared, Both = Both, Plan = Plan,
   Archive = Archive, Dynamic = Dynamic, Dual = Dual, schedule = schedule, commands = commands,
 }

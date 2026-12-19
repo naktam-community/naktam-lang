@@ -13,6 +13,13 @@ cc = C.compiler Native.host (P.tool "gcc") options
 compile = stem => C.compilePIC cc (source stem)
 objects = Lib.Inputs (compile "bitwise") [compile "framing"]
 
+metadata : Export.Package Lib.Shared
+metadata = {
+  name = "Ogg", style = Export.Camel, compatibility = Export.SameMajor,
+  templateDir = P.dir P.work "cmake", changes = Export.standardIncludes "Ogg",
+  first = Export.Library "Ogg::ogg" (Lib.useShared Lib.Shared) [], rest = [],
+}
+
 -- The pinned Linux system provides all three headers and fixed-width types.
 configure : Text -> List File.Rewrite
 configure = version => {
@@ -28,20 +35,19 @@ configure = version => {
     File.Change "@prefix@" prefix, File.Change "@exec_prefix@" "${prefix}/bin",
     File.Change "@libdir@" "${prefix}/lib", File.Change "@includedir@" "${prefix}/include",
     File.Change "@VERSION@" version,
-  ], Export.configure "Ogg"]
+  ]]
 }
 
-files : Text -> Lib.Layout -> List Native.Resource
-files = version => names => {
+files : List Native.Resource
+files = {
   doc = P.dir P.work "doc";
   html = P.dir (P.dir (P.dir (P.dir P.output "share") "doc") "ogg") "html";
   pc = P.dir (P.dir P.output "lib") "pkgconfig";
-  target = { package = "Ogg", target = "Ogg::ogg", names = names };
-  L.append [
+  [
     Native.Copy { source = P.file P.work "ogg.pc", destination = P.file pc "ogg.pc" },
     Native.Directory doc html "Makefile.*",
     Native.Directory (P.dir doc "libogg") (P.dir html "libogg") "*.am",
-  ] (Export.files target version)
+  ]
 }
 
 -- Upstream embeds a standalone test driver in each translation unit.
@@ -61,7 +67,7 @@ plan = {
   src = Src.libogg, api = S.interface "ogg" headers, headerRoot = include,
   -- libtool current:revision:age = 8:6:8, independent of the source version.
   abi = "0", binaryVersion = version => "0.8.6",
-  products = Lib.Dynamic cc Lib.defaults objects, files = files, configure = configure,
+  suites = [], products = Lib.Dynamic cc Lib.defaults objects, files = files, exports = [metadata], configure = configure,
   check = names => L.append (selfTest "bitwise") (selfTest "framing"),
 }
 

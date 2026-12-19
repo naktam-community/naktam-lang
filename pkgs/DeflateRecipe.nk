@@ -1,0 +1,95 @@
+!{
+  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
+  C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+  File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
+}
+
+options = override C.defaults {
+  standard = C.GNU11, flags = ["-O2", "-I."], definitions = [C.Define "NDEBUG"],
+}
+cc = C.compiler Native.host (P.tool "gcc") options
+shared = C.compiler Native.host (P.tool "gcc") (override options {
+  flags = listCons "-fvisibility=hidden" options.flags,
+  definitions = listCons (C.Define "LIBDEFLATE_DLL") options.definitions,
+})
+
+-- CPU feature detection is selected for the declared target, not the evaluator.
+cpu : T.Platform -> Text
+cpu = \{ T.Linux T.X86_64 => "x86"; T.Linux T.AArch64 => "arm"; }
+lib = P.dir P.work "lib"
+first = C.Unit lib "utils"
+features = C.Unit (P.dir lib (cpu Native.host)) "cpu_features"
+rest = listCons features (L.map (C.Unit lib) [
+  "deflate_compress", "deflate_decompress", "adler32", "zlib_compress",
+  "zlib_decompress", "crc32", "gzip_compress", "gzip_decompress",
+])
+plain = Lib.Inputs (C.compile cc first) (L.map (C.compile cc) rest)
+pic = Lib.Inputs (C.compilePIC shared first) (L.map (C.compilePIC shared) rest)
+products = Lib.Separate (Lib.archiver Native.host (P.tool "ar")) shared Lib.defaults plain pic
+
+programs = P.dir P.work "programs"
+programOptions = override options { definitions = listCons (C.Define "HAVE_CONFIG_H") options.definitions }
+driver = C.compiler Native.host (P.tool "gcc") programOptions
+compile : C.Compiler Native.host -> Text -> C.Object Native.host
+compile = compiler => stem => C.compile compiler (C.Unit programs stem)
+
+-- Only the test objects see zlib headers and only their links receive libz.a.
+suite : P.Path P.Store P.Directory -> C.Library Native.host -> Native.Suite Lib.Both
+suite = include => zlib => {
+  tester = C.compiler Native.host (P.tool "gcc") (override programOptions {
+    flags = listCons "-I${P.render include}" programOptions.flags,
+  });
+  entry = purpose => stem => { name = stem, main = compile tester stem, purpose = purpose };
+  tests = L.map (entry (Native.Test [])) [
+    "test_checksums", "test_custom_malloc", "test_incomplete_codes", "test_invalid_streams",
+    "test_litrunlen_overflow", "test_overread", "test_slow_decompression", "test_trailing_bytes",
+  ];
+  {
+    cc = driver, use = Lib.useArchive Lib.Both,
+    common = { objects = L.map (compile driver) ["prog_util", "tgetopt"], libraries = [] },
+    testing = { objects = [compile tester "test_util"], libraries = [zlib] },
+    first = { name = "libdeflate-gzip", main = compile driver "gzip", purpose = Native.Publish ["libdeflate-gunzip"] },
+    rest = L.append (L.map (entry Native.BuildOnly) ["benchmark", "checksum"]) tests,
+  }
+}
+
+metadata : Export.Package Lib.Both
+metadata = {
+  name = "libdeflate", style = Export.Dashed, compatibility = Export.AnyNewer,
+  templateDir = P.work, changes = [],
+  first = Export.Library "libdeflate::libdeflate_static" (Lib.useArchive Lib.Both) [],
+  rest = [Export.Library "libdeflate::libdeflate_shared" (Lib.useShared Lib.Both) ["LIBDEFLATE_DLL"]],
+}
+
+configure : Text -> List File.Rewrite
+configure = version => {
+  prefix = B.destination P.output;
+  -- These interfaces are available on the pinned Linux/glibc toolchain.
+  feature = name => File.Change "#cmakedefine ${name}" "#define ${name} 1";
+  [File.Template (P.file programs "config.h.in") (P.file programs "config.h") (L.map feature [
+    "HAVE_CLOCK_GETTIME", "HAVE_FUTIMENS", "HAVE_POSIX_FADVISE", "HAVE_POSIX_MADVISE",
+    "HAVE_STAT_NANOSECOND_PRECISION",
+  ]), File.Template (P.file P.work "libdeflate.pc.in") (P.file P.work "libdeflate.pc") [
+    File.Change "@CMAKE_INSTALL_PREFIX@" prefix, File.Change "@PROJECT_VERSION@" version,
+    File.Change "@CMAKE_PKGCONFIG_INCLUDEDIR@" "${prefix}/include",
+    File.Change "@CMAKE_PKGCONFIG_LIBDIR@" "${prefix}/lib",
+  ]]
+}
+
+files = {
+  pc = P.dir (P.dir P.output "lib") "pkgconfig";
+  [Native.Copy { source = P.file P.work "libdeflate.pc", destination = P.file pc "libdeflate.pc" }]
+}
+
+headers = ["libdeflate.h"]
+plan : {provided : List Text} -> {kind : Lib.Linkage}
+     -> ?{Lib.hasArchive kind === True} -> ?{Requires ["zlib.h", "zconf.h"] provided}
+     -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libdeflate" "deflate" headers Lib.Both
+plan = zlib => {
+  src = Src.libdeflate, api = S.interface "deflate" headers, headerRoot = P.work,
+  abi = "0", binaryVersion = version => "0", products = products,
+  suites = [suite (S.includeDirectory zlib) (S.staticLibrary zlib)],
+  files = files, exports = [metadata], configure = configure, check = names => [],
+}
+
+{ plan = plan }

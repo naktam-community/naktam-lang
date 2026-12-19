@@ -1,6 +1,6 @@
 !{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
 
 main = inputs => {
-  pkgs = Catalog.build (S.toolchain inputs);
+  pkgs = Catalog.build (S.nativeTools inputs);
   merge pkgs { default = pkgs.hello }
 }

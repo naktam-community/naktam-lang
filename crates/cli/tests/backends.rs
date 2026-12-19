@@ -184,7 +184,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             .unwrap()
             .iter()
             .any(|part| part["Output"]["Input"] == "cmake");
-        assert_eq!(cmake, matches!(name.as_str(), "libdeflate" | "xxhash"));
+        assert!(!cmake, "{name} still uses CMake");
     }
     // Native builds should not fall back to configure, Make or genericBuild.
     let native_args = |name: &str| {
@@ -196,14 +196,92 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                 arg.as_array()
                     .unwrap()
                     .iter()
-                    .map(|part| part["Literal"].as_str().unwrap())
+                    .map(|part| {
+                        if let Some(text) = part["Literal"].as_str() {
+                            text
+                        } else {
+                            assert_eq!(name, "libdeflate");
+                            assert_eq!(part["Output"], exports["zlib"]);
+                            "<zlib>"
+                        }
+                    })
                     .collect()
             })
             .collect();
         assert!(!args[1].contains("genericBuild"));
-        assert!(!args.iter().any(|a| a == "make" || a == "./configure"));
+        assert!(
+            !args
+                .iter()
+                .any(|a| matches!(a.as_str(), "make" | "./configure" | "cmake"))
+        );
         args
     };
+    let xxhash = native_args("xxhash");
+    assert_eq!(xxhash.iter().filter(|a| *a == "-c").count(), 7);
+    assert!(xxhash.iter().any(|a| a == "-rpath"));
+    assert!(!xxhash.iter().any(|a| a == "ar"));
+    let deflate = native_args("libdeflate");
+    assert_eq!(deflate.iter().filter(|a| *a == "-fPIC").count(), 10);
+    assert_eq!(
+        deflate
+            .iter()
+            .filter(|a| *a == "./programs/prog_util.c")
+            .count(),
+        1
+    );
+    assert_eq!(
+        deflate
+            .iter()
+            .filter(|a| *a == "./programs/test_util.c")
+            .count(),
+        1
+    );
+    assert_eq!(
+        deflate
+            .iter()
+            .filter(|a| *a == "./lib/x86/cpu_features.c")
+            .count(),
+        2
+    );
+    assert!(!deflate.iter().any(|a| a == "./lib/arm/cpu_features.c"));
+    // The installed gzip program uses its own archive. Only test helpers and
+    // the eight test cases can see the comparison library from zlib.
+    let mut tests = Vec::new();
+    let mut cmd = Vec::new();
+    let mut args = deflate[3..].iter();
+    while let Some(tag) = args.next() {
+        match tag.as_str() {
+            "arg" => cmd.push(args.next().unwrap().as_str()),
+            "join" => assert!(cmd.is_empty()),
+            "run" | "spawn" => {
+                if cmd.starts_with(&["gcc", "-o"]) {
+                    assert!(cmd.iter().any(|a| a.ends_with("/lib/libdeflate.a")));
+                    assert_eq!(
+                        cmd.contains(&"<zlib>/lib/libz.a"),
+                        cmd[2] != "./libdeflate-gzip"
+                    );
+                }
+                if cmd.first() == Some(&"env") {
+                    tests.push(cmd[1]);
+                }
+                cmd.clear();
+            }
+            _ => panic!("unexpected tag {tag}"),
+        }
+    }
+    assert_eq!(
+        tests,
+        [
+            "./test_checksums",
+            "./test_custom_malloc",
+            "./test_incomplete_codes",
+            "./test_invalid_streams",
+            "./test_litrunlen_overflow",
+            "./test_overread",
+            "./test_slow_decompression",
+            "./test_trailing_bytes"
+        ]
+    );
     let tree = native_args("tree");
     assert_eq!(tree.iter().filter(|a| *a == "spawn").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
@@ -223,7 +301,6 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     for (name, field, dep) in [
         ("ed", "nativeBuildInputs", "lzip"),
         ("libpng", "propagatedBuildInputs", "zlib"),
-        ("libdeflate", "buildInputs", "zlib"),
         ("libvorbis", "propagatedBuildInputs", "libogg"),
     ] {
         let deps: Vec<_> = node(name)["env"][field]
@@ -237,33 +314,31 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
 }
 
 #[test]
-fn base_catalog_needs_only_bash_and_stdenv() {
-    let graph = |entry: &str| {
+fn entire_catalog_needs_only_bash_and_stdenv() {
+    let graph = |entry: &str, inputs: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_naktam"))
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../pkgs"))
             .env("PATH", "")
-            .args(["graph", entry, "bash", "stdenv"])
+            .args(["graph", entry])
+            .args(inputs)
             .output()
             .unwrap()
     };
-    let result = graph("base.nk");
+    let result = graph("main.nk", &["bash", "stdenv"]);
     assert!(
         result.status.success(),
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let base: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(base["nodes"].as_array().unwrap().len(), 22);
-    let exports = base["outputs"].as_object().unwrap();
-    assert_eq!(exports.len(), 12);
-    assert!(exports.contains_key("libogg") && exports.contains_key("libvorbis"));
-    assert_eq!(exports["default"], exports["hello"]);
-    assert!(exports.contains_key("libpng") && exports.contains_key("ed"));
-    let result = graph("main.nk");
-    assert!(!result.status.success());
-    assert!(
-        String::from_utf8_lossy(&result.stderr).contains(r#"Requires ["bash", "stdenv", "cmake"]"#)
-    );
+    let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 26);
+    assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
+    assert_eq!(graph("base.nk", &["bash", "stdenv"]).stdout, result.stdout);
+    for only in ["bash", "stdenv"] {
+        let result = graph("main.nk", &[only]);
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(r#"Requires ["bash", "stdenv"]"#));
+    }
 }
 
 #[test]
@@ -279,6 +354,8 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "ZlibRecipe.nk",
         "OggRecipe.nk",
         "CMakeExport.nk",
+        "DeflateRecipe.nk",
+        "XxhashRecipe.nk",
         "naktam.lock",
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
@@ -286,7 +363,6 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     let program = r#"!{ Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
-  cmake = P.cmakeTool inputs;
   z = S.buildLibrary tools C.zlib;
   hello = S.build tools C.hello;
   ogg = S.buildLibrary tools C.libogg;
@@ -303,17 +379,14 @@ main = inputs => {
         ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
         ("C.libpng ogg", r#"Installed "zlib" "z""#),
-        (
-            "C.libdeflate cmake (S.artifact z)",
-            r#"Installed "zlib" "z""#,
-        ),
+        ("C.libdeflate (S.artifact z)", r#"Installed "zlib" "z""#),
         (r#"S.header z "absent.h""#, r#"Member "absent.h""#),
         (
             r#"(x : S.Installed "zlib" "z" ["zconf.h"] Lib.Both) => C.libpng x"#,
             r#"Requires ["zlib.h", "zconf.h"]"#,
         ),
         (
-            r#"(x : S.Installed "zlib" "z" ["zlib.h"] Lib.Both) => C.libdeflate cmake x"#,
+            r#"(x : S.Installed "zlib" "z" ["zlib.h"] Lib.Both) => C.libdeflate x"#,
             r#"Requires ["zlib.h", "zconf.h"]"#,
         ),
         (
@@ -322,7 +395,18 @@ main = inputs => {
         ),
         ("S.TestVersion tools.bash", "Path.Output"),
         ("C.gnum4 tools.stdenv", "Path.Executable"),
-        ("C.libdeflate tools.stdenv z", "Phases.CMakeTool"),
+        (
+            r#"(p : S.Installed "zlib" "z" ["zlib.h", "zconf.h"] Lib.Shared) => C.libdeflate p"#,
+            "cannot establish evidence",
+        ),
+        (
+            "override C.xxhash { suites = (C.libdeflate z).suites }",
+            "Std.Library.Shared",
+        ),
+        (
+            "override C.xxhash { exports = (C.libdeflate z).exports }",
+            "Std.Library.Shared",
+        ),
         ("S.staticLibrary ogg", "cannot establish evidence"),
         (
             r#"(p : S.Installed "libogg" "ogg" ["ogg/config_types.h", "ogg/ogg.h", "ogg/os_types.h"] Lib.Static) => C.libvorbis p"#,
@@ -344,7 +428,8 @@ main = inputs => {
             r#"(p : S.Installed "libogg" "ogg" ["ogg/ogg.h", "ogg/os_types.h"] Lib.Shared) => C.libvorbis p"#,
             r#""ogg/config_types.h""#,
         ),
-        ("C.xxhash tools.bash", "Phases.CMakeTool"),
+        (r#"P.CMake tools.stdenv ".." []"#, "Phases.CMakeTool"),
+        ("P.cmakeTool inputs", r#"Member "cmake""#),
         ("S.Link hello", "Artifact Stdenv.Library"),
         ("S.Link (S.output (S.artifact ogg))", "found Drv"),
         (
@@ -352,11 +437,11 @@ main = inputs => {
             r#"Source Stdenv.Program "lzip""#,
         ),
         (
-            r#"override (C.xxhash cmake) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
+            r#"override (C.libpng z) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
             "Checks Stdenv.Library",
         ),
         (
-            r#"P.CMake cmake ".." [{ key = "X", enabled = "yes" }]"#,
+            r#"(cmake : P.CMakeTool) => P.CMake cmake ".." [{ key = "X", enabled = "yes" }]"#,
             "expected Bool",
         ),
     ] {

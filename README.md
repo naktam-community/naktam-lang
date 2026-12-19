@@ -61,9 +61,9 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds and 13 fixed-output downloads**. Only `bash`, `stdenv` and `cmake` come from [inputs.nix](pkgs/inputs.nix), down from 22 direct pins. These three still have transitive dependencies. The result is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds and 13 fixed-output downloads**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
-[base.nk](pkgs/base.nk) builds **11 packages with only `bash` and `stdenv`**: `hello`, `tree`, `which`, `gnused`, `gnum4`, `lzip`, `ed`, `zlib`, `libpng`, `libogg` and `libvorbis`. The common builder no longer takes CMake. Only `P.CMake` plans require a `CMakeTool`, obtained from an input named `cmake`. The full catalog adds `libdeflate` and `xxhash`. `bench.py --verify` checks the registered base dependencies and verifies that the two entry points produce identical derivations for all 11 common packages.
+[inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
 [Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `NativePlan name` and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
 
@@ -77,16 +77,16 @@ libpng = zlib => override (S.plan Src.libpng) {
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z` and the declared headers must include both files, in any order. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Ten packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `zlib` and `libogg` use the native C plans below. Compiler flags and dependency lists still use stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Eight packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `zlib`, `libogg`, `xxhash` and `libdeflate` use the native C plans below. No catalog recipe invokes CMake. Compiler flags and dependency lists still use stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
 | `tree` | Typed C compilation, linking and installation without Make or `genericBuild` |
 | `hello`, `which`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
 | `lzip`, `ed` | A `.tar.lz` source requires `Artifact Program "lzip"`; unpacking adds the native tool dependency |
-| `zlib`, `libpng`, `libdeflate` | One native static/shared build of `zlib`, propagated by `libpng` and private to `libdeflate` |
+| `zlib`, `libpng`, `libdeflate` | One native static/shared build of `zlib`, propagated by `libpng` and used only by test code in `libdeflate` |
 | `libogg`, `libvorbis` | Native shared-only library, required Ogg headers and propagation of `libogg` |
-| `xxhash` | CMake with a non-root project directory |
+| `xxhash` | Shared library with a companion executable and installed manual |
 
 From the repository root:
 
@@ -95,8 +95,7 @@ nix develop
 cargo build --release --locked -p naktam-cli
 target/release/naktam graph pkgs/main.nk  # works without the Nix store
 python3 pkgs/bench.py --verify           # provision and check pins; register, don't build
-target/release/naktam graph pkgs/base.nk bash stdenv
-target/release/naktam build pkgs/base.nk $(grep -E '^(bash|stdenv)=' pkgs/naktam.lock) --output ed
+target/release/naktam build pkgs/main.nk --output ed
 result/bin/ed --version
 ```
 
@@ -121,11 +120,11 @@ main = {
 
 `C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native adapter accepts only `Linux X86_64`.
 
-[Native.nk](pkgs/Native.nk) executes the plan in one derivation. It still uses Bash and the pinned stdenv for tool lookup, unpacking and output fixups. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog with only two input names. After provisioning the pins above:
+[Native.nk](pkgs/Native.nk) executes the plan in one derivation. It still uses Bash and the pinned stdenv for tool lookup, unpacking and output fixups. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
 
 ```sh
 target/release/naktam graph pkgs/tree.nk bash stdenv
-target/release/naktam build pkgs/tree.nk $(grep -E '^(bash|stdenv)=' pkgs/naktam.lock)
+target/release/naktam build pkgs/tree.nk
 result/bin/tree -J --noreport result/bin
 ```
 
@@ -138,13 +137,20 @@ result/bin/tree -J --noreport result/bin
 The build compiles and runs upstream's `example` and `minigzip` against the installed library in three configurations: static, shared and static with 64-bit file offsets. Each also checks a compression round trip. As with `tree`, the [standalone zlib entry](pkgs/zlib.nk) needs no CMake pin. `bench.py --verify` checks that both standalone derivations match the catalog.
 
 ```sh
-target/release/naktam build pkgs/zlib.nk $(grep -E '^(bash|stdenv)=' pkgs/naktam.lock)
+target/release/naktam build pkgs/zlib.nk
 ls -l result/lib
 ```
 
 [OggRecipe.nk](pkgs/OggRecipe.nk) builds just the shared library and runs both upstream self-tests. It separates the source version (`1.3.6`) from the library filename (`libogg.so.0.8.6`) and SONAME (`libogg.so.0`). `S.staticLibrary ogg` is a type error because the installed linkage is `Lib.Shared`. `libvorbis` asks for evidence that the provider includes a shared library and all three Ogg headers. It accepts a dual provider too.
 
-[CMakeExport.nk](pkgs/CMakeExport.nk) generates metadata for downstream CMake consumers without invoking CMake during the Ogg build. The full benchmark uses the pinned CMake separately to check version selection and compile, link and run a small C consumer of `Ogg::ogg`.
+### Tools and tests built with a library
+
+`Native.Suite kind` describes a group of C programs that use one of the package's installed libraries. `Lib.useArchive kind` requires evidence that the producer builds an archive; `Lib.useShared kind` requires a shared object. These selections are also used by the library targets in [CMakeExport.nk](pkgs/CMakeExport.nk). For example, `Lib.useArchive Lib.Shared` fails before any derivation is registered.
+
+- [XxhashRecipe.nk](pkgs/XxhashRecipe.nk) uses `Lib.useShared Lib.Shared` to link `xxhsum`. The linker records the installed library directory as a runtime search path. The build then runs the installed executable's `--version` sanity checks.
+- [DeflateRecipe.nk](pkgs/DeflateRecipe.nk) uses `Lib.Separate` for ordinary and PIC object sets with different symbol visibility. It chooses the CPU feature source by target. `Lib.useArchive Lib.Both` selects the static library for the tools. The suite publishes `libdeflate-gzip` and its hard-link alias `libdeflate-gunzip`, compiles two uninstalled helpers and runs eight upstream tests. Common objects are compiled once. Test objects get the zlib include path and archive directly from the typed provider; the published tool does not link to zlib.
+
+The full benchmark obtains CMake separately from the pinned nixpkgs revision **only for consumer testing**. It checks version selection, runs the exported `xxHash::xxhsum` target, and compiles and runs C clients of `Ogg::ogg`, `xxHash::xxhash` and both libdeflate targets. `--verify` skips this test and does not need a CMake pin.
 
 ### Scheduling independent work
 
@@ -306,7 +312,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
-| [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `layout`, `schedule`, `commands` |
+| [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |

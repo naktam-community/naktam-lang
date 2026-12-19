@@ -69,6 +69,54 @@ installLibraries = kind => names => {
     ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }
 
+-- One library can ship tools, run tests and build uninstalled helpers.
+-- Compile common objects once. Only test programs see the test dependencies.
+Purpose ::= { Publish : List Text -> Purpose; Test : List Text -> Purpose; BuildOnly : Purpose; }
+Program : Type
+Program = { name : Text, main : C.Object host, purpose : Purpose }
+
+Support : Type
+Support = { objects : List (C.Object host), libraries : List (C.Library host) }
+
+noSupport : Support
+noSupport = { objects = [], libraries = [] }
+
+Suite : Lib.Linkage -> Type
+Suite = kind => {
+  cc : C.Compiler host, use : Lib.Selection kind, common : Support, testing : Support,
+  first : Program, rest : List Program,
+}
+
+finish : Program -> List (Process.Command P.Search)
+finish = prog => {
+  path = P.render (P.executable P.work prog.name);
+  dest = name => B.destination (P.bin P.output name);
+  alias = name => Process.command (P.tool "ln") ["--", dest prog.name, dest name];
+  (\{
+    Publish aliases => listCons (Process.command (P.tool "install") ["-Dm755", "--", path, dest prog.name])
+      (L.map alias aliases);
+    Test args => [Process.command (P.tool "env") (listCons path args)];
+    BuildOnly => [];
+  }) prog.purpose
+}
+
+programs : {kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan (Process.Command P.Search)
+programs = names => suite => {
+  first = suite.first;
+  all = listCons first suite.rest;
+  others = L.concat [L.map (p => p.main) suite.rest, suite.common.objects, suite.testing.objects];
+  lib = Lib.localLibrary host names suite.use;
+  link = (prog : Program) => {
+    extra = (\{ Publish _ => noSupport; _ => suite.testing; }) prog.purpose;
+    objects = L.append extra.objects suite.common.objects;
+    libs = listCons lib (L.append suite.common.libraries extra.libraries);
+    C.linkCommand (C.link suite.cc (P.executable P.work prog.name) prog.main objects libs)
+  };
+  L.concat [C.compilePlan first.main others,
+    Task.map link (Task.parallelBy (prog => prog.name) first suite.rest),
+    Task.serial (L.concat (L.map finish all))]
+}
+
 -- The adapter knows nothing about C, compiler flags or the files to install.
 -- A value (even the literal "run") is never interpreted as an instruction.
 encode : Text -> Process.Command P.Search -> List Text
@@ -126,6 +174,8 @@ prepare = shell => steps => Process.command shell
   (L.append ["-ec", launcher, "naktam-native"] (Task.interpret (encode "run") batch steps))
 
 {
+  Purpose = Purpose, Publish = Publish, Test = Test, BuildOnly = BuildOnly,
+  Program = Program, Support = Support, noSupport = noSupport, Suite = Suite, programs = programs,
   Resource = Resource, Copy = Copy, Document = Document, Directory = Directory,
   installResource = installResource,
   host = host, DataFile = DataFile, schedule = schedule, prepare = prepare,

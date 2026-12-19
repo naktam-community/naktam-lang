@@ -1,0 +1,62 @@
+!{
+  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
+  C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
+}
+
+cli = P.dir P.work "cli"
+cc = C.compiler Native.host (P.tool "gcc") (override C.defaults {
+  standard = C.GNU17, flags = ["-O3", "-I."], definitions = [C.Define "NDEBUG", C.Define "XXH_EXPORT"],
+})
+objects = Lib.Inputs (C.compilePIC cc (C.Unit P.work "xxhash")) []
+compile = stem => C.compile cc (C.Unit cli stem)
+program : Native.Program
+program = { name = "xxhsum", main = compile "xxhsum", purpose = Native.Publish [] }
+
+suite : Native.Suite Lib.Shared
+suite = {
+  cc = cc, use = Lib.useShared Lib.Shared, first = program, rest = [],
+  common = { libraries = [], objects = L.map compile [
+    "xsum_arch", "xsum_os_specific", "xsum_output", "xsum_sanity_check", "xsum_bench",
+  ] }, testing = Native.noSupport,
+}
+
+metadata : Export.Package Lib.Shared
+metadata = {
+  name = "xxHash", style = Export.Camel, compatibility = Export.AnyNewer,
+  templateDir = P.dir (P.dir P.work "build") "cmake", changes = [],
+  first = Export.Library "xxHash::xxhash" (Lib.useShared Lib.Shared) ["XXH_EXPORT"],
+  rest = [Export.Binary "xxHash::xxhsum" program.name],
+}
+
+configure : Text -> List File.Rewrite
+configure = version => {
+  prefix = B.destination P.output;
+  [File.Template (P.file P.work "libxxhash.pc.in") (P.file P.work "libxxhash.pc") [
+    File.Change "@PREFIX@" prefix, File.Change "@EXECPREFIX@" "\${prefix}",
+    File.Change "@INCLUDEDIR@" "${prefix}/include", File.Change "@LIBDIR@" "${prefix}/lib",
+    File.Change "@VERSION@" version,
+  ]]
+}
+
+files = {
+  pc = P.dir (P.dir P.output "lib") "pkgconfig";
+  man = P.dir (P.dir (P.dir P.output "share") "man") "man1";
+  [
+    Native.Copy { source = P.file P.work "libxxhash.pc", destination = P.file pc "libxxhash.pc" },
+    Native.Copy { source = P.file cli "xxhsum.1", destination = P.file man "xxhsum.1" },
+  ]
+}
+
+headers = ["xxhash.h", "xxh3.h"]
+plan : S.LibraryPlan "xxhash" "xxhash" headers Lib.Shared
+plan = {
+  src = Src.xxhash, api = S.interface "xxhash" headers, headerRoot = P.work,
+  abi = "0", binaryVersion = version => version,
+  products = Lib.Dynamic cc Lib.defaults objects, suites = [suite], files = files,
+  exports = [metadata], configure = configure,
+  -- The upstream --version path also runs XSUM_sanityCheck.
+  check = names => [Cmd.command (P.tool "env") [B.destination (P.bin P.output program.name), "--version"]],
+}
+
+{ plan = plan }

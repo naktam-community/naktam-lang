@@ -340,6 +340,18 @@ main = EXPR"#;
         argv("Lib.Archive ar plain"),
         r#"[["cc", "-std=c11", "-c", "-o", "./test.o", "./test.c"], ["ar", "rcs", "./libz.a", "./test.o"]]"#
     );
+    let split = argv("Lib.Separate ar cc Lib.defaults plain inputs");
+    assert_eq!(split.matches(r#""-c""#).count(), 2);
+    assert!(split.contains(r#"["ar", "rcs", "./libz.a", "./test.o"]"#));
+    assert!(split.contains(r#""./libz.so.1.4", "./.pic/test.o""#));
+    reject(
+        &src("Lib.useArchive Lib.Shared"),
+        "cannot establish evidence",
+    );
+    reject(
+        &src("Lib.useShared Lib.Static"),
+        "cannot establish evidence",
+    );
     let dual = argv("Lib.Dual ar cc Lib.defaults inputs");
     assert_eq!(dual.matches("\"-fPIC\"").count(), 1);
     assert!(dual.contains(r#"["ar", "rcs", "./libz.a", "./.pic/test.o"]"#));
@@ -349,6 +361,7 @@ main = EXPR"#;
         dual.replace(r#"["ar", "rcs", "./libz.a", "./.pic/test.o"], "#, "")
     );
     for bad in [
+        "Lib.Separate ar cc Lib.defaults plain plain",
         "Lib.Dual ar cc Lib.defaults plain",
         "Lib.Dynamic cc Lib.defaults plain",
         "Lib.Inputs pic [ordinary]",

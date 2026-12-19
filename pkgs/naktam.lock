@@ -1,4 +1,3 @@
 # naktam.lock v1
 bash=/nix/store/jhrzjjj77iys0dk34qds20w8zqp02vnv-bash-5.3p20.drv
-cmake=/nix/store/r43pihvcfbhz5y3jw5n7mhdhp3wm0qa3-cmake-4.5.0.drv
 stdenv=/nix/store/1kjr80bjha6j2r1d316zflxdn0p2qv1c-stdenv-linux.drv

@@ -1,53 +1,91 @@
-!{ File = "Std/File.nk", Lib = "Std/Library.nk", Native = "Native.nk", P = "Std/Path.nk" }
+!{
+  File = "Std/File.nk", Lib = "Std/Library.nk", Native = "Native.nk",
+  P = "Std/Path.nk", L = "Std/List.nk",
+}
 
--- Produce consumer metadata, not a CMake build. The imported target uses
--- the same filenames as the native install and resolves them relocatably.
-SharedTarget : Type
-SharedTarget = { package : Text, target : Text, names : Lib.Layout }
+-- Render relocatable consumer metadata, without using CMake to build it.
+Target : Lib.Linkage -> Type
+Target kind ::= {
+  Library : Text -> Lib.Selection kind -> List Text -> Target kind;
+  Binary : Text -> Text -> Target kind;
+}
+Style ::= { Camel : Style; Dashed : Style; }
+Compatibility ::= { SameMajor : Compatibility; AnyNewer : Compatibility; }
+Package : Lib.Linkage -> Type
+Package = kind => {
+  name : Text, style : Style, compatibility : Compatibility,
+  templateDir : P.Path P.Work P.Directory, changes : List File.Substitution,
+  first : Target kind, rest : List (Target kind),
+}
+
+suffixes : Style -> { config : Text, version : Text, targets : Text }
+suffixes = \{
+  Camel => { config = "Config", version = "ConfigVersion", targets = "Targets" };
+  Dashed => { config = "-config", version = "-config-version", targets = "-targets" };
+}
 
 here = "\${CMAKE_CURRENT_LIST_DIR}"
 prefix = "\${_naktam_prefix}"
+config : {kind : Lib.Linkage} -> Package kind -> P.Path P.Work P.File
+config = pkg => P.file P.work "${pkg.name}${(suffixes pkg.style).config}.cmake"
 
-config = (packageName : Text) => P.file P.work "${packageName}Config.cmake"
-
--- For packages with no optional components and a standard include directory.
-configure : Text -> File.Rewrite
-configure = name => {
-  src = P.file (P.dir P.work "cmake") "${name}Config.cmake.in";
+configure : {kind : Lib.Linkage} -> Package kind -> File.Rewrite
+configure = pkg => {
+  src = P.file pkg.templateDir "${pkg.name}${(suffixes pkg.style).config}.cmake.in";
   init = "get_filename_component(PACKAGE_PREFIX_DIR \"${here}/../../..\" ABSOLUTE)";
-  required = "foreach(component IN LISTS ${name}_FIND_COMPONENTS)\n  if(${name}_FIND_REQUIRED_\${component})\n    set(${name}_FOUND FALSE)\n  endif()\nendforeach()";
-  File.Template src (config name) [
-    File.Change "@PACKAGE_INIT@" init,
-    File.Change "@PACKAGE_CMAKE_INSTALL_FULL_INCLUDEDIR@" "\${PACKAGE_PREFIX_DIR}/include",
-    File.Change "check_required_components(${name})" required,
-  ]
+  File.Template src (config pkg) (listCons (File.Change "@PACKAGE_INIT@" init) pkg.changes)
 }
 
-targets : SharedTarget -> Text
-targets = spec => """
-  if(TARGET ${spec.target})
-    return()
-  endif()
-  get_filename_component(_naktam_prefix "${here}/../../.." ABSOLUTE)
-  add_library(${spec.target} SHARED IMPORTED)
-  set_target_properties(${spec.target} PROPERTIES
-    INTERFACE_INCLUDE_DIRECTORIES "${prefix}/include")
-  include("${here}/${spec.package}Targets-release.cmake")
-  unset(_naktam_prefix)
-"""
+-- For packages with no optional components and a standard include directory.
+standardIncludes = (name : Text) => [
+  File.Change "@PACKAGE_CMAKE_INSTALL_FULL_INCLUDEDIR@" "\${PACKAGE_PREFIX_DIR}/include",
+  File.Change "check_required_components(${name})" "foreach(component IN LISTS ${name}_FIND_COMPONENTS)\n  if(${name}_FIND_REQUIRED_\${component})\n    set(${name}_FOUND FALSE)\n  endif()\nendforeach()",
+]
 
-release : SharedTarget -> Text
-release = spec => """
-  set_property(TARGET ${spec.target} APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
-  set_target_properties(${spec.target} PROPERTIES
-    IMPORTED_LOCATION_RELEASE "${prefix}/lib/${spec.names.shared}"
-    IMPORTED_SONAME_RELEASE "${spec.names.soname}")
-"""
+identifier : {kind : Lib.Linkage} -> Target kind -> Text
+identifier = \{ Library name _ _ => name; Binary name _ => name; }
 
--- Same-major package compatibility for the pinned 64-bit native platform.
-sameMajor : Text -> Text
-sameMajor = version => {
+concat : List Text -> Text
+concat = xs => foldList (x => rest => "${x}${rest}") "" xs
+
+declare : {kind : Lib.Linkage} -> Target kind -> Text
+declare = target => {
+  name = identifier target;
+  library = mode => "  add_library(${name} ${mode} IMPORTED)\n  set_target_properties(${name} PROPERTIES\n    INTERFACE_INCLUDE_DIRECTORIES \"${prefix}/include\")\n";
+  define = flag => "  set_property(TARGET ${name} APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS \"${flag}\")\n";
+  (\{
+    Library _ use flags => {
+      mode = (\{ True => "SHARED"; False => "STATIC"; }) (Lib.isShared use);
+      concat (listCons (library mode) (L.map define flags))
+    };
+    Binary _ _ => "  add_executable(${name} IMPORTED)\n";
+  }) target
+}
+
+release : {kind : Lib.Linkage} -> Lib.Layout -> Target kind -> Text
+release = names => target => {
+  name = identifier target;
+  properties = (\{
+    Library _ use _ => (\{
+      True => { path = "lib/${names.shared}", extra = "\n    IMPORTED_SONAME_RELEASE \"${names.soname}\"" };
+      False => { path = "lib/${names.archive}", extra = "\n    IMPORTED_LINK_INTERFACE_LANGUAGES_RELEASE \"C\"" };
+    }) (Lib.isShared use);
+    Binary _ exe => { path = "bin/${exe}", extra = "" };
+  }) target;
+  """
+    set_property(TARGET ${name} APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
+    set_target_properties(${name} PROPERTIES
+      IMPORTED_LOCATION_RELEASE "${prefix}/${properties.path}"${properties.extra})
+  """
+}
+
+versionFile : Compatibility -> Text -> Text
+versionFile = compatibility => version => {
   major = "\${_naktam_major}";
+  policy = (\{
+    SameMajor => { min = "PACKAGE_FIND_VERSION_MAJOR EQUAL _naktam_major", max = "PACKAGE_FIND_VERSION_MAX_MAJOR EQUAL _naktam_major", openMax = "PACKAGE_FIND_VERSION_MAX VERSION_LESS_EQUAL _naktam_next" };
+    AnyNewer => { min = "TRUE", max = "TRUE", openMax = "TRUE" };
+  }) compatibility;
   """
     set(PACKAGE_VERSION "${version}")
     string(REGEX MATCH "^[0-9]+" _naktam_major "${version}")
@@ -55,34 +93,46 @@ sameMajor = version => {
     set(PACKAGE_VERSION_COMPATIBLE FALSE)
     if(CMAKE_SIZEOF_VOID_P AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
       set(PACKAGE_VERSION_UNSUITABLE TRUE)
-    elseif(PACKAGE_FIND_VERSION_MAJOR EQUAL _naktam_major AND
-           NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
+    elseif(${policy.min} AND NOT PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)
       if(NOT PACKAGE_FIND_VERSION_RANGE)
         set(PACKAGE_VERSION_COMPATIBLE TRUE)
         if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
           set(PACKAGE_VERSION_EXACT TRUE)
         endif()
       elseif(PACKAGE_FIND_VERSION_RANGE_MAX STREQUAL "EXCLUDE")
-        if(PACKAGE_FIND_VERSION_MAX VERSION_LESS_EQUAL _naktam_next AND
-           PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX)
+        if(${policy.openMax} AND PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION_MAX)
           set(PACKAGE_VERSION_COMPATIBLE TRUE)
         endif()
-      elseif(PACKAGE_FIND_VERSION_MAX_MAJOR EQUAL _naktam_major AND
-             PACKAGE_VERSION VERSION_LESS_EQUAL PACKAGE_FIND_VERSION_MAX)
+      elseif(${policy.max} AND PACKAGE_VERSION VERSION_LESS_EQUAL PACKAGE_FIND_VERSION_MAX)
         set(PACKAGE_VERSION_COMPATIBLE TRUE)
       endif()
     endif()
   """
 }
 
-files : SharedTarget -> Text -> List Native.Resource
-files = spec => version => {
-  dir = P.dir (P.dir (P.dir P.output "lib") "cmake") spec.package;
-  file = suffix => P.file dir "${spec.package}${suffix}.cmake";
-  [Native.Copy { source = config spec.package, destination = file "Config" },
-   Native.Document (file "ConfigVersion") (sameMajor version),
-   Native.Document (file "Targets") (targets spec),
-   Native.Document (file "Targets-release") (release spec)]
+files : {kind : Lib.Linkage} -> Text -> Lib.Layout -> Package kind -> List Native.Resource
+files = version => names => pkg => {
+  dir = P.dir (P.dir (P.dir P.output "lib") "cmake") pkg.name;
+  file = suffix => P.file dir "${pkg.name}${suffix}.cmake";
+  suffix = suffixes pkg.style;
+  all = listCons pkg.first pkg.rest;
+  targets = """
+    if(TARGET ${identifier pkg.first})
+      return()
+    endif()
+    get_filename_component(_naktam_prefix "${here}/../../.." ABSOLUTE)
+    ${concat (L.map declare all)}
+    include("${here}/${pkg.name}${suffix.targets}-release.cmake")
+    unset(_naktam_prefix)
+  """;
+  [Native.Copy { source = config pkg, destination = file suffix.config },
+   Native.Document (file suffix.version) (versionFile pkg.compatibility version),
+   Native.Document (file suffix.targets) targets,
+   Native.Document (file "${suffix.targets}-release") (concat (L.map (target => "${release names target}\n") all))]
 }
 
-{ SharedTarget = SharedTarget, configure = configure, files = files }
+{
+  Package = Package, Library = Library, Binary = Binary,
+  Camel = Camel, Dashed = Dashed, SameMajor = SameMajor, AnyNewer = AnyNewer,
+  configure = configure, standardIncludes = standardIncludes, files = files,
+}

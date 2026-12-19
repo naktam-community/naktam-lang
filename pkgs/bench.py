@@ -30,7 +30,7 @@ def measure(label, command, runs, cwd=HERE):
     print(f'{label:34} {median(samples):8.3f} s  (n={runs})', flush=True)
 
 
-def compare_sources(direct, upstream, base, pins):
+def compare_sources(direct, upstream, pins):
     # Nix gives equal store paths to equal flat pins with the same file name.
     # GitHub/GitLab recipes instead pin the unpacked tree. Check those after
     # realization, outside the timers, without building the upstream fetcher.
@@ -52,11 +52,9 @@ def compare_sources(direct, upstream, base, pins):
         elif src != pin['path']:
             raise SystemExit(f'{name}: archive differs from the upstream fixed output')
     # Check actual store edges, not just the arguments supplied to the CLI.
-    base_drvs = {Path(path).name for path in base.values()}
-    base_deps = {dep for drv in base_drvs for dep in data[drv]['inputs']['drvs']}
-    external = base_deps - base_drvs - fetches
+    external = {Path(dep).name for dep in deps} - set(data) - fetches
     if external != {Path(pins[name]).name for name in ('bash', 'stdenv')}:
-        raise SystemExit(f'unexpected external base dependencies: {sorted(external)}')
+        raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
     return trees
 
 
@@ -72,8 +70,9 @@ def check_trees(trees):
                 raise SystemExit(f'{name}: unpacked source differs from the upstream tree')
 
 
-def check_ogg_consumer(ogg, cmake_drv):
-    # CMake is a consumer here, never a build input of the Ogg recipe.
+def check_consumers(packages, cmake_drv):
+    # CMake is a consumer here, never a build input to the catalog.
+    ogg = packages['libogg']
     cmake = Path(run(BUILD + ['--print-out-paths', cmake_drv + '^out']).strip()) / 'bin/cmake'
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -89,19 +88,34 @@ get_target_property(location Ogg::ogg IMPORTED_LOCATION_RELEASE)
 if(NOT location STREQUAL "${PREFIX}/lib/libogg.so.0.8.6")
   message(FATAL_ERROR "unexpected Ogg library: ${location}")
 endif()
-add_executable(consumer main.c)
-target_link_libraries(consumer PRIVATE Ogg::ogg)
+find_package(xxHash 0.8 CONFIG REQUIRED PATHS "${XXHASH}" NO_DEFAULT_PATH)
+find_package(libdeflate 1.0 CONFIG REQUIRED PATHS "${DEFLATE}" NO_DEFAULT_PATH)
+add_custom_target(check_tool ALL COMMAND xxHash::xxhsum --version)
+foreach(kind IN ITEMS static shared)
+  add_executable(consumer_${kind} main.c)
+  target_link_libraries(consumer_${kind} PRIVATE Ogg::ogg xxHash::xxhash libdeflate::libdeflate_${kind})
+endforeach()
 ''')
         (root / 'main.c').write_text('''#include <ogg/ogg.h>
+#include <xxhash.h>
+#include <libdeflate.h>
+#ifndef XXH_EXPORT
+#error Missing xxHash interface definitions
+#endif
 int main(void) {
     ogg_sync_state state;
-    return ogg_sync_init(&state) || ogg_sync_clear(&state);
+    struct libdeflate_compressor *c = libdeflate_alloc_compressor(6);
+    if (!c) return 1;
+    libdeflate_free_compressor(c);
+    return XXH_versionNumber() != XXH_VERSION_NUMBER || ogg_sync_init(&state) || ogg_sync_clear(&state);
 }
 ''')
         version = ogg.name.split('-libogg-')[1]
-        run([cmake, '-S', '.', '-B', 'build', f'-DPREFIX={ogg}', f'-DEXPECTED={version}'], root)
+        run([cmake, '-S', '.', '-B', 'build', f'-DPREFIX={ogg}', f'-DEXPECTED={version}',
+             f"-DXXHASH={packages['xxhash']}", f"-DDEFLATE={packages['libdeflate']}"], root)
         run([cmake, '--build', 'build'], root)
-        run([root / 'build/consumer'], root)
+        for kind in ('static', 'shared'):
+            run([root / f'build/consumer_{kind}'], root)
 
 
 def smoke(drvs, results, cmake_drv):
@@ -133,7 +147,23 @@ def smoke(drvs, results, cmake_drv):
     for doc in ('index.html', 'libogg/index.html', 'rfc3533.txt'):
         if not (ogg / 'share/doc/ogg/html' / doc).is_file():
             raise SystemExit(f'missing Ogg documentation: {doc}')
-    check_ogg_consumer(ogg, cmake_drv)
+    check_consumers(packages, cmake_drv)
+    programs = packages['libdeflate'] / 'bin'
+    if not (programs / 'libdeflate-gzip').samefile(programs / 'libdeflate-gunzip'):
+        raise SystemExit('gunzip is not an alias of gzip')
+    with TemporaryDirectory() as tmp:
+        sample = Path(tmp) / 'sample'
+        payload = bytes(range(256)) * 32
+        sample.write_bytes(payload)
+        run([programs / 'libdeflate-gzip', sample], tmp)
+        if sample.exists() or gzip.decompress(sample.with_suffix('.gz').read_bytes()) != payload:
+            raise SystemExit('invalid gzip output')
+        run([programs / 'libdeflate-gunzip', sample.with_suffix('.gz')], tmp)
+        if sample.read_bytes() != payload:
+            raise SystemExit('gzip round trip failed')
+    refs = run(['nix-store', '-q', '--references', packages['libdeflate']]).splitlines()
+    if str(packages['zlib']) in refs:
+        raise SystemExit('test-only zlib leaked into installed libdeflate')
     zlib = packages['zlib']
     version = zlib.name.split('-zlib-')[1]
     shared = zlib / 'lib' / ('libz.so.' + version)
@@ -182,8 +212,7 @@ def main():
     direct = json.loads(run(add))
     native_inputs = [f'{key}={pins[key]}' for key in ('bash', 'stdenv')]
     base = json.loads(run([cli, 'add', 'base.nk', *native_inputs]))
-    extra = {'libdeflate', 'xxhash'}
-    if base != {key: path for key, path in direct.items() if key not in extra}:
+    if base != direct:
         raise SystemExit('two-input base catalog differs from the full catalog')
     for name in ('tree', 'zlib'):
         standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
@@ -200,12 +229,12 @@ def main():
       else pkgs.${name}))'''
     upstream = EVAL + [prefix + selection]
     sources = 'builtins.mapAttrs (_: p: { path = p.src.outPath; inherit (p.src) outputHashMode outputHash; }) '
-    trees = compare_sources(direct, json.loads(run(EVAL + [prelude + sources + selection])), base, pins)
+    trees = compare_sources(direct, json.loads(run(EVAL + [prelude + sources + selection])), pins)
     native = json.loads(run(upstream))
     for name, drv in direct.items():
         if drv == native[name] or drv.split('-', 1)[1] != native[name].split('-', 1)[1]:
             raise SystemExit(f'{name}: expected an independent build of the same version')
-    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs ({len(base)-1} with just bash and stdenv): '
+    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs (bash and stdenv): '
           'lock, versions, '
           f'{len(direct) - len(trees)} flat sources and emitted derivations agree', flush=True)
     if args.verify:
@@ -217,7 +246,8 @@ def main():
     # even when all upstream binaries are already in the local store.
     results = json.loads(run(BUILD + ['--json', *port]))
     check_trees(trees)
-    smoke(direct, results, pins['cmake'])
+    consumer_cmake = json.loads(run(EVAL + [prelude + 'pkgs.cmake.drvPath']))
+    smoke(direct, results, consumer_cmake)
     print(f'{len(trees)} unpacked sources match; smoke tests passed', flush=True)
     run(BUILD + original)
     if args.rebuild:

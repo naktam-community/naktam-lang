@@ -1,4 +1,5 @@
 !{
+  Xx = "XxhashRecipe.nk", Deflate = "DeflateRecipe.nk",
   Ogg = "OggRecipe.nk", Lib = "Std/Library.nk", Zlib = "ZlibRecipe.nk",
   C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
   S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk",
@@ -67,17 +68,7 @@ libpng = zlib => override (S.plan Src.libpng) {
   propagates = [S.Link (S.artifact zlib)], checks = S.Test,
 }
 
-libdeflate : P.CMakeTool -> {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
-           -> S.Installed "zlib" "z" headers Lib.Both -> S.Plan S.Library "libdeflate"
-libdeflate = cmake => zlib => override (S.plan Src.libdeflate) {
-  links = [S.Link (S.artifact zlib)], checks = S.Test,
-  backend = P.CMake cmake ".." [{ key = "LIBDEFLATE_BUILD_TESTS", enabled = True }],
-}
-
-xxhash = (cmake : P.CMakeTool) => override (S.plan Src.xxhash) {
-  backend = P.CMake cmake "../build/cmake" [],
-}
-
+xxhash = Xx.plan
 libogg = Ogg.plan
 
 libvorbis : {headers : List Text} -> {kind : Lib.Linkage}
@@ -89,13 +80,12 @@ libvorbis = ogg => override (S.plan Src.libvorbis) {
   propagates = [S.Link (S.artifact ogg)], checks = S.Test,
 }
 
--- The base set has no CMake capability. Keep zlib indexed for consumers
--- outside the set, and erase indices only in the exported outputs.
-base = (tools : S.NativeTools) => {
+-- All recipes now use the same two bootstrap tools.
+build = (tools : S.NativeTools) => {
   lzipPkg = S.build tools lzip;
   zlibPkg = S.buildLibrary tools zlib;
   ogg = S.buildLibrary tools libogg;
-  { zlib = zlibPkg, outputs = {
+  {
     hello = S.output (S.build tools hello),
     tree = S.output (S.buildNative tools tree),
     which = S.output (S.build tools which),
@@ -107,22 +97,15 @@ base = (tools : S.NativeTools) => {
     libpng = S.output (S.build tools (libpng zlibPkg)),
     libogg = S.output (S.artifact ogg),
     libvorbis = S.output (S.build tools (libvorbis ogg)),
-  } }
-}
-
-build = (all : S.Toolchain) => {
-  tools = all.native;
-  core = base tools;
-  merge core.outputs {
-    libdeflate = S.output (S.build tools (libdeflate all.cmake core.zlib)),
-    xxhash = S.output (S.build tools (xxhash all.cmake)),
+    libdeflate = S.output (S.artifact (S.buildLibrary tools (Deflate.plan zlibPkg))),
+    xxhash = S.output (S.artifact (S.buildLibrary tools xxhash)),
   }
 }
 
 {
   hello = hello, tree = tree, which = which, gnused = gnused,
   gnum4 = gnum4, lzip = lzip, ed = ed, zlib = zlib,
-  libpng = libpng, libdeflate = libdeflate, xxhash = xxhash, libogg = libogg,
+  libpng = libpng, libdeflate = Deflate.plan, xxhash = xxhash, libogg = libogg,
   libvorbis = libvorbis,
-  base = base, build = build,
+  build = build,
 }
