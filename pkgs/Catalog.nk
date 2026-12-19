@@ -1,0 +1,103 @@
+!{ S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk" }
+
+-- Plans are ordinary values. Recipes needing another package take that
+-- specific artifact rather than a store path or an untyped package set.
+hello = override (S.plan Src.hello) {
+  parallel = True, checks = S.TestVersion "hello",
+}
+
+tree = override (S.plan Src.tree) {
+  backend = P.Make ["CC=cc", "PREFIX=$(out)"],
+}
+
+-- GCC 15+ needs prototypes (the two edits from which's gcc15.patch).
+which = override (S.plan Src.which) {
+  parallel = True,
+  edits = [
+    P.replace "getopt.c" "char *getenv();" "char *getenv(const char*);",
+    P.replace "getopt.h" "extern int getopt();" "extern int getopt(int, char * const [], const char *);",
+  ],
+}
+
+-- Use the release's man page instead of regenerating it with Perl.
+gnused = override (S.plan Src.gnused) {
+  edits = [P.replace "Makefile.in" "doc/sed.1: sed/sed$(EXEEXT) .version $(srcdir)/doc/sed.x" "doc/sed.1:"],
+}
+
+gnum4 = (bash : Drv) => override (S.plan Src.gnum4) {
+  parallel = True,
+  edits = [P.replace "build-aux/config.guess" "/usr/bin/uname" "uname"],
+  backend = P.Configure ["--with-syscmd-shell=${bash.out}/bin/bash"] [],
+  cflags = ["-Wno-error=format-security"],
+}
+
+lzip = override (S.plan Src.lzip) {
+  parallel = True, checks = S.Test,
+  backend = P.Configure ["CPPFLAGS=-DNDEBUG", "CFLAGS=-O3", "CXXFLAGS=-O3", "CXX=c++"] [],
+}
+
+ed = (lzip : S.Artifact S.Program "lzip") => override (S.plan (Src.ed lzip)) {
+  backend = P.Configure ["CC=cc"] [], checks = S.Test,
+}
+
+-- Native Linux: no MinGW or Darwin patches. Keep all libraries in out.
+zlib = override (S.plan Src.zlib) {
+  parallel = True, checks = S.Test, cflags = ["-static-libgcc"],
+  edits = [P.replace "zlib.pc.in" "Libs: -L\${libdir} -L\${sharedlibdir} -lz" "Libs: -lz"],
+  backend = P.Configure ["--enable-shared"] ["PREFIX=", "pkgconfigdir=$(out)/share/pkgconfig"],
+}
+
+libpng = (zlib : S.Artifact S.Library "zlib") => override (S.plan Src.libpng) {
+  propagates = [S.Link zlib], checks = S.Test,
+}
+
+libdeflate = (zlib : S.Artifact S.Library "zlib") => override (S.plan Src.libdeflate) {
+  links = [S.Link zlib], checks = S.Test,
+  backend = P.CMake ".." [{ key = "LIBDEFLATE_BUILD_TESTS", enabled = True }],
+}
+
+xxhash = override (S.plan Src.xxhash) {
+  backend = P.CMake "../build/cmake" [],
+}
+
+libogg = override (S.plan Src.libogg) {
+  backend = P.CMake ".." [{ key = "BUILD_SHARED_LIBS", enabled = True }],
+}
+
+libvorbis = (libogg : S.Artifact S.Library "libogg") => override (S.plan Src.libvorbis) {
+  backend = P.Configure ["--with-ogg=${(S.output libogg).out}"] [],
+  propagates = [S.Link libogg], checks = S.Test,
+}
+
+-- The only place that assembles a graph and erases the indices for export.
+build = (tools : S.Toolchain) => {
+  helloPkg = S.build tools hello;
+  treePkg = S.build tools tree;
+  whichPkg = S.build tools which;
+  gnusedPkg = S.build tools gnused;
+  gnum4Pkg = S.build tools (gnum4 tools.bash);
+  lzipPkg = S.build tools lzip;
+  edPkg = S.build tools (ed lzipPkg);
+  zlibPkg = S.build tools zlib;
+  libpngPkg = S.build tools (libpng zlibPkg);
+  libdeflatePkg = S.build tools (libdeflate zlibPkg);
+  xxhashPkg = S.build tools xxhash;
+  liboggPkg = S.build tools libogg;
+  libvorbisPkg = S.build tools (libvorbis liboggPkg);
+
+  {
+    hello = S.output helloPkg, tree = S.output treePkg, which = S.output whichPkg,
+    gnused = S.output gnusedPkg, gnum4 = S.output gnum4Pkg, lzip = S.output lzipPkg,
+    ed = S.output edPkg, zlib = S.output zlibPkg, libpng = S.output libpngPkg,
+    libdeflate = S.output libdeflatePkg, xxhash = S.output xxhashPkg, libogg = S.output liboggPkg,
+    libvorbis = S.output libvorbisPkg,
+  }
+}
+
+{
+  hello = hello, tree = tree, which = which, gnused = gnused,
+  gnum4 = gnum4, lzip = lzip, ed = ed, zlib = zlib,
+  libpng = libpng, libdeflate = libdeflate, xxhash = xxhash, libogg = libogg,
+  libvorbis = libvorbis,
+  build = build,
+}

@@ -143,3 +143,157 @@ fn project_defaults_and_overrides_work_without_store_access() {
         );
     }
 }
+
+#[test]
+fn ported_packages_use_sources_and_share_their_dependencies_offline() {
+    let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../pkgs"))
+        .env("PATH", "")
+        .arg("graph")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let exports = graph["outputs"].as_object().unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    let node = |name: &str| &nodes[exports[name]["Node"].as_u64().unwrap() as usize];
+    assert_eq!(exports["default"], exports["hello"]);
+    assert_eq!(nodes.len(), 2 * (exports.len() - 1));
+    let mut sources = std::collections::BTreeSet::new();
+    for name in exports.keys().filter(|k| *k != "default") {
+        let src = node(name)["env"]["src"][0]["Output"]["Node"]
+            .as_u64()
+            .unwrap() as usize;
+        assert!(sources.insert(src));
+        let fetch = &nodes[src];
+        assert_eq!(fetch["builder"][0]["Literal"], "builtin:fetchurl");
+        assert!(fetch["sha256"].as_str().unwrap().starts_with("sha256-"));
+        let url: String = fetch["env"]["url"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["Literal"].as_str().unwrap())
+            .collect();
+        assert!(url.starts_with("https://"));
+        let cmake = node(name)["env"]["nativeBuildInputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part["Output"]["Input"] == "cmake");
+        assert_eq!(
+            cmake,
+            matches!(name.as_str(), "libdeflate" | "libogg" | "xxhash")
+        );
+    }
+    for (name, field, dep) in [
+        ("ed", "nativeBuildInputs", "lzip"),
+        ("libpng", "propagatedBuildInputs", "zlib"),
+        ("libdeflate", "buildInputs", "zlib"),
+        ("libvorbis", "propagatedBuildInputs", "libogg"),
+    ] {
+        let deps: Vec<_> = node(name)["env"][field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|part| part.get("Output"))
+            .collect();
+        assert_eq!(deps, [&exports[dep]]);
+    }
+}
+
+#[test]
+fn package_roles_and_tool_identities_are_checked_before_lowering() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pkgs");
+    for file in [
+        "Catalog.nk",
+        "Stdenv.nk",
+        "Sources.nk",
+        "Phases.nk",
+        "naktam.lock",
+    ] {
+        std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
+    }
+    let program = r#"!{ C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk" }
+main = inputs => {
+  tools = { bash = inputs.bash, stdenv = inputs.stdenv, cmake = inputs.cmake };
+  hello = S.build tools C.hello;
+  ogg = S.build tools C.libogg;
+  EXPR
+}"#;
+    for (expr, expected) in [
+        ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
+        ("C.libpng ogg", r#"Artifact Stdenv.Library "zlib""#),
+        ("S.Link hello", "Artifact Stdenv.Library"),
+        ("S.Link (S.output ogg)", "found Drv"),
+        (
+            "override C.lzip { src = C.hello.src }",
+            r#"Source Stdenv.Program "lzip""#,
+        ),
+        (
+            r#"override C.zlib { checks = S.TestVersion "libz" }"#,
+            "Checks Stdenv.Library",
+        ),
+        (
+            r#"P.CMake ".." [{ key = "X", enabled = "yes" }]"#,
+            "expected Bool",
+        ),
+    ] {
+        std::fs::write(dir.path().join("main.nk"), program.replace("EXPR", expr)).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
+            .current_dir(dir.path())
+            .env("PATH", "")
+            .arg("check")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(expected),
+            "{expr}: {error}"
+        );
+    }
+}
+
+#[test]
+fn fixed_outputs_require_canonical_context_free_sha256() {
+    let src = r#"!{ B = "Std/Build.nk" }
+main = { default = B.fetchurl "source" "https://example.org/s" "sha256-DV9gFUOC/uELEUocNOeF2LH0kgc64tOm97FHaHs2aqA=" }"#;
+    let emitted = run("emit", src, &[]);
+    assert!(emitted.status.success());
+    let nix = String::from_utf8(emitted.stdout).unwrap();
+    assert!(nix.contains(r#"outputHashMode = "flat";"#));
+    assert!(nix.contains(r#"outputHashAlgo = "sha256";"#));
+    for cmd in ["graph", "emit", "add", "build"] {
+        for invalid in [
+            src.replace("sha256-", "sha512-"),
+            src.replace("DV9g", "!V9g"),
+            src.replace("aqA=", "aqB="),
+            src.replace("aqA=", "aqA"),
+        ] {
+            reject(cmd, &invalid, &[], "canonical SHA-256 SRI");
+        }
+        reject(
+            cmd,
+            r#"!{ B = "Std/Build.nk" }
+main = p => { default = B.fetchurl "source" "url" p.hash.out }"#,
+            &["hash"],
+            "context-free text",
+        );
+    }
+    reject(
+        "check",
+        r#"main = drv { name = "x", system = "x", builder = "x", args = [], sha256 = 1 }"#,
+        &[],
+        "expected Text",
+    );
+    reject(
+        "check",
+        r#"main = drv { name = "x", system = "x", builder = "x", args = [], env = { outputHash = "x" } }"#,
+        &[],
+        "reserved environment",
+    );
+}

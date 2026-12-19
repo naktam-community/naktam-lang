@@ -21,6 +21,8 @@ pub enum Part {
 pub type ContextText = Vec<Part>;
 #[derive(Debug, Serialize)]
 pub struct Derivation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
     pub name: String,
     pub system: String,
     pub builder: ContextText,
@@ -227,6 +229,7 @@ impl Machine {
                             BTreeMap::new()
                         };
                         let d = Derivation {
+                            sha256: r.field("sha256").ok().map(|v| v.plain()).transpose()?,
                             env,
                             name: r.field("name")?.plain()?,
                             system: r.field("system")?.plain()?,

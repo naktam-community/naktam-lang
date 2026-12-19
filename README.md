@@ -59,6 +59,66 @@ naktam add examples/main.nk                # register only; print .drv paths as 
 naktam build examples/modular.nk --output modular
 ```
 
+## Building a nixpkgs subset from source
+
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds and 13 fixed-output downloads**. Only `bash`, `stdenv` and `cmake` come from [inputs.nix](pkgs/inputs.nix), down from 22 direct pins. These three still have transitive dependencies. The result is not a bootstrap from scratch.
+
+[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. A plan is data: it can be inspected or changed with `override` before `S.build` creates any derivations. For example:
+
+```haskell
+libpng = (zlib : S.Artifact S.Library "zlib") => override (S.plan Src.libpng) {
+  propagates = [S.Link zlib], checks = S.Test,
+}
+```
+
+Passing `libogg` instead of `zlib` fails even though both are libraries. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
+
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds, boolean CMake options and single-line file edits. The interpreter translates these values into stdenv attributes. The catalog contains no shell scripts; Bash, `stdenv/setup` and `genericBuild` still execute the phases. Configure and Make arguments are whitespace-separated words, not arbitrary command lines.
+
+| Exports | What the recipes exercise |
+| --- | --- |
+| `hello`, `tree`, `which`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
+| `lzip`, `ed` | A `.tar.lz` source requires `Artifact Program "lzip"`; unpacking adds the native tool dependency |
+| `zlib`, `libpng`, `libdeflate` | One shared `zlib`, propagated by `libpng` and private to `libdeflate` |
+| `libogg`, `libvorbis`, `xxhash` | CMake, explicit Ogg prefix and propagation of `libogg` |
+
+From the repository root:
+
+```sh
+nix develop
+cargo build --release --locked -p naktam-cli
+target/release/naktam graph pkgs/main.nk  # works without the Nix store
+python3 pkgs/bench.py --verify           # provision and check pins; register, don't build
+target/release/naktam build pkgs/main.nk --output ed
+result/bin/ed --version
+```
+
+`--verify` checks [naktam.lock](pkgs/naktam.lock), direct/wrapper parity, upstream versions and the ten matching flat source paths without compiling anything. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `python3 pkgs/bench.py --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](pkgs/COPYING).
+
+The port uses one `out` per recipe rather than splitting headers, manuals and libraries. It uses the final Linux stdenv even for bootstrap packages, enables strict dependencies throughout, and selects `libpng` without APNG on both sides. Cross compilation and other platforms are not covered.
+
+### Measuring build speed
+
+```sh
+python3 pkgs/bench.py            # build, smoke-test and measure warm operations
+python3 pkgs/bench.py --rebuild  # also recompile both sets, checking against stored outputs
+```
+
+The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. The upstream comparison imports the pinned nixpkgs expression and forces all 13 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
+
+For source timings the script first realizes all outputs and build dependencies (potentially a substantial download). It then runs `nix build --offline --rebuild` by derivation path with four jobs and three cores per job, once per set. This excludes evaluation, registration and downloads, and does not delete any store paths. Both sets use the same Nix executor. A difference in compilation time can reflect recipe differences and scheduling; it does not measure the speed of the language.
+
+Example local measurements on a Ryzen 5 5600X with Nix 2.35.6, release CLI and nixpkgs `1e69be93f906`:
+
+| Wall time | Naktam port | Upstream nixpkgs |
+| --- | ---: | ---: |
+| Produce all derivation paths | 471 ms | 372 ms |
+| Warm `ed` build including evaluation | 234 ms | 328 ms |
+| Warm store by derivation path, all 13 | 26 ms | 27 ms |
+| Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
+
+`naktam graph` took 21 ms, including verification. Moving downloads into the graph means registering 26 nodes instead of 13. The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs Bash and stdenv in the store, not CMake.
+
 ## Minimal grammar
 
 The parser has no keywords, including contextual declaration words. `module`, `import`, `as`, `export` and `rec` are ordinary identifiers. Files define modules, records describe their public interfaces, and the checker detects recursion. Prelude names and special operations still have their own binding rules.
@@ -189,7 +249,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Vec](Std/Vec.nk) | `Vec`, `Nil`, `Cons`, `singleton`, length-preserving `map`, `head`, `tail`, `toList`, `reindex` |
 | [Std.Equality](Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
-| [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `bash`, `runCommand` |
+| [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `bash`, `runCommand`, `fetchurl` |
 
 `V.head` and `V.tail` require a vector of length `n + 1`, so `V.head V.Nil` fails at check time. `V.reindex` takes an equality proof, not a new length. See [tests/stdlib.nk](tests/stdlib.nk) for a complete program and [the library tests](crates/cli/tests/stdlib.rs) for rejected examples.
 
@@ -232,9 +292,18 @@ main = pkgs => {
 }
 ```
 
-`main` may be a value or a function of package inputs. The checker verifies a function entry against the **actual input names**, even for unused requirements. `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. `merge` instead requires disjoint records and `overlay` prefers the right record.
+`main` may be a value or a function of package inputs. The checker verifies a function entry against the **actual input names**, even for unused requirements. `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `merge` instead requires disjoint records and `overlay` prefers the right record.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. A build returns a record of derivations.
+
+For a fixed-output file, add `sha256 : Text` to the specification (not `env`). `graph`, `emit`, `add` and `build` require a context-free, canonical SHA-256 SRI string. Nix checks the actual file contents. `Build.fetchurl name url sha256` uses `builtin:fetchurl` without any locked inputs; it hashes the downloaded bytes, not an unpacked directory. For example, a standalone `main.nk` with no lock:
+
+```haskell
+!{ Build = "Std/Build.nk" }
+main = { default = Build.fetchurl "hello-2.12.3.tar.gz"
+  "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
+  "sha256-DV9gFUOC/uELEUocNOeF2LH0kgc64tOm97FHaHs2aqA=" }
+```
 
 For a simple build, `Build.runCommand` checks that `bash` is among the inputs. For a customizable recipe, use `Build.bash`, then `Build.rename` or `Build.appendArgs`, optionally add `Build.withEnv`, and pass the result to `package`.
 
@@ -312,4 +381,4 @@ The [soundness regression suite](crates/cli/tests/soundness.rs) pairs invalid pr
 - There is no general tactic engine, unbounded conversion or complete inference. Explicit signatures or motive annotations may be needed. Equality and evidence are deliberately distinct from runtime comparison.
 - Inductives support direct, strictly positive recursive fields with uniform parameters. Mutual recursion, higher-order recursive fields, and general well-founded recursion are not supported. Index refinement is conservative. Naturals and lists retain `foldNat`, `foldList`, `inductNat` and `inductList`.
 - Outside the bundled `Std.*` namespace, modules are sibling files, not a package registry. Incremental checks are cached per importing root, not per expression. References cover open projects and their imported files. Incomplete documents use best-effort completion.
-- Interpolation does not support nested braces. The Nix backend targets single-output, input-addressed derivations on `/nix/store`.
+- Interpolation does not support nested braces. The Nix backend targets single-output derivations on `/nix/store`: input-addressed builds or flat SHA-256 fixed outputs. Treat fixed-output builders as trusted code: they can have network access.

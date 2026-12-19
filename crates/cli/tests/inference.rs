@@ -140,3 +140,20 @@ main = { number = identity 42, text = identity "hello", flag = first (identity T
     reject("identity = x => x\nmain = identity Type", "Type mismatch");
     reject("main = { id = x => x; a = id 1; id True }", "Type mismatch");
 }
+
+#[test]
+fn partial_override_supplies_field_types_without_changing_the_schema() {
+    let src = r#"main = {
+  base = { names = ["a"], count = 3, first = Some 0 };
+  override base { names = [], first = None }
+}"#;
+    assert_eq!(eval(src), "{ count = 3, first = None, names = [] }");
+    let callback = r#"main = {
+  base = { name = "test", f = (x : Nat) => x };
+  updated = override base { f = x => x + 1 };
+  updated.f 9
+}"#;
+    assert_eq!(eval(callback), "10");
+    reject(&src.replace("names = []", "names = [1]"), "expected Text");
+    reject(&src.replace("names = []", "other = 1"), "preserve field");
+}

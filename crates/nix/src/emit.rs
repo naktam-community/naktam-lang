@@ -72,6 +72,10 @@ pub fn emit(program: &Verified) -> Result<String> {
                 write!(out, " {}", render(arg))?;
             }
             out.push_str(" ];\n");
+            if let Some(hash) = &d.sha256 {
+                writeln!(out, "    outputHash = {};", quote(hash))?;
+                out.push_str("    outputHashAlgo = \"sha256\";\n    outputHashMode = \"flat\";\n");
+            }
             for (k, value) in &d.env {
                 writeln!(out, "    {} = {};", quote(k), render(value))?;
             }

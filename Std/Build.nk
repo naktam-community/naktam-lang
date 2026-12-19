@@ -19,11 +19,18 @@ withEnv = env => r => merge r { env = env }
 bash : Drv -> Text -> Text -> Text -> Recipe
 bash = shell => system => name => script => recipe name system "${shell.out}/bin/bash" ["-c", script]
 
+-- A flat file checked by the store. No shell, curl or nixpkgs input.
+fetchurl : Text -> Text -> Text -> Drv
+fetchurl = name => url => sha256 => package {
+  name = name, system = "builtin", builder = "builtin:fetchurl", args = [],
+  env = { url = url }, sha256 = sha256,
+}
+
 runCommand : {keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Drv
 runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
 
 {
   Recipe = Recipe, recipe = recipe, rename = rename,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,
-  runCommand = runCommand,
+  runCommand = runCommand, fetchurl = fetchurl,
 }

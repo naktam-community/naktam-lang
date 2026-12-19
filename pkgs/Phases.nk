@@ -1,0 +1,69 @@
+!{ L = "Std/List.nk", B = "Std/Bool.nk" }
+
+-- The selected build system owns its options and tool requirements.
+Switch : Type
+Switch = { key : Text, enabled : Bool }
+
+Backend ::= {
+  Configure : List Text -> List Text -> Backend;
+  Make : List Text -> Backend;
+  CMake : Text -> List Switch -> Backend;
+}
+
+-- Keep dependencies as contextual Text values until the last step.
+words : List Text -> Text
+words = xs => foldList (x => rest => "${x} ${rest}") "" xs
+
+bit : Bool -> Text
+bit = b => B.choose b "1" ""
+
+cmakeFlag : Switch -> Text
+cmakeFlag = s => {
+  value = B.choose s.enabled "ON" "OFF";
+  "-D${s.key}:BOOL=${value}"
+}
+
+Flags : Type
+Flags = {
+  configureFlags : Text, makeFlags : Text, dontConfigure : Text,
+  cmakeDir : Text, cmakeFlags : Text, nativeBuildInputs : Text,
+}
+
+empty : Flags
+empty = {
+  configureFlags = "", makeFlags = "", dontConfigure = "",
+  cmakeDir = "", cmakeFlags = "", nativeBuildInputs = "",
+}
+
+flags : Drv -> Backend -> Flags
+flags = cmake => \{
+  Configure args make => override empty { configureFlags = words args, makeFlags = words make };
+  Make make => override empty { dontConfigure = "1", makeFlags = words make };
+  CMake dir switches => override empty {
+    nativeBuildInputs = cmake.out, cmakeDir = dir, cmakeFlags = words (L.map cmakeFlag switches),
+  };
+}
+
+-- One line per field. Read as data rather than evaluating interpolated shell.
+Edit : Type
+Edit = { file : Text, before : Text, after : Text }
+
+replace : Text -> Text -> Text -> Edit
+replace = file => before => after => { file = file, before = before, after = after }
+
+edits : List Edit -> Text
+edits = xs => foldList (e => rest => "${e.file}\n${e.before}\n${e.after}\n${rest}") "" xs
+
+postPatch = """
+  while IFS= read -r file && [[ -n "$file" ]]; do
+    IFS= read -r before
+    IFS= read -r after
+    substituteInPlace "$file" --replace-fail "$before" "$after"
+  done <<< "$edits"
+"""
+
+{
+  Backend = Backend, Configure = Configure, Make = Make, CMake = CMake,
+  flags = flags, bit = bit, words = words,
+  Edit = Edit, replace = replace, edits = edits, postPatch = postPatch,
+}

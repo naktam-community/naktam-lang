@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Exercise the port against the nixpkgs revision in the repository's flake.lock."""
+
+import argparse
+import gzip
+import json
+from pathlib import Path
+from statistics import median
+import subprocess
+import tarfile
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+
+HERE = Path(__file__).resolve().parent
+EVAL = ['nix', 'eval', '--offline', '--impure', '--json', '--expr']
+BUILD = ['nix', 'build', '--no-link', '--max-jobs', '4', '--cores', '3']
+
+
+def run(command, cwd=HERE):
+    return subprocess.check_output(command, cwd=cwd, text=True)
+
+
+def measure(label, command, runs, cwd=HERE):
+    samples = []
+    for _ in range(runs):
+        start = perf_counter()
+        run(command, cwd)
+        samples.append(perf_counter() - start)
+    print(f'{label:34} {median(samples):8.3f} s  (n={runs})', flush=True)
+
+
+def compare_sources(direct, upstream):
+    # Nix gives equal store paths to equal flat pins with the same file name.
+    # GitHub/GitLab recipes instead pin the unpacked tree. Check those after
+    # realization, outside the timers, without building the upstream fetcher.
+    data = json.loads(run(['nix', 'derivation', 'show', *direct.values()]))['derivations']
+    deps = {'/nix/store/' + dep for d in data.values() for dep in d['inputs']['drvs']}
+    inputs = json.loads(run(['nix', 'derivation', 'show', *sorted(deps)]))['derivations']
+    trees = {}
+    for name, drv in direct.items():
+        recipe = data[Path(drv).name]
+        src = recipe['env']['src']
+        fetch, = (dep for dep in recipe['inputs']['drvs'] if inputs[dep]['env']['out'] == src)
+        if inputs[fetch]['builder'] != 'builtin:fetchurl':
+            raise SystemExit(f'{name}: expected a native source fetcher')
+        pin = upstream[name]
+        if pin['outputHashMode'] == 'recursive':
+            trees[name] = ('/nix/store/' + fetch, src, pin['outputHash'])
+        elif src != pin['path']:
+            raise SystemExit(f'{name}: archive differs from the upstream fixed output')
+    return trees
+
+
+def check_trees(trees):
+    # A cached binary can outlive its source archive after garbage collection.
+    if trees:
+        run(BUILD + [drv + '^out' for drv, _, _ in trees.values()])
+    for name, (_, path, expected) in trees.items():
+        with TemporaryDirectory() as tmp, tarfile.open(path) as archive:
+            archive.extractall(tmp, filter='data')
+            root, = Path(tmp).iterdir()
+            if run(['nix', 'hash', 'path', root]).strip() != expected:
+                raise SystemExit(f'{name}: unpacked source differs from the upstream tree')
+
+
+def smoke(drvs, results):
+    paths = {r['drvPath']: Path(r['outputs']['out']) for r in results}
+    packages = {name: paths[drv] for name, drv in drvs.items()}
+    binaries = {
+        'hello': 'hello', 'ed': 'ed', 'gnused': 'sed', 'gnum4': 'm4', 'tree': 'tree',
+        'which': 'which', 'lzip': 'lzip', 'xxhash': 'xxhsum', 'libdeflate': 'libdeflate-gzip',
+    }
+    for name, binary in binaries.items():
+        run([packages[name] / 'bin' / binary, '-V' if name == 'libdeflate' else '--version'])
+    if run(['env', 'LC_ALL=C', packages['hello'] / 'bin/hello']).strip() != 'Hello, world!':
+        raise SystemExit('unexpected greeting')
+    with gzip.open(packages['gnused'] / 'share/man/man1/sed.1.gz', 'rt') as page:
+        if '.SH SYNOPSIS' not in page.read():
+            raise SystemExit('sed installed a placeholder manual')
+    for name, library in [('libpng', 'libpng'), ('libogg', 'libogg'), ('libvorbis', 'libvorbis'), ('zlib', 'libz')]:
+        if not (packages[name] / 'lib' / (library + '.so')).is_file():
+            raise SystemExit(f'missing shared library for {name}')
+    for name, dep in [('libpng', 'zlib'), ('libvorbis', 'libogg')]:
+        propagated = packages[name] / 'nix-support/propagated-build-inputs'
+        if str(packages[dep]) not in propagated.read_text().split():
+            raise SystemExit(f'{name} did not propagate the port of {dep}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cli', type=Path, default=HERE.parent / 'target/release/naktam')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--lock', action='store_true', help='regenerate the bootstrap lock only')
+    mode.add_argument('--verify', action='store_true', help='check pins and wrapper parity without building')
+    mode.add_argument('--rebuild', action='store_true', help='also force both sets to build from source')
+    args = parser.parse_args()
+    cli = args.cli.resolve()
+    archive = json.loads(run(['nix', 'flake', 'archive', '--json', '--no-write-lock-file', '..']))
+    source = archive['inputs']['nixpkgs']['path']
+    # Resolve the flake once, not on every timed invocation.
+    package_set = f'import {source} {{ system = "x86_64-linux"; config = {{}}; overlays = []; }}'
+    prelude = f'let pkgs = {package_set}; inputs = import ./inputs.nix pkgs; in '
+    prefix = prelude + 'builtins.mapAttrs (_: p: p.drvPath) '
+    pins = json.loads(run(EVAL + [prefix + 'inputs']))
+    if args.lock:
+        run([cli, 'lock', *(f'{k}={v}' for k, v in pins.items())])
+        return
+    lock = (HERE / 'naktam.lock').read_text().splitlines()
+    if lock != ['# naktam.lock v1', *(f'{k}={v}' for k, v in sorted(pins.items()))]:
+        raise SystemExit('stale naktam.lock: review the recipes and run with --lock')
+
+    add = [cli, 'add']
+    direct = json.loads(run(add))
+    wrapped = EVAL + [prefix + '((' + run([cli, 'emit']) + ') inputs)']
+    if json.loads(run(wrapped)) != direct:
+        raise SystemExit('direct and emitted derivations differ')
+    if direct.pop('default') != direct['hello']:
+        raise SystemExit('default should alias hello')
+    names = ' '.join(map(json.dumps, direct))
+    selection = '''(pkgs.lib.genAttrs [ ''' + names + ''' ] (name:
+      if name == "libpng" then pkgs.libpng.override { apngSupport = false; }
+      else pkgs.${name}))'''
+    upstream = EVAL + [prefix + selection]
+    sources = 'builtins.mapAttrs (_: p: { path = p.src.outPath; inherit (p.src) outputHashMode outputHash; }) '
+    trees = compare_sources(direct, json.loads(run(EVAL + [prelude + sources + selection])))
+    native = json.loads(run(upstream))
+    for name, drv in direct.items():
+        if drv == native[name] or drv.split('-', 1)[1] != native[name].split('-', 1)[1]:
+            raise SystemExit(f'{name}: expected an independent build of the same version')
+    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs: lock, versions, '
+          f'{len(direct) - len(trees)} flat sources and emitted derivations agree', flush=True)
+    if args.verify:
+        return
+
+    port = [d + '^out' for d in direct.values()]
+    original = [d + '^*' for d in native.values()]
+    # Realize once before timing. --rebuild needs the build dependencies too,
+    # even when all upstream binaries are already in the local store.
+    results = json.loads(run(BUILD + ['--json', *port]))
+    check_trees(trees)
+    smoke(direct, results)
+    print(f'{len(trees)} unpacked sources match; smoke tests passed', flush=True)
+    run(BUILD + original)
+    if args.rebuild:
+        data = json.loads(run(['nix', 'derivation', 'show', *direct.values(), *native.values()]))
+        deps = {'/nix/store/' + drv + '^' + ','.join(spec['outputs'])
+                for d in data['derivations'].values() for drv, spec in d['inputs']['drvs'].items()}
+        run(BUILD + sorted(deps))
+
+    print(run(['nix', '--version']).strip(), '| wall time, median, 4 jobs × 3 cores')
+    measure('Naktam check', [cli, 'check'], 5)
+    measure('Naktam graph (includes check)', [cli, 'graph'], 5)
+    measure('Naktam add (includes graph)', add, 5)
+    measure('Nix eval emitted wrapper + inputs', wrapped, 5)
+    measure('Nix eval upstream drvPaths', upstream, 5)
+    for label, targets in [('Naktam', port), ('upstream', original)]:
+        measure(label + ' warm store, by drv', BUILD + ['--offline', *targets], 5)
+    # Include CLI startup, evaluation, registration and the result symlink.
+    # Use temporary working directories so existing result links are untouched.
+    with TemporaryDirectory() as tmp:
+        measure('Naktam warm build ed', [cli, 'build', HERE / 'main.nk', '--output', 'ed'], 5, tmp)
+        measure('upstream warm build ed', ['nix', 'build', '--offline', '--impure', '--expr',
+                                           f'({package_set}).ed'], 5, tmp)
+    if args.rebuild:
+        for label, targets in [('Naktam', port), ('upstream', original)]:
+            measure(label + ' source rebuild, by drv', BUILD + ['--offline', '--rebuild', *targets], 1)
+
+
+if __name__ == '__main__':
+    main()

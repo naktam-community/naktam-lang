@@ -18,9 +18,7 @@ DRV is an existing /nix/store/*.drv with a static out output.";
 fn write_lock(inputs: &BTreeMap<String, String>) -> Result<()> {
     ensure!(!inputs.is_empty(), "usage: naktam lock KEY=DRV ...");
     let text = lock::encode(inputs)?;
-    for (key, drv) in inputs {
-        naktam_nix::validate_input(drv).with_context(|| format!("cannot pin `{key}`"))?;
-    }
+    naktam_nix::validate_inputs(inputs).context("cannot pin inputs")?;
     let mut tmp = tempfile::NamedTempFile::new_in(".")?;
     tmp.write_all(text.as_bytes())?;
     tmp.persist(lock::FILE)

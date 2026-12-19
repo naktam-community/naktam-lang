@@ -1,0 +1,6 @@
+!{ Catalog = "Catalog.nk" }
+
+main = inputs => {
+  pkgs = Catalog.build { bash = inputs.bash, stdenv = inputs.stdenv, cmake = inputs.cmake };
+  merge pkgs { default = pkgs.hello }
+}

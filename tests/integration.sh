@@ -53,3 +53,7 @@ literal=$("$cli" emit "$tmp/literal.nk")
 wrapped=$(nix eval --raw --expr "(($literal) {}).default.drvPath")
 registered=$("$cli" add "$tmp/literal.nk" | python3 -c 'import json,sys;print(json.load(sys.stdin)["default"])')
 [[ $wrapped == "$registered" ]]
+
+# Register the source recipes, including fixed-output fetchers and shared
+# dependencies, without compiling any of the packages in the normal suite.
+python3 pkgs/bench.py --cli "$cli" --verify

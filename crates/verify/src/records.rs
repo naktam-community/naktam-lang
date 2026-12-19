@@ -100,8 +100,29 @@ impl Checker {
             }
             ("merge" | "overlay" | "override", [x, y]) => {
                 let (l, lt) = self.judge(x, None)?;
+                let lt = self.nf(&lt);
+                // An override is a partial record, but each supplied field has
+                // a known type (including indices and empty list elements).
+                if let ("override", ("Record", [Row(left)]), E::Record(false, fields)) =
+                    (n, lt.named(), &y.kind)
+                {
+                    let mut subset = Fields::new();
+                    for (key, _) in fields {
+                        let ty = left.get(key).ok_or_else(|| {
+                            self.error(
+                                y,
+                                format!("override must preserve field `{key}` and its type"),
+                            )
+                        })?;
+                        subset.insert(key.clone(), ty.clone());
+                    }
+                    // The kernel needs the same expected types to replay lambdas.
+                    let ty = call("Record", [Row(subset)]);
+                    let r = self.check(y, &ty)?.annotated(ty);
+                    return Ok((call(n, [l, r]), lt));
+                }
                 let (r, rt) = self.judge(y, None)?;
-                let (lt, rt) = (self.nf(&lt), self.nf(&rt));
+                let rt = self.nf(&rt);
                 let ("Record", [Row(right)]) = rt.named() else {
                     return Err(err("expected a concrete override record"));
                 };
@@ -137,10 +158,18 @@ impl Checker {
             }
             ("drv" | "package", [x]) => {
                 let mut spec: Fields = spec_fields().into();
-                if let E::Record(false, fields) = &x.kind
-                    && fields.iter().any(|(k, _)| k == "env")
-                {
-                    spec.insert("env".into(), self.meta());
+                if let E::Record(false, fields) = &x.kind {
+                    for (key, _) in fields {
+                        match key.as_str() {
+                            "env" => {
+                                spec.insert(key.clone(), self.meta());
+                            }
+                            "sha256" => {
+                                spec.insert(key.clone(), c("Text"));
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 let (v, t) = if matches!(x.kind, E::Record(false, _)) {
                     self.judge(x, Some(&call("Record", [Row(spec)])))?
@@ -176,7 +205,11 @@ pub(super) fn validate_spec(t: &Term) -> std::result::Result<(), String> {
         }
     }
     for (k, ty) in fields {
-        if k == "env" {
+        if k == "sha256" {
+            if ty != &c("Text") {
+                return Err("sha256 must be Text".to_string());
+            }
+        } else if k == "env" {
             let ("Record", [Row(env)]) = ty.named() else {
                 return Err("env must be a record".to_string());
             };

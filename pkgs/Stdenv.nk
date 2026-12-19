@@ -1,0 +1,115 @@
+!{ B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk" }
+
+Role ::= { Program : Role; Library : Role; }
+
+-- Only build can produce an artifact. A dependency carries its role and
+-- package identity until we lower the plan, not just an output path.
+Artifact : Role -> Text -> Type
+Artifact role name ::= { Built : Drv -> Artifact role name; }
+
+output : {role : Role} -> {name : Text} -> Artifact role name -> Drv
+output = \{ Built d => d; }
+
+LibraryInput ::= { Link : {name : Text} -> Artifact Library name -> LibraryInput; }
+
+libPath : LibraryInput -> Text
+libPath = \{ Link lib => (output lib).out; }
+
+Archive ::= {
+  TarGz : Archive;
+  TarXz : Archive;
+  TarBz2 : Archive;
+  TarLz : Artifact Program "lzip" -> Archive;
+}
+
+suffix : Archive -> Text
+suffix = \{ TarGz => "tar.gz"; TarXz => "tar.xz"; TarBz2 => "tar.bz2"; TarLz tool => "tar.lz"; }
+
+unpack : Archive -> { tool : Text, command : Text }
+unpack = \{
+  TarLz tool => { tool = (output tool).out, command = "tar --lzip -xf \"$curSrc\"" };
+  _ => { tool = "", command = "" };
+}
+
+-- The source declaration fixes both indices. Neither a plan override nor
+-- the build call can relabel an unrelated archive as a required dependency.
+Release : Type
+Release = { version : Text, file : Text, archive : Archive, url : Text, sha256 : Text }
+
+Source : Role -> Text -> Type
+Source role name ::= { Pinned : Release -> Source role name; }
+
+release : {role : Role} -> {name : Text} -> Source role name -> Release
+release = \{ Pinned src => src; }
+
+namedSource : (role : Role) -> (name : Text) -> Text -> Text -> Archive
+            -> (Text -> Text) -> Text -> Source role name
+namedSource = role => name => stem => version => archive => locate => sha256 => {
+  ext = suffix archive;
+  file = "${stem}-${version}.${ext}";
+  Pinned { version = version, file = file, archive = archive, url = locate file, sha256 = sha256 }
+}
+
+source = (role : Role) => (name : Text) => namedSource role name name
+
+Checks : Role -> Type
+Checks ::= {
+  Skip : {role : Role} -> Checks role;
+  Test : {role : Role} -> Checks role;
+  TestVersion : Text -> Checks Program;
+}
+
+checks : {role : Role} -> Checks role -> { doCheck : Text, doInstallCheck : Text, executable : Text }
+checks = \{
+  Skip => { doCheck = "", doInstallCheck = "", executable = "" };
+  Test => { doCheck = "1", doInstallCheck = "", executable = "" };
+  TestVersion exe => { doCheck = "1", doInstallCheck = "1", executable = exe };
+}
+
+Plan : Role -> Text -> Type
+Plan = role => name => {
+  src : Source role name, backend : P.Backend, checks : Checks role, parallel : Bool,
+  links : List LibraryInput, propagates : List LibraryInput,
+  edits : List P.Edit, cflags : List Text,
+}
+
+plan : {role : Role} -> {name : Text} -> Source role name -> Plan role name
+plan = src => {
+  src = src, backend = P.Configure [] [], checks = Skip, parallel = False,
+  links = [], propagates = [], edits = [], cflags = [],
+}
+
+Toolchain : Type
+Toolchain = { bash : Drv, stdenv : Drv, cmake : Drv }
+
+build : Toolchain -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
+build = tools => spec => {
+  src = release spec.src;
+  file = B.fetchurl src.file src.url src.sha256;
+  decoder = unpack src.archive;
+  flags = P.flags tools.cmake spec.backend;
+  parallel = P.bit spec.parallel;
+  attrs = merge (merge flags (checks spec.checks)) {
+    pname = name, version = src.version, src = file.out, stdenv = tools.stdenv.out,
+    strictDeps = "1", unpackCmd = decoder.command,
+    buildInputs = P.words (L.map libPath spec.links),
+    propagatedBuildInputs = P.words (L.map libPath spec.propagates),
+    enableParallelBuilding = parallel, enableParallelChecking = parallel,
+    enableParallelInstalling = parallel,
+    edits = P.edits spec.edits, postPatch = P.postPatch,
+    NIX_CFLAGS_COMPILE = P.words spec.cflags,
+    installCheckPhase = "\"$out/bin/$executable\" --version | grep -F -- \"$version\"",
+  };
+  env = override attrs { nativeBuildInputs = "${flags.nativeBuildInputs} ${decoder.tool}" };
+  recipe = B.recipe "${name}-${src.version}" "x86_64-linux" "${tools.bash.out}/bin/bash"
+    ["-ec", "source \"$stdenv/setup\"; genericBuild"];
+  Built (package (B.withEnv env recipe))
+}
+
+{
+  Program = Program, Library = Library, Artifact = Artifact, Link = Link, output = output,
+  TarGz = TarGz, TarXz = TarXz, TarBz2 = TarBz2, TarLz = TarLz,
+  Source = Source, source = source, namedSource = namedSource,
+  Test = Test, TestVersion = TestVersion, Skip = Skip,
+  Toolchain = Toolchain, Plan = Plan, plan = plan, build = build,
+}
