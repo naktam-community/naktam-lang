@@ -1,0 +1,28 @@
+import Std.Bool
+import Std.Equality as Eq
+import Std.List
+import Std.Nat
+import Std.Option
+import Std.Record
+import Std.Vec as V
+
+xs : V.Vec Nat 3
+xs = V.Cons 1 (V.Cons 2 (V.singleton 3))
+ys = V.map Nat.succ xs
+values = V.toList ys
+
+lengthProof : V.length ys === 3
+lengthProof = Refl
+mapProof : values === [2, 3, 4]
+mapProof = Refl
+sumProof : List.sum values + V.length ys === 9 + 3
+sumProof = Eq.cong2 (x => y => x + y) (Eq.refl 9) lengthProof
+
+main = {
+  evens = List.filter Nat.even values;
+  info = Record.withVersion "1.0" { name = "demo" };
+  { name = Record.name info, version = Record.version info,
+    evens = evens, total = List.sum evens,
+    first = Option.getOr 0 (List.head values),
+    valid = Bool.not (List.any Nat.isZero values) }
+}

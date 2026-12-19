@@ -1,0 +1,39 @@
+module Std.List
+import Std.Bool
+
+export length : {a : Type} -> List a -> Nat
+length = xs => foldList (x => n => n + 1) 0 xs
+
+export head : {a : Type} -> List a -> Option a
+head = xs => foldList (x => rest => Some x) None xs
+
+export map : {a : Type} -> {b : Type} -> (a -> b) -> List a -> List b
+map = f => xs => foldList (x => rest => listCons (f x) rest) [] xs
+
+export append : {a : Type} -> List a -> List a -> List a
+append = xs => ys => foldList listCons ys xs
+
+export concat : {a : Type} -> List (List a) -> List a
+concat = xs => foldList append [] xs
+
+export filter : {a : Type} -> (a -> Bool) -> List a -> List a
+filter = keep => xs => foldList (x => rest => Bool.choose (keep x) (listCons x rest) rest) [] xs
+
+-- Build a continuation with the right fold, then supply the initial value.
+export foldLeft : {a : Type} -> {b : Type} -> (b -> a -> b) -> b -> List a -> b
+foldLeft = f => initial => xs => foldList (x => (k : b -> b) => acc => k (f acc x)) (acc => acc) xs initial
+
+export reverse : {a : Type} -> List a -> List a
+reverse = xs => foldLeft (acc => x => listCons x acc) [] xs
+
+export sum : List Nat -> Nat
+sum = xs => foldList (x => acc => x + acc) 0 xs
+
+export product : List Nat -> Nat
+product = xs => foldList (x => acc => x * acc) 1 xs
+
+export all : {a : Type} -> (a -> Bool) -> List a -> Bool
+all = p => xs => foldList (x => b => Bool.and (p x) b) True xs
+
+export any : {a : Type} -> (a -> Bool) -> List a -> Bool
+any = p => xs => foldList (x => b => Bool.or (p x) b) False xs

@@ -1,0 +1,29 @@
+module Std.Vec
+
+export Vec : Type -> Nat -> Type
+export Vec a ::= {
+  Nil : Vec a 0;
+  Cons : {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+}
+
+export singleton : {a : Type} -> a -> Vec a 1
+singleton = x => Cons x Nil
+
+export length : {a : Type} -> {n : Nat} -> Vec a n -> Nat
+length = xs => n
+
+-- The length index rules out Nil; neither operation needs a fallback.
+export head : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> a
+head = \{ Cons x xs => x; }
+
+export tail : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> Vec a n
+tail = \{ Cons x xs => xs; }
+
+export map : {a : Type} -> {b : Type} -> {n : Nat} -> (a -> b) -> Vec a n -> Vec b n
+rec map = f => \{ Nil => Nil; Cons x xs => Cons (f x) (map f xs); }
+
+export toList : {a : Type} -> {n : Nat} -> Vec a n -> List a
+toList = xs => foldVec [] (x => rest => listCons x rest) xs
+
+export reindex : {a : Type} -> {m : Nat} -> {n : Nat} -> (m === n) -> Vec a m -> Vec a n
+reindex = eq => xs => transport (Vec a) eq xs

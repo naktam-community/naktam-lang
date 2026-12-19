@@ -6,6 +6,8 @@ use rowan::{GreenNode, GreenNodeBuilder, SyntaxKind};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct File {
     pub tree: GreenNode,
+    /// Byte offsets of contextual markers, in source order, for highlighting.
+    pub markers: Vec<usize>,
     pub module: Option<String>,
     pub imports: Vec<Import>,
     pub items: Vec<Item>,
@@ -73,6 +75,8 @@ pub enum ExprKind {
     App(Box<Expr>, Box<Expr>),
     Match(Vec<(Pattern, Expr)>),
     Block(Fields, Box<Expr>),
+    /// A block binding's type and initializer, before the name enters scope.
+    Annotated(Box<Expr>, Box<Expr>),
     Record(bool, Fields),
     List(Vec<Expr>),
     Field(Box<Expr>, String),
@@ -113,7 +117,6 @@ struct Token<'a> {
 }
 fn ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && !matches!(s, "module" | "import" | "export" | "rec")
 }
 fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
     let mut ts = vec![];
@@ -193,6 +196,8 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
 }
 struct Parser<'a> {
     ts: Vec<Token<'a>>,
+    markers: Vec<usize>,
+    in_field_type: bool,
     i: usize,
     b: GreenNodeBuilder<'static>,
     depth: usize,
@@ -202,6 +207,8 @@ impl<'a> Parser<'a> {
     fn new(src: &'a str, base: usize) -> Result<Self> {
         let mut p = Self {
             ts: lex(src, base)?,
+            markers: vec![],
+            in_field_type: false,
             end: base,
             i: 0,
             b: GreenNodeBuilder::new(),
@@ -260,15 +267,62 @@ impl<'a> Parser<'a> {
         ensure!(ident(self.peek()), "expected identifier");
         Ok(self.bump().into())
     }
+    // Each declaration marker introduces a name. In `rec = 1`, for
+    // example, rec is the name itself; no word is globally reserved.
+    fn marker(&mut self, word: &str) -> bool {
+        if self.peek() == word && ident(self.next()) {
+            self.markers.push(self.at());
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+    fn module_name(&mut self) -> Result<String> {
+        let mut name = self.name()?;
+        if name == "Std" && self.eat(".") {
+            name.push('.');
+            name.push_str(&self.name()?);
+        }
+        Ok(name)
+    }
     fn adjacent(&self) -> bool {
         self.i > 0 && self.ts[self.i - 1].kind != 1
     }
     fn top_boundary(&self) -> bool {
-        self.i > 0
+        !self.in_field_type
+            && self.i > 0
             && ident(self.peek())
             && (matches!(self.next(), "=" | ":" | "::=")
-                || self.ts[self.i - 1].text.contains('\n')
-                    && self.ts[self.i - 1].text.ends_with('\n'))
+                || self.ts[self.i - 1].text.ends_with('\n')
+                || self.starts_modified_item())
+    }
+    // Preserve same-line and indented declarations without treating ordinary
+    // applications such as `f rec x` as the start of another definition.
+    fn starts_modified_item(&self) -> bool {
+        if !matches!(self.peek(), "export" | "rec") {
+            return false;
+        }
+        let mut rest = self.ts[self.i + 1..]
+            .iter()
+            .take_while(|t| !t.text.ends_with('\n'))
+            .filter(|t| t.kind != 1)
+            .map(|t| t.text);
+        let Some(name) = rest.next().filter(|s| ident(s)) else {
+            return false;
+        };
+        let mut next = rest.next();
+        if self.peek() == "export" && name == "rec" && next.is_some_and(ident) {
+            next = rest.next();
+        }
+        if matches!(next, Some("=" | ":")) {
+            return true;
+        }
+        // An exported data family can have parameters before ::=.
+        while next.is_some_and(ident) {
+            next = rest.next();
+        }
+        next == Some("::=")
     }
     fn expr(&mut self, min: u8) -> Result<Expr> {
         self.b.start_node(SyntaxKind(12));
@@ -451,7 +505,12 @@ impl<'a> Parser<'a> {
         let sep = if ty { ":" } else { "=" };
         let mut block = false;
         loop {
-            if !ident(self.peek()) || self.next() != sep {
+            let is_field = if block {
+                matches!(self.next(), "=" | ":")
+            } else {
+                self.next() == sep
+            };
+            if !ident(self.peek()) || !is_field {
                 ensure!(block || fields.is_empty(), "expected record field");
                 let end = self.expr(0)?;
                 self.eat(";");
@@ -460,21 +519,35 @@ impl<'a> Parser<'a> {
             }
             let field = self.token_span();
             let n = self.name()?;
-            self.need(sep)?;
-            let v = self.expr(0)?;
-            if ty && fields.is_empty() && self.peek() == "}" && self.next() == "->" {
+            let colon = self.eat(":");
+            if !colon {
+                self.need("=")?;
+            }
+            // In `xs : List Nat = ...` the `Nat =` is not the start of
+            // another top-level declaration. Include nested arrows too.
+            let outer = self.in_field_type;
+            self.in_field_type |= colon;
+            let mut v = self.expr(0)?;
+            self.in_field_type = outer;
+            if colon && fields.is_empty() && self.peek() == "}" && self.next() == "->" {
                 self.bump();
                 self.bump();
                 return Ok(Pi(Mode::Implicit, n, Box::new(v), Box::new(self.expr(1)?)));
             }
-            if fields.is_empty() && !ty && self.peek() == ";" {
+            // `:` also starts a schema or implicit binder. Only `=` after
+            // the type commits the first field to a typed local binding.
+            if colon && (block || fields.is_empty() && self.peek() == "=") {
+                self.need("=")?;
+                let rhs = self.expr(0)?;
+                v = Annotated(Box::new(v), Box::new(rhs)).at(field.start..self.end);
+                block = true;
+            } else if fields.is_empty() && !ty && self.peek() == ";" {
                 block = true
             }
             ensure!(
                 block || !fields.iter().any(|(x, _)| x == &n),
                 Diagnostic::new(field, format!("duplicate field {n}"))
             );
-            let mut v = v;
             v.binding = Some(field);
             fields.push((n, v));
             if block {
@@ -519,7 +592,7 @@ impl<'a> Parser<'a> {
                 let start = self.at();
                 let c = self.name()?;
                 let mut args = vec![];
-                while !matches!(self.peek(), "" | "|" | "rec" | "export") && !self.top_boundary() {
+                while !matches!(self.peek(), "" | "|") && !self.top_boundary() {
                     args.push(self.expr(6)?)
                 }
                 let mut ty = params.iter().fold(Expr::from(Var(n.clone())), |e, p| {
@@ -592,19 +665,20 @@ pub fn parse_at(src: &str, base: usize) -> Result<File, Diagnostic> {
             .unwrap_or_else(|e| Diagnostic::new(None, e.to_string()))
     })?;
     let mut items = vec![];
-    let module = if p.eat("module") {
-        Some(p.name().map_err(|e| p.error(e))?)
+    let module = if p.marker("module") {
+        Some(p.module_name().map_err(|e| p.error(e))?)
     } else {
         None
     };
     let mut imports = vec![];
-    while p.eat("import") {
-        let span = p.token_span();
-        let name = p.name().map_err(|e| p.error(e))?;
-        let alias = if p.eat("as") {
+    while p.marker("import") {
+        let start = p.at();
+        let name = p.module_name().map_err(|e| p.error(e))?;
+        let span = start..p.end;
+        let alias = if p.marker("as") {
             p.name().map_err(|e| p.error(e))?
         } else {
-            name.clone()
+            name.rsplit('.').next().unwrap().to_string()
         };
         if name != "Prelude" {
             imports.push(Import { name, alias, span });
@@ -612,8 +686,8 @@ pub fn parse_at(src: &str, base: usize) -> Result<File, Diagnostic> {
     }
     while !p.peek().is_empty() {
         p.b.start_node(SyntaxKind(11));
-        let exported = p.eat("export");
-        let recursive = p.eat("rec");
+        let exported = p.marker("export");
+        let recursive = p.marker("rec");
         items.push(Item {
             exported,
             recursive,
@@ -625,6 +699,7 @@ pub fn parse_at(src: &str, base: usize) -> Result<File, Diagnostic> {
     p.b.finish_node();
     Ok(File {
         tree: p.b.finish(),
+        markers: p.markers,
         module,
         imports,
         items,
@@ -644,6 +719,26 @@ mod tests {
         ] {
             assert_eq!(parse(src).unwrap().tree.to_string(), src)
         }
+    }
+    #[test]
+    fn declaration_markers_are_contextual() {
+        let src = "module module import import as as export rec = 1 export rec f = rec";
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        assert_eq!(file.module.as_deref(), Some("module"));
+        assert_eq!(file.imports[0].name, "import");
+        assert_eq!(file.imports[0].alias, "as");
+        assert!(file.items[0].exported && !file.items[0].recursive);
+        assert!(file.items[1].exported && file.items[1].recursive);
+        assert_eq!(file.markers.len(), 6);
+        let file =
+            parse("module = 1 import = module export = import rec = export as = rec").unwrap();
+        assert!(file.markers.is_empty());
+        assert_eq!(file.items.len(), 5);
+        let file = parse("x = 1 export Box a ::= Wrap a export get : Box Nat -> Nat").unwrap();
+        assert_eq!(file.items.len(), 3);
+        let file = parse("x = f rec\nTree a ::= Leaf a\nmain = x").unwrap();
+        assert!(file.markers.is_empty());
     }
     #[test]
     fn invalid() {

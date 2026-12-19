@@ -14,6 +14,8 @@ pub enum Term {
     Pi(Mode, Id, String, Box<Term>, Box<Term>),
     Lam(Id, String, Box<Term>),
     App(Box<Term>, Vec<Term>),
+    /// A checked type ascription at a synthesis boundary (value, type).
+    Ann(Box<Term>, Box<Term>),
     Case(Vec<(Pattern, Term)>),
     Nat(BigUint),
     Text(String),
@@ -40,6 +42,9 @@ pub fn arrow(domain: Term, range: Term) -> Term {
     )
 }
 impl Term {
+    pub fn annotated(self, ty: Term) -> Term {
+        Ann(Box::new(self), Box::new(ty))
+    }
     pub fn app(self, x: Term) -> Term {
         match self {
             App(f, mut xs) => {
@@ -67,6 +72,7 @@ impl Term {
         match self {
             Pi(m, i, n, a, b) => Pi(m.clone(), *i, n.clone(), Box::new(f(a)), Box::new(f(b))),
             Lam(i, n, b) => Lam(*i, n.clone(), Box::new(f(b))),
+            Ann(x, ty) => Ann(Box::new(f(x)), Box::new(f(ty))),
             App(g, xs) => {
                 let head = f(g);
                 xs.iter().map(f).fold(head, Term::app)
@@ -91,7 +97,7 @@ impl Term {
     }
     pub fn children(&self, mut f: impl FnMut(&Term)) {
         match self {
-            Pi(_, _, _, a, b) => {
+            Pi(_, _, _, a, b) | Ann(a, b) => {
                 f(a);
                 f(b)
             }
@@ -163,6 +169,7 @@ impl fmt::Display for Term {
                 write!(f, " -> {b}")
             }
             Lam(_, n, b) => write!(f, "{n} => {b}"),
+            Ann(x, _) => x.fmt(f),
             App(g, xs) => {
                 if let ("=", [_, a, b]) = self.named() {
                     return write!(f, "{a} = {b}");

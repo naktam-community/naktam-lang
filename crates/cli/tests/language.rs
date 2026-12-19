@@ -5,6 +5,30 @@ fn eval(s: &str) -> Result<String> {
     naktam_eval::evaluate(&v)
 }
 #[test]
+fn declaration_words_can_be_used_as_names() {
+    let src = r#"import Std.Nat as import
+module = 1
+export = import.succ module
+rec = (x : Nat) => (y : Nat) => x + y
+main = { as = rec export module; x = { rec = as, import = module }; x.rec + x.import }"#;
+    assert_eq!(eval(src).unwrap(), "4");
+    assert_eq!(eval("main = (rec => rec 4) ((x : Nat) => x)").unwrap(), "4");
+}
+
+#[test]
+fn matching_lambda_checks_both_branches_but_builds_only_one() {
+    let src = r#"make = (name : Text) => drv { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
+main = { default = \{ True => make "yes"; False => make "no"; } (2 == 2) }"#;
+    for (condition, name) in [("2 == 2", "yes"), ("2 == 3", "no")] {
+        let p = naktam_db::compile(src.replace("2 == 2", condition), vec![]).unwrap();
+        let graph = naktam_eval::graph(&naktam_verify::verify(p).unwrap()).unwrap();
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(graph.nodes[0].name, name);
+    }
+    assert!(eval(r"main = \{ True => 1; False => True; } True").is_err());
+}
+
+#[test]
 fn positive() {
     for (src, want) in [
         (include_str!("../../../tests/indexed.nk"), "2"),

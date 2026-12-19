@@ -1,7 +1,9 @@
 mod project;
+mod stdlib;
 use naktam_core::{Diagnostic, Program};
 pub use project::*;
 use salsa::Setter;
+pub use stdlib::{STANDARD_LIBRARY, StandardModule, standard_module};
 #[salsa::db]
 #[derive(Clone, Default)]
 pub struct Database {
@@ -27,10 +29,12 @@ pub fn parse(db: &dyn salsa::Database, src: Source) -> Result<naktam_syntax::Fil
 }
 #[salsa::tracked(returns(ref))]
 pub fn analyze(db: &dyn salsa::Database, src: Source) -> Result<Program, Diagnostic> {
-    naktam_elab::elaborate(
-        parse(db, src).as_ref().map_err(Clone::clone)?,
-        src.keys(db).clone(),
-    )
+    let file = parse(db, src).as_ref().map_err(Clone::clone)?;
+    if file.imports.is_empty() {
+        naktam_elab::elaborate(file, src.keys(db).clone())
+    } else {
+        project::bundle(db, &Default::default(), "<input>", src).program
+    }
 }
 pub fn compile(text: String, keys: Vec<String>) -> anyhow::Result<Program> {
     let db = Database::default();

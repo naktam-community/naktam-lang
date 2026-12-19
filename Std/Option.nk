@@ -1,0 +1,19 @@
+module Std.Option
+
+export getOr : {a : Type} -> a -> Option a -> a
+getOr = fallback => \{ None => fallback; Some x => x; }
+
+export isSome : {a : Type} -> Option a -> Bool
+isSome = \{ None => False; Some x => True; }
+
+export map : {a : Type} -> {b : Type} -> (a -> b) -> Option a -> Option b
+map = f => \{ None => None; Some x => Some (f x); }
+
+export bind : {a : Type} -> {b : Type} -> (a -> Option b) -> Option a -> Option b
+bind = f => \{ None => None; Some x => f x; }
+
+export toList : {a : Type} -> Option a -> List a
+toList = \{ None => []; Some x => [x]; }
+
+export mapIdentity : {a : Type} -> (v : Option a) -> map (x => x) v === v
+mapIdentity = \{ None => Refl; Some x => Refl; }

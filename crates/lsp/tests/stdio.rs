@@ -88,6 +88,52 @@ fn versioned_diagnostics_and_goal_hover() {
     let fixed = recv();
     assert_eq!(fixed["params"]["version"], 3);
     assert_eq!(fixed["params"]["diagnostics"], json!([]));
+    for (version, text, line, col, label) in [
+        (4, "import Std.", 0, 11, "List"),
+        (5, "import Std.List as L\nmain = L.", 1, 9, "sum"),
+    ] {
+        send(change(version, text.into()));
+        assert_eq!(recv()["params"]["version"], version);
+        send(
+            json!({"id":version+10,"method":"textDocument/completion","params":{
+                "textDocument":{"uri":uri},"position":{"line":line,"character":col}
+            }}),
+        );
+        assert!(
+            recv()["result"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["label"] == label)
+        );
+    }
+    send(change(6, "import Std.List as L\nmain = L.sum [1,2]".into()));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    send(json!({"id":18,"method":"textDocument/completion","params":{
+        "textDocument":{"uri":uri},"position":{"line":1,"character":7}
+    }}));
+    let names = recv()["result"].clone();
+    let names = names.as_array().unwrap();
+    assert!(names.iter().any(|item| item["label"] == "L"));
+    assert!(!names.iter().any(|item| item["label"] == "Std.List.sum"));
+    send(json!({"id":16,"method":"textDocument/definition","params":{
+        "textDocument":{"uri":uri},"position":{"line":1,"character":10}
+    }}));
+    let definition = recv()["result"].clone();
+    assert_eq!(definition["uri"], "naktam-std:///Std/List.nk");
+    send(json!({"id":17,"method":"naktam/stdlibSource","params":{
+        "textDocument":{"uri":definition["uri"]}
+    }}));
+    let line = definition["range"]["start"]["line"].as_u64().unwrap() as usize;
+    assert!(
+        recv()["result"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .nth(line)
+            .unwrap()
+            .starts_with("sum =")
+    );
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
     let lib = "file:///Lib.nk";

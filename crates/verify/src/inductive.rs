@@ -3,7 +3,7 @@ use super::*;
 // A telescope carries unique local ids. The same representation drives generated
 // eliminators, coverage checking, and the runtime's recursive-field layout.
 type Telescope = Vec<(Mode, Id, String, Term)>;
-fn peel(mut ty: Term) -> (Telescope, Term) {
+pub(super) fn peel(mut ty: Term) -> (Telescope, Term) {
     let mut args = vec![];
     while let Pi(m, i, n, a, b) = ty {
         args.push((m, i, n, *a));
@@ -19,7 +19,7 @@ fn bind_all(args: &Telescope, tail: Term) -> Term {
 fn vars(xs: &Telescope) -> Vec<Term> {
     xs.iter().map(|(_, i, n, _)| Local(*i, n.clone())).collect()
 }
-fn generated(prefix: &str, n: &str) -> String {
+pub(super) fn generated(prefix: &str, n: &str) -> String {
     if let Some((namespace, base)) = n.rsplit_once('.') {
         format!("{namespace}.{prefix}{base}")
     } else {
@@ -453,7 +453,7 @@ impl Checker {
             })
         }
     }
-    fn pattern(
+    pub(super) fn pattern(
         &mut self,
         p: &Pattern,
         expected: &Term,
@@ -538,7 +538,7 @@ impl Checker {
         self.let_values.extend(view.refinements);
         Ok((view.value, lowered))
     }
-    fn covered(
+    pub(super) fn covered(
         &mut self,
         types: &[Term],
         rows: Vec<Vec<Option<&Pattern>>>,
@@ -629,7 +629,7 @@ impl Checker {
     pub(super) fn structural(
         &self,
         name: &str,
-        e: &Expr,
+        source: Option<&Expr>,
         value: &Term,
         ty: &Term,
     ) -> Result<usize> {
@@ -640,30 +640,36 @@ impl Checker {
             body = next;
         }
         let Case(arms) = body else {
-            return Err(self.error(
-                e,
+            return Err(Diagnostic::new(
+                source.and_then(|e| e.span.clone()),
                 "rec requires a matching lambda on the decreasing parameter",
             ));
         };
         let (params, _) = peel(self.nf(ty));
         let Some((Mode::Explicit, _, _, domain)) = params.get(index) else {
-            return Err(self.error(e, "missing decreasing parameter"));
+            return Err(Diagnostic::new(
+                source.and_then(|e| e.span.clone()),
+                "missing decreasing parameter",
+            ));
         };
         let rec = self.recursors.get(&generated("fold", domain.named().0));
-        let mut source = e;
-        while let E::Lambda(_, _, next) = &source.kind {
-            source = next;
+        let mut source = source;
+        while let Some(E::Lambda(_, _, next)) = source.map(|e| &e.kind) {
+            source = Some(next);
         }
         for (j, (pat, rhs)) in arms.iter().enumerate() {
             let mut smaller = BTreeSet::new();
             let mut body = rhs;
             self.pattern_locals(pat, rec, false, &mut body, &mut smaller)?;
             if !decreases(body, name, index, &smaller) {
-                let at = match &source.kind {
-                    E::Match(arms) => &arms[j].1,
-                    _ => source,
+                let at = match source.map(|e| &e.kind) {
+                    Some(E::Match(arms)) => arms.get(j).and_then(|(_, e)| e.span.clone()),
+                    _ => source.and_then(|e| e.span.clone()),
                 };
-                return Err(self.error(at, "recursive call does not decrease structurally"));
+                return Err(Diagnostic::new(
+                    at,
+                    "recursive call does not decrease structurally",
+                ));
             }
         }
         Ok(index)

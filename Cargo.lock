@@ -343,6 +343,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "naktam-core",
+ "naktam-elab",
  "naktam-syntax",
  "num-bigint",
 ]

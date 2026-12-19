@@ -2,9 +2,22 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let cmd = args
-        .next()
-        .context("usage: naktam check|eval|types|graph|add FILE [KEY[=DRV] ...]")?;
+    let cmd = args.next().context(
+        "usage: naktam check|eval|types|graph|add FILE [KEY[=DRV] ...] or naktam std [Std.MODULE]",
+    )?;
+    if cmd == "std" {
+        if let Some(name) = args.next() {
+            ensure!(args.next().is_none(), "usage: naktam std [Std.MODULE]");
+            let module = naktam_db::standard_module(&name)
+                .with_context(|| format!("unknown standard module `{name}`"))?;
+            print!("{}", module.source);
+        } else {
+            for module in naktam_db::STANDARD_LIBRARY {
+                println!("{}", module.name);
+            }
+        }
+        return Ok(());
+    }
     let file = args.next().context("expected path")?;
     let mut inputs = BTreeMap::new();
     for input in args {

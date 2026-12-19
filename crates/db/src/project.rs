@@ -46,6 +46,9 @@ impl Workspace {
             };
             let Ok(parsed) = parse(db, src) else { continue };
             for import in parsed.imports.clone() {
+                if import.name.starts_with("Std.") {
+                    continue;
+                }
                 let dep = sibling(&path, &import.name);
                 if !open.contains(&dep) && !seen.contains(&dep) {
                     let disk = dep.strip_prefix("file://").unwrap_or(&dep);
@@ -139,6 +142,15 @@ pub fn link(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Bundle {
         .find(|(_, v)| **v == src)
         .expect("root in workspace")
         .0;
+    bundle(db, map, path, src)
+}
+
+pub(super) fn bundle(
+    db: &dyn salsa::Database,
+    map: &BTreeMap<String, Source>,
+    path: &str,
+    src: Source,
+) -> Bundle {
     let mut linker = Linker {
         db,
         map,
@@ -148,17 +160,23 @@ pub fn link(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Bundle {
         items: vec![],
         aliases: BTreeMap::new(),
     };
-    let program = linker.visit(path, src, None, None).and_then(|()| {
-        let mut file = parse(db, src).clone()?;
-        file.items = linker.items;
-        file.imports.clear();
-        naktam_elab::elaborate(&file, src.keys(db).clone())
-    });
+    let program = linker
+        .visit(path, Input::Workspace(src), None, None)
+        .and_then(|()| {
+            let mut file = parse(db, src).clone()?;
+            file.items = linker.items;
+            file.imports.clear();
+            naktam_elab::elaborate(&file, src.keys(db).clone())
+        });
     Bundle {
         files: linker.files,
         program,
         exports: linker.aliases,
     }
+}
+enum Input {
+    Workspace(Source),
+    Standard(&'static str),
 }
 struct Linker<'a> {
     db: &'a dyn salsa::Database,
@@ -177,7 +195,7 @@ impl Linker<'_> {
     fn visit(
         &mut self,
         path: &str,
-        src: Source,
+        src: Input,
         namespace: Option<&str>,
         at: Option<Span>,
     ) -> Result<(), Diagnostic> {
@@ -185,13 +203,17 @@ impl Linker<'_> {
             return Err(Diagnostic::new(at, "cyclic or excessively deep import"));
         }
         let base = self.files.last().map_or(0, |f| f.base + f.text.len() + 1);
+        let (text, parsed) = match src {
+            Input::Workspace(s) => (s.text(self.db).clone(), parse(self.db, s).clone()),
+            Input::Standard(text) => (text.to_owned(), naktam_syntax::parse(text)),
+        };
         self.files.push(Unit {
             path: path.into(),
-            text: src.text(self.db).clone(),
+            text,
             base,
             imported_at: at.clone(),
         });
-        let mut file = parse(self.db, src).clone().map_err(|mut d| {
+        let mut file = parsed.map_err(|mut d| {
             if let Some(s) = &mut d.span {
                 shift(s, base)
             }
@@ -209,13 +231,30 @@ impl Linker<'_> {
         for imp in &file.imports {
             let mut span = imp.span.clone();
             shift(&mut span, base);
-            let dep = sibling(path, &imp.name);
-            let source = *self.map.get(&dep).ok_or_else(|| {
-                Diagnostic::new(
-                    span.clone(),
-                    format!("missing module `{}` ({dep})", imp.name),
-                )
-            })?;
+            let (dep, source) = if imp.name.starts_with("Std.") {
+                let module = standard_module(&imp.name).ok_or_else(|| {
+                    Diagnostic::new(
+                        span.clone(),
+                        format!("unknown standard module `{}`", imp.name),
+                    )
+                })?;
+                (module.uri.into(), Input::Standard(module.source))
+            } else {
+                if matches!(src, Input::Standard(_)) {
+                    return Err(Diagnostic::new(
+                        span,
+                        "standard modules cannot import workspace files",
+                    ));
+                }
+                let dep = sibling(path, &imp.name);
+                let source = *self.map.get(&dep).ok_or_else(|| {
+                    Diagnostic::new(
+                        span.clone(),
+                        format!("missing module `{}` ({dep})", imp.name),
+                    )
+                })?;
+                (dep, Input::Workspace(source))
+            };
             if !self.exports.contains_key(&dep) {
                 self.visit(
                     &dep,
@@ -383,7 +422,7 @@ impl Resolver<'_> {
                 }
             }
             Field(x, _) => self.expr(x)?,
-            App(x, y) | Lookup(x, y) | Binary(_, x, y) => {
+            App(x, y) | Lookup(x, y) | Binary(_, x, y) | Annotated(x, y) => {
                 self.expr(x)?;
                 self.expr(y)?;
             }
@@ -397,6 +436,55 @@ impl Resolver<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn embedded_imports_are_closed_deduplicated_and_scoped() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        let root = ws.put(
+            &mut db,
+            "Root.nk".into(),
+            "import Std.List as L\nimport Std.Nat\nimport Std.Build\nmain = L.map Nat.succ [1]"
+                .into(),
+            vec![],
+        );
+        let bundle = link(&db, ws, root);
+        bundle.verify().unwrap();
+        assert_eq!(bundle.files.len(), 5); // root, List, Bool, Nat, Build
+        assert_eq!(
+            bundle
+                .files
+                .iter()
+                .filter(|f| f.path.ends_with("/List.nk"))
+                .count(),
+            1
+        );
+        assert!(bundle.exports["L"].contains("map"));
+        assert!(!bundle.exports.contains_key("Bool"));
+        assert_eq!(ws.sources(&db).len(), 1);
+        for (text, msg, token) in [
+            (
+                "import Std.Unknown\nmain = 1",
+                "unknown standard module",
+                "Std.Unknown",
+            ),
+            (
+                "import Std.List as L\nmain = L.missing",
+                "does not export",
+                "L.missing",
+            ),
+            (
+                "import Std.List as L\nimport Std.Option as L\nmain = 1",
+                "duplicate import alias",
+                "Std.Option",
+            ),
+        ] {
+            root.edit(&mut db, text.into());
+            let err = link(&db, ws, root).program.as_ref().unwrap_err();
+            assert!(err.message.contains(msg), "{err}");
+            assert_eq!(&text[err.span.clone().unwrap()], token);
+        }
+    }
+
     #[test]
     fn imports_are_namespaced_private_and_incremental() {
         let mut db = Database::default();

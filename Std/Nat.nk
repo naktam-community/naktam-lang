@@ -1,0 +1,33 @@
+module Std.Nat
+import Std.Bool
+
+export succ : Nat -> Nat
+succ = n => n + 1
+
+export pred : Nat -> Nat
+pred = n => n - 1
+
+export isZero : Nat -> Bool
+isZero = n => n == 0
+
+export even : Nat -> Bool
+even = n => foldNat True (i => b => Bool.not b) n
+
+export odd : Nat -> Bool
+odd = n => Bool.not (even n)
+
+-- Subtraction on Nat saturates at zero.
+export min : Nat -> Nat -> Nat
+min = x => y => x - (x - y)
+
+export max : Nat -> Nat -> Nat
+max = x => y => x + (y - x)
+
+export pow : Nat -> Nat -> Nat
+pow = base => exponent => foldNat 1 (i => acc => acc * base) exponent
+
+export factorial : Nat -> Nat
+factorial = n => foldNat 1 (i => acc => succ i * acc) n
+
+export succPositive : (n : Nat) -> succ n > 0
+succPositive = n => evidence

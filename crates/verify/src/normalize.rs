@@ -25,6 +25,7 @@ impl Checker {
         *fuel -= 1;
         let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
         match t {
+            Ann(x, _) => return next(x),
             Local(i, _) => {
                 if let Some(v) = self.let_values.get(i) {
                     return next(v);
@@ -66,8 +67,8 @@ impl Checker {
                         && let Some(v) = self.defs.get(n)
                     {
                         g = v.clone()
-                    } else if let Some(v) = self.primitive(n, &xs) {
-                        return next(&v);
+                    } else if let Some(v) = self.primitive(n, &xs, depth + 1, fuel) {
+                        return self.reduce(&v, depth + 1, fuel);
                     }
                 }
                 let mut iter = xs.into_iter();
@@ -78,7 +79,7 @@ impl Checker {
                         _ => None,
                     };
                     return if let Some(v) = step {
-                        next(&iter.fold(v, Term::app))
+                        self.reduce(&iter.fold(v, Term::app), depth + 1, fuel)
                     } else {
                         iter.fold(g.app(x), Term::app)
                     };
@@ -91,24 +92,33 @@ impl Checker {
         }
         t.clone()
     }
-    fn primitive(&self, op: &str, args: &[Term]) -> Option<Term> {
+    fn primitive(&self, op: &str, args: &[Term], depth: usize, fuel: &mut usize) -> Option<Term> {
         // Spines are flat. A fold, recursor or projection can return a
         // function; reduce its saturated prefix before applying the rest.
         let arity = match op {
             "fst" | "snd" => 1,
             "foldNat" => 4,
             "foldList" => 5,
+            "transport" | "rewrite" => 6,
+            "cast" => 4,
             _ => self.recursors.get(op).map_or(args.len(), |r| {
                 r.implicit + r.branches.len() + r.indices + 1
             }),
         };
         if args.len() > arity {
             let (prefix, rest) = args.split_at(arity);
-            let head = self.primitive(op, prefix)?;
+            let head = self.primitive(op, prefix, depth, fuel)?;
             return Some(rest.iter().cloned().fold(head, Term::app));
         }
         let zero = BigUint::default();
         Some(match (op, args) {
+            // An erased witness can be evidence from local hypotheses. Only
+            // matching endpoints justify computation during conversion.
+            ("transport" | "rewrite", [_, x, y, _, _, v]) | ("cast", [x, y, _, v])
+                if self.same_nf(x, y, depth, fuel) =>
+            {
+                v.clone()
+            }
             ("+", [Nat(a), Nat(b)]) => Nat(a + b),
             ("*", [Nat(a), Nat(b)]) => Nat(a * b),
             ("-", [Nat(a), Nat(b)]) => Nat(if a > b { a - b } else { zero }),
@@ -267,29 +277,40 @@ impl Checker {
     }
     /// Closed conversion never assigns an inference variable while proving a goal.
     pub(super) fn defeq(&self, a: &Term, b: &Term) -> bool {
-        let (a, b) = (self.nf(a), self.nf(b));
+        self.same_nf(&self.nf(a), &self.nf(b), 0, &mut 4096)
+    }
+    // Transport invokes conversion *inside* normalization. Share the caller's
+    // budget when opening binders rather than restarting reduction recursively.
+    fn same_nf(&self, a: &Term, b: &Term, depth: usize, fuel: &mut usize) -> bool {
         if a == b {
             return true;
         }
-        match (&a, &b) {
+        if depth >= 96 || *fuel == 0 {
+            return false;
+        }
+        *fuel -= 1;
+        let mut same = |x: &Term, y: &Term| self.same_nf(x, y, depth + 1, fuel);
+        match (a, b) {
             (Pi(m, i, _, a, b), Pi(k, j, _, x, y)) if m == k => {
                 let (b, y) = self.open_both(*i, b, *j, y);
-                self.defeq(a, x) && self.defeq(&b, &y)
+                same(a, x) && same(&b, &y)
             }
             (Lam(i, _, x), Lam(j, _, y)) => {
                 let (x, y) = self.open_both(*i, x, *j, y);
-                self.defeq(&x, &y)
+                let x = self.reduce(&x, depth + 1, fuel);
+                let y = self.reduce(&y, depth + 1, fuel);
+                self.same_nf(&x, &y, depth + 1, fuel)
             }
             (App(f, xs), App(g, ys)) if xs.len() == ys.len() => {
-                self.defeq(f, g) && xs.iter().zip(ys).all(|(x, y)| self.defeq(x, y))
+                same(f, g) && xs.iter().zip(ys).all(|(x, y)| same(x, y))
             }
             (List(xs), List(ys)) if xs.len() == ys.len() => {
-                xs.iter().zip(ys).all(|(x, y)| self.defeq(x, y))
+                xs.iter().zip(ys).all(|(x, y)| same(x, y))
             }
             (Row(xs), Row(ys)) | (Record(xs), Record(ys)) if xs.len() == ys.len() => xs
                 .iter()
-                .all(|(k, v)| ys.get(k).is_some_and(|y| self.defeq(v, y))),
-            (Proj(x, k), Proj(y, l)) => k == l && self.defeq(x, y),
+                .all(|(k, v)| ys.get(k).is_some_and(|y| same(v, y))),
+            (Proj(x, k), Proj(y, l)) => k == l && same(x, y),
             _ => false,
         }
     }

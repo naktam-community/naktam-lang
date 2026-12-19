@@ -12,9 +12,13 @@ With flake-enabled Nix on `x86_64-linux`:
 nix develop
 make test
 export PATH="$PWD/target/debug:$PATH"
+naktam std                                # list bundled modules
+naktam std Std.List                       # print the bundled Naktam source
+naktam eval tests/stdlib.nk               # lists, vectors, records and proofs
 naktam eval tests/indexed.nk              # 2
 naktam eval tests/tree.nk                 # [15, 3, 3, 4]
 naktam eval tests/equality.nk             # True
+naktam eval tests/transport.nk            # 7
 naktam types tests/tree.nk                # includes foldTree, recTree and inductTree
 naktam check examples/main.nk bash hello
 naktam graph examples/modular.nk bash hello
@@ -38,6 +42,44 @@ allow-import-from-derivation = false"
 ```
 
 The release plugin is `result/lib/naktam.so`; keep its package rooted. See [examples/flake.nix](examples/flake.nix). The standalone command `naktam add examples/main.nk bash="$bash_drv" hello="$hello_drv"` takes existing absolute `.drv` paths with static `out` outputs. [tests/integration.sh](tests/integration.sh) shows how to obtain those paths from the locked inputs.
+
+## Minimal grammar
+
+Keep the grammar small: prefer existing expressions and library functions to new keywords. No word is globally reserved by the parser. `module`, `import`, `as`, `export` and `rec` are contextual markers. For example, `rec f = ...` declares a recursive function, but `rec = 1` defines an ordinary name. Prelude names and special operations still have their own binding rules.
+
+Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. `Bool.choose` in `Std.Bool` is an ordinary function, so it evaluates both arguments.
+
+```haskell
+main = {
+  x = 1;
+  y = x;
+  \{ True => y; False => 0; } (x == 1)
+}
+```
+
+The block binds `x` and then `y` with inferred types, and returns its last expression. The condition uses `==` (a `Bool`), not `===` (a proposition).
+
+### Local annotations and inference
+
+Use `name : Type = value;` to check a local binding against a type. An annotation can refer to earlier bindings, just like the value. You can mix typed and inferred bindings:
+
+```haskell
+import Std.List as L
+
+identity = x => x
+
+main = {
+  xs : List Nat = [];
+  n = identity 3;
+  proof : n === 3 = Refl;
+  names = L.map (r => r.name) [{ name = identity "Naktam" }];
+  { numbers = listCons n xs, names = names }
+}
+```
+
+The checker can use later arguments to check a callback: here the list tells it that `r` has a `name` field. It can also use the expected result type, for example in `xs : List Nat = L.map (x => x) [];`. Only checking order changes, not evaluation order.
+
+For a top-level function like `identity = x => x`, the checker turns an unconstrained parameter type into an implicit type parameter. The inferred signature is `{a : Type} -> (x : a) -> a`. This does not apply to `main` or recursive definitions. A local binding instead shares one inferred type across all uses: `{ xs = []; listCons 1 xs }` works, but `{ xs = []; xs }` needs more information. For a polymorphic local, write `id : {a : Type} -> a -> a = x => x;`. See the [inference tests](crates/cli/tests/inference.rs).
 
 ## Types and evidence
 
@@ -68,6 +110,23 @@ join = x => y => z => xy => zy => evidence
 
 Replacing `evidence` with `Refl` here fails: the hypotheses do not make `x` and `z` definitionally equal. Search uses up to 64 same-type local equalities and does not rewrite unrelated terms. See [tests/equality.nk](tests/equality.nk).
 
+### Using equality proofs
+
+Given `xy : x === y`, choose the family that should change. `rewrite` moves a proof between propositions; `transport` moves a value between types. Both go from the left endpoint to the right.
+
+```haskell
+positive : {m : Nat} -> {n : Nat} -> (m === n) -> (m > 0) -> n > 0
+positive = eq => h => rewrite (k => k > 0) eq h
+
+-- With Vec from tests/transport.nk:
+reindex : {a : Type} -> {m : Nat} -> {n : Nat} -> (m === n) -> Vec a m -> Vec a n
+reindex = eq => xs => transport (Vec a) eq xs
+```
+
+`sym xy` reverses the direction. `trans xy yz` joins two proofs. `cong f xy` proves `f x === f y` for a function with a fixed small result type. Use `congType` for a type-valued family. For example, `congType (Vec a) eq` proves `Vec a m === Vec a n`, so `cast (congType (Vec a) eq) xs` is another way to implement `reindex`. `cast` takes an equality between small types, not a runtime type tag.
+
+The [primitive signatures](crates/verify/src/prelude.nk) for `rewrite`, `transport` and `cast` are trusted. The four [equality lemmas](crates/verify/src/lemmas.nk) are written in Naktam and pass both verification stages before becoming available as opaque proofs. The checker reduces an elimination to its payload only when the endpoints are definitionally equal. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
+
 ### Inductives and recursion
 
 ```haskell
@@ -89,9 +148,38 @@ Each data declaration generates three eliminators, with handlers in constructor 
 
 Coverage excludes only constructors with provably incompatible indices. The checker can recover an index from `n + 1` but will not infer `n = k` from `n - 1 = k - 1`: both `0` and `1` subtract to `0` here. During normalization, a nested match that cannot yet be decided stays unevaluated rather than falling through to a wildcard.
 
+## Standard library
+
+```haskell
+import Std.List as L
+import Std.Nat
+import Std.Vec as V
+
+xs : V.Vec Nat 3
+xs = V.Cons 1 (V.Cons 2 (V.singleton 3))
+ys = V.map Nat.succ xs
+main = L.sum (L.filter Nat.even (V.toList ys))
+-- 6
+```
+
+`import Std.List` makes `List.map` available; `import Std.List as L` uses `L.map` instead. `List` is still the prelude type constructor. Only directly imported modules introduce aliases. Dependencies are linked once even if several modules import them. The [sources](Std/) are embedded in the CLI, language server and Nix plugin. They use the same elaborator and core rechecker as your own modules. `Std.*` never falls back to a workspace file. Rebuild after editing the bundled sources.
+
+| Module | Examples |
+|---|---|
+| [Std.Bool](Std/Bool.nk) | `not`, `choose`, `and`, `or`, `xor`, `notNot` |
+| [Std.Nat](Std/Nat.nk) | `succ`, `pred`, `even`, `odd`, `min`, `max`, `pow`, `factorial`, `succPositive` |
+| [Std.List](Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Option` |
+| [Std.Option](Std/Option.nk) | `getOr`, `isSome`, `map`, `bind`, `toList`, `mapIdentity` |
+| [Std.Vec](Std/Vec.nk) | `Vec`, `Nil`, `Cons`, `singleton`, length-preserving `map`, `head`, `tail`, `toList`, `reindex` |
+| [Std.Equality](Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
+| [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
+| [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `bash`, `runCommand` |
+
+`V.head` and `V.tail` require a vector of length `n + 1`, so `V.head V.Nil` fails at check time. `V.reindex` takes an equality proof, not a new length. See [tests/stdlib.nk](tests/stdlib.nk) for a complete program and [the library tests](crates/cli/tests/stdlib.rs) for rejected examples.
+
 ## Modules and packages
 
-`import Build as Recipe` reads the sibling `Build.nk`. `import Build` uses `Build` as the namespace. Module headers are optional; if present on an imported file they must match the import. Only names marked `export` are available to importers. Mark the signature or definition of a function, or the data declaration to export its constructors and generated eliminators. The prelude is implicit; `import Prelude` is also accepted. Imports are local, transitive and acyclic.
+`import Build as Recipe` reads the sibling `Build.nk`. `import Build` uses `Build` as the namespace. Module headers are optional; if present on an imported file they must match the import. Only names marked `export` are available to importers. Mark the signature or definition of a function, or the data declaration to export its constructors and generated eliminators. The prelude is implicit; `import Prelude` is also accepted. Imports are transitive and must be acyclic.
 
 [examples/Build.nk](examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](examples/modular.nk) uses the inferred record schema:
 
@@ -110,7 +198,14 @@ main = pkgs => {
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. A build returns a record of derivations.
 
-The plugin never discovers modules through ambient filesystem access. Supply every imported source explicitly, including transitive imports. Nix reads them under its evaluation policy:
+For a simple build, `Build.runCommand` checks that `bash` is among the inputs. For a customizable recipe, use `Build.bash`, then `Build.rename` or `Build.appendArgs`, optionally add `Build.withEnv`, and pass the result to `package`.
+
+```haskell
+import Std.Build
+main = pkgs => { default = Build.runCommand pkgs "x86_64-linux" "hello" "echo hello > $out" }
+```
+
+The plugin never discovers modules through ambient filesystem access. Supply every **local** imported source explicitly, including transitive ones. In the modular example `Build.nk` imports `Std.Build` internally; the bundled modules need no `modules` entries:
 
 ```nix
 builtins.naktam {
@@ -143,13 +238,21 @@ Replace `?` with `Refl`. Holes always block verification. The CLI reports the or
 
 Run `naktam-lsp` over stdio with full-document sync. Set `initializationOptions.inputs` to an array of package names. It provides versioned UTF-16 diagnostics, expression types and hole goals on hover, completion, definition and references, full semantic tokens and quick fixes for holes. Suggestions include matching locals, `Refl` and `evidence` when applicable. Open buffers take precedence over disk. Editing a dependency invalidates importing roots through Salsa; the editor can also send `workspace/didChangeWatchedFiles` for external edits. The server never registers derivations.
 
+Complete module names after `import Std.` and exported members after an alias such as `L.`. Definitions in the standard library use virtual URIs such as `naktam-std:///Std/List.nk`. Clients can fetch the read-only source string with the `naktam/stdlibSource` request and parameters `{"textDocument":{"uri":"naktam-std:///Std/List.nk"}}`.
+
 ## Trust boundary and limits
 
-The trusted implementation is now the Rust checker and prelude, not an independently audited proof kernel. [Core terms](crates/core/src/term.rs) use unique binder IDs. [Verification](crates/verify/src/lib.rs) performs bidirectional checking, scoped unification, normalization and discharge of evidence before issuing `Verified`. The [evaluator](crates/eval/src/lib.rs) runs those elaborated terms. These implementations are tested together, not formally proved equivalent.
+[Verification](crates/verify/src/lib.rs) has two passes. The elaborator resolves names, infers arguments and discharges obligations. The [core rechecker](crates/verify/src/kernel.rs) starts again from the prelude and checks declarations in order, without the elaborator's inference solutions or local facts. It checks the actual [core terms](crates/core/src/term.rs), not the source expressions. Type annotations retained for lambdas and lists are checked, then ignored by the [evaluator](crates/eval/src/lib.rs).
+
+The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs pattern bindings and recursor layouts, and validates the entry application against the supplied package names. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
+
+This is a separate typing pass, **not an independently audited proof kernel**. Both passes trust the Rust prelude, conversion, evidence search, indexed-pattern rules, coverage, structural recursion and derivation policy. The inductive declaration checker and generated eliminator types are still trusted; checking that those types are well formed does not prove the eliminators correct. The checker and evaluator have not been formally proved equivalent.
+
+The [core mutation tests](crates/verify/src/kernel/tests.rs) change terms, types or runtime layouts after successful elaboration and require replay to reject them. Run `cargo test --locked -p naktam-verify kernel::tests`.
 
 The [soundness regression suite](crates/cli/tests/soundness.rs) pairs invalid programs with accepted examples. Run it with `cargo test --locked -p naktam-cli --test soundness`. Equality retains the type of its operands even when proofs erase to the same runtime value. Inference does not guess a function or record from equal application results or projections alone.
 
 - There is no general tactic engine, unbounded conversion or complete inference. Explicit signatures or motive annotations may be needed. Equality and evidence are deliberately distinct from runtime comparison.
 - Inductives support direct, strictly positive recursive fields with uniform parameters. Mutual recursion, higher-order recursive fields, and general well-founded recursion are not supported. Index refinement is conservative. Naturals and lists retain `foldNat`, `foldList`, `inductNat` and `inductList`.
-- Modules are sibling files, not a package registry. Incremental checks are cached per importing root, not per expression. References cover open projects and their imported files. Incomplete documents use best-effort completion.
+- Outside the bundled `Std.*` namespace, modules are sibling files, not a package registry. Incremental checks are cached per importing root, not per expression. References cover open projects and their imported files. Incomplete documents use best-effort completion.
 - Interpolation does not support nested braces. The Nix backend targets single-output, input-addressed derivations on `/nix/store`.

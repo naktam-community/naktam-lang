@@ -1,0 +1,20 @@
+module Std.Bool
+
+export not : Bool -> Bool
+not = \{ True => False; False => True; }
+
+-- Like all ordinary functions, choose evaluates both arguments.
+export choose : {a : Type} -> Bool -> a -> a -> a
+choose = \{ True => yes => no => yes; False => yes => no => no; }
+
+export and : Bool -> Bool -> Bool
+and = x => y => choose x y False
+
+export or : Bool -> Bool -> Bool
+or = x => y => choose x True y
+
+export xor : Bool -> Bool -> Bool
+xor = x => y => choose x (not y) y
+
+export notNot : (x : Bool) -> not (not x) === x
+notNot = \{ True => Refl; False => Refl; }

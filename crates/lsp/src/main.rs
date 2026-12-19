@@ -100,6 +100,10 @@ fn fields(t: &Expr, out: &mut BTreeSet<String>) {
 }
 // A binding becomes visible only after its semicolon. Scope stacks allow completion even mid-edit.
 fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
+    enum Pending {
+        Annotation(usize),
+        Binding(String, Expr),
+    }
     let ts = naktam_syntax::tokens(text);
     let mut scopes = vec![BTreeMap::new()];
     let mut pending = vec![None];
@@ -112,7 +116,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         let next = ts.get(i + 1).map(|x| x.1);
         let prev = i.checked_sub(1).map(|i| ts[i].1);
         match x {
-            "{" | "\\{" | "(" | "[" => {
+            "{" | "\\{" | "?{" | "(" | "[" => {
                 scopes.push(BTreeMap::new());
                 pending.push(None)
             }
@@ -121,7 +125,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                 pending.pop();
             }
             ";" => {
-                if let Some((name, t)) = pending.last_mut().unwrap().take() {
+                if let Some(Pending::Binding(name, t)) = pending.last_mut().unwrap().take() {
                     scopes.last_mut().unwrap().insert(name, t);
                 }
             }
@@ -130,7 +134,21 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                 ty = p.and_then(|p| p.types.get(prev?));
                 goal = ty.cloned();
             }
-            _ if next == Some("=") && scopes.len() > 1 => {
+            _ if next == Some(":") && matches!(prev, Some("{" | ";")) => {
+                *pending.last_mut().unwrap() = Some(Pending::Annotation(pos));
+            }
+            "=" => {
+                // Reuse the signature parser even if the block is incomplete.
+                let slot = pending.last_mut().unwrap();
+                if let Some(Pending::Annotation(start)) = slot
+                    && let Ok(file) = naktam_syntax::parse(&text[*start..pos])
+                    && let Some(ItemKind::Signature(name, t)) =
+                        file.items.into_iter().next().map(|i| i.kind)
+                {
+                    *slot = Some(Pending::Binding(name, t));
+                }
+            }
+            _ if next == Some("=") && matches!(prev, Some("{" | ";")) => {
                 let rhs = ts.get(i + 2).map(|t| t.1).unwrap_or_default();
                 let t = if rhs.starts_with('"') {
                     Var("Text".into())
@@ -141,7 +159,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                 } else {
                     Hole
                 };
-                *pending.last_mut().unwrap() = Some((x.to_owned(), t.into()));
+                *pending.last_mut().unwrap() = Some(Pending::Binding(x.to_owned(), t.into()));
             }
             _ if next == Some("=>") => {
                 while let Some(Pi(mode, _, _, b)) = ty.map(|t| &t.kind) {
@@ -167,7 +185,14 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
     }
     (visible, goal)
 }
-fn answer(method: &str, text: &str, at: usize, p: Option<&Program>, keys: &[String]) -> Value {
+fn answer(
+    method: &str,
+    text: &str,
+    at: usize,
+    p: Option<&Program>,
+    keys: &[String],
+    aliases: impl Iterator<Item = String>,
+) -> Value {
     let start = text[..at]
         .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
         .len();
@@ -209,6 +234,7 @@ fn answer(method: &str, text: &str, at: usize, p: Option<&Program>, keys: &[Stri
             names.extend(keys.iter().cloned())
         }
     } else {
+        names.extend(naktam_verify::prelude_names());
         names.extend(visible.keys().cloned());
         if let Some(p) = p {
             for item in &p.items {
@@ -217,6 +243,10 @@ fn answer(method: &str, text: &str, at: usize, p: Option<&Program>, keys: &[Stri
                 }
             }
         }
+        // Linked names include transitive and private declarations. Suggest
+        // the actual import aliases here, and only exports after the dot.
+        names.retain(|n| !n.contains('.'));
+        names.extend(aliases);
     }
     json!(
         names
@@ -275,8 +305,9 @@ const TOKEN_TYPES: [&str; 10] = [
     "string",
     "operator",
 ];
-fn semantic(text: &str, analysis: &Analysis) -> Value {
+fn semantic(text: &str, analysis: &Analysis, markers: &[usize]) -> Value {
     let tokens = naktam_syntax::tokens(text);
+    let is_marker = |at| markers.binary_search(&at).is_ok();
     let mut data = vec![];
     let (mut prev_line, mut prev_col) = (0, 0);
     for (j, &(start, t)) in tokens.iter().enumerate() {
@@ -286,8 +317,8 @@ fn semantic(text: &str, analysis: &Analysis) -> Value {
             .map(|i| i.ty.as_str())
             .unwrap_or("");
         let kind = match t {
-            "module" | "import" | "export" | "rec" | "as" => 0,
-            _ if matches!(before, "module" | "import" | "as") => 1,
+            _ if is_marker(start) => 0,
+            _ if matches!(before, "module" | "import" | "as") && is_marker(tokens[j - 1].0) => 1,
             _ if t.starts_with('"') => 8,
             _ if t.as_bytes()[0].is_ascii_digit() => 7,
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
@@ -382,6 +413,12 @@ impl Server {
         let Some(uri) = params["textDocument"]["uri"].as_str() else {
             return Value::Null;
         };
+        if method == "naktam/stdlibSource" {
+            return naktam_db::STANDARD_LIBRARY
+                .iter()
+                .find(|m| m.uri == uri)
+                .map_or(Value::Null, |m| json!(m.source));
+        }
         let Some(doc) = self.docs.get(uri) else {
             return Value::Null;
         };
@@ -390,6 +427,16 @@ impl Server {
         let report = check_project(&self.db, self.ws, doc.src);
         let at = offset(text, &params["position"]);
         let info = info_at(report, at);
+        let fallback = || {
+            answer(
+                method,
+                text,
+                at,
+                doc.last.as_ref(),
+                &self.keys,
+                bundle.exports.keys().cloned(),
+            )
+        };
         match method {
             "textDocument/definition" | "textDocument/references" => {
                 let Some(def) = info.and_then(|i| i.definition.as_ref()) else {
@@ -402,7 +449,12 @@ impl Server {
                     loc
                 }
             }
-            "textDocument/semanticTokens/full" => semantic(text, report),
+            "textDocument/semanticTokens/full" => {
+                let markers = naktam_db::parse(&self.db, doc.src)
+                    .as_ref()
+                    .map_or(&[][..], |file| file.markers.as_slice());
+                semantic(text, report, markers)
+            }
             "textDocument/codeAction" => {
                 let start = offset(text, &params["range"]["start"]);
                 let end = offset(text, &params["range"]["end"]);
@@ -439,11 +491,21 @@ impl Server {
                     };
                     return json!({"contents":{"kind":"plaintext","value":value},"range":location(bundle,&i.span)["range"]});
                 }
-                answer(method, text, at, doc.last.as_ref(), &self.keys)
+                fallback()
             }
             "textDocument/completion" => {
                 let prefix =
                     text[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                if let Some(before) = prefix.strip_suffix("Std.")
+                    && before.rsplit('\n').next().unwrap_or("").trim() == "import"
+                {
+                    return json!(
+                        naktam_db::STANDARD_LIBRARY
+                            .iter()
+                            .map(|m| json!({"label": m.name.trim_start_matches("Std.")}))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 if let Some(left) = prefix.strip_suffix('.') {
                     let name = left
                         .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
@@ -494,7 +556,7 @@ impl Server {
                 {
                     return labels(i.suggestions.iter());
                 }
-                answer(method, text, at, doc.last.as_ref(), &self.keys)
+                fallback()
             }
             _ => Value::Null,
         }
@@ -531,6 +593,7 @@ fn main() -> Result<()> {
                 let response = if matches!(
                     req.method.as_str(),
                     "textDocument/hover"
+                        | "naktam/stdlibSource"
                         | "textDocument/completion"
                         | "textDocument/definition"
                         | "textDocument/references"
@@ -596,12 +659,63 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn only_declaration_markers_are_highlighted_as_keywords() {
+        let text = "module Demo\nexport rec = 1\nmain = rec";
+        let file = naktam_syntax::parse(text).unwrap();
+        let result = semantic(text, &Analysis::default(), &file.markers);
+        let kinds: Vec<_> = result["data"]
+            .as_array()
+            .unwrap()
+            .chunks_exact(5)
+            .map(|token| token[3].as_u64().unwrap())
+            .collect();
+        assert_eq!(kinds, [0, 1, 0, 5, 9, 7, 5, 9, 5]);
+    }
+    #[test]
+    fn completion_includes_checked_equality_lemmas() {
+        let text = "main = con";
+        let suggestions = answer(
+            "textDocument/completion",
+            text,
+            text.len(),
+            None,
+            &[],
+            std::iter::empty(),
+        );
+        for label in [
+            "transport",
+            "cast",
+            "rewrite",
+            "cong",
+            "congType",
+            "sym",
+            "trans",
+        ] {
+            assert!(
+                suggestions
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!({"label":label}))
+            );
+        }
+    }
+    #[test]
     fn local_scope() {
         let text = "main = { x = 2; { y = x; y }; }";
         let (s, _) = scope(text, text.find("y }").unwrap(), None);
         assert!(s.contains_key("x") && s.contains_key("y"));
         let (s, _) = scope(text, text.len(), None);
         assert!(!s.contains_key("y"));
+    }
+    #[test]
+    fn annotated_scope_in_unfinished_block() {
+        let text = "main = { xs : List Nat = []; f : {a : Type} -> a -> a = x => x; ";
+        let (s, _) = scope(text, text.find("[]").unwrap(), None);
+        assert!(!s.contains_key("xs"));
+        let (s, _) = scope(text, text.len(), None);
+        assert_eq!(show(&s["xs"]), "List Nat");
+        assert_eq!(show(&s["f"]), "{a : Type} -> a -> a");
+        assert!(!s.contains_key("Nat") && !s.contains_key("a"));
     }
     #[test]
     fn membership() {
@@ -613,7 +727,8 @@ mod tests {
                 text,
                 text.len() - 5,
                 Some(&program),
-                &[]
+                &[],
+                std::iter::empty(),
             ),
             json!([{"label":"hello"}])
         )

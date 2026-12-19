@@ -1,0 +1,27 @@
+//! Embedded source, not a table of trusted types. The normal linker resolves
+//! each imported module once and passes its declarations to both checkers.
+pub struct StandardModule {
+    pub name: &'static str,
+    pub uri: &'static str,
+    pub source: &'static str,
+}
+
+macro_rules! modules {
+    ($($name:literal),+ $(,)?) => {
+        pub const STANDARD_LIBRARY: &[StandardModule] = &[
+            $(StandardModule {
+                name: concat!("Std.", $name),
+                uri: concat!("naktam-std:///Std/", $name, ".nk"),
+                source: include_str!(concat!("../../../Std/", $name, ".nk")),
+            }),+
+        ];
+    };
+}
+
+modules!(
+    "Bool", "Build", "Equality", "List", "Nat", "Option", "Record", "Vec"
+);
+
+pub fn standard_module(name: &str) -> Option<&'static StandardModule> {
+    STANDARD_LIBRARY.iter().find(|m| m.name == name)
+}

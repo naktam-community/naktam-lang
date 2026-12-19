@@ -1,0 +1,14 @@
+module Std.Record
+
+export name : {s : Schema} -> ?{HasField s "name" Text} -> Record s -> Text
+name = r => r.name
+
+export version : {s : Schema} -> ?{HasField s "version" Text} -> Record s -> Text
+version = r => r.version
+
+-- Require absence rather than silently replacing an existing field.
+export withField : {s : Schema} -> {a : Type} -> (key : Text) -> ?{Missing s key} -> a -> Record s -> Record (extend key a s)
+withField = key => value => r => insert key value r
+
+export withVersion : {s : Schema} -> ?{Missing s "version"} -> Text -> Record s -> Record (extend "version" Text s)
+withVersion = v => r => withField "version" v r

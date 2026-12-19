@@ -1,0 +1,28 @@
+Vec : Type -> Nat -> Type
+Vec ::= {
+  Nil : {a : Type} -> Vec a 0;
+  Cons : {a : Type} -> {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+}
+
+-- Move a value to a different index, without rebuilding the vector.
+reindex : {a : Type} -> {m : Nat} -> {n : Nat} -> (m === n) -> Vec a m -> Vec a n
+reindex = eq => xs => transport (Vec a) eq xs
+
+head : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> a
+head = \{ Cons x xs => x; }
+
+-- Move a proof, and lift an equality through a function.
+positive : {m : Nat} -> {n : Nat} -> (m === n) -> (m > 0) -> n > 0
+positive = eq => h => rewrite (k => k > 0) eq h
+
+next : {m : Nat} -> {n : Nat} -> (m === n) -> m + 1 === n + 1
+next = eq => cong (k => k + 1) eq
+
+same : 1 === 0 + 1
+same = Refl
+ok : 1 > 0
+ok = positive (sym same) evidence
+xs = reindex (next same) (Cons 7 (Cons 4 Nil))
+check : head xs === 7
+check = Refl
+main = head xs

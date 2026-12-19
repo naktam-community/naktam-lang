@@ -1,10 +1,10 @@
-//! Bidirectional front end and verification boundary. Only a completed checking pass
-//! with no diagnostics, obligations, holes or unresolved inference variables can mint
-//! the capability consumed by the evaluator and both Nix backends.
+//! Bidirectional elaboration followed by core rechecking. Only after both passes
+//! succeed can we mint the capability consumed by the evaluator and Nix backends.
 mod diagnostics;
 mod evidence;
 mod inductive;
 mod infer;
+mod kernel;
 mod normalize;
 mod records;
 
@@ -21,6 +21,16 @@ use std::{
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 type Judgment = (Term, Term); // value, type
+
+// Don't elaborate and recheck the bundled lemmas on every editor change.
+// Each pass still gets its own fresh-ID counter and isolated solver state.
+thread_local! {
+    static PRELUDE: Checker = {
+        let mut base = Checker::default();
+        base.prelude();
+        base
+    };
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {
@@ -46,10 +56,7 @@ pub struct Recursor {
 #[derive(Debug)]
 pub struct Verified {
     program: Program,
-    recursors: BTreeMap<String, Recursor>,
-    entry: Option<Term>,
-    definitions: BTreeMap<String, Term>,
-    layouts: BTreeMap<String, Vec<bool>>,
+    core: kernel::Executable,
     pub types: BTreeMap<String, String>,
 }
 impl Verified {
@@ -57,16 +64,16 @@ impl Verified {
         &self.program
     }
     pub fn recursors(&self) -> &BTreeMap<String, Recursor> {
-        &self.recursors
+        &self.core.recursors
     }
     pub fn entry(&self) -> Option<&Term> {
-        self.entry.as_ref()
+        self.core.entry.as_ref()
     }
     pub fn definitions(&self) -> &BTreeMap<String, Term> {
-        &self.definitions
+        &self.core.definitions
     }
     pub fn layouts(&self) -> &BTreeMap<String, Vec<bool>> {
-        &self.layouts
+        &self.core.layouts
     }
 }
 #[derive(Clone)]
@@ -173,7 +180,12 @@ impl Checker {
             self.deferred_info
                 .push((self.report.info.len(), ty.clone()))
         }
-        let fields = match ty.named() {
+        // Keep the alias on hover, but expose its fields for completion.
+        let head = ty.named().0;
+        let shape = (self.defs.contains_key(head)
+            || matches!(head, "Record" | "Packages" | "KnownMap"))
+        .then(|| self.nf(&ty));
+        let fields = match shape.as_ref().unwrap_or(&ty).named() {
             ("Record", [Row(fs)]) => fs.keys().cloned().collect(),
             ("Packages", [List(xs)]) | ("KnownMap", [_, List(xs)]) => xs
                 .iter()
@@ -198,6 +210,17 @@ impl Checker {
     }
     fn error(&self, e: &Expr, message: impl Into<String>) -> Diagnostic {
         Diagnostic::new(e.span.clone(), message)
+    }
+    // Start a pass with the prelude's bindings but no inference state.
+    fn prelude_context(&self) -> Self {
+        Self {
+            globals: self.globals.clone(),
+            families: self.families.clone(),
+            arities: self.arities.clone(),
+            fresh: self.fresh.clone(),
+            builtin: true,
+            ..Self::default()
+        }
     }
     fn prelude(&mut self) {
         self.builtin = true;
@@ -224,11 +247,44 @@ impl Checker {
                 self.arities.insert(n.into(), a);
             }
         }
+        self.lemmas()
+            .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;
     }
-    fn run(p: &Program) -> Self {
-        let mut s = Self::default();
-        s.prelude();
+    // Publish only opaque, erased theorems. Neither their local bindings nor
+    // their source spans should leak into a user's editor session.
+    fn lemmas(&mut self) -> anyhow::Result<()> {
+        let file = naktam_syntax::parse(include_str!("lemmas.nk"))?;
+        let p = naktam_elab::elaborate(&file, vec![])?;
+        let mut lib = self.prelude_context();
+        lib.elaborate(&p);
+        if !lib.report.errors.is_empty() {
+            return Err(diagnostics::Errors(lib.report.errors).into());
+        }
+        let checked = kernel::Kernel::new(self).recheck(&p, &lib)?;
+        self.fresh.set(lib.fresh.get());
+        for name in checked.definitions.keys() {
+            let ty = &lib.signatures[name];
+            let (_, result) = inductive::peel(ty.clone());
+            anyhow::ensure!(result.named().0 == "=", "{name} is not an equality lemma");
+            self.global(name, ty.clone(), None);
+        }
+        Ok(())
+    }
+    fn run(p: &Program) -> (Analysis, Option<kernel::Executable>) {
+        let mut s = PRELUDE.with(Self::prelude_context);
+        s.builtin = false;
+        let kernel = kernel::Kernel::new(&s);
+        s.elaborate(p);
+        if s.report.errors.is_empty() {
+            match kernel.recheck(p, &s) {
+                Ok(core) => return (s.report, Some(core)),
+                Err(d) => s.report.errors.push(d),
+            }
+        }
+        (s.report, None)
+    }
+    fn elaborate(&mut self, p: &Program) {
         let mut failed = BTreeSet::new();
         let keys = List(p.keys.iter().cloned().map(Text).collect());
         for item in &p.items {
@@ -237,35 +293,44 @@ impl Checker {
             {
                 continue;
             }
-            let before = s.report.errors.len();
-            let result = s.item(item, &keys);
-            s.finish_proofs();
-            s.locals.clear();
-            s.let_values.clear();
+            let before = self.report.errors.len();
+            let result = self.item(item, &keys);
+            if result.is_ok() {
+                self.finish_proofs();
+            } else {
+                // An interrupted application can leave Refl waiting for
+                // arguments. Don't obscure the actual type error with metas.
+                self.pending.clear();
+            }
+            self.locals.clear();
+            self.let_values.clear();
             if let Err(mut d) = result {
                 if d.span.is_none() {
                     d.span = Some(item.name_span.clone())
                 }
-                if before == s.report.errors.len() {
-                    s.report.errors.push(d);
+                if before == self.report.errors.len() {
+                    self.report.errors.push(d);
                 }
                 if let ItemKind::Signature(n, _) = &item.kind {
                     failed.insert(n.clone());
                 }
             }
         }
-        for (index, ty) in std::mem::take(&mut s.deferred_info) {
-            s.report.info[index].ty = s.zonk(&ty).to_string();
+        for (index, ty) in std::mem::take(&mut self.deferred_info) {
+            self.report.info[index].ty = self.zonk(&ty).to_string();
         }
         for item in &p.items {
             if let ItemKind::Signature(n, _) = &item.kind
-                && let Some(binding) = s.globals.get(n)
-                && let Some(info) = s.report.info.iter_mut().find(|i| i.span == item.name_span)
+                && let Some(binding) = self.globals.get(n)
+                && let Some(info) = self
+                    .report
+                    .info
+                    .iter_mut()
+                    .find(|i| i.span == item.name_span)
             {
                 info.definition = binding.span.clone()
             }
         }
-        s
     }
     fn item(&mut self, item: &Item, keys: &Term) -> Result<()> {
         let span = Some(item.name_span.clone());
@@ -299,19 +364,27 @@ impl Checker {
                 {
                     sig = Some(arrow(call("Packages", [keys.clone()]), self.meta()));
                 }
-                let (v, ty) = self.judge(e, sig.as_ref())?;
-                let (v, ty) = (self.zonk(&v), self.zonk(&ty));
+                let info_start = self.deferred_info.len();
+                let (v, inferred) = self.judge(e, sig.as_ref())?;
+                // Keep a declared signature intact for replay. Normalizing a
+                // dependent result may unfold a named function to a stuck
+                // case whose domain can no longer be synthesized in isolation.
+                let ty = self.signatures.get(n).unwrap_or(&inferred);
+                let (mut v, mut ty) = (self.zonk(&v), self.zonk(ty));
+                if sig.is_none() && n != "main" && ty.metas() {
+                    (v, ty) = self.generalize(e, v, ty, info_start);
+                }
                 if !v.scoped(0) || !ty.scoped(0) {
                     return Err(self.error(e, "a local escapes the checked definition"));
                 }
                 if v.metas() || ty.metas() {
                     return Err(self.error(
                         e,
-                        format!("ambiguous implicit argument in {n} : {ty}; add a signature"),
+                        format!("ambiguous implicit argument in {n} : {ty}; add a signature or local annotation"),
                     ));
                 }
                 if item.recursive {
-                    let index = self.structural(n, e, &v, &ty)?;
+                    let index = self.structural(n, Some(e), &v, &ty)?;
                     self.recursive.insert(n.clone(), index);
                 }
                 if n == "main" && matches!(self.nf(&ty), Pi(..)) {
@@ -342,49 +415,33 @@ impl Checker {
         Ok(())
     }
 }
+const SPECIAL: &[&str] = &[
+    "Refl", "evidence", "drv", "package", "override", "insert", "merge", "overlay", "Sigma",
+    "Pair", "certify", "fst", "snd",
+];
 fn special(n: &str) -> bool {
-    matches!(
-        n,
-        "Refl"
-            | "evidence"
-            | "drv"
-            | "package"
-            | "override"
-            | "insert"
-            | "merge"
-            | "overlay"
-            | "Sigma"
-            | "Pair"
-            | "certify"
-            | "fst"
-            | "snd"
-    )
+    SPECIAL.contains(&n)
+}
+
+/// Completion names come from the same checked prelude as verification.
+pub fn prelude_names() -> Vec<String> {
+    PRELUDE.with(|p| {
+        p.globals
+            .keys()
+            .cloned()
+            .chain(SPECIAL.iter().map(|s| s.to_string()))
+            .collect()
+    })
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p).report
+    Checker::run(p).0
 }
 pub fn verify(program: Program) -> anyhow::Result<Verified> {
-    let s = Checker::run(&program);
-    if !s.report.errors.is_empty() {
-        return Err(diagnostics::Errors(s.report.errors).into());
-    }
-    let mut layouts = BTreeMap::new();
-    for name in s.arities.keys() {
-        let mut ty = s.nf(&s.globals[name].ty);
-        let mut layout = vec![];
-        while let Pi(mode, _, _, _, body) = ty {
-            layout.push(mode == Mode::Explicit);
-            ty = *body;
-        }
-        layouts.insert(name.clone(), layout);
-    }
+    let (report, core) = Checker::run(&program);
     Ok(Verified {
         program,
-        recursors: s.recursors,
-        entry: s.entry,
-        types: s.report.types,
-        definitions: s.defs,
-        layouts,
+        core: core.ok_or_else(|| diagnostics::Errors(report.errors))?,
+        types: report.types,
     })
 }

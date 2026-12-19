@@ -136,15 +136,7 @@ impl Checker {
                 (call(n, [l, r]), result)
             }
             ("drv" | "package", [x]) => {
-                let mut spec: Fields = [
-                    ("name", c("Text")),
-                    ("system", c("Text")),
-                    ("builder", c("Text")),
-                    ("args", call("List", [c("Text")])),
-                ]
-                .into_iter()
-                .map(|(k, t)| (k.to_owned(), t))
-                .collect();
+                let mut spec: Fields = spec_fields().into();
                 if let E::Record(false, fields) = &x.kind
                     && fields.iter().any(|(k, _)| k == "env")
                 {
@@ -156,62 +148,69 @@ impl Checker {
                     self.judge(x, None)?
                 };
                 let t = self.nf(&t);
-                let ("Record", [Row(fields)]) = t.named() else {
-                    return Err(err("expected a derivation specification"));
-                };
-                for k in ["name", "system", "builder", "args"] {
-                    let want = if k == "args" {
-                        call("List", [c("Text")])
-                    } else {
-                        c("Text")
-                    };
-                    if fields.get(k) != Some(&want) {
-                        return Err(self.error(x, format!("drv requires {k} : {want}")));
-                    }
-                }
-                for (k, ty) in fields {
-                    if k == "env" {
-                        let ("Record", [Row(env)]) = ty.named() else {
-                            return Err(err("env must be a record"));
-                        };
-                        for (key, v) in env {
-                            if v != &c("Text")
-                                || key.starts_with("__")
-                                || matches!(
-                                    &**key,
-                                    "name"
-                                        | "system"
-                                        | "builder"
-                                        | "args"
-                                        | "out"
-                                        | "outputs"
-                                        | "outputHash"
-                                        | "outputHashMode"
-                                        | "outputHashAlgo"
-                                        | "allowedReferences"
-                                        | "disallowedReferences"
-                                        | "allowedRequisites"
-                                        | "disallowedRequisites"
-                                        | "exportReferencesGraph"
-                                        | "preferLocalBuild"
-                                        | "allowSubstitutes"
-                                        | "passAsFile"
-                                        | "structuredAttrs"
-                                )
-                            {
-                                return Err(self.error(
-                                    x,
-                                    format!("invalid or reserved environment variable `{key}`"),
-                                ));
-                            }
-                        }
-                    } else if !matches!(&**k, "name" | "system" | "builder" | "args") {
-                        return Err(err("unknown derivation attribute"));
-                    }
-                }
+                validate_spec(&t).map_err(|msg| self.error(x, msg))?;
                 (call("drv", [v]), c("Drv"))
             }
             _ => return Err(self.error(e, format!("invalid arguments to `{n}`"))),
         })
     }
+}
+
+pub(super) fn spec_fields() -> [(String, Term); 4] {
+    [
+        ("name".into(), c("Text")),
+        ("system".into(), c("Text")),
+        ("builder".into(), c("Text")),
+        ("args".into(), call("List", [c("Text")])),
+    ]
+}
+
+// Shared policy for derivation attributes, applied to independently derived types.
+pub(super) fn validate_spec(t: &Term) -> std::result::Result<(), String> {
+    let ("Record", [Row(fields)]) = t.named() else {
+        return Err("expected a derivation specification".to_string());
+    };
+    for (k, want) in spec_fields() {
+        if fields.get(&k) != Some(&want) {
+            return Err(format!("drv requires {k} : {want}"));
+        }
+    }
+    for (k, ty) in fields {
+        if k == "env" {
+            let ("Record", [Row(env)]) = ty.named() else {
+                return Err("env must be a record".to_string());
+            };
+            for (key, v) in env {
+                if v != &c("Text")
+                    || key.starts_with("__")
+                    || matches!(
+                        &**key,
+                        "name"
+                            | "system"
+                            | "builder"
+                            | "args"
+                            | "out"
+                            | "outputs"
+                            | "outputHash"
+                            | "outputHashMode"
+                            | "outputHashAlgo"
+                            | "allowedReferences"
+                            | "disallowedReferences"
+                            | "allowedRequisites"
+                            | "disallowedRequisites"
+                            | "exportReferencesGraph"
+                            | "preferLocalBuild"
+                            | "allowSubstitutes"
+                            | "passAsFile"
+                            | "structuredAttrs"
+                    )
+                {
+                    return Err(format!("invalid or reserved environment variable `{key}`"));
+                }
+            }
+        } else if !matches!(&**k, "name" | "system" | "builder" | "args") {
+            return Err("unknown derivation attribute".to_string());
+        }
+    }
+    Ok(())
 }

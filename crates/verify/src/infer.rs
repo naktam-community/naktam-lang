@@ -1,6 +1,68 @@
 use super::*;
 
+// Independent arguments may be checked out of order, but the executable
+// application is always assembled in source order (including implicits).
+enum Argument<'a> {
+    Ready(Term),
+    Later(&'a Expr, Term),
+}
+
 impl Checker {
+    // Only abstract unknown domains of leading unannotated parameters. A
+    // missing index, proof, or element type in the result is not a parameter.
+    pub(super) fn generalize(
+        &mut self,
+        e: &Expr,
+        mut value: Term,
+        mut ty: Term,
+        info_start: usize,
+    ) -> Judgment {
+        let mut params = vec![];
+        let (mut expr, mut result) = (e, &ty);
+        while let (E::Lambda(_, annotation, body), Pi(Mode::Explicit, _, _, domain, rest)) =
+            (&expr.kind, result)
+        {
+            if annotation.is_none()
+                && let Meta(i) = **domain
+                && !params.contains(&i)
+            {
+                params.push(i);
+            }
+            (expr, result) = (body, rest);
+        }
+        if params.is_empty() {
+            return (value, ty);
+        }
+        // Abstraction is not a unification solution: the new locals are
+        // scoped only under the implicit binders added to this definition.
+        let mut vars = BTreeMap::new();
+        let mut names = ('a'..='z')
+            .map(|c| c.to_string())
+            .chain((1..).map(|i| format!("a{i}")))
+            .filter(|name| !ty.any(&|t| matches!(t, Pi(_, _, n, ..) | Const(n) if n == name)));
+        for &i in &params {
+            vars.insert(i, (self.id(), names.next().unwrap()));
+        }
+        fn abstract_types(t: &Term, vars: &BTreeMap<Id, (Id, String)>) -> Term {
+            match t {
+                Meta(i) if vars.contains_key(i) => Local(vars[i].0, vars[i].1.clone()),
+                _ => t.map_children(|child| abstract_types(child, vars)),
+            }
+        }
+        value = abstract_types(&value, &vars);
+        ty = abstract_types(&ty, &vars);
+        for index in info_start..self.deferred_info.len() {
+            let t = self.zonk(&self.deferred_info[index].1);
+            self.deferred_info[index].1 = abstract_types(&t, &vars);
+        }
+        for i in params.into_iter().rev() {
+            let (id, name) = vars.remove(&i).unwrap();
+            value = Lam(id, name.clone(), Box::new(value));
+            ty = Pi(Mode::Implicit, id, name, Box::new(c("Type")), Box::new(ty));
+        }
+        (value, ty)
+    }
+
     pub(super) fn form(&mut self, e: &Expr) -> Result<Term> {
         let (value, ty) = self.judge(e, None)?;
         if !matches!(self.nf(&ty).named(), ("Type" | "Prop" | "#Kind", [])) {
@@ -46,6 +108,13 @@ impl Checker {
             };
             self.record(span.clone(), &ty, def);
         }
+        // Retain types that cannot be reconstructed from a bare lambda or
+        // list literal when a core consumer has no expected type.
+        let v = match &v {
+            Lam(..) | List(_) if expected.is_none() => v.annotated(ty.clone()),
+            List(xs) if xs.is_empty() => v.annotated(ty.clone()),
+            _ => v,
+        };
         Ok((v, ty))
     }
     fn infer(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
@@ -80,6 +149,15 @@ impl Checker {
             E::Var(n) if (n == "evidence" || n == "Refl") && self.find(n).is_none() => {
                 let goal = expected
                     .ok_or_else(|| self.error(e, format!("{n} needs an expected proposition")))?;
+                // Refl identifies its two endpoints. Link bare inference
+                // variables before checking later arguments (cast Refl x),
+                // but never invert a function or use a local equality here.
+                if n == "Refl"
+                    && let ("=", [_, x, y]) = goal.named()
+                    && (matches!(x, Meta(_)) || matches!(y, Meta(_)))
+                {
+                    self.unify(x, y);
+                }
                 self.require(goal, n == "Refl", e)?;
                 (c("#proof"), goal.clone())
             }
@@ -150,19 +228,25 @@ impl Checker {
                 )
             }
             E::Match(arms) => return self.matching(e, arms, expected),
+            E::Annotated(annotation, rhs) => {
+                let ty = self.form(annotation)?;
+                let value = self.check(rhs, &ty)?;
+                // A let argument must synthesize a type in the kernel even
+                // for a match, a pair, an empty list, or an erased proof.
+                (value.annotated(ty.clone()), ty)
+            }
             E::Block(fields, last) => {
                 let mut lets = vec![];
                 for (name, x) in fields {
                     let (v, ty) = self.judge(x, None)?;
-                    if self.zonk(&ty).metas() || self.zonk(&v).metas() {
-                        return Err(self.error(x, format!("ambiguous type for `{name}`")));
-                    }
                     let id = self.id();
                     self.let_values.insert(id, v.clone());
                     self.bind(name, ty, Local(id, name.clone()), x.binding.clone(), false);
                     lets.push((id, name, v));
                 }
                 let (mut body, mut ty) = self.judge(last, expected)?;
+                // All uses share the same unknowns. Even the enclosing call
+                // can constrain them, so check ambiguity at definition end.
                 for (id, name, v) in lets.into_iter().rev() {
                     // Retain sharing in the executable term; substitute only in its dependent type.
                     ty = ty.subst(id, &v);
@@ -226,20 +310,44 @@ impl Checker {
             }
         })
     }
-    fn comparable(&self, ty: &Term) -> bool {
+    pub(super) fn comparable(&self, ty: &Term) -> bool {
         match ty.named() {
             ("Nat" | "Text" | "Bool", []) => true,
             ("List" | "Option", [x]) => self.comparable(x),
             _ => false,
         }
     }
+    // Only expose the function spine here. A full normal form in a result
+    // type can erase the name (and hence domain) of a stuck match. Keep
+    // those applications typed until conversion actually needs to reduce.
+    fn expose_function(&self, ty: Term) -> Term {
+        if matches!(ty, Pi(..)) {
+            return ty;
+        }
+        let reduced = self.nf(&ty);
+        if matches!(reduced, Pi(..)) {
+            reduced
+        } else {
+            ty
+        }
+    }
     pub(super) fn instantiate(
         &mut self,
-        mut v: Term,
+        v: Term,
         ty: Term,
         obligations: &mut Vec<Term>,
     ) -> Judgment {
-        let mut ty = self.nf(&ty);
+        let mut args = vec![];
+        let ty = self.insert_arguments(ty, obligations, |x| args.push(x));
+        (args.into_iter().fold(v, Term::app), ty)
+    }
+    fn insert_arguments(
+        &mut self,
+        ty: Term,
+        obligations: &mut Vec<Term>,
+        mut emit: impl FnMut(Term),
+    ) -> Term {
+        let mut ty = self.expose_function(ty);
         while let Pi(mode @ (Mode::Implicit | Mode::Evidence), i, _, a, b) = ty {
             let arg = if mode == Mode::Implicit {
                 self.implicit(&a)
@@ -247,16 +355,41 @@ impl Checker {
                 obligations.push(*a);
                 c("#proof")
             };
-            ty = self.nf(&b.subst(i, &arg));
-            v = v.app(arg);
+            ty = self.expose_function(b.subst(i, &arg));
+            emit(arg);
         }
-        (v, ty)
+        ty
+    }
+
+    fn check_data(&mut self, args: &mut [Argument<'_>]) -> Result<()> {
+        // Check data before callbacks so `map (x => x.name) records` has
+        // a concrete domain. No binder or evidence from one argument is in
+        // scope in any other argument.
+        for arg in args.iter_mut() {
+            if let Argument::Later(e, ty) = arg
+                && !matches!(e.kind, E::Lambda(..) | E::Match(_) | E::Hole)
+                && !matches!(&spine(e).0.kind, E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none())
+            {
+                *arg = Argument::Ready(self.check(e, ty)?);
+            }
+        }
+        Ok(())
+    }
+    fn finish_arguments(&mut self, mut head: Term, args: &mut Vec<Argument<'_>>) -> Result<Term> {
+        self.check_data(args)?;
+        for arg in args.drain(..) {
+            head = head.app(match arg {
+                Argument::Ready(x) => x,
+                Argument::Later(e, ty) => self.check(e, &ty)?,
+            });
+        }
+        Ok(head)
     }
     fn application(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         let (f, args) = spine(e);
         let mut obligations = vec![];
         let mut skip = 0;
-        let mut result = match &f.kind {
+        let (mut head, mut ty) = match &f.kind {
             E::Var(n) => {
                 if special(n) && self.find(n).is_none() {
                     return self.special(e, n, &args, expected);
@@ -280,27 +413,92 @@ impl Checker {
                 } else {
                     self.meta()
                 };
-                let fun = self.check(f, &arrow(domain, range.clone()))?;
+                let ty = arrow(domain, range.clone());
+                let fun = self.check(f, &ty)?.annotated(ty);
                 skip = 1;
                 (fun.app(v), range)
             }
             _ => self.judge(f, None)?,
         };
+        let mut plan = vec![];
         for arg in args.iter().skip(skip) {
-            let Pi(Mode::Explicit, i, _, a, b) = self.nf(&result.1) else {
-                return Err(self.error(arg, format!("not a function: {}", result.1)));
+            let mut fun = self.expose_function(ty);
+            if !matches!(fun, Pi(..)) && !plan.is_empty() {
+                // A previous argument may itself determine a function-valued
+                // result (e.g. a fold followed by another application).
+                head = self.finish_arguments(head, &mut plan)?;
+                fun = self.expose_function(fun);
+            }
+            let Pi(Mode::Explicit, i, _, a, b) = fun else {
+                return Err(self.error(arg, format!("not a function: {fun}")));
             };
-            let x = self.check(arg, &a)?;
-            let ty = b.subst(i, &x);
-            result = self.instantiate(result.0.app(x), ty, &mut obligations);
+            // A dependent argument must be available for substitution before
+            // we inspect the rest of the telescope. Never guess its value.
+            let dependent = i != 0 && b.any(&|t| matches!(t, Local(j, _) if *j == i));
+            let rest = if !dependent && a.metas() {
+                plan.push(Argument::Later(arg, *a));
+                *b
+            } else {
+                if dependent && a.metas() {
+                    self.check_data(&mut plan)?;
+                }
+                let x = self.check(arg, &a)?;
+                let rest = b.subst(i, &x);
+                plan.push(Argument::Ready(x));
+                rest
+            };
+            ty = self.insert_arguments(rest, &mut obligations, |x| plan.push(Argument::Ready(x)));
         }
+        // A type parameter, or a known data type, can inform its inputs.
+        // Don't try to invert a computed result such as `f x === f y`:
+        // proof arguments may still be needed to determine x and y.
         if let Some(want) = expected
-            && !self.unify(&result.1, want)
+            && ty.metas()
         {
-            return Err(self.mismatch(e, want, &result.1));
+            self.guide_result(&self.zonk(&ty), &self.zonk(want));
+        }
+        let value = self.finish_arguments(head, &mut plan)?;
+        if let Some(want) = expected
+            && !self.unify(&ty, want)
+        {
+            return Err(self.mismatch(e, want, &ty));
         }
         self.discharge(&obligations, e)?;
-        Ok(result)
+        Ok((value, ty))
+    }
+
+    fn guide_result(&mut self, result: &Term, want: &Term) {
+        match (result, want) {
+            (Meta(i), _)
+                if !want.metas() && self.small.contains(i) && !self.solutions.contains_key(i) =>
+            {
+                self.solve(*i, want);
+            }
+            (App(f, xs), App(g, ys))
+                if f == g
+                    && xs.len() == ys.len()
+                    && matches!(&**f, Const(n) if matches!(n.as_str(), "List" | "Record" | "KnownMap") || self.families.contains_key(n)) =>
+            {
+                for (x, y) in xs.iter().zip(ys) {
+                    self.guide_result(x, y);
+                }
+            }
+            (Row(xs), Row(ys)) if xs.keys().eq(ys.keys()) => {
+                for (k, x) in xs {
+                    self.guide_result(x, &ys[k]);
+                }
+            }
+            (Pi(m, i, _, a, b), Pi(n, j, _, x, y)) if m == n => {
+                self.guide_result(a, x);
+                // Never solve a parameter with a binder introduced here.
+                if !b.any(&|t| matches!(t, Local(k, _) if k == i))
+                    && !y.any(&|t| matches!(t, Local(k, _) if k == j))
+                {
+                    self.guide_result(b, y);
+                }
+            }
+            _ => (),
+        }
     }
     fn special(
         &mut self,

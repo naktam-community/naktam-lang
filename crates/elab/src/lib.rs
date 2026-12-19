@@ -96,7 +96,7 @@ fn references(e: &Expr, name: &str) -> bool {
         Var(n) => n == name,
         Pi(_, n, a, b) => has(a) || n != name && has(b),
         Lambda(n, t, b) => t.as_deref().is_some_and(has) || n != name && has(b),
-        App(x, y) | Binary(_, x, y) | Lookup(x, y) => has(x) || has(y),
+        App(x, y) | Binary(_, x, y) | Lookup(x, y) | Annotated(x, y) => has(x) || has(y),
         Field(x, _) => has(x),
         List(xs) | Concat(xs) => xs.iter().any(has),
         Match(arms) => arms.iter().any(|(pat, rhs)| {

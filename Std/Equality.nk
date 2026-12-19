@@ -1,0 +1,14 @@
+module Std.Equality
+
+export refl : {a : Type} -> (x : a) -> x === x
+refl = x => Refl
+
+-- Compose proofs which meet at their right endpoints.
+export join : {a : Type} -> {x : a} -> {y : a} -> {z : a} -> (x === y) -> (z === y) -> x === z
+join = xy => zy => trans xy (sym zy)
+
+export cong2 : {a : Type} -> {b : Type} -> {c : Type} -> {x : a} -> {y : a} -> {u : b} -> {v : b} -> (f : a -> b -> c) -> (x === y) -> (u === v) -> f x u === f y v
+cong2 = f => xy => uv => trans (cong (z => f z u) xy) (cong (f y) uv)
+
+export applyAt : {a : Type} -> {b : Type} -> {f : a -> b} -> {g : a -> b} -> (f === g) -> (x : a) -> f x === g x
+applyAt = fg => x => cong ((h : a -> b) => h x) fg

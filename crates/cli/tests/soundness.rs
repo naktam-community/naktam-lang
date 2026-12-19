@@ -176,3 +176,36 @@ main = [a, b, c]"#;
         "cannot establish evidence",
     );
 }
+
+#[test]
+fn implicit_type_arguments_must_have_the_declared_sort() {
+    // Unification can set a := (0 === 0) without noticing its sort is Prop.
+    // The fully applied result is Nat, so checking the result alone misses it.
+    let src = r#"discard : {a : Type} -> a -> Nat
+discard = x => 0
+p : 0 === 0
+p = Refl
+main = discard p"#;
+    reject(src, "expected Type, found Prop");
+    let p = naktam_db::compile(src.into(), vec![]).unwrap();
+    let report = naktam_verify::analyze(&p);
+    let at = src.find("main").unwrap();
+    assert_eq!(report.errors[0].span, Some(at..at + 4));
+    assert_eq!(eval(&src.replace("discard p", "discard (0 === 0)")), "0");
+}
+
+#[test]
+fn core_ascriptions_preserve_conversion_and_evaluation() {
+    let src = r#"id = (n : Nat) => n
+p : id === ((x : Nat) => x)
+p = Refl
+q : Type === Type
+q = Refl
+main = {
+  apply = (f : Nat -> Nat) => f 4;
+  n = apply id;
+  xs = [[], [n]];
+  \{ True => n; False => 0; } (xs == [[], [4]])
+}"#;
+    assert_eq!(eval(src), "4");
+}

@@ -44,6 +44,8 @@ enum Value {
     Implicit(Box<Value>),
     Ctor(String, usize, Vec<Value>),
     Builtin(String, Vec<Value>),
+    // Number of erased arguments before the payload (supports partial use).
+    Transport(usize),
     Drv(Ref),
     Erased,
 }
@@ -174,6 +176,8 @@ impl Machine {
     }
     fn apply(&mut self, f: Value, x: Value) -> Result<Value> {
         match f {
+            Transport(0) => Ok(x),
+            Transport(n) => Ok(Transport(n - 1)),
             Closure(env, e) => match e {
                 T::Lam(id, _, body) => {
                     let mut scope = (*env).clone();
@@ -309,6 +313,7 @@ impl Machine {
                 .as_ref()
                 .clone(),
             T::Meta(_) => bail!("unresolved metavariable in checked term"),
+            T::Ann(x, _) => self.eval(env, x)?,
             T::Const(n) => {
                 if let Some(value) = self.globals.get(n) {
                     value.as_ref().clone()
@@ -316,6 +321,10 @@ impl Machine {
                     Ctor(n.clone(), layout.len(), vec![])
                 } else if n == "Pair" {
                     Ctor(n.clone(), 2, vec![])
+                } else if n == "transport" || n == "rewrite" {
+                    Transport(5) // carrier, endpoints, family, equality
+                } else if n == "cast" {
+                    Transport(3) // source type, destination type, equality
                 } else if self.recursors.contains_key(n)
                     || matches!(
                         n.as_str(),
@@ -358,7 +367,13 @@ impl Machine {
                     if matches!(value, Erased) {
                         return Ok(Erased);
                     }
-                    let arg = self.eval(env, x)?;
+                    // A type-level index may itself mention a derivation. It
+                    // must not add a graph node just because it was inferred.
+                    let arg = if matches!(value, Transport(1..)) {
+                        Erased
+                    } else {
+                        self.eval(env, x)?
+                    };
                     value = self.apply(value, arg)?;
                 }
                 value
