@@ -1,0 +1,78 @@
+!{
+  Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk", L = "Std/List.nk", P = "Std/Path.nk",
+  File = "Std/File.nk", Process = "Std/Process.nk", T = "Std/Platform.nk",
+}
+
+-- The platform of the pinned stdenv. A different compiler target can be
+-- described in Std.C, but cannot be run through this native adapter.
+host = T.Linux T.X86_64
+
+DataFile : Type
+DataFile = { source : P.Path P.Work P.File, destination : P.Path P.Output P.File }
+
+installData : DataFile -> Process.Command P.Search
+installData = file => Process.command (P.tool "install")
+  ["-Dm644", "--", P.render file.source, B.destination file.destination]
+
+changeArgs : File.Substitution -> List Text
+changeArgs = \{ File.Change before after => ["--replace-fail", before, after]; }
+
+rewriteFile : File.Rewrite -> Process.Command P.Search
+rewriteFile = \{
+  File.InPlace file changes => Process.command (P.tool "substituteInPlace")
+    (listCons (P.render file) (L.concat (L.map changeArgs changes)));
+  File.Template src dest changes => Process.command (P.tool "substitute")
+    (L.append [P.render src, P.render dest] (L.concat (L.map changeArgs changes)));
+}
+
+commands : Text -> C.Executable host -> List DataFile -> List (Process.Command P.Search)
+commands = name => exe => files => {
+  binary = Process.command (P.tool "install") ["-Dm755", "--",
+    P.render (C.executable exe), B.destination (P.bin P.output name)];
+  L.concat [C.commands exe, [binary], L.map installData files]
+}
+
+-- Relative symlinks keep the installed directory relocatable. The same
+-- layout is used by the linker, the installation and the test programs.
+installLibraries : Lib.Layout -> List (Process.Command P.Search)
+installLibraries = names => {
+  lib = P.dir P.output "lib";
+  dest = name => B.destination (P.file lib name);
+  alias = name => Process.command (P.tool "ln") ["-s", "--", names.shared, dest name];
+  links = (\{ True => []; False => [alias names.soname]; }) (names.shared == names.soname);
+  L.append [
+    installData { source = P.file P.work names.archive, destination = P.file lib names.archive },
+    Process.command (P.tool "install") ["-Dm755", "--", "./${names.shared}", dest names.shared],
+    alias names.link,
+  ] links
+}
+
+-- The adapter knows nothing about C, compiler flags or the files to install.
+-- A value (even the literal "run") is never interpreted as an instruction.
+encode : Process.Command P.Search -> List Text
+encode = cmd => foldList (x => rest => listCons "arg" (listCons x rest)) ["run"] (Process.argv cmd)
+
+execute = "\"\${cmd[@]}\""
+launcher = """
+  source "$stdenv/setup"
+  export GZIP_NO_TIMESTAMPS=1
+  runPhase unpackPhase
+  cmd=()
+  while (( $# )); do
+    case $1 in
+      arg) cmd+=("$2"); shift 2 ;;
+      run) ${execute}; cmd=(); shift ;;
+      *) exit 1 ;;
+    esac
+  done
+  runPhase fixupPhase
+"""
+
+prepare : P.Path P.Store P.Executable -> List (Process.Command P.Search) -> Process.Command P.Store
+prepare = shell => steps => Process.command shell
+  (L.append ["-ec", launcher, "naktam-native"] (L.concat (L.map encode steps)))
+
+{
+  host = host, DataFile = DataFile, commands = commands, prepare = prepare,
+  rewriteFile = rewriteFile, installData = installData, installLibraries = installLibraries,
+}

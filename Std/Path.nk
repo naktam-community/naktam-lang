@@ -1,6 +1,6 @@
 -- The root describes where a path may be resolved. Only store paths
 -- are already absolute; Work and Output need a build phase to resolve them.
-Root ::= { Store : Root; Work : Root; Output : Root; }
+Root ::= { Store : Root; Work : Root; Output : Root; Search : Root; }
 Kind ::= { Directory : Kind; File : Kind; Executable : Kind; }
 
 Path : Root -> Kind -> Type
@@ -16,6 +16,10 @@ render = path => at "." path
 
 resolveOutput : {kind : Kind} -> Text -> Path Output kind -> Text
 resolveOutput = base => path => at base path
+
+-- A tool resolved by the build environment, not an absolute Nix builder.
+tool : Text -> Path Search Executable
+tool = name => At (base => name)
 
 store : Drv -> Path Store Directory
 store = drvInput => At (base => drvInput.out)
@@ -45,7 +49,7 @@ bin : {root : Root} -> Path root Directory -> Text -> Path root Executable
 bin = parent => name => executable (dir parent "bin") name
 
 {
-  Root = Root, Store = Store, Work = Work, Output = Output,
+  Root = Root, Store = Store, Work = Work, Output = Output, Search = Search, tool = tool,
   Kind = Kind, Directory = Directory, File = File, Executable = Executable,
   Path = Path, store = store, work = work, output = output,
   outputFile = outputFile, resolveOutput = resolveOutput,

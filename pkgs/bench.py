@@ -75,9 +75,28 @@ def smoke(drvs, results):
         run([packages[name] / 'bin' / binary, '-V' if name == 'libdeflate' else '--version'])
     if run(['env', 'LC_ALL=C', packages['hello'] / 'bin/hello']).strip() != 'Hello, world!':
         raise SystemExit('unexpected greeting')
+    tree_bin = packages['tree'] / 'bin'
+    listing = json.loads(run([tree_bin / 'tree', '-J', '--noreport', tree_bin]))
+    if listing[0]['contents'] != [{'type': 'file', 'name': 'tree'}]:
+        raise SystemExit('tree did not list its own executable')
+    with gzip.open(packages['tree'] / 'share/man/man1/tree.1.gz', 'rt') as page:
+        if '.SH SYNOPSIS' not in page.read():
+            raise SystemExit('tree installed an invalid manual')
     with gzip.open(packages['gnused'] / 'share/man/man1/sed.1.gz', 'rt') as page:
         if '.SH SYNOPSIS' not in page.read():
             raise SystemExit('sed installed a placeholder manual')
+    zlib = packages['zlib']
+    version = zlib.name.split('-zlib-')[1]
+    shared = zlib / 'lib' / ('libz.so.' + version)
+    for alias in ['libz.so', 'libz.so.1']:
+        if (zlib / 'lib' / alias).readlink() != Path(shared.name):
+            raise SystemExit(f'unexpected zlib link: {alias}')
+    for file in ['lib/libz.a', 'include/zlib.h', 'include/zconf.h', 'share/man/man3/zlib.3.gz']:
+        if not (zlib / file).is_file():
+            raise SystemExit(f'missing zlib output: {file}')
+    pc = (zlib / 'share/pkgconfig/zlib.pc').read_text().splitlines()
+    if not {f'prefix={zlib}', f'Version: {version}', 'Libs: -lz'}.issubset(pc):
+        raise SystemExit('unexpected zlib pkg-config metadata')
     for name, library in [('libpng', 'libpng'), ('libogg', 'libogg'), ('libvorbis', 'libvorbis'), ('zlib', 'libz')]:
         if not (packages[name] / 'lib' / (library + '.so')).is_file():
             raise SystemExit(f'missing shared library for {name}')
@@ -112,6 +131,11 @@ def main():
 
     add = [cli, 'add']
     direct = json.loads(run(add))
+    native_inputs = [f'{key}={pins[key]}' for key in ('bash', 'stdenv')]
+    for name in ('tree', 'zlib'):
+        standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
+        if standalone != {'default': direct[name]}:
+            raise SystemExit(f'standalone two-input {name} differs from the catalog')
     wrapped = EVAL + [prefix + '((' + run([cli, 'emit']) + ') inputs)']
     if json.loads(run(wrapped)) != direct:
         raise SystemExit('direct and emitted derivations differ')

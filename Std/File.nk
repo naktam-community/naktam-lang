@@ -8,4 +8,17 @@ Edit ::= {
   Replace : Path.Path Path.Work Path.File -> Text -> Text -> Edit;
 }
 
-{ Edit = Edit, MakeDir = MakeDir, Write = Write, Replace = Replace }
+-- Ordered literal substitutions. A template writes a new file; an in-place
+-- rewrite targets its input. Both are restricted to the source tree.
+Substitution ::= { Change : Text -> Text -> Substitution; }
+Rewrite ::= {
+  InPlace : Path.Path Path.Work Path.File -> List Substitution -> Rewrite;
+  Template : Path.Path Path.Work Path.File -> Path.Path Path.Work Path.File
+           -> List Substitution -> Rewrite;
+}
+
+{
+  Edit = Edit, MakeDir = MakeDir, Write = Write, Replace = Replace,
+  Substitution = Substitution, Change = Change,
+  Rewrite = Rewrite, InPlace = InPlace, Template = Template,
+}

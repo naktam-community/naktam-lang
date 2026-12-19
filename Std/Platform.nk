@@ -1,0 +1,12 @@
+-- A target describes the machine that will run the result, not the
+-- machine evaluating the plan. Only x86_64-linux is bootstrapped here.
+Architecture ::= { X86_64 : Architecture; AArch64 : Architecture; }
+Platform ::= { Linux : Architecture -> Platform; }
+
+system : Platform -> Text
+system = \{ Linux X86_64 => "x86_64-linux"; Linux AArch64 => "aarch64-linux"; }
+
+{
+  Architecture = Architecture, X86_64 = X86_64, AArch64 = AArch64,
+  Platform = Platform, Linux = Linux, system = system,
+}

@@ -6,7 +6,10 @@ use naktam_core::{
 use naktam_verify::Verified;
 use num_bigint::BigUint;
 use serde::Serialize;
-use std::{collections::BTreeMap, rc::Rc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
+};
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub enum Ref {
@@ -40,7 +43,7 @@ type Env = BTreeMap<String, Rc<Value>>;
 enum Value {
     Nat(BigUint),
     Str(ContextText),
-    Seq(Vec<Value>),
+    Seq(Rc<VecDeque<Value>>),
     Rec(Env),
     Closure(Rc<Locals>, T),
     Implicit(Box<Value>),
@@ -207,6 +210,15 @@ impl Machine {
                 Ok(Ctor(c, k - 1, args))
             }
             Builtin(n, mut args) => {
+                // A right fold often hands listCons the only reference to its
+                // growing tail. Prepend in place then, copy only on sharing.
+                if n == "listCons" && args.len() == 2 {
+                    let Seq(mut tail) = x else {
+                        bail!("expected list tail")
+                    };
+                    Rc::make_mut(&mut tail).push_front(args.pop().unwrap());
+                    return Ok(Seq(tail));
+                }
                 args.push(x);
                 if let Some(rec) = self.recursors.get(&n).cloned() {
                     let end = rec.implicit + rec.branches.len();
@@ -278,9 +290,6 @@ impl Machine {
                             ensure!(n != "merge" || old.is_none(), "duplicate field {k}")
                         }
                         Ok(Rec(r))
-                    }
-                    ("listCons", [_, x, Seq(xs)]) => {
-                        Ok(Seq(std::iter::once(x.clone()).chain(xs.clone()).collect()))
                     }
                     ("foldList", [_, _, f, z, Seq(xs)]) => {
                         let mut acc = z.clone();
@@ -383,10 +392,11 @@ impl Machine {
             }
             T::Nat(n) => Nat(n.clone()),
             T::Text(s) => Str(vec![Part::Literal(s.clone())]),
-            T::List(xs) => Seq(xs
-                .iter()
-                .map(|x| self.eval(env, x))
-                .collect::<Result<_>>()?),
+            T::List(xs) => Seq(Rc::new(
+                xs.iter()
+                    .map(|x| self.eval(env, x))
+                    .collect::<Result<_>>()?,
+            )),
             T::Record(fs) => Rec(fs
                 .iter()
                 .map(|(k, v)| Ok((k.clone(), Rc::new(self.eval(env, v)?))))
@@ -432,19 +442,24 @@ fn equal(a: &Value, b: &Value) -> Result<bool> {
         (Nat(x), Nat(y)) => x == y,
         (Str(_), Str(_)) => a.plain()? == b.plain()?,
         (Ctor(x, _, _), Ctor(y, _, _)) if x != y => false,
-        (Seq(xs), Seq(ys)) | (Ctor(_, _, xs), Ctor(_, _, ys)) => {
-            if xs.len() != ys.len() {
-                return Ok(false);
-            }
-            for (x, y) in xs.iter().zip(ys) {
-                if !equal(x, y)? {
-                    return Ok(false);
-                }
-            }
-            true
-        }
+        (Seq(xs), Seq(ys)) => equal_items(xs.iter(), ys.iter())?,
+        (Ctor(_, _, xs), Ctor(_, _, ys)) => equal_items(xs.iter(), ys.iter())?,
         _ => bail!("unsupported computational equality"),
     })
+}
+fn equal_items<'a>(
+    xs: impl ExactSizeIterator<Item = &'a Value>,
+    ys: impl ExactSizeIterator<Item = &'a Value>,
+) -> Result<bool> {
+    if xs.len() != ys.len() {
+        return Ok(false);
+    }
+    for (x, y) in xs.zip(ys) {
+        if !equal(x, y)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 pub fn evaluate(program: &Verified) -> Result<String> {
     Ok(Machine::default().run(program)?.show())

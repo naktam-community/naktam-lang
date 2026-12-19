@@ -1,4 +1,5 @@
 !{
+  Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
   File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", O = "Std/Option.nk",
 }
@@ -89,34 +90,126 @@ Toolchain = {
   cmake : Path.Path Path.Store Path.Directory,
 }
 
+nativeTools : {keys : List Text} -> ?{Requires ["bash", "stdenv"] keys}
+            -> Packages keys -> {
+              bash : Path.Path Path.Store Path.Executable,
+              stdenv : Path.Path Path.Store Path.Directory,
+            }
+nativeTools = inputs => {
+  bash = Path.bin (Path.store inputs.bash) "bash", stdenv = Path.store inputs.stdenv,
+}
+
 toolchain : {keys : List Text} -> ?{Requires ["bash", "stdenv", "cmake"] keys}
           -> Packages keys -> Toolchain
-toolchain = inputs => {
-  bash = Path.bin (Path.store inputs.bash) "bash",
-  stdenv = Path.store inputs.stdenv, cmake = Path.store inputs.cmake,
+toolchain = inputs => merge (nativeTools inputs) { cmake = Path.store inputs.cmake }
+
+-- Both interpreters share a pinned download and the same unpack policy.
+inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) => {
+  file = B.fetchurl src.file src.url src.sha256;
+  decoder = unpack src.archive;
+  { src = file.out, stdenv = Path.render stdenv, strictDeps = "1",
+    version = src.version, unpackCmd = decoder.command, nativeBuildInputs = decoder.tool }
+}
+
+NativePlan : Text -> Type
+NativePlan = name => {
+  src : Source Program name, executable : C.Executable Native.host, files : List Native.DataFile,
+}
+
+native : {name : Text} -> Source Program name -> C.Executable Native.host -> List Native.DataFile -> NativePlan name
+native = src => exe => files => { src = src, executable = exe, files = files }
+
+buildNative : {s : Schema}
+            -> ?{HasField s "bash" (Path.Path Path.Store Path.Executable)}
+            -> ?{HasField s "stdenv" (Path.Path Path.Store Path.Directory)}
+            -> Record s -> {name : Text} -> NativePlan name -> Artifact Program name
+buildNative = tools => spec => {
+  env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
+  steps = Native.commands name spec.executable spec.files;
+  recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
+  Built (package (B.withEnv env recipe))
+}
+
+-- These indices drive installation as well as type checking. One interface
+-- determines the linker names and the complete set of installed headers.
+Interface : Text -> List Text -> Type
+Interface stem headers ::= { Exports : Interface stem headers; }
+
+interface : (stem : Text) -> (headers : List Text) -> Interface stem headers
+interface = stem => headers => Exports
+
+LibraryPlan : Text -> Text -> List Text -> Type
+LibraryPlan = name => stem => headers => {
+  src : Source Library name, api : Interface stem headers, abi : Text,
+  products : Lib.Plan Native.host Lib.Both, files : List Native.DataFile,
+  configure : Text -> List File.Rewrite,
+  check : Lib.Layout -> List (Process.Command Path.Search),
+}
+
+Installed : Text -> Text -> List Text -> Type
+Installed name stem headers ::= { Provided : Artifact Library name -> Installed name stem headers; }
+
+artifact : {name : Text} -> {stem : Text} -> {headers : List Text}
+         -> Installed name stem headers -> Artifact Library name
+artifact = \{ Provided pkg => pkg; }
+
+header : {name : Text} -> {stem : Text} -> {headers : List Text}
+       -> Installed name stem headers -> (file : Text) -> ?{Member file headers} -> Path.Path Path.Store Path.File
+header = pkg => file => Path.file (Path.dir (Path.store (output (artifact pkg))) "include") file
+
+installedFile : (Text -> Text) -> {name : Text} -> {stem : Text} -> {headers : List Text}
+              -> Installed name stem headers -> C.Library Native.host
+installedFile = filename => pkg => {
+  lib = Path.dir (Path.store (output (artifact pkg))) "lib";
+  C.library Native.host (Path.file lib (filename stem))
+}
+
+staticLibrary : {name : Text} -> {stem : Text} -> {headers : List Text}
+              -> Installed name stem headers -> C.Library Native.host
+staticLibrary = pkg => installedFile Lib.archiveName pkg
+
+sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text}
+              -> Installed name stem headers -> C.Library Native.host
+sharedLibrary = pkg => installedFile Lib.linkName pkg
+
+buildLibrary : {s : Schema}
+             -> ?{HasField s "bash" (Path.Path Path.Store Path.Executable)}
+             -> ?{HasField s "stdenv" (Path.Path Path.Store Path.Directory)}
+             -> Record s -> {name : Text} -> {stem : Text} -> {headers : List Text}
+             -> LibraryPlan name stem headers -> Installed name stem headers
+buildLibrary = tools => spec => {
+  env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
+  names = Lib.layout stem spec.abi env.version;
+  include = Path.dir Path.output "include";
+  installHeader = file => Native.installData {
+    source = Path.file Path.work file, destination = Path.file include file,
+  };
+  steps = L.concat [L.map Native.rewriteFile (spec.configure env.version),
+    Lib.commands names spec.products,
+    Native.installLibraries names, L.map installHeader headers,
+    L.map Native.installData spec.files, spec.check names];
+  recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
+  Provided (Built (package (B.withEnv env recipe)))
 }
 
 build : Toolchain -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
 build = tools => spec => {
-  src = release spec.src;
-  file = B.fetchurl src.file src.url src.sha256;
-  decoder = unpack src.archive;
+  inputs = inputsFor tools.stdenv (release spec.src);
   parallel = P.bit spec.parallel;
   tests = checks spec.checks;
   phases = P.prepare tools.bash tools.cmake spec.backend tests.version spec.edits;
-  env = {
+  base = override inputs { nativeBuildInputs = "${phases.tool} ${inputs.nativeBuildInputs}" };
+  env = merge base {
+    pname = name,
     doCheck = P.bit tests.test, doInstallCheck = P.bit (O.isSome tests.version),
     dontConfigure = phases.dontConfigure, cmakeDir = phases.cmakeDir,
-    nativeBuildInputs = "${phases.tool} ${decoder.tool}",
-    pname = name, version = src.version, src = file.out, stdenv = Path.render tools.stdenv,
-    strictDeps = "1", unpackCmd = decoder.command,
     buildInputs = P.words (L.map libPath spec.links),
     propagatedBuildInputs = P.words (L.map libPath spec.propagates),
     enableParallelBuilding = parallel, enableParallelChecking = parallel,
     enableParallelInstalling = parallel,
     NIX_CFLAGS_COMPILE = P.words spec.cflags,
   };
-  recipe = B.process "x86_64-linux" "${name}-${src.version}" phases.command;
+  recipe = B.process (T.system Native.host) "${name}-${env.version}" phases.command;
   Built (package (B.withEnv env recipe))
 }
 
@@ -125,5 +218,10 @@ build = tools => spec => {
   TarGz = TarGz, TarXz = TarXz, TarBz2 = TarBz2, TarLz = TarLz,
   Source = Source, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
-  Toolchain = Toolchain, toolchain = toolchain, Plan = Plan, plan = plan, build = build,
+  Interface = Interface, interface = interface, header = header,
+  LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
+  staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
+  NativePlan = NativePlan, native = native, buildNative = buildNative,
+  Toolchain = Toolchain, toolchain = toolchain, nativeTools = nativeTools,
+  Plan = Plan, plan = plan, build = build,
 }

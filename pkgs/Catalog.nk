@@ -1,4 +1,5 @@
 !{
+  Zlib = "ZlibRecipe.nk", C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
   S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk",
   Path = "Std/Path.nk", File = "Std/File.nk",
 }
@@ -9,8 +10,22 @@ hello = override (S.plan Src.hello) {
   parallel = True, checks = S.TestVersion (Path.bin Path.output "hello"),
 }
 
-tree = override (S.plan Src.tree) {
-  backend = P.Make ["CC=cc", "PREFIX=$(out)"],
+-- The Linux translation units in upstream link order. No Makefile is run.
+tree = {
+  cc = C.compiler Native.host (Path.tool "cc") (override C.defaults {
+    definitions = [C.Define "LARGEFILE_SOURCE", C.DefineAs "_FILE_OFFSET_BITS" "64"],
+    flags = ["-ggdb", "-Wpedantic", "-Wall", "-Wextra", "-Wstrict-prototypes",
+      "-Wshadow", "-Wconversion", "-Wdiscarded-qualifiers"],
+  });
+  compile = stem => C.compile cc (C.Unit Path.work stem);
+  rest = L.map compile ["file", "filter", "hash", "html", "info", "json", "list",
+    "tree", "unix", "util", "xml", "strverscmp"];
+  exe = C.link cc (Path.executable Path.work "tree") (compile "color") rest [];
+  man = Path.dir (Path.dir (Path.dir Path.output "share") "man") "man1";
+  S.native Src.tree exe [{
+    source = Path.file (Path.dir Path.work "doc") "tree.1",
+    destination = Path.file man "tree.1",
+  }]
 }
 
 -- GCC 15+ needs prototypes (the two edits from which's gcc15.patch).
@@ -43,19 +58,18 @@ ed = (lzip : S.Artifact S.Program "lzip") => override (S.plan (Src.ed lzip)) {
   backend = P.Configure ["CC=cc"] [], checks = S.Test,
 }
 
--- Native Linux: no MinGW or Darwin patches. Keep all libraries in out.
-zlib = override (S.plan Src.zlib) {
-  parallel = True, checks = S.Test, cflags = ["-static-libgcc"],
-  edits = [File.Replace (Path.file Path.work "zlib.pc.in") "Libs: -L\${libdir} -L\${sharedlibdir} -lz" "Libs: -lz"],
-  backend = P.Configure ["--enable-shared"] ["PREFIX=", "pkgconfigdir=$(out)/share/pkgconfig"],
+zlib = Zlib.plan
+
+libpng : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
+       -> S.Installed "zlib" "z" headers -> S.Plan S.Library "libpng"
+libpng = zlib => override (S.plan Src.libpng) {
+  propagates = [S.Link (S.artifact zlib)], checks = S.Test,
 }
 
-libpng = (zlib : S.Artifact S.Library "zlib") => override (S.plan Src.libpng) {
-  propagates = [S.Link zlib], checks = S.Test,
-}
-
-libdeflate = (zlib : S.Artifact S.Library "zlib") => override (S.plan Src.libdeflate) {
-  links = [S.Link zlib], checks = S.Test,
+libdeflate : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
+           -> S.Installed "zlib" "z" headers -> S.Plan S.Library "libdeflate"
+libdeflate = zlib => override (S.plan Src.libdeflate) {
+  links = [S.Link (S.artifact zlib)], checks = S.Test,
   backend = P.CMake ".." [{ key = "LIBDEFLATE_BUILD_TESTS", enabled = True }],
 }
 
@@ -75,13 +89,13 @@ libvorbis = (libogg : S.Artifact S.Library "libogg") => override (S.plan Src.lib
 -- The only place that assembles a graph and erases the indices for export.
 build = (tools : S.Toolchain) => {
   helloPkg = S.build tools hello;
-  treePkg = S.build tools tree;
+  treePkg = S.buildNative tools tree;
   whichPkg = S.build tools which;
   gnusedPkg = S.build tools gnused;
   gnum4Pkg = S.build tools (gnum4 tools.bash);
   lzipPkg = S.build tools lzip;
   edPkg = S.build tools (ed lzipPkg);
-  zlibPkg = S.build tools zlib;
+  zlibPkg = S.buildLibrary tools zlib;
   libpngPkg = S.build tools (libpng zlibPkg);
   libdeflatePkg = S.build tools (libdeflate zlibPkg);
   xxhashPkg = S.build tools xxhash;
@@ -91,7 +105,7 @@ build = (tools : S.Toolchain) => {
   {
     hello = S.output helloPkg, tree = S.output treePkg, which = S.output whichPkg,
     gnused = S.output gnusedPkg, gnum4 = S.output gnum4Pkg, lzip = S.output lzipPkg,
-    ed = S.output edPkg, zlib = S.output zlibPkg, libpng = S.output libpngPkg,
+    ed = S.output edPkg, zlib = S.output (S.artifact zlibPkg), libpng = S.output libpngPkg,
     libdeflate = S.output libdeflatePkg, xxhash = S.output xxhashPkg, libogg = S.output liboggPkg,
     libvorbis = S.output libvorbisPkg,
   }

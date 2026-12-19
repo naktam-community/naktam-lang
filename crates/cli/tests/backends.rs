@@ -189,6 +189,32 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             matches!(name.as_str(), "libdeflate" | "libogg" | "xxhash")
         );
     }
+    // Native builds should not fall back to configure, Make or genericBuild.
+    let native_args = |name: &str| {
+        let args: Vec<String> = node(name)["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| {
+                arg.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|part| part["Literal"].as_str().unwrap())
+                    .collect()
+            })
+            .collect();
+        assert!(!args[1].contains("genericBuild"));
+        assert!(!args.iter().any(|a| a == "make" || a == "./configure"));
+        args
+    };
+    let tree = native_args("tree");
+    assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
+    assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
+    assert_eq!(tree.iter().filter(|a| *a == "install").count(), 2);
+    let zlib = native_args("zlib");
+    assert_eq!(zlib.iter().filter(|a| *a == "-fPIC").count(), 15);
+    assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
+    assert_eq!(zlib.iter().filter(|a| *a == "-shared").count(), 1);
     for (name, field, dep) in [
         ("ed", "nativeBuildInputs", "lzip"),
         ("libpng", "propagatedBuildInputs", "zlib"),
@@ -214,20 +240,42 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "Stdenv.nk",
         "Sources.nk",
         "Phases.nk",
+        "Native.nk",
+        "ZlibRecipe.nk",
         "naktam.lock",
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    let program = r#"!{ CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.toolchain inputs;
+  z = S.buildLibrary tools C.zlib;
   hello = S.build tools C.hello;
   ogg = S.build tools C.libogg;
+  cross = CC.compiler (T.Linux T.AArch64) (Path.tool "cross-cc") CC.defaults;
+  obj = CC.compile cross (CC.Unit Path.work "main");
+  arm = CC.link cross (Path.executable Path.work "app") obj [] [];
   EXPR
 }"#;
     for (expr, expected) in [
+        ("override C.tree { executable = arm }", "AArch64"),
+        ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
-        ("C.libpng ogg", r#"Artifact Stdenv.Library "zlib""#),
+        ("C.libpng ogg", r#"Installed "zlib" "z""#),
+        ("C.libdeflate (S.artifact z)", r#"Installed "zlib" "z""#),
+        (r#"S.header z "absent.h""#, r#"Member "absent.h""#),
+        (
+            r#"(x : S.Installed "zlib" "z" ["zconf.h"]) => C.libpng x"#,
+            r#"Requires ["zlib.h", "zconf.h"]"#,
+        ),
+        (
+            r#"(x : S.Installed "zlib" "z" ["zlib.h"]) => C.libdeflate x"#,
+            r#"Requires ["zlib.h", "zconf.h"]"#,
+        ),
+        (
+            r#"(x : S.Installed "zlib" "other" ["zlib.h", "zconf.h"]) => C.libpng x"#,
+            r#"Installed "zlib" "z""#,
+        ),
         ("S.TestVersion tools.bash", "Path.Output"),
         ("C.gnum4 tools.cmake", "Path.Executable"),
         ("S.Link hello", "Artifact Stdenv.Library"),
@@ -237,7 +285,7 @@ main = inputs => {
             r#"Source Stdenv.Program "lzip""#,
         ),
         (
-            r#"override C.zlib { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
+            r#"override C.libogg { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
             "Checks Stdenv.Library",
         ),
         (

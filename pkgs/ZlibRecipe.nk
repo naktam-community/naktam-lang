@@ -1,0 +1,85 @@
+!{
+  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
+  Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
+}
+
+-- Linux/glibc feature decisions for the pinned native toolchain.
+options = override C.defaults {
+  standard = C.GNU17, flags = ["-O3", "-static-libgcc"],
+  definitions = [C.DefineAs "_LARGEFILE64_SOURCE" "1", C.Define "HAVE_HIDDEN"],
+}
+cc = C.compiler Native.host (P.tool "gcc") options
+ar = Lib.archiver Native.host (P.tool "ar")
+compile = stem => C.compilePIC cc (C.Unit P.work stem)
+objects = Lib.Inputs (compile "adler32") (L.map compile [
+  "crc32", "deflate", "infback", "inffast", "inflate", "inftrees", "trees", "zutil",
+  "compress", "uncompr", "gzclose", "gzlib", "gzread", "gzwrite",
+])
+products = Lib.Dual ar cc {
+  versionScript = Some (P.file P.work "zlib.map"), flags = ["-static-libgcc"],
+} objects
+
+configure : Text -> List File.Rewrite
+configure = version => [
+  File.InPlace (P.file P.work "zconf.h") [
+    File.Change "#if HAVE_UNISTD_H-0     /* may be set" "#if 1     /* was set",
+    File.Change "#if HAVE_STDARG_H-0     /* may be set" "#if 1     /* was set",
+  ],
+  File.Template (P.file P.work "zlib.pc.in") (P.file P.work "zlib.pc") [
+    File.Change "@prefix@" (B.destination P.output),
+    File.Change "@exec_prefix@" "\${prefix}",
+    File.Change "@libdir@" "\${exec_prefix}/lib",
+    File.Change "@sharedlibdir@" "\${libdir}",
+    File.Change "@includedir@" "\${prefix}/include",
+    File.Change "@VERSION@" version,
+    File.Change "Libs: -L\${libdir} -L\${sharedlibdir} -lz" "Libs: -lz",
+  ],
+]
+
+-- Exercise both installed products and the 64-bit file-offset variant
+-- with upstream's example and minigzip programs. Compare the round-trip.
+checkVariant : Text -> List Text -> List (Cmd.Command P.Search)
+checkVariant = filename => flags => {
+  include = B.destination (P.dir P.output "include");
+  driver = C.compiler Native.host (P.tool "gcc") (override options {
+    flags = L.append ["-O3", "-I${include}"] flags,
+  });
+  libdir = B.destination (P.dir P.output "lib");
+  lib = C.outputLibrary Native.host (P.file (P.dir P.output "lib") filename);
+  test = name => {
+    obj = C.compile driver (C.Unit (P.dir P.work "test") name);
+    C.link driver (P.executable P.work name) obj [] [lib]
+  };
+  example = test "example";
+  gzip = test "minigzip";
+  run = exe => args => Cmd.command (P.tool "env")
+    (L.append ["LD_LIBRARY_PATH=${libdir}", P.render (C.executable exe)] args);
+  L.concat [C.commands example, C.commands gzip, [
+    run example ["example.gz"],
+    Cmd.command (P.tool "cp") ["zlib.h", "sample"],
+    run gzip ["sample"], run gzip ["-d", "sample.gz"],
+    Cmd.command (P.tool "cmp") ["zlib.h", "sample"],
+  ]]
+}
+
+check : Lib.Layout -> List (Cmd.Command P.Search)
+check = names => L.concat [checkVariant names.archive [], checkVariant names.shared [],
+  checkVariant names.archive ["-D_FILE_OFFSET_BITS=64"]]
+
+headers = ["zlib.h", "zconf.h"]
+
+plan : S.LibraryPlan "zlib" "z" headers
+plan = {
+  share = P.dir P.output "share";
+  data = name => dir => { source = P.file P.work name, destination = P.file dir name };
+  {
+    src = Src.zlib, api = S.interface "z" headers, abi = "1",
+    products = products, configure = configure, check = check,
+    files = [
+      data "zlib.3" (P.dir (P.dir share "man") "man3"),
+      data "zlib.pc" (P.dir share "pkgconfig")],
+  }
+}
+
+{ plan = plan }

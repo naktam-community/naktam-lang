@@ -1,0 +1,88 @@
+!{
+  C = "Std/C.nk", T = "Std/Platform.nk", L = "Std/List.nk",
+  P = "Std/Path.nk", Process = "Std/Process.nk",
+}
+
+-- A nonempty collection with one target and relocation mode. A dual
+-- build compiles this collection once, then archives and links the same files.
+Objects : T.Platform -> C.Relocation -> Type
+Objects target mode ::= {
+  Inputs : C.Code target mode -> List (C.Code target mode) -> Objects target mode;
+}
+
+members : {target : T.Platform} -> {mode : C.Relocation}
+        -> Objects target mode -> List (C.Code target mode)
+members = \{ Inputs first rest => listCons first rest; }
+
+Archiver : T.Platform -> Type
+Archiver target ::= { Ar : P.Path P.Search P.Executable -> Archiver target; }
+
+archiver : (target : T.Platform) -> P.Path P.Search P.Executable -> Archiver target
+archiver = target => exe => Ar exe
+
+-- The link name, SONAME and release filename are deliberately distinct.
+Layout : Type
+Layout = { archive : Text, link : Text, soname : Text, shared : Text }
+
+archiveName = (stem : Text) => "lib${stem}.a"
+linkName = (stem : Text) => "lib${stem}.so"
+
+layout : Text -> Text -> Text -> Layout
+layout = stem => abi => version => {
+  archive = archiveName stem, link = linkName stem,
+  soname = "lib${stem}.so.${abi}", shared = "lib${stem}.so.${version}",
+}
+
+SharedOptions : Type
+SharedOptions = { versionScript : Option (P.Path P.Work P.File), flags : List Text }
+
+defaults : SharedOptions
+defaults = { versionScript = None, flags = [] }
+
+Linkage ::= { Static : Linkage; Shared : Linkage; Both : Linkage; }
+Plan : T.Platform -> Linkage -> Type
+Plan ::= {
+  Archive : {target : T.Platform} -> {mode : C.Relocation}
+          -> Archiver target -> Objects target mode -> Plan target Static;
+  Dynamic : {target : T.Platform} -> C.Compiler target -> SharedOptions
+          -> Objects target C.PIC -> Plan target Shared;
+  Dual : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
+       -> Objects target C.PIC -> Plan target Both;
+}
+
+paths : {target : T.Platform} -> {mode : C.Relocation} -> Objects target mode -> List Text
+paths = objs => L.map (obj => P.render (C.objectPath obj)) (members objs)
+
+compile : {target : T.Platform} -> {mode : C.Relocation}
+        -> Objects target mode -> List (Process.Command P.Search)
+compile = \{ Inputs first rest => C.compileCommands first rest; }
+
+archive : {target : T.Platform} -> {mode : C.Relocation} -> Layout
+        -> Archiver target -> Objects target mode -> Process.Command P.Search
+archive = names => \{ Ar tool => objs => Process.command tool
+  (L.append ["rcs", "./${names.archive}"] (paths objs)); }
+
+scriptFlags : Option (P.Path P.Work P.File) -> List Text
+scriptFlags = \{ None => []; Some file => ["-Xlinker", "--version-script", "-Xlinker", P.render file]; }
+
+shared : {target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
+       -> Objects target C.PIC -> Process.Command P.Search
+shared = names => cc => opts => objs => Process.command (C.tool cc)
+  (L.concat [["-shared", "-Xlinker", "-soname", "-Xlinker", names.soname],
+    scriptFlags opts.versionScript, opts.flags, ["-o", "./${names.shared}"], paths objs])
+
+commands : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target kind
+         -> List (Process.Command P.Search)
+commands = names => \{
+  Archive ar objs => L.append (compile objs) [archive names ar objs];
+  Dynamic cc opts objs => L.append (compile objs) [shared names cc opts objs];
+  Dual ar cc opts objs => L.append (compile objs) [archive names ar objs, shared names cc opts objs];
+}
+
+{
+  Objects = Objects, Inputs = Inputs, Archiver = Archiver, archiver = archiver,
+  archiveName = archiveName, linkName = linkName,
+  Layout = Layout, layout = layout, SharedOptions = SharedOptions, defaults = defaults,
+  Linkage = Linkage, Static = Static, Shared = Shared, Both = Both, Plan = Plan,
+  Archive = Archive, Dynamic = Dynamic, Dual = Dual, commands = commands,
+}

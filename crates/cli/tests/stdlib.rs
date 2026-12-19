@@ -234,9 +234,11 @@ fn path_roots_and_kinds_survive_command_and_edit_construction() {
         r#"P.dir (P.bin P.work "foo") "subdir""#,
         r#"F.Write (P.file P.output "notes") "text""#,
         r#"B.destination (P.file P.work "notes")"#,
+        r#"F.Template (P.file P.work "template") (P.file P.output "out") []"#,
         r#"F.Replace P.work "a" "b""#,
         r#"F.MakeDir (P.file P.work "a")"#,
         r#"B.process "system" "name" (C.command (P.bin P.output "self") [])"#,
+        r#"B.process "system" "name" (C.command (P.tool "cc") [])"#,
         r#"(d : Drv) => F.Write (P.file (P.store d) "input") "text""#,
     ] {
         reject(&format!("{imports}main = {expr}"), "Type mismatch");
@@ -265,4 +267,115 @@ main = inputs => {
     assert_eq!(node.args[0], [Part::Literal(String::new())]);
     assert_eq!(node.args[1], [Part::Literal("$(literal)".into())]);
     assert!(node.args[2].contains(&Part::Output(Ref::Input("data".into()))));
+}
+
+#[test]
+fn c_plans_preserve_target_object_order_and_argument_boundaries() {
+    let program = r#"!{ C = "Std/C.nk", T = "Std/Platform.nk", P = "Std/Path.nk",
+    Cmd = "Std/Process.nk", L = "Std/List.nk" }
+x86 = T.Linux T.X86_64
+arm = T.Linux T.AArch64
+cc = C.compiler x86 (P.tool "cc") (override C.defaults {
+  standard = C.C17, definitions = [C.Define "FULL", C.DefineAs "MSG" "hello world"],
+})
+cross = C.compiler arm (P.tool "aarch64-linux-gnu-gcc") C.defaults
+source = C.Unit P.work "main"
+first = C.compile cc source
+second = C.compile cc (C.Unit (P.dir P.work "src dir") "main")
+out = P.executable P.work "app"
+main = EXPR"#;
+    let src = |expr: &str| program.replace("EXPR", expr);
+    assert_eq!(
+        eval(&src(
+            "L.map Cmd.argv (C.commands (C.link cc out first [second] []))"
+        )),
+        concat!(
+            r#"[["cc", "-std=c17", "-DFULL", "-DMSG=hello world", "-c", "-o", "./main.o", "./main.c"], "#,
+            r#"["cc", "-std=c17", "-DFULL", "-DMSG=hello world", "-c", "-o", "./src dir/main.o", "./src dir/main.c"], "#,
+            r#"["cc", "-o", "./app", "./main.o", "./src dir/main.o"]]"#,
+        )
+    );
+    assert_eq!(eval(&src("T.system arm")), r#""aarch64-linux""#);
+    for expr in [
+        "C.link cc out first [C.compile cross source] []",
+        "C.link cross out first [] []",
+        r#"(d : Drv) => C.link cc out first [] [C.library arm (P.file (P.store d) "lib.a")]"#,
+    ] {
+        reject(&src(expr), "AArch64");
+    }
+    for expr in [
+        "C.link cc out [] [] []",
+        "C.link cc out source [] []",
+        "C.link cc out first [] [second]",
+        r#"C.link cc (P.bin P.output "app") first [] []"#,
+        r#"C.compile cc (C.Unit P.output "source")"#,
+        r#"C.compiler arm (P.file P.work "not-a-driver") C.defaults"#,
+    ] {
+        reject(&src(expr), "Type mismatch");
+    }
+}
+
+#[test]
+fn library_plans_require_pic_for_shared_links_and_compile_dual_inputs_once() {
+    let program = r#"!{ C = "Std/C.nk", T = "Std/Platform.nk", P = "Std/Path.nk",
+  Lib = "Std/Library.nk", Cmd = "Std/Process.nk", L = "Std/List.nk" }
+host = T.Linux T.X86_64
+cc = C.compiler host (P.tool "cc") C.defaults
+ar = Lib.archiver host (P.tool "ar")
+foreign = Lib.archiver (T.Linux T.AArch64) (P.tool "cross-ar")
+unit = C.Unit P.work "test"
+ordinary = C.compile cc unit
+pic = C.compilePIC cc unit
+inputs = Lib.Inputs pic []
+plain = Lib.Inputs ordinary []
+names = Lib.layout "z" "1" "1.4"
+main = EXPR"#;
+    let src = |expr: &str| program.replace("EXPR", expr);
+    let argv = |plan: &str| {
+        eval(&src(&format!(
+            "L.map Cmd.argv (Lib.commands names ({plan}))"
+        )))
+    };
+    assert_eq!(
+        argv("Lib.Archive ar plain"),
+        r#"[["cc", "-std=c11", "-c", "-o", "./test.o", "./test.c"], ["ar", "rcs", "./libz.a", "./test.o"]]"#
+    );
+    let dual = argv("Lib.Dual ar cc Lib.defaults inputs");
+    assert_eq!(dual.matches("\"-fPIC\"").count(), 1);
+    assert!(dual.contains(r#"["ar", "rcs", "./libz.a", "./.pic/test.o"]"#));
+    assert!(dual.contains(r#"["cc", "-shared", "-Xlinker", "-soname", "-Xlinker", "libz.so.1", "-o", "./libz.so.1.4", "./.pic/test.o"]"#));
+    assert_eq!(
+        argv("Lib.Dynamic cc Lib.defaults inputs"),
+        dual.replace(r#"["ar", "rcs", "./libz.a", "./.pic/test.o"], "#, "")
+    );
+    for bad in [
+        "Lib.Dual ar cc Lib.defaults plain",
+        "Lib.Dynamic cc Lib.defaults plain",
+        "Lib.Inputs pic [ordinary]",
+    ] {
+        reject(&src(bad), "Std.C.PIC");
+    }
+    reject(&src("Lib.Archive foreign inputs"), "AArch64");
+    reject(&src("Lib.Inputs [] []"), "Type mismatch");
+    reject(
+        &src("{ p : Lib.Plan host Lib.Both = Lib.Archive ar inputs; p }"),
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn list_prepend_preserves_shared_tails_and_fold_order() {
+    let src = r#"!{ L = "Std/List.nk" }
+main = {
+  tail = [2, 3, 4];
+  prepend = listCons 1;
+  a = prepend tail;
+  b = listCons 0 tail;
+  c = L.append a b;
+  { same = c == [1, 2, 3, 4, 0, 2, 3, 4], shorter = a == tail, tail = tail }
+}"#;
+    assert_eq!(
+        eval(src),
+        "{ same = True, shorter = False, tail = [2, 3, 4] }"
+    );
 }
