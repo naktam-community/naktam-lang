@@ -63,6 +63,8 @@ naktam build examples/modular.nk --output modular
 
 [Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds and 13 fixed-output downloads**. Only `bash`, `stdenv` and `cmake` come from [inputs.nix](pkgs/inputs.nix), down from 22 direct pins. These three still have transitive dependencies. The result is not a bootstrap from scratch.
 
+[base.nk](pkgs/base.nk) builds **nine packages with only `bash` and `stdenv`**: `hello`, `tree`, `which`, `gnused`, `gnum4`, `lzip`, `ed`, `zlib` and `libpng`. The common builder no longer takes CMake. Only `P.CMake` plans require a `CMakeTool`, obtained from an input named `cmake`. The full catalog adds `libdeflate`, `libogg`, `xxhash` and `libvorbis` (via `libogg`). `bench.py --verify` checks that the two entry points produce identical derivations for all nine common packages.
+
 [Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `NativePlan name` and native libraries use `LibraryPlan name stem headers`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
 
 ```haskell
@@ -92,7 +94,8 @@ nix develop
 cargo build --release --locked -p naktam-cli
 target/release/naktam graph pkgs/main.nk  # works without the Nix store
 python3 pkgs/bench.py --verify           # provision and check pins; register, don't build
-target/release/naktam build pkgs/main.nk --output ed
+target/release/naktam graph pkgs/base.nk bash stdenv
+target/release/naktam build pkgs/base.nk $(grep -E '^(bash|stdenv)=' pkgs/naktam.lock) --output ed
 result/bin/ed --version
 ```
 

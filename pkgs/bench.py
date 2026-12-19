@@ -132,6 +132,10 @@ def main():
     add = [cli, 'add']
     direct = json.loads(run(add))
     native_inputs = [f'{key}={pins[key]}' for key in ('bash', 'stdenv')]
+    base = json.loads(run([cli, 'add', 'base.nk', *native_inputs]))
+    extra = {'libdeflate', 'libogg', 'libvorbis', 'xxhash'}
+    if base != {key: path for key, path in direct.items() if key not in extra}:
+        raise SystemExit('two-input base catalog differs from the full catalog')
     for name in ('tree', 'zlib'):
         standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
         if standalone != {'default': direct[name]}:

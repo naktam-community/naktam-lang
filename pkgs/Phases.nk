@@ -7,10 +7,17 @@
 Switch : Type
 Switch = { key : Text, enabled : Bool }
 
+-- A CMake plan carries its own tool. Its constructor is private to this
+-- module: an arbitrary store directory cannot satisfy the requirement.
+CMakeTool ::= { FromInput : Path.Path Path.Store Path.Directory -> CMakeTool; }
+
+cmakeTool : {keys : List Text} -> ?{Member "cmake" keys} -> Packages keys -> CMakeTool
+cmakeTool = inputs => FromInput (Path.store inputs.cmake)
+
 Backend ::= {
   Configure : List Text -> List Text -> Backend;
   Make : List Text -> Backend;
-  CMake : Text -> List Switch -> Backend;
+  CMake : CMakeTool -> Text -> List Switch -> Backend;
 }
 
 -- Keep dependencies as contextual Text values until the last step.
@@ -37,13 +44,13 @@ Flags = { args : List Text, dontConfigure : Text, cmakeDir : Text, tool : Text }
 empty : Flags
 empty = { args = [], dontConfigure = "", cmakeDir = "", tool = "" }
 
-flags : Path.Path Path.Store Path.Directory -> Backend -> Flags
-flags = cmake => \{
+flags : Backend -> Flags
+flags = \{
   Configure args make => override empty {
     args = L.append (options "configure" args) (options "make" make),
   };
   Make make => override empty { dontConfigure = "1", args = options "make" make };
-  CMake dir switches => override empty {
+  CMake (FromInput cmake) dir switches => override empty {
     tool = Path.render cmake, cmakeDir = dir, args = options "cmake" (L.map cmakeFlag switches),
   };
 }
@@ -104,8 +111,8 @@ launcher = """
 checkArgs : Option (Process.Command Path.Output) -> List Text
 checkArgs = \{ None => []; Some cmd => options "check" (Process.argv cmd); }
 
-prepare = (shell : Path.Path Path.Store Path.Executable) => cmake => backend => check => edits => {
-  f = flags cmake backend;
+prepare = (shell : Path.Path Path.Store Path.Executable) => backend => check => edits => {
+  f = flags backend;
   args = L.concat [["-ec", launcher, "naktam"], f.args, checkArgs check,
     ["edits"], L.concat (L.map editArgs edits)];
   { command = Process.command shell args, tool = f.tool,
@@ -113,6 +120,7 @@ prepare = (shell : Path.Path Path.Store Path.Executable) => cmake => backend => 
 }
 
 {
+  CMakeTool = CMakeTool, cmakeTool = cmakeTool,
   Backend = Backend, Configure = Configure, Make = Make, CMake = CMake,
   bit = bit, words = words, prepare = prepare,
 }

@@ -83,25 +83,24 @@ plan = src => {
   links = [], propagates = [], edits = [], cflags = [],
 }
 
-Toolchain : Type
-Toolchain = {
+NativeTools : Type
+NativeTools = {
   bash : Path.Path Path.Store Path.Executable,
   stdenv : Path.Path Path.Store Path.Directory,
-  cmake : Path.Path Path.Store Path.Directory,
 }
 
 nativeTools : {keys : List Text} -> ?{Requires ["bash", "stdenv"] keys}
-            -> Packages keys -> {
-              bash : Path.Path Path.Store Path.Executable,
-              stdenv : Path.Path Path.Store Path.Directory,
-            }
+            -> Packages keys -> NativeTools
 nativeTools = inputs => {
   bash = Path.bin (Path.store inputs.bash) "bash", stdenv = Path.store inputs.stdenv,
 }
 
+Toolchain : Type
+Toolchain = { native : NativeTools, cmake : P.CMakeTool }
+
 toolchain : {keys : List Text} -> ?{Requires ["bash", "stdenv", "cmake"] keys}
           -> Packages keys -> Toolchain
-toolchain = inputs => merge (nativeTools inputs) { cmake = Path.store inputs.cmake }
+toolchain = inputs => { native = nativeTools inputs, cmake = P.cmakeTool inputs }
 
 -- Both interpreters share a pinned download and the same unpack policy.
 inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) => {
@@ -119,10 +118,7 @@ NativePlan = name => {
 native : {name : Text} -> Source Program name -> C.Executable Native.host -> List Native.DataFile -> NativePlan name
 native = src => exe => files => { src = src, executable = exe, files = files }
 
-buildNative : {s : Schema}
-            -> ?{HasField s "bash" (Path.Path Path.Store Path.Executable)}
-            -> ?{HasField s "stdenv" (Path.Path Path.Store Path.Directory)}
-            -> Record s -> {name : Text} -> NativePlan name -> Artifact Program name
+buildNative : NativeTools -> {name : Text} -> NativePlan name -> Artifact Program name
 buildNative = tools => spec => {
   env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
   steps = Native.commands name spec.executable spec.files;
@@ -172,10 +168,7 @@ sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text}
               -> Installed name stem headers -> C.Library Native.host
 sharedLibrary = pkg => installedFile Lib.linkName pkg
 
-buildLibrary : {s : Schema}
-             -> ?{HasField s "bash" (Path.Path Path.Store Path.Executable)}
-             -> ?{HasField s "stdenv" (Path.Path Path.Store Path.Directory)}
-             -> Record s -> {name : Text} -> {stem : Text} -> {headers : List Text}
+buildLibrary : NativeTools -> {name : Text} -> {stem : Text} -> {headers : List Text}
              -> LibraryPlan name stem headers -> Installed name stem headers
 buildLibrary = tools => spec => {
   env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
@@ -192,12 +185,12 @@ buildLibrary = tools => spec => {
   Provided (Built (package (B.withEnv env recipe)))
 }
 
-build : Toolchain -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
+build : NativeTools -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
 build = tools => spec => {
   inputs = inputsFor tools.stdenv (release spec.src);
   parallel = P.bit spec.parallel;
   tests = checks spec.checks;
-  phases = P.prepare tools.bash tools.cmake spec.backend tests.version spec.edits;
+  phases = P.prepare tools.bash spec.backend tests.version spec.edits;
   base = override inputs { nativeBuildInputs = "${phases.tool} ${inputs.nativeBuildInputs}" };
   env = merge base {
     pname = name,
@@ -222,6 +215,6 @@ build = tools => spec => {
   LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
   NativePlan = NativePlan, native = native, buildNative = buildNative,
-  Toolchain = Toolchain, toolchain = toolchain, nativeTools = nativeTools,
+  NativeTools = NativeTools, Toolchain = Toolchain, toolchain = toolchain, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,
 }

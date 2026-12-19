@@ -232,6 +232,35 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
 }
 
 #[test]
+fn base_catalog_needs_only_bash_and_stdenv() {
+    let graph = |entry: &str| {
+        Command::new(env!("CARGO_BIN_EXE_naktam"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../pkgs"))
+            .env("PATH", "")
+            .args(["graph", entry, "bash", "stdenv"])
+            .output()
+            .unwrap()
+    };
+    let result = graph("base.nk");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let base: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(base["nodes"].as_array().unwrap().len(), 18);
+    let exports = base["outputs"].as_object().unwrap();
+    assert_eq!(exports.len(), 10);
+    assert_eq!(exports["default"], exports["hello"]);
+    assert!(exports.contains_key("libpng") && exports.contains_key("ed"));
+    let result = graph("main.nk");
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains(r#"Requires ["bash", "stdenv", "cmake"]"#)
+    );
+}
+
+#[test]
 fn package_roles_and_tool_identities_are_checked_before_lowering() {
     let dir = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pkgs");
@@ -248,10 +277,11 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     }
     let program = r#"!{ CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
-  tools = S.toolchain inputs;
+  tools = S.nativeTools inputs;
+  cmake = P.cmakeTool inputs;
   z = S.buildLibrary tools C.zlib;
   hello = S.build tools C.hello;
-  ogg = S.build tools C.libogg;
+  ogg = S.build tools (C.libogg cmake);
   cross = CC.compiler (T.Linux T.AArch64) (Path.tool "cross-cc") CC.defaults;
   obj = CC.compile cross (CC.Unit Path.work "main");
   arm = CC.link cross (Path.executable Path.work "app") obj [] [];
@@ -262,14 +292,17 @@ main = inputs => {
         ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
         ("C.libpng ogg", r#"Installed "zlib" "z""#),
-        ("C.libdeflate (S.artifact z)", r#"Installed "zlib" "z""#),
+        (
+            "C.libdeflate cmake (S.artifact z)",
+            r#"Installed "zlib" "z""#,
+        ),
         (r#"S.header z "absent.h""#, r#"Member "absent.h""#),
         (
             r#"(x : S.Installed "zlib" "z" ["zconf.h"]) => C.libpng x"#,
             r#"Requires ["zlib.h", "zconf.h"]"#,
         ),
         (
-            r#"(x : S.Installed "zlib" "z" ["zlib.h"]) => C.libdeflate x"#,
+            r#"(x : S.Installed "zlib" "z" ["zlib.h"]) => C.libdeflate cmake x"#,
             r#"Requires ["zlib.h", "zconf.h"]"#,
         ),
         (
@@ -277,7 +310,9 @@ main = inputs => {
             r#"Installed "zlib" "z""#,
         ),
         ("S.TestVersion tools.bash", "Path.Output"),
-        ("C.gnum4 tools.cmake", "Path.Executable"),
+        ("C.gnum4 tools.stdenv", "Path.Executable"),
+        ("C.libogg tools.stdenv", "Phases.CMakeTool"),
+        ("C.xxhash tools.bash", "Phases.CMakeTool"),
         ("S.Link hello", "Artifact Stdenv.Library"),
         ("S.Link (S.output ogg)", "found Drv"),
         (
@@ -285,11 +320,11 @@ main = inputs => {
             r#"Source Stdenv.Program "lzip""#,
         ),
         (
-            r#"override C.libogg { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
+            r#"override (C.libogg cmake) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
             "Checks Stdenv.Library",
         ),
         (
-            r#"P.CMake ".." [{ key = "X", enabled = "yes" }]"#,
+            r#"P.CMake cmake ".." [{ key = "X", enabled = "yes" }]"#,
             "expected Bool",
         ),
     ] {

@@ -1,0 +1,6 @@
+!{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
+
+main = inputs => {
+  pkgs = (Catalog.base (S.nativeTools inputs)).outputs;
+  merge pkgs { default = pkgs.hello }
+}

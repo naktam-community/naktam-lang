@@ -66,19 +66,19 @@ libpng = zlib => override (S.plan Src.libpng) {
   propagates = [S.Link (S.artifact zlib)], checks = S.Test,
 }
 
-libdeflate : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
+libdeflate : P.CMakeTool -> {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
            -> S.Installed "zlib" "z" headers -> S.Plan S.Library "libdeflate"
-libdeflate = zlib => override (S.plan Src.libdeflate) {
+libdeflate = cmake => zlib => override (S.plan Src.libdeflate) {
   links = [S.Link (S.artifact zlib)], checks = S.Test,
-  backend = P.CMake ".." [{ key = "LIBDEFLATE_BUILD_TESTS", enabled = True }],
+  backend = P.CMake cmake ".." [{ key = "LIBDEFLATE_BUILD_TESTS", enabled = True }],
 }
 
-xxhash = override (S.plan Src.xxhash) {
-  backend = P.CMake "../build/cmake" [],
+xxhash = (cmake : P.CMakeTool) => override (S.plan Src.xxhash) {
+  backend = P.CMake cmake "../build/cmake" [],
 }
 
-libogg = override (S.plan Src.libogg) {
-  backend = P.CMake ".." [{ key = "BUILD_SHARED_LIBS", enabled = True }],
+libogg = (cmake : P.CMakeTool) => override (S.plan Src.libogg) {
+  backend = P.CMake cmake ".." [{ key = "BUILD_SHARED_LIBS", enabled = True }],
 }
 
 libvorbis = (libogg : S.Artifact S.Library "libogg") => override (S.plan Src.libvorbis) {
@@ -86,28 +86,33 @@ libvorbis = (libogg : S.Artifact S.Library "libogg") => override (S.plan Src.lib
   propagates = [S.Link libogg], checks = S.Test,
 }
 
--- The only place that assembles a graph and erases the indices for export.
-build = (tools : S.Toolchain) => {
-  helloPkg = S.build tools hello;
-  treePkg = S.buildNative tools tree;
-  whichPkg = S.build tools which;
-  gnusedPkg = S.build tools gnused;
-  gnum4Pkg = S.build tools (gnum4 tools.bash);
+-- The base set has no CMake capability. Keep zlib indexed for consumers
+-- outside the set, and erase indices only in the exported outputs.
+base = (tools : S.NativeTools) => {
   lzipPkg = S.build tools lzip;
-  edPkg = S.build tools (ed lzipPkg);
   zlibPkg = S.buildLibrary tools zlib;
-  libpngPkg = S.build tools (libpng zlibPkg);
-  libdeflatePkg = S.build tools (libdeflate zlibPkg);
-  xxhashPkg = S.build tools xxhash;
-  liboggPkg = S.build tools libogg;
-  libvorbisPkg = S.build tools (libvorbis liboggPkg);
+  { zlib = zlibPkg, outputs = {
+    hello = S.output (S.build tools hello),
+    tree = S.output (S.buildNative tools tree),
+    which = S.output (S.build tools which),
+    gnused = S.output (S.build tools gnused),
+    gnum4 = S.output (S.build tools (gnum4 tools.bash)),
+    lzip = S.output lzipPkg,
+    ed = S.output (S.build tools (ed lzipPkg)),
+    zlib = S.output (S.artifact zlibPkg),
+    libpng = S.output (S.build tools (libpng zlibPkg)),
+  } }
+}
 
-  {
-    hello = S.output helloPkg, tree = S.output treePkg, which = S.output whichPkg,
-    gnused = S.output gnusedPkg, gnum4 = S.output gnum4Pkg, lzip = S.output lzipPkg,
-    ed = S.output edPkg, zlib = S.output (S.artifact zlibPkg), libpng = S.output libpngPkg,
-    libdeflate = S.output libdeflatePkg, xxhash = S.output xxhashPkg, libogg = S.output liboggPkg,
-    libvorbis = S.output libvorbisPkg,
+build = (all : S.Toolchain) => {
+  tools = all.native;
+  core = base tools;
+  ogg = S.build tools (libogg all.cmake);
+  merge core.outputs {
+    libdeflate = S.output (S.build tools (libdeflate all.cmake core.zlib)),
+    xxhash = S.output (S.build tools (xxhash all.cmake)),
+    libogg = S.output ogg,
+    libvorbis = S.output (S.build tools (libvorbis ogg)),
   }
 }
 
@@ -116,5 +121,5 @@ build = (tools : S.Toolchain) => {
   gnum4 = gnum4, lzip = lzip, ed = ed, zlib = zlib,
   libpng = libpng, libdeflate = libdeflate, xxhash = xxhash, libogg = libogg,
   libvorbis = libvorbis,
-  build = build,
+  base = base, build = build,
 }
