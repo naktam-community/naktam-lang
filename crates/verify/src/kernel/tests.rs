@@ -242,6 +242,59 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
 }
 
 #[test]
+fn record_policy_requires_actual_patch_evidence_before_overlay() {
+    for (src, policy, label, ty) in [
+        (
+            "main = merge { a = 1 } { b = 2 }",
+            "#row.merge",
+            "a",
+            c("Nat"),
+        ),
+        (
+            "main = override { a = 1 } { a = 2 }",
+            "#row.override",
+            "b",
+            c("Nat"),
+        ),
+        (
+            "main = override { a = 1 } { a = 2 }",
+            "#row.override",
+            "a",
+            c("Text"),
+        ),
+    ] {
+        reject(
+            src,
+            |core| {
+                let App(f, args) = core.defs.get_mut("main").unwrap() else {
+                    panic!()
+                };
+                assert_eq!(**f, c(policy));
+                args[1] = Row(Fields::from([(label.into(), ty)]));
+            },
+            "cannot establish evidence",
+        );
+        reject(
+            src,
+            |core| {
+                let App(_, args) = core.defs.get_mut("main").unwrap() else {
+                    panic!()
+                };
+                args[4] = Record(Fields::from([("other".into(), Nat(1u8.into()))]));
+            },
+            "record fields differ",
+        );
+    }
+    for op in ["merge", "overlay", "override"] {
+        replace(
+            "main = {}",
+            call(op, [Record(Fields::new()), Record(Fields::new())]),
+            "unknown or malformed primitive",
+        );
+    }
+}
+
+#[test]
 fn map_replay_checks_keys_element_types_and_the_entire_patch() {
     fn args<'a>(core: &'a mut Checker, op: &str) -> &'a mut [Term] {
         let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {

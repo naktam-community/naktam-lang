@@ -1,0 +1,9 @@
+-- A merge is an overlay in which the right side adds only fresh fields.
+merge : {s : Schema} -> {t : Schema} -> ?{All (k => Missing s k) (schemaKeys t)}
+     -> Record s -> Record t -> Record (union s t)
+merge = left => right => overlay left right
+
+-- An override can replace values, but must leave the entire schema intact.
+override : {s : Schema} -> {t : Schema} -> ?{same : union s t === s}
+        -> Record s -> Record t -> Record s
+override = left => right => transport Record same (overlay left right)

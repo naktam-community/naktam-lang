@@ -574,33 +574,6 @@ impl Kernel {
                 )?;
                 call("Record", [call("extend", [key.clone(), a, s.clone()])])
             }
-            ("merge" | "overlay" | "override", [l, r]) => {
-                let lt = self.infer(l)?;
-                let rt = self.infer(r)?;
-                let (lt, rt) = (self.env.nf(&lt), self.env.nf(&rt));
-                let ("Record", [Row(right)]) = rt.named() else {
-                    bail!("expected a record")
-                };
-                match lt.named() {
-                    ("Record", [Row(left)]) => {
-                        let mut fields = left.clone();
-                        for (key, ty) in right {
-                            match n {
-                                "merge" => {
-                                    ensure!(!left.contains_key(key), "duplicate field `{key}`")
-                                }
-                                "override" => {
-                                    self.convert(ty, left.get(key).context("missing field")?)?
-                                }
-                                _ => (),
-                            }
-                            fields.insert(key.clone(), ty.clone());
-                        }
-                        call("Record", [Row(fields)])
-                    }
-                    _ => bail!("invalid {n} operand"),
-                }
-            }
             _ => bail!("unknown or malformed primitive `{n}`"),
         })
     }

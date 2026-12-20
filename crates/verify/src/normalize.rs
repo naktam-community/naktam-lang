@@ -199,7 +199,12 @@ impl Checker {
                 r.insert(k.clone(), v.clone());
                 Record(r)
             }
-            ("overlay" | "merge" | "override", [Record(a), Record(b)]) => {
+            ("#row.union", [Row(a), Row(b)]) => {
+                let mut a = a.clone();
+                a.extend(b.clone());
+                Row(a)
+            }
+            ("#row.overlay", [_, _, Record(a), Record(b)]) => {
                 let mut a = a.clone();
                 a.extend(b.clone());
                 Record(a)

@@ -1,3 +1,7 @@
 -- Private, type-level observations of a schema.
 select : Schema -> Text -> Schema
 schemaKeys : Schema -> List Text
+
+-- Right-biased union on schemas and its implementation on record values.
+union : Schema -> Schema -> Schema
+overlay : {s : Schema} -> {t : Schema} -> Record s -> Record t -> Record (union s t)

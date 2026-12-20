@@ -187,6 +187,9 @@ impl fmt::Display for Term {
             Ann(x, _) | Guard(x, _) => x.fmt(f),
             App(g, xs) => {
                 match self.named() {
+                    ("#row.overlay", [_, _, l, r]) => return write!(f, "overlay {l} {r}"),
+                    ("#row.merge", [_, _, _, l, r]) => return write!(f, "merge {l} {r}"),
+                    ("#row.override", [_, _, _, l, r]) => return write!(f, "override {l} {r}"),
                     ("#map.get", [_, _, Text(k), _, map]) => return write!(f, "{map}.{k}"),
                     ("#map.lookup", [_, _, map, k]) => return write!(f, "{map}[{k}]"),
                     ("#map.replace", [_, _, _, _, _, map, patch]) => {

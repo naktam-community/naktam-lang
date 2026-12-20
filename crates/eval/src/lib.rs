@@ -426,13 +426,10 @@ impl<'p> Machine<'p> {
                         );
                         Ok(Rec(Rc::new(t)))
                     }
-                    ("overlay" | "merge" | "override", [Rec(a), Rec(b)])
+                    ("#row.overlay", [_, _, Rec(a), Rec(b)])
                     | ("#map.replace", [_, _, _, _, _, Rec(a), Rec(b)]) => {
                         let mut fields = a.as_ref().clone();
-                        for (k, v) in b.iter() {
-                            let old = fields.insert(k.clone(), v.clone());
-                            ensure!(n != "merge" || old.is_none(), "duplicate field {k}")
-                        }
+                        fields.extend(b.as_ref().clone());
                         Ok(Rec(Rc::new(fields)))
                     }
                     _ => Ok(Builtin(n, args)),
@@ -467,9 +464,7 @@ impl<'p> Machine<'p> {
                         "#nix.node"
                             | "#nix.output"
                             | "insert"
-                            | "merge"
-                            | "overlay"
-                            | "override"
+                            | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"
                             | "+"

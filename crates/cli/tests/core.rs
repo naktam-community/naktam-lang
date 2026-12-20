@@ -104,6 +104,34 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
 }
 
 #[test]
+fn record_policy_uses_one_overlay_in_conversion_and_execution() {
+    let src = r#"base = { a = 1, b = "text" }
+more = merge base { c = 2 }
+patch = { a = 4 }
+updated = override more patch
+result = overlay updated { b = True }
+same : result === { a = 4, b = True, c = 2 }
+same = Refl
+main = result"#;
+    let v = checked(src).unwrap();
+    for op in ["#row.merge", "#row.override"] {
+        assert!(v.definitions()[op].references_global("#row.overlay"));
+    }
+    assert!(v.definitions()["#row.override"].references_global("transport"));
+    assert_eq!(
+        naktam_eval::evaluate(&v).unwrap(),
+        "{ a = 4, b = True, c = 2 }"
+    );
+    for bad in [
+        "main = merge { a = 1 } { a = 2 }",
+        "patch = { a = True }\nmain = override { a = 1 } patch",
+        "patch = { d = 4 }\nmain = override { a = 1 } patch",
+    ] {
+        assert!(checked(bad).is_err());
+    }
+}
+
+#[test]
 fn beta_delta_iota_zeta_and_alpha_conversion() {
     let src = r#"
 Alias : Type

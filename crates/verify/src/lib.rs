@@ -51,15 +51,11 @@ fn library() -> anyhow::Result<Program> {
     let mut names = arithmetic_names();
     names.insert("nonzero".into(), "#order.nonzero".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
-    let mut schema = naktam_syntax::parse(include_str!("schema.nk"))?;
-    let mut names = BTreeMap::from([("select".into(), "#row.select".into())]);
-    names.insert("schemaOf".into(), "#row.schemaOf".into());
-    Resolver::new(0, names, BTreeMap::new()).items(&mut schema)?;
-    prelude.items.extend(schema.items);
     let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;
     let names = BTreeMap::from([("subst".into(), "#subst".into())]);
     Resolver::new(0, names, BTreeMap::new()).items(&mut equality)?;
     prelude.items.extend(equality.items);
+    prelude.items.extend(records::ROWS.library.items.clone());
     let pairs = naktam_syntax::parse(include_str!("pairs.nk"))?;
     let certify = naktam_syntax::parse(include_str!("certify.nk"))?;
     for domain in ["Type", "Prop"] {
@@ -81,21 +77,6 @@ fn library() -> anyhow::Result<Program> {
 }
 
 static LIBRARY: LazyLock<Program> = LazyLock::new(|| library().expect("bundled prelude"));
-fn private_interface(source: &str, namespace: &str) -> naktam_syntax::File {
-    use naktam_elab::resolve::{Resolver, declarations};
-    let mut file = naktam_syntax::parse(source).expect("private signatures");
-    let mut names = declarations(&file, Some(namespace));
-    names.insert("schemaKeys".into(), "#row.schemaKeys".into());
-    Resolver::new(0, names, BTreeMap::new())
-        .items(&mut file)
-        .expect("private operations");
-    file
-}
-static ROWS: LazyLock<naktam_syntax::File> =
-    LazyLock::new(|| private_interface(include_str!("rows.nk"), "#row"));
-static MAPS: LazyLock<naktam_syntax::File> =
-    LazyLock::new(|| private_interface(include_str!("maps.nk"), "#map"));
-
 // Predicate name, infix spelling in core and source, introduction theorem.
 const ORDER: [(&str, &str, &str); 4] = [
     ("Greater", ">", "#order.greater"),
@@ -364,7 +345,7 @@ impl Checker {
         self.assume(
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );
-        self.assume(&ROWS);
+        self.assume(&records::ROWS.operations);
         self.assume(&host::BUILD.inspection);
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
@@ -374,7 +355,7 @@ impl Checker {
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
         self.assume(&host::BUILD.operations);
-        self.assume(&MAPS);
+        self.assume(&records::ROWS.maps);
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;

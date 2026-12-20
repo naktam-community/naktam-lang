@@ -1,5 +1,40 @@
 use super::*;
 use naktam_core::term::Fields;
+use naktam_syntax::File;
+
+pub(super) struct Rows {
+    pub operations: File,
+    pub library: File,
+    pub maps: File,
+}
+
+// Resolve the operations, predicates and policy together. Check the record
+// definitions before installing the map interface that depends on them.
+fn row_files() -> anyhow::Result<Rows> {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut operations = naktam_syntax::parse(include_str!("rows.nk"))?;
+    let mut library = naktam_syntax::parse(include_str!("schema.nk"))?;
+    library
+        .items
+        .extend(naktam_syntax::parse(include_str!("row-policy.nk"))?.items);
+    let mut maps = naktam_syntax::parse(include_str!("maps.nk"))?;
+    let mut names = declarations(&operations, Some("#row"));
+    names.extend(declarations(&library, Some("#row")));
+    names.extend(declarations(&maps, Some("#map")));
+    for name in ["HasField", "Missing"] {
+        names.remove(name);
+    }
+    let mut resolver = Resolver::new(0, names, BTreeMap::new());
+    for file in [&mut operations, &mut library, &mut maps] {
+        resolver.items(file)?;
+    }
+    Ok(Rows {
+        operations,
+        library,
+        maps,
+    })
+}
+pub(super) static ROWS: LazyLock<Rows> = LazyLock::new(|| row_files().expect("record interfaces"));
 
 impl Checker {
     pub(super) fn record_expr(
@@ -139,41 +174,42 @@ impl Checker {
                     }
                     // The kernel needs the same expected types to replay lambdas.
                     let ty = call("Record", [Row(subset)]);
-                    let r = self.check(y, &ty)?.annotated(ty);
-                    return Ok((call(n, [l, r]), lt));
+                    let r = self.check(y, &ty)?;
+                    return self.operation(y, "#row.override", [(l, left_type), (r, ty)]);
                 }
                 let (r, right_type) = self.judge(y, None)?;
                 let rt = self.nf(&right_type);
                 let ("Record", [Row(right)]) = rt.named() else {
                     return Err(err("expected a concrete override record"));
                 };
-                let result = match lt.named() {
-                    ("KnownMap", _) if n == "override" => {
-                        return self.operation(
-                            y,
-                            "#map.replace",
-                            [(l, left_type), (r, right_type)],
-                        );
-                    }
-                    ("Record", [Row(left)]) => {
-                        let mut fields = left.clone();
-                        for (k, v) in right {
-                            if n == "merge" && fields.contains_key(k) {
-                                return Err(self.error(y, format!("duplicate field `{k}`")));
-                            }
-                            if n == "override" && fields.get(k) != Some(v) {
-                                return Err(self.error(
-                                    y,
-                                    format!("override must preserve field `{k}` and its type"),
-                                ));
-                            }
-                            fields.insert(k.clone(), v.clone());
-                        }
-                        call("Record", [Row(fields)])
-                    }
+                let op = match (n, lt.named()) {
+                    ("override", ("KnownMap", _)) => "#map.replace",
+                    ("merge", ("Record", [Row(_)])) => "#row.merge",
+                    ("overlay", ("Record", [Row(_)])) => "#row.overlay",
+                    ("override", ("Record", [Row(_)])) => "#row.override",
                     _ => return Err(err("expected a concrete record or package collection")),
                 };
-                (call(n, [l, r]), result)
+                let (value, result) = self
+                    .operation(y, op, [(l, left_type), (r, right_type)])
+                    .map_err(|d| {
+                        // Attribute a failed policy to a concrete field for diagnostics.
+                        if let ("Record", [Row(left)]) = lt.named() {
+                            for (k, v) in right {
+                                if n == "merge" && left.contains_key(k) {
+                                    return self.error(y, format!("duplicate field `{k}`"));
+                                }
+                                if n == "override" && !left.get(k).is_some_and(|a| self.defeq(a, v))
+                                {
+                                    return self.error(
+                                        y,
+                                        format!("override must preserve field `{k}` and its type"),
+                                    );
+                                }
+                            }
+                        }
+                        d
+                    })?;
+                (value, self.nf(&result))
             }
             ("drv" | "package", [x]) => return self.derivation(x),
             _ => return Err(self.error(e, format!("invalid arguments to `{n}`"))),
