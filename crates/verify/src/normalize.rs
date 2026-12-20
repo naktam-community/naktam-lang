@@ -158,8 +158,7 @@ impl Checker {
                     g = *h;
                 }
                 if let Const(n) = &g {
-                    if self.compact_arithmetic
-                        && let [x, y] = xs.as_slice()
+                    if let [x, y] = xs.as_slice()
                         && let Some(value) = self.integer(n, x, y)
                     {
                         return value;
@@ -278,7 +277,7 @@ impl Checker {
                 Record(a)
             }
             (compact::SUCC, [Nat(n)]) => Nat(n + 1u8),
-            (compact::SUCC, [n]) if self.compact_arithmetic => {
+            (compact::SUCC, [n]) if self.arithmetic_laws.is_some() => {
                 call("+", [n.clone(), Nat(1u8.into())])
             }
             (compact::NIL, [_]) => List(vec![]),

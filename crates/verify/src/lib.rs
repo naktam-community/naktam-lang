@@ -201,7 +201,7 @@ struct Checker {
     entry: Option<Term>,
     let_values: BTreeMap<Id, Term>,
     builtin: bool,
-    compact_arithmetic: bool,
+    arithmetic_laws: Option<Vec<arithmetic::Law>>,
 }
 impl Checker {
     fn id(&self) -> Id {
@@ -330,7 +330,7 @@ impl Checker {
             introductions: self.introductions.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
-            compact_arithmetic: self.compact_arithmetic,
+            arithmetic_laws: self.arithmetic_laws.clone(),
             ..Self::default()
         }
     }

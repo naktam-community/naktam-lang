@@ -119,9 +119,13 @@ For each operator the checker verifies the binary signature and tests its
 defining reductions at rigid variables. For example, multiplying `x` by
 `NatSucc y` must reduce to `x * y + x` without a Rust multiplication rule.
 [Four checked proofs](src/natural-laws.nk) supply the other directions:
-`0 + x`, `0 * x`, `x - 0` and `x - x`. Their statements must match the
-rewrites, and the proof bodies are not exported. None can use the shortcut
-it justifies. A mismatch stops bootstrap.
+`0 + x`, `0 * x`, `x - 0` and `x - x`. Bootstrap compiles their checked
+statements, not their names, into a private table. Only a binary arithmetic
+operation on `(0, x)`, `(x, 0)` or `(x, x)` can contract, and only to zero
+or the matched natural `x`. The same matcher reads the theorem and selects
+an operand during conversion. Other shapes stop bootstrap. No rule is active
+while checking the library; user proofs cannot extend the table. The proof
+bodies are not exported.
 
 Afterwards conversion and evaluation share [compact operations](../core/src/compact.rs)
 on literal pairs. Symbolic successor equations use the checked definitions;
