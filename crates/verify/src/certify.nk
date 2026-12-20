@@ -1,0 +1,3 @@
+-- Only the proposition-valued instances can request the second field.
+certify : {a : Domain} -> {p : a -> Prop} -> (x : a) -> ?{h : p x} -> Sigma a p
+certify = x => Pair x h

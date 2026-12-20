@@ -29,8 +29,31 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
-static LIBRARY: LazyLock<Program> =
-    LazyLock::new(|| bundled(include_str!("prelude.nk")).expect("bundled prelude"));
+// Sorts are not first-class universe parameters. Link the same ordinary
+// declarations at each supported sort, then check every instance in full.
+fn library() -> anyhow::Result<Program> {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut prelude = naktam_syntax::parse(include_str!("prelude.nk"))?;
+    let pairs = naktam_syntax::parse(include_str!("pairs.nk"))?;
+    let certify = naktam_syntax::parse(include_str!("certify.nk"))?;
+    for domain in ["Type", "Prop"] {
+        for range in ["Type", "Prop"] {
+            let mut file = pairs.clone();
+            if range == "Prop" {
+                file.items.extend(certify.items.clone());
+            }
+            let namespace = format!("#sort.{domain}.{range}");
+            let mut names = declarations(&file, Some(&namespace));
+            names.insert("Domain".into(), domain.into());
+            names.insert("Range".into(), range.into());
+            Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
+            prelude.items.extend(file.items);
+        }
+    }
+    Ok(naktam_elab::elaborate(&prelude, vec![])?)
+}
+
+static LIBRARY: LazyLock<Program> = LazyLock::new(|| library().expect("bundled prelude"));
 
 // Don't elaborate and recheck the bundled library on every editor change.
 // Each pass still gets its own fresh-ID counter and isolated solver state.
@@ -525,6 +548,7 @@ pub fn prelude_names() -> Vec<String> {
     PRELUDE.with(|p| {
         p.globals
             .keys()
+            .filter(|n| !n.starts_with('#'))
             .cloned()
             .chain(SPECIAL.iter().map(|s| s.to_string()))
             .collect()

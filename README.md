@@ -319,7 +319,7 @@ The design target is a small **logical core**, separate from the **host interfac
 
 | Layer | Responsibility |
 | --- | --- |
-| Logical core | Sorts, dependent functions and pairs, application, inductive declarations and elimination, equality, conversion and structural recursion checks. Local bindings already elaborate to lambda applications. |
+| Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality, conversion and structural recursion checks. Local bindings elaborate to lambda applications and dependent pairs to library data. |
 | Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
@@ -380,7 +380,7 @@ main = {
 
 - `{a : Type}` introduces an inferred argument. `(n : Nat)` names an explicit parameter that may appear in the result type. `?{P}` or `?{p : P}` requests a proof. These binders are inserted at use sites; they are not editor holes.
 - `==` computes a `Bool`; `===` forms an equality proposition. `Refl` checks definitional equality. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record schemas. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
-- `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. See [tests/indexed.nk](tests/indexed.nk).
+- `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](crates/verify/src/pairs.nk) and [certification function](crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](tests/pairs.nk) for examples with data and proofs in either field.
 - Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. `Record s`, `HasField`, `Missing` and `extend` describe generic schemas; concrete schemas are inferred. See [tests/schemas.nk](tests/schemas.nk).
 
 `All p [x, y]` requires evidence for both `p x` and `p y`. Conversely, given a local proof of `All p [x, y]`, `evidence` can recover either fact. This is how `Requires ["cc", "ld"] keys` lets a function project `inputs.cc` without knowing the entire list of keys. It does not imply membership in a different list.

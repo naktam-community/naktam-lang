@@ -125,7 +125,6 @@ impl Checker {
         // Spines are flat. A fold, recursor or projection can return a
         // function; reduce its saturated prefix before applying the rest.
         let arity = match op {
-            "fst" | "snd" => 1,
             "transport" | "rewrite" => 6,
             "cast" => 4,
             _ => self.recursors.get(op).map_or(args.len(), |r| {
@@ -170,16 +169,6 @@ impl Checker {
                     })
                     .collect(),
             ),
-            ("fst" | "snd", [pair]) => match pair.named() {
-                ("Pair", [a, b]) => {
-                    if op == "fst" {
-                        a.clone()
-                    } else {
-                        b.clone()
-                    }
-                }
-                _ => return None,
-            },
             ("extend", [Text(k), v, Row(r)]) => {
                 let mut r = r.clone();
                 r.insert(k.clone(), v.clone());
@@ -239,16 +228,7 @@ impl Checker {
                         self.globals.contains_key(n)
                             || matches!(
                                 n.as_str(),
-                                "=" | "+"
-                                    | "-"
-                                    | "*"
-                                    | "/"
-                                    | ">"
-                                    | ">="
-                                    | "<"
-                                    | "<="
-                                    | "#concat"
-                                    | "Sigma"
+                                "=" | "+" | "-" | "*" | "/" | ">" | ">=" | "<" | "<=" | "#concat"
                             )
                     }
                     _ => false,

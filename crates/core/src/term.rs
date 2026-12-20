@@ -164,7 +164,8 @@ impl Term {
 impl fmt::Display for Term {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Const(n) | Local(_, n) => write!(f, "{n}"),
+            Const(n) => write!(f, "{}", crate::surface_name(n)),
+            Local(_, n) => write!(f, "{n}"),
             Meta(i) => write!(f, "?{i}"),
             Pi(m, _, n, a, b) => {
                 match m {
@@ -200,6 +201,15 @@ impl fmt::Display for Term {
                 if let ("Record", [row @ Row(_)]) = self.named() {
                     return write!(f, "{row}");
                 }
+                // Surface pair operations infer the domain and family.
+                let xs = match (&**g, xs.as_slice()) {
+                    (Const(n), [_, _, args @ ..])
+                        if n.starts_with("#sort.") && !n.ends_with(".Sigma") =>
+                    {
+                        args
+                    }
+                    _ => xs.as_slice(),
+                };
                 write!(f, "{g}")?;
                 for x in xs {
                     if matches!(x, App(..) | Lam(..) | Pi(..)) {

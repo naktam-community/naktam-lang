@@ -1,0 +1,26 @@
+-- Data/data, data/proof, proof/data, proof/proof.
+Vec : Nat -> Type
+Vec ::= { One : Nat -> Vec 1; }
+value : Sigma Nat (n => Vec n)
+value = Pair 1 (One 9)
+read : Vec 1 -> Nat
+read = \{ One x => x; }
+
+positive : Sigma Nat (n => n > 0)
+positive = certify 7
+p : 7 > 0
+p = snd positive
+
+withProof : Sigma (1 === 1) (h => Text)
+withProof = Pair Refl "ok"
+
+both : Sigma (1 === 1) (h => h === h)
+both = certify Refl
+q : fst both === fst both
+q = snd both
+
+first : (x : Nat) -> (y : Nat) -> Nat
+first = x => y => { z : Sigma Nat (n => Nat) = Pair x y; fst z }
+r : (x : Nat) -> (y : Nat) -> first x y === x
+r = x => y => Refl
+main = { item = read (snd value), proof = snd positive, name = snd withProof, both = both, number = fst positive }

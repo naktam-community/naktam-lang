@@ -327,3 +327,30 @@ fn compact_elimination_is_stack_safe_and_proof_elimination_is_erased() {
         "999999999999999999999999999999"
     );
 }
+
+#[test]
+fn dependent_pairs_are_checked_library_data_at_each_sort() {
+    let source = include_str!("../../../tests/pairs.nk");
+    let verified = checked(source).unwrap();
+    assert_eq!(
+        naktam_eval::evaluate(&verified).unwrap(),
+        r#"{ both = Pair <erased> <erased>, item = 9, name = "ok", number = 7, proof = <erased> }"#
+    );
+    assert!(verified.types.values().all(|ty| !ty.contains("#sort.")));
+    assert_eq!(verified.types["positive"], "Sigma Nat (n => n > 0)");
+    assert_eq!(verified.types["q"], "fst both = fst both");
+    assert!(
+        naktam_verify::prelude_names()
+            .iter()
+            .all(|n| !n.starts_with('#'))
+    );
+    for bad in [
+        source.replace("Pair 1 (One", "Pair 2 (One"),
+        source.replace("certify 7", "certify 0"),
+        source.replace("Pair 1 (One 9)", "certify 1"),
+        source.replace("Sigma (1 === 1) (h => Text)", "Sigma (1 === 0) (h => Text)"),
+        source.replace("Sigma Nat (n => Vec n)", "Sigma Nat (n => Type)"),
+    ] {
+        assert!(checked(&bad).is_err(), "{bad}");
+    }
+}

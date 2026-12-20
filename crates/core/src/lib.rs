@@ -79,3 +79,12 @@ pub fn simple_type(e: &Expr) -> Option<Expr> {
         .into(),
     )
 }
+
+/// Private prelude instances have unspellable prefixes, not new source names.
+pub fn surface_name(name: &str) -> &str {
+    if name.starts_with("#sort.") {
+        name.rsplit('.').next().unwrap_or(name)
+    } else {
+        name
+    }
+}

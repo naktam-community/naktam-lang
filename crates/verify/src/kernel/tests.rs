@@ -405,3 +405,38 @@ fn literal_bridge_rejects_an_incompatible_checked_family() {
         assert!(data.check_host_layouts().is_err(), "{changed}");
     }
 }
+
+#[test]
+fn pair_fields_and_projection_families_are_rechecked_as_applications() {
+    let src = "z : Sigma Nat (n => n === 1)\nz = Pair 1 Refl\nmain = fst z";
+    reject(
+        src,
+        |core| {
+            let App(_, args) = core.defs.get_mut("z").unwrap() else {
+                unreachable!()
+            };
+            args[2] = Nat(2u8.into());
+        },
+        "cannot establish evidence",
+    );
+    reject(
+        src,
+        |core| {
+            let App(_, args) = core.defs.get_mut("main").unwrap() else {
+                unreachable!()
+            };
+            let Lam(_, _, result) = &mut args[1] else {
+                unreachable!()
+            };
+            **result = call("=", [c("Nat"), Nat(0u8.into()), Nat(0u8.into())]);
+        },
+        "expected Sigma",
+    );
+    // There is no privileged raw constructor or projection left in the kernel.
+    replace(src, call("fst", [c("z")]), "unknown or malformed primitive");
+    replace(
+        src,
+        call("Pair", [Nat(1u8.into()), c("#proof")]),
+        "unknown or malformed primitive",
+    );
+}

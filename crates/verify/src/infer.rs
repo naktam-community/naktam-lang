@@ -392,9 +392,37 @@ impl Checker {
         let mut obligations = vec![];
         let mut skip = 0;
         let (mut head, mut ty) = match &f.kind {
+            E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none() => {
+                let pair =
+                    expected.ok_or_else(|| self.error(e, "pair needs an expected Sigma type"))?;
+                self.pair_operation(n, pair, e)?
+            }
+            E::Var(n)
+                if matches!(n.as_str(), "fst" | "snd")
+                    && self.find(n).is_none()
+                    && !args.is_empty() =>
+            {
+                let (value, ty) = self.judge(args[0], None)?;
+                let (op, signature) = self.pair_operation(n, &self.nf(&ty), e)?;
+                let Pi(Mode::Explicit, id, _, domain, result) = signature else {
+                    return Err(self.error(e, "invalid projection signature"));
+                };
+                if !self.unify(&domain, &ty) {
+                    return Err(self.mismatch(e, &domain, &ty));
+                }
+                skip = 1;
+                let result = result.subst(id, &value);
+                // Expose a family lambda without unfolding a neutral fst
+                // into a bare match whose type cannot be synthesized.
+                let result = match result.split() {
+                    (Lam(i, _, body), [arg]) => body.subst(*i, arg),
+                    _ => result,
+                };
+                (op.app(value), result)
+            }
             E::Var(n) => {
                 if special(n) && self.find(n).is_none() {
-                    return self.special(e, n, &args, expected);
+                    return self.special(e, n, &args);
                 }
                 let binding = self
                     .find(n)
@@ -451,7 +479,8 @@ impl Checker {
             };
             ty = self.insert_arguments(rest, &mut obligations, |x| plan.push(Argument::Ready(x)));
         }
-        // A type parameter, or a known data type, can inform its inputs.
+        // Direct parameters of a known data type can include predicates
+        // (e.g. the second parameter of Sigma), not only small types.
         // Don't try to invert a computed result such as `f x === f y`:
         // proof arguments may still be needed to determine x and y.
         if let Some(want) = expected
@@ -471,9 +500,7 @@ impl Checker {
 
     fn guide_result(&mut self, result: &Term, want: &Term) {
         match (result, want) {
-            (Meta(i), _)
-                if !want.metas() && self.small.contains(i) && !self.solutions.contains_key(i) =>
-            {
+            (Meta(i), _) if !want.metas() && !self.solutions.contains_key(i) => {
                 self.solve(*i, want);
             }
             (App(f, xs), App(g, ys))
@@ -502,19 +529,45 @@ impl Checker {
             _ => (),
         }
     }
-    fn special(
-        &mut self,
-        e: &Expr,
-        n: &str,
-        args: &[&Expr],
-        expected: Option<&Term>,
-    ) -> Result<Judgment> {
+    // Resolve the surface overload using the two sorts, not the spelling of
+    // the predicate. The rest of each application uses its checked signature.
+    fn pair_operation(&self, op: &str, pair: &Term, e: &Expr) -> Result<Judgment> {
+        let (family, params) = pair.named();
+        let Some(namespace) = family
+            .strip_suffix(".Sigma")
+            .filter(|s| s.starts_with("#sort."))
+        else {
+            return Err(self.error(e, "expected a dependent pair"));
+        };
+        let name = format!("{namespace}.{op}");
+        let Some(binding) = self.globals.get(&name) else {
+            return Err(self.error(e, "certify requires a proposition-valued family"));
+        };
+        let mut ty = binding.ty.clone();
+        for arg in params {
+            let Pi(Mode::Implicit, i, _, _, body) = ty else {
+                return Err(self.error(e, "invalid pair parameters"));
+            };
+            ty = body.subst(i, arg);
+        }
+        Ok((call(&name, params.iter().cloned()), ty))
+    }
+    fn pair_sort(&mut self, e: &Expr) -> Result<(Term, &'static str)> {
+        let (value, sort) = self.judge(e, None)?;
+        let tag = match self.nf(&sort).named() {
+            ("Type", []) => "Type",
+            ("Prop", []) => "Prop",
+            _ => return Err(self.error(e, "Sigma requires a small type or proposition")),
+        };
+        if self.large(&value) {
+            return Err(self.error(e, "Sigma requires a small type or proposition"));
+        }
+        Ok((self.zonk(&value), tag))
+    }
+    fn special(&mut self, e: &Expr, n: &str, args: &[&Expr]) -> Result<Judgment> {
         Ok(match (n, args) {
             ("Sigma", [a, p]) => {
-                let a = self.form(a)?;
-                if self.large(&a) {
-                    return Err(self.error(e, "Sigma requires a small domain"));
-                }
+                let (a, domain) = self.pair_sort(a)?;
                 let E::Lambda(name, hint, body) = &p.kind else {
                     return Err(self.error(p, "Sigma needs a type family lambda"));
                 };
@@ -532,41 +585,12 @@ impl Checker {
                     binder(p, name),
                     false,
                 );
-                let b = self.form(body)?;
-                if self.large(&b) {
-                    return Err(self.error(body, "Sigma requires a small range"));
-                }
+                let (b, range) = self.pair_sort(body)?;
+                let family = format!("#sort.{domain}.{range}.Sigma");
                 (
-                    call("Sigma", [a, Lam(id, name.clone(), Box::new(b))]),
+                    call(&family, [a, Lam(id, name.clone(), Box::new(b))]),
                     c("Type"),
                 )
-            }
-            ("Pair", [x, _]) | ("certify", [x]) => {
-                let Some(("Sigma", [a, p])) = expected.map(Term::named) else {
-                    return Err(self.error(e, "pair needs an expected Sigma type"));
-                };
-                let x = self.check(x, a)?;
-                let target = self.nf(&p.clone().app(x.clone()));
-                let y = if n == "Pair" {
-                    self.check(args[1], &target)?
-                } else {
-                    let id = self.require(&target, false, e)?;
-                    c("#proof").guarded(vec![id])
-                };
-                (call("Pair", [x, y]), expected.unwrap().clone())
-            }
-            ("fst" | "snd", [pair]) => {
-                let (v, ty) = self.judge(pair, None)?;
-                let ty = self.nf(&ty);
-                let ("Sigma", [a, p]) = ty.named() else {
-                    return Err(self.error(pair, "expected a dependent pair"));
-                };
-                let t = if n == "fst" {
-                    a.clone()
-                } else {
-                    p.clone().app(call("fst", [v.clone()]))
-                };
-                (call(n, [v]), self.nf(&t))
             }
             _ => return self.package_op(e, n, args),
         })

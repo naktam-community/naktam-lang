@@ -107,7 +107,9 @@ impl<'p> Value<'p> {
             Ctor(n, _, xs) => xs
                 .iter()
                 .filter(|x| !matches!(x, Implicit(_)))
-                .fold(n.clone(), |s, x| format!("{s} {}", x.show())),
+                .fold(naktam_core::surface_name(n).to_owned(), |s, x| {
+                    format!("{s} {}", x.show())
+                }),
             Erased => "<erased>".into(),
             Drv(r) => format!("{r:?}"),
             _ => "<function>".into(),
@@ -392,9 +394,6 @@ impl<'p> Machine<'p> {
                             None => Ok(Ctor("None".into(), 0, fields)),
                         }
                     }
-                    ("fst" | "snd", [Ctor(c, 0, parts)]) if c == "Pair" && parts.len() == 2 => {
-                        Ok(parts[usize::from(n == "snd")].clone())
-                    }
                     ("/", [Nat(a), Nat(b)]) => {
                         ensure!(*b != BigUint::default(), "division by zero");
                         Ok(Nat(a / b))
@@ -439,8 +438,6 @@ impl<'p> Machine<'p> {
                     Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
                     Ctor(n.clone(), layout.len(), vec![])
-                } else if n == "Pair" {
-                    Ctor(n.clone(), 2, vec![])
                 } else if n == "transport" || n == "rewrite" {
                     Transport(5) // carrier, endpoints, family, equality
                 } else if n == "cast" {
@@ -448,9 +445,7 @@ impl<'p> Machine<'p> {
                 } else if self.recursors.contains_key(n)
                     || matches!(
                         n.as_str(),
-                        "fst"
-                            | "snd"
-                            | "drv"
+                        "drv"
                             | "insert"
                             | "merge"
                             | "overlay"

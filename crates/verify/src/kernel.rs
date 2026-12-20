@@ -276,12 +276,6 @@ impl Kernel {
                 }
                 Ok(())
             }
-            (App(..), _)
-                if let (("Pair", [x, y]), ("Sigma", [a, p])) = (t.named(), want.named()) =>
-            {
-                self.check(x, a)?;
-                self.check(y, &p.clone().app(x.clone()))
-            }
             (App(f, xs), _)
                 if let Lam(i, name, body) = &**f
                     && let [v] = &xs[..] =>
@@ -479,25 +473,6 @@ impl Kernel {
                     self.check(x, &c("Text"))?;
                 }
                 c("Text")
-            }
-            ("Sigma", [a, Lam(i, name, b)]) => {
-                self.small(a)?;
-                self.bind(*i, name, a, false)?;
-                self.small(b)?;
-                self.env.locals.pop();
-                c("Type")
-            }
-            ("fst" | "snd", [pair]) => {
-                let ty = self.infer(pair)?;
-                let ty = self.env.nf(&ty);
-                let ("Sigma", [a, p]) = ty.named() else {
-                    bail!("expected a pair")
-                };
-                if n == "fst" {
-                    a.clone()
-                } else {
-                    p.clone().app(call("fst", [pair.clone()]))
-                }
             }
             ("#lookup", [r, k]) => {
                 self.check(k, &c("Text"))?;
