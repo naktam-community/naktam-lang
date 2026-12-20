@@ -1,0 +1,119 @@
+!{
+  S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
+  A = "Std/Action.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
+  F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
+}
+
+api : LT.Interface
+api = { stem = "png16", abi = "16", current = "75", age = "59", revision = "0" }
+headers = ["png.h", "pngconf.h", "pnglibconf.h"]
+features : List (Config.Requirement Native.host)
+features = [
+  { feature = Config.Function "zlib.h" "inflate", define = C.Define "HAVE_LIBZ" },
+  { feature = Config.Function "math.h" "pow", define = C.Define "HAVE_LIBM" },
+]
+
+-- Run the release generators with the selected zlib headers. In particular,
+-- neither PNG_ZLIB_VERNUM nor the public PNG16_0 symbol list is copied by hand.
+generate : Text -> C.Compiler Native.host -> List A.Action
+generate = version => cc => {
+  awk = script => out => args => A.run (Cmd.command Linux.gawk
+    (L.append ["-f", "./scripts/${script}.awk", "out=${out}"] args));
+  define = src => out => [
+    A.run (Cmd.append (C.invocation cc) ["-E", "-DPNGLIB_LIBNAME=PNG16_0", "-DPNGLIB_VERSION=${version}",
+      "-DSYMBOL_PREFIX=", "-DPNG_NO_USE_READ_MACROS", "-DPNG_BUILDING_SYMBOL_TABLE", src, "-o", "${out}.i"]),
+    awk "dfn" out ["${out}.i"],
+  ];
+  L.concat [Config.probe cc features, [
+    awk "options" "pnglibconf.dfa" ["version=search", "./pngconf.h", "./scripts/pnglibconf.dfa", "./pngusr.dfa"],
+    awk "options" "pnglibconf.c" ["pnglibconf.dfa"],
+  ], define "pnglibconf.c" "pnglibconf.h", define "scripts/vers.c" "libpng.vers"]
+}
+
+configure : Text -> List F.Rewrite
+configure = version => {
+  changes = L.append LT.paths [F.Change "@PNGLIB_MAJOR@@PNGLIB_MINOR@" api.abi,
+    F.Change "@PNGLIB_VERSION@" version, F.Change "@LIBS@" "-lm -lz -lm "];
+  template = name => F.Template (P.file P.work "${name}.in") (P.file P.work name) changes;
+  L.map template ["libpng-config", "libpng.pc"]
+}
+
+resources : List Native.Resource
+resources = {
+  alias = dir => src => dest => Native.Symlink (P.file dir src) (P.file dir dest);
+  man = P.dir (P.dir P.output "share") "man";
+  manual = section => name => Native.Manual {
+    source = P.file P.work name, destination = P.file (P.dir man section) name,
+  };
+  [LT.metadata api, alias LT.lib (LT.layout api).shared "libpng.so", alias LT.lib "libpng16.la" "libpng.la",
+    Native.Copy { source = P.file P.work "libpng.pc", destination = P.file LT.pc "libpng16.pc" },
+    alias LT.pc "libpng16.pc" "libpng.pc",
+    Native.Script (P.file P.work "libpng-config") (P.bin P.output "libpng16-config"),
+    alias (P.dir P.output "bin") "libpng16-config" "libpng-config",
+    manual "man3" "libpng.3", manual "man3" "libpngpf.3", manual "man5" "png.5"]
+}
+
+-- Keep all the release's check scripts, including the exhaustive corpus run.
+tests = {
+  group = prefix => L.map (suffix => "${prefix}-${suffix}");
+  scripts = L.concat [["pngtest-all", "pnggetset"],
+    group "pngvalid" ["gamma-16-to-8", "gamma-alpha-mode", "gamma-background", "gamma-expand16-alpha-mode",
+      "gamma-expand16-background", "gamma-expand16-transform", "gamma-sbit", "gamma-threshold", "gamma-transform",
+      "progressive-size", "progressive-interlace-standard", "transform", "progressive-standard", "standard"],
+    group "pngstest" ["1.8", "1.8-alpha", "linear", "linear-alpha", "none", "none-alpha", "sRGB", "sRGB-alpha",
+      "large-stride", "negative-stride", "negative-stride-extra"],
+    group "pngunknown" ["IDAT", "discard", "if-safe", "sAPI", "sTER", "save", "vpAg"],
+    group "pngimage" ["quick", "full"]];
+  L.map (name => Native.sourceTest (P.file (P.dir P.work "tests") name)) scripts
+}
+
+contrib = P.dir P.work "contrib"
+tools = P.dir contrib "tools"
+suite : C.Compiler Native.host -> List (C.Library Native.host) -> Native.Suite Lib.Shared
+suite = cc => deps => {
+  program = dir => purpose => name => { name = name, main = C.compile cc (C.Unit dir name), purpose = purpose };
+  test = dir => program dir Native.BuildOnly;
+  {
+    cc = cc, use = Lib.useShared Lib.Shared, common = { objects = [], libraries = deps }, testing = Native.noSupport,
+    first = program tools (Native.Publish []) "pngfix",
+    rest = listCons (test P.work "pngtest") (L.map (test (P.dir contrib "libtests"))
+      ["pnggetset", "pngunknown", "pngstest", "pngvalid", "pngimage"]),
+  }
+}
+
+-- Unlike pngfix, png-fix-itxt only depends on zlib and libm.
+itxt : C.Compiler Native.host -> List (C.Library Native.host) -> List A.Action
+itxt = cc => deps => {
+  name = "png-fix-itxt";
+  path = P.executable P.work name;
+  exe = C.link cc path (C.compile cc (C.Unit tools name)) [] deps;
+  L.append (L.map A.run (C.commands exe)) (Native.publish name path)
+}
+
+plan : {provided : List Text} -> {kind : Lib.Linkage}
+     -> ?{Requires ["zlib.h", "zconf.h"] provided} -> ?{Lib.hasShared kind === True}
+     -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libpng" "png16" headers Lib.Shared
+plan = zlib => {
+  src = S.nativeSource Src.libpng;
+  include = P.render (S.includeDirectory zlib);
+  deps = [S.sharedLibrary zlib, C.math Native.host];
+  cc = Linux.gcc (override C.defaults {
+    standard = C.GNU23, flags = ["-I.", "-I${include}", "-g", "-O2"], definitions = Config.definitions features,
+  });
+  compile = stem => C.compilePIC cc (C.Unit P.work stem);
+  rest = L.map compile ["pngerror", "pngget", "pngmem", "pngpread", "pngread", "pngrio", "pngrtran", "pngrutil",
+    "pngset", "pngtrans", "pngwio", "pngwrite", "pngwtran", "pngwutil"];
+  opts = override Lib.defaults { versionScript = Some (P.file P.work "libpng.vers") };
+  {
+    src = src, api = S.interface api.stem headers, headerRoot = P.work,
+    abi = api.abi, binaryVersion = version => LT.version api,
+    products = Lib.Dependent cc opts (Lib.Inputs (compile "png") rest) deps,
+    extra = override S.noExtras {
+      generate = generate (S.version src) cc, propagates = [S.Link (S.artifact zlib)],
+      includeSubdir = Some "libpng16", tests = tests,
+    },
+    suites = [suite cc deps], files = resources, exports = [], configure = configure, check = names => itxt cc deps,
+  }
+}
+
+{ plan = plan }

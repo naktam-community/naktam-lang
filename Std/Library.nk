@@ -75,6 +75,8 @@ Plan ::= {
   Dynamic : {target : T.Platform} -> C.Compiler target -> SharedOptions
           -> Objects target C.PIC -> Plan target Shared;
   -- Some libraries require distinct visibility or definitions for each product.
+  Dependent : {target : T.Platform} -> C.Compiler target -> SharedOptions
+            -> Objects target C.PIC -> List (C.Library target) -> Plan target Shared;
   Separate : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
            -> Objects target C.Ordinary -> Objects target C.PIC -> Plan target Both;
   Dual : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
@@ -107,6 +109,8 @@ schedule : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target ki
 schedule = names => \{
   Archive ar objs => L.append (compile objs) (Task.serial [archive names ar objs]);
   Dynamic cc opts objs => L.append (compile objs) (Task.serial [shared names cc opts objs]);
+  Dependent cc opts objs libs => L.append (compile objs)
+    (Task.serial [Process.append (shared names cc opts objs) (L.concat (L.map C.libraryArgs libs))]);
   Separate ar cc opts plain pic => L.concat [compile plain, compile pic,
     Task.serial [archive names ar plain, shared names cc opts pic]];
   Dual ar cc opts objs => L.append (compile objs)
@@ -125,5 +129,5 @@ commands = names => plan => Task.flatten (schedule names plan)
   localLibrary = localLibrary,
   Separate = Separate, hasArchive = hasArchive, hasShared = hasShared,
   Linkage = Linkage, Static = Static, Shared = Shared, Both = Both, Plan = Plan,
-  Archive = Archive, Dynamic = Dynamic, Dual = Dual, schedule = schedule, commands = commands,
+  Archive = Archive, Dynamic = Dynamic, Dependent = Dependent, Dual = Dual, schedule = schedule, commands = commands,
 }

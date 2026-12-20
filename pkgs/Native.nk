@@ -40,17 +40,20 @@ publish = name => src => {
 
 -- A test script is source data, never a shell command string. Run it only
 -- after the link succeeds and before publishing anything to the output.
-Check ::= { SuiteScript : P.Path P.Work P.File -> List Text -> Check; }
+Check ::= { SuiteScript : P.Path P.Work P.File -> List Text -> List A.Binding -> Check; }
 
 check : (helpers : List Text) -> ?{Requires (listCons "bash" helpers) Runtime.checkTools}
       -> P.Path P.Work P.File -> List Text -> Check
-check = helpers => script => args => SuiteScript script args
+check = helpers => script => args => SuiteScript script args []
+
+sourceTest : ?{Member "bash" Runtime.checkTools} -> P.Path P.Work P.File -> Check
+sourceTest = script => SuiteScript script [] [A.Set "srcdir" (P.render P.work)]
 
 runCheck : Runtime.Runtime host Linux.tools -> Check -> A.Action
-runCheck = engine => \{ SuiteScript script args => {
+runCheck = engine => \{ SuiteScript script args env => {
   dir = Runtime.checkPath engine;
   cmd = Process.command (P.executable dir "bash") (listCons (P.render script) args);
-  A.Execute cmd [A.Set "PATH" (P.render dir)]
+  A.Execute cmd (listCons (A.Set "PATH" (P.render dir)) env)
 }; }
 
 schedule : Runtime.Runtime host Linux.tools -> Text -> {lang : C.Language} -> C.Binary host lang
@@ -75,6 +78,15 @@ installLibraries = kind => names => {
   L.append ((\{ True => archive; False => []; }) (Lib.hasArchive kind))
     ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }
+
+-- Additional shared objects are linked after the primary library has been
+-- installed. They can depend on that library via its output-relative path.
+Companion : Type
+Companion = { names : Lib.Layout, products : Lib.Plan host Lib.Shared }
+
+companion : Companion -> Task.Plan A.Action
+companion = spec => L.append (Task.map A.run (Lib.schedule spec.names spec.products))
+  (Task.serial (installLibraries Lib.Shared spec.names))
 
 -- One library can ship tools, run tests and build uninstalled helpers.
 -- Compile common objects once. Only test programs see the test dependencies.
@@ -125,7 +137,8 @@ programs = names => suite => {
 {
   Purpose = Purpose, Publish = Publish, Test = Test, BuildOnly = BuildOnly,
   Program = Program, Support = Support, noSupport = noSupport, Suite = Suite, programs = programs,
-  Check = Check, check = check, Script = Script, Symlink = Symlink,
+  Companion = Companion, companion = companion, publish = publish,
+  sourceTest = sourceTest, runCheck = runCheck, Check = Check, check = check, Script = Script, Symlink = Symlink,
   Resource = Resource, Copy = Copy, Manual = Manual, Document = Document, Directory = Directory,
   installResource = installResource,
   host = host, DataFile = DataFile, schedule = schedule,

@@ -396,6 +396,13 @@ main = EXPR"#;
         reject(&src(bad), "Std.C.PIC");
     }
     reject(&src("Lib.Archive foreign inputs"), "AArch64");
+    let with_math = argv("Lib.Dependent cc Lib.defaults inputs [C.math host]");
+    assert!(with_math.ends_with(r#""./.pic/test.o", "-lm"]]"#));
+    reject(
+        &src("Lib.Dependent cc Lib.defaults inputs [C.math (T.Linux T.AArch64)]"),
+        "AArch64",
+    );
+    reject(&src("Lib.Dependent cc Lib.defaults plain []"), "Std.C.PIC");
     reject(&src("Lib.Inputs [] []"), "Type mismatch");
     reject(
         &src("{ p : Lib.Plan host Lib.Both = Lib.Archive ar inputs; p }"),
@@ -690,4 +697,34 @@ main = {expr}"#
     ] {
         reject(&src(expr), "Type mismatch");
     }
+}
+
+#[test]
+fn feature_probes_share_the_compilers_target_and_options() {
+    let src = |feature: &str, expr: &str| {
+        format!(
+            r#"!{{ F = "Std/Config.nk", T = "Std/Platform.nk", C = "Std/C.nk",
+ P = "Std/Path.nk", I = "Std/IO.nk" }}
+host = T.Linux T.X86_64
+features : List (F.Requirement host)
+features = [{{ feature = {feature}, define = C.Define "HAVE_FEATURE" }}]
+cc = C.compiler host (P.tool "gcc") (override C.defaults {{ flags = ["-I./include directory"] }})
+main = {expr}"#
+        )
+    };
+    let args = "(I.compile (I.serial I.build (F.probe cc features))).args";
+    let rendered = eval(&src(r#"F.Function "math.h" "pow""#, args));
+    assert!(rendered.contains("#include <math.h>") && rendered.contains("sizeof(&pow)"));
+    assert!(rendered.contains(
+        r#""gcc", "-std=c11", "-I./include directory", "-fsyntax-only", "./naktam-probe.c""#
+    ));
+    assert!(eval(&src("F.SSE2", args)).contains("__SSE2__"));
+    reject(&src("F.Neon", args), "AArch64");
+    reject(
+        &src(
+            "F.SSE2",
+            "F.probe (C.compiler (T.Linux T.AArch64) (P.tool \"arm-cc\") C.defaults) features",
+        ),
+        "AArch64",
+    );
 }

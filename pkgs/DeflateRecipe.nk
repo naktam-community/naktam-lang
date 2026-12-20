@@ -87,7 +87,7 @@ plan : {provided : List Text} -> {kind : Lib.Linkage}
      -> ?{Lib.hasArchive kind === True} -> ?{Requires ["zlib.h", "zconf.h"] provided}
      -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libdeflate" "deflate" headers Lib.Both
 plan = zlib => {
-  src = S.nativeSource Src.libdeflate, api = S.interface "deflate" headers, headerRoot = P.work,
+  extra = S.noExtras, src = S.nativeSource Src.libdeflate, api = S.interface "deflate" headers, headerRoot = P.work,
   abi = "0", binaryVersion = version => "0", products = products,
   suites = [suite (S.includeDirectory zlib) (S.staticLibrary zlib)],
   files = files, exports = [metadata], configure = configure, check = names => [],

@@ -169,6 +169,8 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         "ed",
         "zlib",
         "libogg",
+        "libpng",
+        "libvorbis",
         "xxhash",
         "libdeflate",
     ];
@@ -247,13 +249,16 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                         } else if part["Output"] == node(name)["env"]["src"][0]["Output"] {
                             "<source>"
                         } else if part["Output"]["Node"] == runtime {
-                            assert!(matches!(name, "ed" | "lzip"));
+                            assert!(matches!(name, "ed" | "lzip" | "libpng"));
                             "<runtime>"
                         } else if name == "ed" {
                             assert_eq!(part["Output"], exports["lzip"]);
                             "<lzip>"
+                        } else if name == "libvorbis" {
+                            assert_eq!(part["Output"], exports["libogg"]);
+                            "<ogg>"
                         } else {
-                            assert_eq!(name, "libdeflate");
+                            assert!(matches!(name, "libdeflate" | "libpng"));
                             assert_eq!(part["Output"], exports["zlib"]);
                             "<zlib>"
                         }
@@ -396,17 +401,33 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert_eq!(zlib.iter().filter(|a| *a == "-fPIC").count(), 15);
     assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-shared").count(), 1);
-    for (name, field, dep) in [
-        ("libpng", "propagatedBuildInputs", "zlib"),
-        ("libvorbis", "propagatedBuildInputs", "libogg"),
-    ] {
-        let deps: Vec<_> = node(name)["env"][field]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|part| part.get("Output"))
-            .collect();
-        assert_eq!(deps, [&exports[dep]]);
+    let png = native_args("libpng");
+    let vorbis = native_args("libvorbis");
+    for (args, dep, stem, count) in [(&png, "<zlib>", "z", 1), (&vorbis, "<ogg>", "ogg", 3)] {
+        let pos = |s: &str| args.iter().position(|a| a == s).unwrap();
+        assert!(pos("-fsyntax-only") < pos("-c"));
+        assert!(args.contains(&format!("-I{dep}/include")));
+        assert!(args.contains(&format!("{dep}/lib/lib{stem}.so")));
+        assert_eq!(args.iter().filter(|a| *a == "-shared").count(), count);
+        let metadata = pos("./nix-support/propagated-build-inputs");
+        assert_eq!(args[metadata - 1], format!("{dep} "));
+    }
+    assert_eq!(png.iter().filter(|a| *a == "gawk").count(), 4);
+    assert!(png.iter().any(|a| a == "--version-script"));
+    let tests: std::collections::BTreeSet<_> = png
+        .iter()
+        .filter(|a| a.starts_with("./tests/"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(tests.len(), 36);
+    assert!(tests.contains("./tests/pngimage-full"));
+    assert_eq!(
+        png.iter().filter(|a| *a == "<runtime>/checks/bash").count(),
+        36
+    );
+    for test in ["./test_sharedbook", "./test_vorbis"] {
+        // Once as the compiler's output, then as a test command.
+        assert_eq!(vorbis.iter().filter(|a| *a == test).count(), 2);
     }
 }
 
@@ -428,7 +449,7 @@ fn entire_catalog_needs_only_bash_and_stdenv() {
         String::from_utf8_lossy(&result.stderr)
     );
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(full["nodes"].as_array().unwrap().len(), 35);
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 37);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
     for entry in ["tree.nk", "zlib.nk"] {
         let selected = graph(entry, &["bash", "stdenv"]);
@@ -458,6 +479,9 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "Runtime.nk",
         "ZlibRecipe.nk",
         "OggRecipe.nk",
+        "Libtool.nk",
+        "PngRecipe.nk",
+        "VorbisRecipe.nk",
         "CMakeExport.nk",
         "DeflateRecipe.nk",
         "XxhashRecipe.nk",
@@ -465,7 +489,7 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ N = "Native.nk", R = "Runtime.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    let program = r#"!{ Src = "Sources.nk", N = "Native.nk", R = "Runtime.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
   runtime = S.runtime tools;
@@ -564,7 +588,11 @@ main = inputs => {
             r#"NativeSource Stdenv.Program "lzip""#,
         ),
         (
-            r#"override (C.libpng z) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
+            r#"(p : S.Installed "zlib" "z" ["zlib.h", "zconf.h"] Lib.Static) => C.libpng p"#,
+            "cannot establish evidence",
+        ),
+        (
+            r#"override (S.plan Src.libpng) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,
             "Checks Stdenv.Library",
         ),
         (

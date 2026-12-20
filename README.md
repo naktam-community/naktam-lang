@@ -61,23 +61,23 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, eight compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, ten compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
 [inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
-[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
+[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example, with `Png` bound to [PngRecipe.nk](pkgs/PngRecipe.nk):
 
 ```haskell
-libpng : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
-       -> S.Installed "zlib" "z" headers Lib.Both -> S.Plan S.Library "libpng"
-libpng = zlib => override (S.plan Src.libpng) {
-  propagates = [S.Link (S.artifact zlib)], checks = S.Test,
-}
+libpng : {headers : List Text} -> {kind : Lib.Linkage}
+       -> ?{Requires ["zlib.h", "zconf.h"] headers} -> ?{Lib.hasShared kind === True}
+       -> S.Installed "zlib" "z" headers kind
+       -> S.LibraryPlan "libpng" "png16" ["png.h", "pngconf.h", "pnglibconf.h"] Lib.Shared
+libpng = zlib => Png.plan zlib
 ```
 
-Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z` and the declared headers must include both files, in any order. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
+Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z`, the declared headers must include both files in any order, and the provider must supply a shared library. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. Five packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `which`, `lzip`, `ed`, `zlib`, `libogg`, `xxhash` and `libdeflate` use native C or C++ plans. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. Only `hello`, `gnused` and `gnum4` use a fixed Bash adapter, `stdenv/setup` and `genericBuild`. The other ten packages use native C or C++ plans. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
@@ -138,7 +138,7 @@ The native `lzip` → `ed` chain uses neither configure nor Make. `ed` supplies 
 
 ### Static and shared libraries
 
-[Std.Library](Std/Library.nk) models the product as `Plan target linkage`. An `Archive` can use ordinary or position-independent objects. `Dynamic` and `Dual` require a nonempty `Objects target C.PIC` built with `C.compilePIC`. The archiver, compiler and objects must agree on the target. `Dual` compiles once and uses the same objects for both products.
+[Std.Library](Std/Library.nk) models the product as `Plan target linkage`. An `Archive` can use ordinary or position-independent objects. `Dynamic`, `Dependent` and `Dual` require a nonempty `Objects target C.PIC` built with `C.compilePIC`. The archiver, compiler and objects must agree on the target. `Dual` compiles once and uses the same objects for both products.
 
 [ZlibRecipe.nk](pkgs/ZlibRecipe.nk) specifies 15 translation units, a linker version script, the Linux/glibc configuration and template substitutions. One layout derives `libz.a`, `libz.so`, the SONAME `libz.so.1` and the release filename `libz.so.1.4`. The declared headers also drive installation. `S.header pkg "zlib.h"` needs membership evidence; `S.staticLibrary pkg` and `S.sharedLibrary pkg` select the corresponding files for a native C link.
 
@@ -152,6 +152,17 @@ ls -l result/lib
 [OggRecipe.nk](pkgs/OggRecipe.nk) builds just the shared library and runs both upstream self-tests. It separates the source version (`1.3.6`) from the library filename (`libogg.so.0.8.6`) and SONAME (`libogg.so.0`). `S.staticLibrary ogg` is a type error because the installed linkage is `Lib.Shared`. `libvorbis` asks for evidence that the provider includes a shared library and all three Ogg headers. It accepts a dual provider too.
 
 [Std.ELF](Std/ELF.nk) pairs each product’s working and installed paths. `ELF.install` sets executable permissions for programs and shared libraries, but not archives. All three can be stripped; `ELF.shrink` requires a dynamic product and a kit with `patchelf`. `ELF.wrapperRpath` takes an output directory, not a file or an arbitrary string. These checks describe the plan, not the bytes of the files.
+
+### Checking target features and linking dependent libraries
+
+[Std.Config](Std/Config.nk) turns a list of `Requirement target` records into a C probe and compiler definitions. A requirement pairs a header, function declaration or architecture-specific feature with a macro. For example, `Config.SSE2` is specific to Linux x86-64; using it with an AArch64 compiler fails verification. The build runs `-fsyntax-only` with the recipe’s actual compiler and include paths. It checks declarations, not linkability, and stops on missing features rather than guessing fallbacks. The evaluator never inspects the host headers or executes target binaries.
+
+`Lib.Dependent` adds target-matched link inputs after the PIC objects. `S.sharedLibrary` supplies the provider’s file and runtime directory. `S.noExtras` is the starting point for generated files, additional shared objects, versioned include directories, upstream scripts and propagated libraries. The installer writes `nix-support/propagated-build-inputs` directly from those typed dependencies.
+
+- [PngRecipe.nk](pkgs/PngRecipe.nk) uses the release’s AWK generators and the C preprocessor to derive `pnglibconf.h` and the `PNG16_0` symbol map against the selected zlib. It installs the shared library, `pngfix`, `png-fix-itxt`, config script, headers and manuals, then runs all 36 release test scripts, including the exhaustive image suite.
+- [VorbisRecipe.nk](pkgs/VorbisRecipe.nk) links `libvorbis` against Ogg, then builds the `vorbisfile` and `vorbisenc` companion libraries against the installed core. It runs the sharedbook self-test and the upstream encode/decode suite. The three libraries share one output; the typed primary linker stem is `vorbis`.
+
+[Libtool.nk](pkgs/Libtool.nk) derives names and installed `.la` metadata from the same ABI description. The `.la` files are data, not executables. The full benchmark compiles and runs a separate C client of both installed library chains and checks their SONAMEs, search paths and consumer metadata.
 
 ### Tools and tests built with a library
 
@@ -204,7 +215,7 @@ python3 pkgs/bench.py            # build, smoke-test and measure warm operations
 python3 pkgs/bench.py --rebuild  # also recompile both sets, checking against stored outputs
 ```
 
-The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. The upstream comparison imports the pinned nixpkgs expression and forces all 13 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
+The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. The benchmark also times one add with an empty local index; this does not clear the Nix store. The upstream comparison imports the pinned nixpkgs expression and forces all 13 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
 
 For source timings the script first realizes all outputs and build dependencies (potentially a substantial download). It then runs `nix build --offline --rebuild` by derivation path with four jobs and three cores per job, once per set. This excludes evaluation, registration and downloads, and does not delete any store paths. Both sets use the same Nix executor. A difference in compilation time can reflect recipe differences and scheduling; it does not measure the speed of the language.
 
@@ -217,7 +228,9 @@ Example local measurements at `9f18225` (before the typed process adapter) on a 
 | Warm store by derivation path, all 13 | 26 ms | 27 ms |
 | Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
 
-`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (35 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs the shared runtime and the two downloads, builders and builds for `lzip` and `ed`, but none of the other packages.
+`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (37 nodes). On an empty index the direct backend starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs the shared runtime and the two downloads, builders and builds for `lzip` and `ed`, but none of the other packages.
+
+The [registration index](crates/nix/src/hints.rs) stores only candidate `.drv` paths under `$XDG_CACHE_HOME/naktam` (default `~/.cache/naktam`). It is not a lockfile or a GC root. `add` and `build` still check and evaluate the graph, ask Nix for the candidate records in one batch, then compare every field with the newly rendered specifications in dependency order, accounting for output paths filled by Nix. Only exact matches skip registration. Even if a fixed-output download keeps its output path, a changed source URL changes its derivation and the downstream dependency edges. Missing, malformed or unavailable indexes fall back to normal registration. Removing the index is safe. `graph` and `emit` do not use it.
 
 ## Minimal grammar
 
@@ -351,12 +364,13 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.C](Std/C.nk) | `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
+| [Std.Config](Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `probe` |
 | [Std.ELF](Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
-| [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
+| [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
 | [Std.IO](Std/IO.nk) | `Effects`, `none`, `build`, `IO`, `Unit`, `Bytes`, `pure`, `bind`, `bindWith`, `join`, `weaken`, `read`, `write`, `writeWork`, `replace`, `execute`, `serial`, `parallel`, `schedule`, `compile` |
-| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `InstallScript`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `program` |
+| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `InstallScript`, `Publish`, `Write`, `WriteWork`, `Directory`, `Symlink`, `Alias`, `program` |
 | [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `cxxCompiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |

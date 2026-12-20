@@ -1,7 +1,7 @@
 !{
   Linux = "Linux.nk",
   Xx = "XxhashRecipe.nk", Deflate = "DeflateRecipe.nk",
-  Ogg = "OggRecipe.nk", Lib = "Std/Library.nk", Zlib = "ZlibRecipe.nk",
+  Png = "PngRecipe.nk", Vorbis = "VorbisRecipe.nk", Ogg = "OggRecipe.nk", Zlib = "ZlibRecipe.nk",
   C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
   S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk",
   Path = "Std/Path.nk", File = "Std/File.nk",
@@ -111,23 +111,8 @@ ed = (lzip : S.Artifact S.Program "lzip") => {
 
 zlib = Zlib.plan
 
-libpng : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
-       -> S.Installed "zlib" "z" headers Lib.Both -> S.Plan S.Library "libpng"
-libpng = zlib => override (S.plan Src.libpng) {
-  propagates = [S.Link (S.artifact zlib)], checks = S.Test,
-}
-
 xxhash = Xx.plan
 libogg = Ogg.plan
-
-libvorbis : {headers : List Text} -> {kind : Lib.Linkage}
-          -> ?{Requires ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"] headers}
-          -> ?{Lib.hasShared kind === True}
-          -> S.Installed "libogg" "ogg" headers kind -> S.Plan S.Library "libvorbis"
-libvorbis = ogg => override (S.plan Src.libvorbis) {
-  backend = P.Configure ["--with-ogg=${(S.output (S.artifact ogg)).out}"] [],
-  propagates = [S.Link (S.artifact ogg)], checks = S.Test,
-}
 
 -- All recipes now use the same two bootstrap tools.
 build = (tools : S.NativeTools) => {
@@ -144,9 +129,9 @@ build = (tools : S.NativeTools) => {
     lzip = S.output lzipPkg,
     ed = S.output (S.buildNative runtime (ed lzipPkg)),
     zlib = S.output (S.artifact zlibPkg),
-    libpng = S.output (S.build tools (libpng zlibPkg)),
+    libpng = S.output (S.artifact (S.buildLibrary runtime (Png.plan zlibPkg))),
     libogg = S.output (S.artifact ogg),
-    libvorbis = S.output (S.build tools (libvorbis ogg)),
+    libvorbis = S.output (S.artifact (S.buildLibrary runtime (Vorbis.plan ogg))),
     libdeflate = S.output (S.artifact (S.buildLibrary runtime (Deflate.plan zlibPkg))),
     xxhash = S.output (S.artifact (S.buildLibrary runtime xxhash)),
   }
@@ -155,7 +140,7 @@ build = (tools : S.NativeTools) => {
 {
   hello = hello, tree = tree, which = which, gnused = gnused,
   gnum4 = gnum4, lzip = lzip, ed = ed, zlib = zlib,
-  libpng = libpng, libdeflate = Deflate.plan, xxhash = xxhash, libogg = libogg,
-  libvorbis = libvorbis,
+  libpng = Png.plan, libdeflate = Deflate.plan, xxhash = xxhash, libogg = libogg,
+  libvorbis = Vorbis.plan,
   build = build,
 }

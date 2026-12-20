@@ -1,0 +1,42 @@
+!{
+  T = "Std/Platform.nk", C = "Std/C.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  A = "Std/Action.nk", L = "Std/List.nk",
+}
+
+-- Specify required features of the target, not the evaluator. Compile the
+-- probe with the actual include paths and flags. No target code is run.
+Feature : T.Platform -> Type
+Feature ::= {
+  Header : {target : T.Platform} -> Text -> Feature target;
+  Function : {target : T.Platform} -> Text -> Text -> Feature target;
+  SSE2 : Feature (T.Linux T.X86_64);
+  Neon : Feature (T.Linux T.AArch64);
+}
+
+source : {target : T.Platform} -> Feature target -> Text
+source = \{
+  Header name => "#include <${name}>\n";
+  Function header name => "#include <${header}>\n_Static_assert(sizeof(&${name}) > 0, \"${name}\");\n";
+  SSE2 => "#ifndef __SSE2__\n#error SSE2 required\n#endif\n";
+  Neon => "#ifndef __ARM_NEON\n#error NEON required\n#endif\n";
+}
+
+-- The same list supplies a compiler probe and the corresponding config
+-- definitions. A failed assumption stops the plan before compilation.
+Requirement : T.Platform -> Type
+Requirement = target => { feature : Feature target, define : C.Definition }
+
+definitions : {target : T.Platform} -> List (Requirement target) -> List C.Definition
+definitions = requirements => L.map (r => r.define) requirements
+
+probe : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List A.Action
+probe = cc => requirements => {
+  file = P.file P.work "naktam-probe.c";
+  text = foldList (r => rest => "${source r.feature}${rest}") "" requirements;
+  [A.WriteWork file text, A.run (Cmd.append (C.invocation cc) ["-fsyntax-only", P.render file])]
+}
+
+{
+  Feature = Feature, Requirement = Requirement, Header = Header, Function = Function,
+  SSE2 = SSE2, Neon = Neon, definitions = definitions, probe = probe,
+}

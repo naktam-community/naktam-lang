@@ -93,13 +93,21 @@ objectPath = obj => {
 -- External libraries, like external compilers, need an explicit target.
 Library : T.Platform -> Type
 Library target ::= {
+  Math : Library target;
   External : P.Path P.Store P.File -> Library target;
+  ExternalShared : P.Path P.Store P.Directory -> Text -> Library target;
   Installed : P.Path P.Output P.File -> Library target;
   Runtime : P.Path P.Output P.Directory -> Text -> Library target;
 }
 
+math : (target : T.Platform) -> Library target
+math = target => Math
+
 library : (target : T.Platform) -> P.Path P.Store P.File -> Library target
 library = target => file => External file
+
+storeShared : (target : T.Platform) -> P.Path P.Store P.Directory -> Text -> Library target
+storeShared = target => dir => name => ExternalShared dir name
 
 -- Inside an install check the producer has not yet become a store input.
 outputLibrary : (target : T.Platform) -> P.Path P.Output P.File -> Library target
@@ -132,8 +140,11 @@ objects : {target : T.Platform} -> {lang : Language}
 objects = \{ Linked _ _ first rest _ => listCons first rest; }
 
 -- The link uses the same driver executable, not the compile-only options.
+invocation : {target : T.Platform} -> {lang : Language} -> Frontend target lang -> Process.Command P.Search
+invocation = \{ Driver cmd => cmd; }
+
 tool : {target : T.Platform} -> {lang : Language} -> Frontend target lang -> P.Path P.Search P.Executable
-tool = \{ Driver cmd => cmd.executable; }
+tool = cc => (invocation cc).executable
 
 relocationFlags : Relocation -> List Text
 relocationFlags = \{ Ordinary => []; PIC => ["-fPIC"]; }
@@ -167,7 +178,9 @@ compileCommands = first => rest => Task.flatten (compilePlan first rest)
 
 libraryArgs : {target : T.Platform} -> Library target -> List Text
 libraryArgs = \{
+  Math => ["-lm"];
   External file => [P.render file];
+  ExternalShared dir name => ["-Xlinker", "-rpath", "-Xlinker", P.render dir, P.render (P.file dir name)];
   Installed file => [B.destination file];
   Runtime dir name => ["-Xlinker", "-rpath", "-Xlinker", B.destination dir, B.destination (P.file dir name)];
 }
@@ -198,8 +211,9 @@ commands = exe => Task.flatten (schedule exe)
   Definition = Definition, Define = Define, DefineAs = DefineAs,
   Options = Options, defaults = defaults, Compiler = Compiler, compiler = compiler,
   Relocation = Relocation, Ordinary = Ordinary, PIC = PIC, Code = Code,
+  invocation = invocation, math = math, libraryArgs = libraryArgs,
   tool = tool, compilePIC = compilePIC, compileCommands = compileCommands,
-  outputShared = outputShared, linkCommand = linkCommand,
+  outputShared = outputShared, storeShared = storeShared, linkCommand = linkCommand,
   outputLibrary = outputLibrary, compilePlan = compilePlan, schedule = schedule,
   Source = Source, Unit = Unit, Object = Object, compile = compile,
   Library = Library, library = library, Executable = Executable, link = link,

@@ -170,9 +170,17 @@ Interface stem headers ::= { Exports : Interface stem headers; }
 interface : (stem : Text) -> (headers : List Text) -> Interface stem headers
 interface = stem => headers => Exports
 
+Extras : Type
+Extras = {
+  generate : List A.Action, propagates : List LibraryInput, includeSubdir : Option Text,
+  companions : Lib.Layout -> List Native.Companion, tests : List Native.Check,
+}
+noExtras : Extras
+noExtras = { generate = [], propagates = [], includeSubdir = None, companions = names => [], tests = [] }
+
 LibraryPlan : Text -> Text -> List Text -> Lib.Linkage -> Type
 LibraryPlan = name => stem => headers => kind => {
-  src : NativeSource Library name, api : Interface stem headers, abi : Text,
+  extra : Extras, src : NativeSource Library name, api : Interface stem headers, abi : Text,
   binaryVersion : Text -> Text, headerRoot : Path.Path Path.Work Path.Directory,
   suites : List (Native.Suite kind),
   products : Lib.Plan Native.host kind, files : List Native.Resource,
@@ -196,20 +204,16 @@ header : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.
        -> Installed name stem headers kind -> (file : Text) -> ?{Member file headers} -> Path.Path Path.Store Path.File
 header = pkg => file => Path.file (includeDirectory pkg) file
 
-installedFile : (Text -> Text) -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
-              -> Installed name stem headers kind -> C.Library Native.host
-installedFile = filename => pkg => {
-  lib = Path.dir (Path.store (output (artifact pkg))) "lib";
-  C.library Native.host (Path.file lib (filename stem))
-}
-
 staticLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
               -> Installed name stem headers kind -> ?{Lib.hasArchive kind === True} -> C.Library Native.host
-staticLibrary = pkg => installedFile Lib.archiveName pkg
+staticLibrary = pkg => {
+  lib = Path.dir (Path.store (output (artifact pkg))) "lib";
+  C.library Native.host (Path.file lib (Lib.archiveName stem))
+}
 
 sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
               -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
-sharedLibrary = pkg => installedFile Lib.linkName pkg
+sharedLibrary = pkg => C.storeShared Native.host (Path.dir (Path.store (output (artifact pkg))) "lib") (Lib.linkName stem)
 
 buildLibrary : Runtime.Runtime Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
              -> LibraryPlan name stem headers kind -> Installed name stem headers kind
@@ -217,14 +221,30 @@ buildLibrary = engine => spec => {
   v = version spec.src;
   names = Lib.layout stem spec.abi (spec.binaryVersion v);
   include = Path.dir Path.output "include";
-  installHeader = file => A.Install (Path.file spec.headerRoot file) (Path.file include file);
+  extra = spec.extra;
+  installHeader = file => {
+    src = Path.file spec.headerRoot file;
+    dest = Path.file include file;
+    (\{ None => [A.Install src dest]; Some sub => {
+      nested = Path.file (Path.dir include sub) file;
+      [A.Install src nested, A.Symlink nested dest]
+    }; }) extra.includeSubdir
+  };
+  propagated = P.words (L.map libPath extra.propagates);
+  support = Path.dir Path.output "nix-support";
+  metadata = (\{
+    None => [];
+    Some _ => [A.Write (Path.file support "propagated-build-inputs") propagated];
+  }) (L.head extra.propagates);
   edits = L.append (spec.configure v) (L.map Export.configure spec.exports);
   resources = L.append spec.files (L.concat (L.map (Export.files v names) spec.exports));
-  configure = L.map A.Rewrite edits;
-  install = L.concat [Native.installLibraries kind names, L.map installHeader headers,
+  configure = L.append (L.map A.Rewrite edits) extra.generate;
+  install = L.concat [Native.installLibraries kind names, L.concat (L.map installHeader headers), metadata,
     L.concat (L.map Native.installResource resources)];
   steps = L.concat [Task.serial configure, Task.map A.run (Lib.schedule names spec.products), Task.serial install,
-    L.concat (L.map (Native.programs names) spec.suites), Task.serial (spec.check names)];
+    L.concat (L.map Native.companion (extra.companions names)),
+    L.concat (L.map (Native.programs names) spec.suites), Task.serial (spec.check names),
+    Task.serial (L.map (Native.runCheck engine) extra.tests)];
   Provided (Built (nativeBuild engine spec.src steps))
 }
 
@@ -255,7 +275,7 @@ build = tools => spec => {
   Source = Source, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
   Interface = Interface, interface = interface, header = header,
-  LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
+  Extras = Extras, noExtras = noExtras, LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
   NativeSource = NativeSource, nativeSource = nativeSource, version = version,
   NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native, buildNative = buildNative,

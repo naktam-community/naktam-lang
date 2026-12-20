@@ -10,14 +10,14 @@ Tool : Role -> Type
 Tool ::= {
   CC : Tool Driver; GCC : Tool Driver; CXX : Tool CxxDriver; Ar : Tool Librarian;
   Strip : Tool Utility; PatchElf : Tool Utility; Compare : Tool Utility;
-  Tar : Tool Utility; Gzip : Tool Utility; Xz : Tool Utility; Bzip2 : Tool Utility;
+  Gawk : Tool Utility; Tar : Tool Utility; Gzip : Tool Utility; Xz : Tool Utility; Bzip2 : Tool Utility;
 }
 
 name : {role : Role} -> Tool role -> Text
 name = \{
   CC => "cc"; GCC => "gcc"; CXX => "c++"; Ar => "ar";
   Strip => "strip"; PatchElf => "patchelf"; Compare => "cmp";
-  Tar => "tar"; Gzip => "gzip"; Xz => "xz"; Bzip2 => "bzip2";
+  Gawk => "gawk"; Tar => "tar"; Gzip => "gzip"; Xz => "xz"; Bzip2 => "bzip2";
 }
 
 Kit : T.Platform -> List Text -> Type
@@ -80,7 +80,7 @@ nixHardening = h => {
 {
   Role = Role, Driver = Driver, CxxDriver = CxxDriver, Librarian = Librarian, Utility = Utility, Tool = Tool,
   CC = CC, GCC = GCC, CXX = CXX, Ar = Ar, Strip = Strip, PatchElf = PatchElf, Compare = Compare,
-  Tar = Tar, Gzip = Gzip, Xz = Xz, Bzip2 = Bzip2, name = name,
+  Gawk = Gawk, Tar = Tar, Gzip = Gzip, Xz = Xz, Bzip2 = Bzip2, name = name,
   Kit = Kit, kit = kit, manifest = manifest, resolve = resolve, compiler = compiler, cxxCompiler = cxxCompiler, archiver = archiver,
   Hardening = Hardening, Fortify = Fortify, Unfortified = Unfortified, Fortify2 = Fortify2,
   Fortify3 = Fortify3, hardened = hardened, nixHardening = nixHardening,

@@ -35,6 +35,7 @@ install = src => dest => IO.weaken caps (IO.bindWith (IO.read reading src) (IO.w
 installLibrary = src => dest => IO.bind (install src dest) (done => IO.makeExecutable caps dest)
 publish = src => dest => IO.weaken caps (IO.bindWith (IO.readExecutable reading src) (IO.writeExecutable writing dest))
 script = src => dest => IO.weaken caps (IO.bindWith (IO.read reading src) (IO.writeExecutable writing dest))
+writeWork = dest => content => IO.bind (IO.text caps content) (IO.writeWork caps dest)
 write = dest => content => IO.bind (IO.text caps content) (IO.write caps dest)
 
 program : Task.Plan Action -> Action
@@ -43,6 +44,6 @@ program = steps => IO.schedule caps steps
 {
   Action = Action, Binding = IO.Binding, Set = IO.Set, Execute = execute, run = run,
   Rewrite = rewriteEdit, Copy = copy, Install = install, InstallLibrary = installLibrary,
-  Publish = publish, InstallScript = script, Write = write, Directory = IO.directory caps,
+  Publish = publish, InstallScript = script, Write = write, WriteWork = writeWork, Directory = IO.directory caps,
   Symlink = IO.link caps, Alias = IO.alias caps, program = program,
 }

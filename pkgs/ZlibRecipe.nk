@@ -74,7 +74,7 @@ plan = {
   share = P.dir P.output "share";
   data = name => dir => { source = P.file P.work name, destination = P.file dir name };
   {
-    src = S.nativeSource Src.zlib, api = S.interface "z" headers, abi = "1",
+    extra = S.noExtras, src = S.nativeSource Src.zlib, api = S.interface "z" headers, abi = "1",
     binaryVersion = version => version, headerRoot = P.work,
     suites = [], products = products, configure = configure, check = check,
     exports = [], files = [

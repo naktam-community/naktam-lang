@@ -17,15 +17,15 @@ EVAL = ['nix', 'eval', '--offline', '--impure', '--json', '--expr']
 BUILD = ['nix', 'build', '--no-link', '--max-jobs', '4', '--cores', '3']
 
 
-def run(command, cwd=HERE):
-    return subprocess.check_output(command, cwd=cwd, text=True)
+def run(command, cwd=HERE, *, stdin=None):
+    return subprocess.check_output(command, cwd=cwd, text=True, input=stdin)
 
 
-def measure(label, command, runs, cwd=HERE):
+def measure(label, command, runs, cwd=HERE, *, stdin=None):
     samples = []
     for _ in range(runs):
         start = perf_counter()
-        run(command, cwd)
+        run(command, cwd, stdin=stdin)
         samples.append(perf_counter() - start)
     print(f'{label:34} {median(samples):8.3f} s  (n={runs})', flush=True)
 
@@ -63,11 +63,11 @@ def compare_sources(direct, upstream, pins):
                         'sort', 'touch', 'wc'}
     if len(helpers) != len(expected_helpers) or set(helpers) != expected_helpers:
         raise SystemExit(f'unexpected upstream check helpers: {helpers}')
-    expected_tools = {'cc', 'gcc', 'c++', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz'}
+    expected_tools = {'cc', 'gcc', 'c++', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz', 'gawk'}
     if len(tools) != len(expected_tools) or set(tools) != expected_tools:
         raise SystemExit(f'unexpected native tool manifest: {tools}')
     programs = set()
-    for name in ('tree', 'which', 'lzip', 'ed', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
+    for name in ('tree', 'which', 'lzip', 'ed', 'zlib', 'libogg', 'xxhash', 'libdeflate', 'libpng', 'libvorbis'):
         drv = data[Path(direct[name]).name]
         root = inputs[runtime]['env']['out']
         program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
@@ -87,6 +87,9 @@ def compare_sources(direct, upstream, pins):
     if (Path(direct['lzip']).name not in ed['inputs']['drvs'] or
             '--use-compress-program=' + lzip['env']['out'] + '/bin/lzip' not in ed['args']):
         raise SystemExit('ed: missing native lzip extractor')
+    for name, dep in [('libpng', 'zlib'), ('libvorbis', 'libogg')]:
+        if Path(direct[dep]).name not in data[Path(direct[name]).name]['inputs']['drvs']:
+            raise SystemExit(f'{name}: missing native {dep} dependency')
     external = {Path(dep).name for dep in deps} - set(data) - fetches - {runtime} - programs
     if external != bootstrap:
         raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
@@ -153,6 +156,47 @@ int main(void) {
             run([root / f'build/consumer_{kind}'], root)
 
 
+def check_dependent_libraries(packages):
+    png, vorbis = packages['libpng'], packages['libvorbis']
+    for pkg, stem, soname, dep in [(png, 'png16', '16', 'zlib'), (vorbis, 'vorbis', '0', 'libogg'),
+                                   (vorbis, 'vorbisenc', '2', 'libvorbis'), (vorbis, 'vorbisfile', '3', 'libvorbis')]:
+        elf = run(['readelf', '-d', pkg / f'lib/lib{stem}.so'])
+        if f'[lib{stem}.so.{soname}]' not in elf or str(packages[dep] / 'lib') not in elf:
+            raise SystemExit(f'{stem}: incorrect SONAME or runtime path')
+        pc = 'libpng16' if pkg == png else stem
+        metadata = (pkg / f'lib/pkgconfig/{pc}.pc').read_text()
+        if f'prefix={pkg}' not in metadata or f'-l{stem}' not in metadata or '@' in metadata:
+            raise SystemExit(f'{stem}: incorrect pkg-config metadata')
+        archive = (pkg / f'lib/lib{stem}.la').read_text()
+        if f"dlname='lib{stem}.so.{soname}'" not in archive or "dependency_libs=''" not in archive:
+            raise SystemExit(f'{stem}: incorrect libtool metadata')
+    if run([png / 'bin/libpng-config', '--prefix']).strip() != str(png):
+        raise SystemExit('libpng: incorrect config script prefix')
+    if 'PNG16_0' not in run(['readelf', '-V', png / 'lib/libpng.so']):
+        raise SystemExit('libpng: missing exported symbol versions')
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / 'client.c').write_text('''#include <png.h>
+#include <zlib.h>
+#include <vorbis/vorbisenc.h>
+#include <vorbis/vorbisfile.h>
+int main(void) {
+    if (PNG_ZLIB_VERNUM != ZLIB_VERNUM || png_access_version_number() != PNG_LIBPNG_VER) return 1;
+    vorbis_info info;
+    vorbis_info_init(&info);
+    if (vorbis_encode_init_vbr(&info, 2, 44100, 0.4f)) return 2;
+    vorbis_info_clear(&info);
+    OggVorbis_File file;
+    return ov_fopen("nonexistent.ogg", &file) == 0;
+}
+''')
+        libs = [png, vorbis, packages['zlib'], packages['libogg']]
+        run(['cc', 'client.c', '-o', 'client', *[f'-I{p}/include' for p in libs],
+             *[f'-L{p}/lib' for p in libs], *[f'-Wl,-rpath,{p}/lib' for p in libs],
+             '-lpng', '-lvorbisenc', '-lvorbisfile', '-lvorbis', '-lz', '-logg'], root)
+        run([root / 'client'], root)
+
+
 def smoke(drvs, results, cmake_drv):
     paths = {r['drvPath']: Path(r['outputs']['out']) for r in results}
     packages = {name: paths[drv] for name, drv in drvs.items()}
@@ -167,7 +211,10 @@ def smoke(drvs, results, cmake_drv):
     # A missing compiler-wrapper target marker silently disables hardening.
     for name, file in [('tree', 'bin/tree'), ('which', 'bin/which'), ('lzip', 'bin/lzip'),
                        ('ed', 'bin/ed'), ('zlib', 'lib/libz.so'),
-                       ('libogg', 'lib/libogg.so'),
+                       ('libogg', 'lib/libogg.so'), ('libpng', 'lib/libpng16.so'),
+                       ('libpng', 'bin/pngfix'), ('libpng', 'bin/png-fix-itxt'),
+                       ('libvorbis', 'lib/libvorbis.so'), ('libvorbis', 'lib/libvorbisenc.so'),
+                       ('libvorbis', 'lib/libvorbisfile.so'),
                        ('xxhash', 'bin/xxhsum'), ('libdeflate', 'bin/libdeflate-gzip')]:
         elf = run(['readelf', '-l', '-d', packages[name] / file])
         if 'GNU_RELRO' not in elf or 'BIND_NOW' not in elf:
@@ -219,6 +266,7 @@ def smoke(drvs, results, cmake_drv):
     for doc in ('index.html', 'libogg/index.html', 'rfc3533.txt'):
         if not (ogg / 'share/doc/ogg/html' / doc).is_file():
             raise SystemExit(f'missing Ogg documentation: {doc}')
+    check_dependent_libraries(packages)
     check_consumers(packages, cmake_drv)
     programs = packages['libdeflate'] / 'bin'
     if not (programs / 'libdeflate-gzip').samefile(programs / 'libdeflate-gunzip'):
@@ -290,8 +338,10 @@ def main():
         standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
         if standalone != {'default': direct[name]}:
             raise SystemExit(f'standalone two-input {name} differs from the catalog')
-    wrapped = EVAL + [prefix + '((' + run([cli, 'emit']) + ') inputs)']
-    if json.loads(run(wrapped)) != direct:
+    # The emitted catalog exceeds Linux's per-argument size limit.
+    wrapper = prefix + '((' + run([cli, 'emit']) + ') inputs)'
+    wrapped = [*EVAL[:-1], '--file', '-']
+    if json.loads(run(wrapped, stdin=wrapper)) != direct:
         raise SystemExit('direct and emitted derivations differ')
     if direct.pop('default') != direct['hello']:
         raise SystemExit('default should alias hello')
@@ -331,8 +381,10 @@ def main():
     print(run(['nix', '--version']).strip(), '| wall time, median, 4 jobs × 3 cores')
     measure('Naktam check', [cli, 'check'], 5)
     measure('Naktam graph (includes check)', [cli, 'graph'], 5)
-    measure('Naktam add (includes graph)', add, 5)
-    measure('Nix eval emitted wrapper + inputs', wrapped, 5)
+    with TemporaryDirectory() as cache:
+        measure('Naktam add, empty index', ['env', f'XDG_CACHE_HOME={cache}', *add], 1)
+    measure('Naktam add, warm index', add, 5)
+    measure('Nix eval emitted wrapper + inputs', wrapped, 5, stdin=wrapper)
     measure('Nix eval upstream drvPaths', upstream, 5)
     for label, targets in [('Naktam', port), ('upstream', original)]:
         measure(label + ' warm store, by drv', BUILD + ['--offline', *targets], 5)
