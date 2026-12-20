@@ -473,7 +473,7 @@ impl Checker {
         if term == *value || term.references_global(name) || !term.closed() {
             return None;
         }
-        if plan.probe && !kernel::Kernel::candidate(self, &term, ty) {
+        if plan.probe && !self.kernel().candidate(&term, ty) {
             return None;
         }
         Some(term)
@@ -683,9 +683,7 @@ count = n => \{ NatSucc k => count (NatSucc n) k; NatZero => n; }",
         let mut env = base.prelude_context();
         env.elaborate(&p);
         assert!(env.report.errors.is_empty());
-        let new = kernel::Kernel::new(&base)
-            .recheck_library(&p, &env.submission())
-            .unwrap();
+        let new = base.kernel().recheck_library(&env.submission(&p)).unwrap();
         assert!(new.defs["choose"].references_global("recOption"));
         for i in 0..15u8 {
             let n = Nat(i.into());
@@ -842,9 +840,7 @@ main = [f (Mk True 4 Refl), f (Mk False True Refl)]";
         for theorem in ["inductNat", "trans", "sym"] {
             assert!(core.defs["flip"].references_global(theorem));
         }
-        kernel::Kernel::new(&base)
-            .recheck_library(&p, &core.submission())
-            .unwrap();
+        base.kernel().recheck_library(&core.submission(&p)).unwrap();
     }
     #[test]
     fn literal_offset_clashes_do_not_expand_a_large_natural() {
@@ -861,9 +857,7 @@ main = isZero (shrink (S Z))";
         let mut core = base.prelude_context();
         core.elaborate(&p);
         assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-        let env = kernel::Kernel::new(&base)
-            .recheck_library(&p, &core.submission())
-            .unwrap();
+        let env = base.kernel().recheck_library(&core.submission(&p)).unwrap();
         assert!(env.defs["shrink"].references_global("#index.cancelOffset"));
         assert!(env.defs["isZero"].references_global("#index.step"));
         assert_eq!(env.nf(&c("main")), c("True"));

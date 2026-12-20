@@ -104,13 +104,13 @@ impl Kernel {
         &mut self,
         name: &str,
         nparams: usize,
-        ctors: &naktam_core::Fields,
+        ctors: &[&String],
         core: &Submission<'_>,
     ) -> Checked<()> {
         let repeated = self.env.families.get(name);
         if let Some(previous) = repeated {
             ensure!(
-                previous.iter().eq(ctors.iter().map(|(k, _)| k)),
+                previous.iter().eq(ctors.iter().copied()),
                 "changed constructors for `{name}`"
             );
         } else {
@@ -140,7 +140,7 @@ impl Kernel {
             constructors: vec![],
         };
         let mut branches = vec![];
-        for (ctor, _) in ctors {
+        for &ctor in ctors {
             ensure!(
                 repeated || !self.env.globals.contains_key(ctor),
                 "duplicate constructor `{ctor}`"

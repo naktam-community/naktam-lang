@@ -123,7 +123,8 @@ binder identities to de Bruijn slots, flattens curried applications into
 postfix data, and emits the decisions. [Crosscheck.lean](../tests/formal/Crosscheck.lean)
 parses that data, rejects malformed cases and compares the independent
 results. It also compares open substitutions with colliding IDs, equality
-proofs (explicit terms in Rust, expanded evidence in Lean), symbolic pattern selection including overlapping and unmatched operands, arithmetic including
+proofs (explicit terms in Rust, expanded evidence in Lean), symbolic pattern
+selection including overlapping and unmatched operands, arithmetic including
 multi-word integers, row lookups and flat `Nat` coverage. For a binary tree with
 an intervening `Nat` payload, Lean reconstructs both private family signatures
 and compares them with the Rust proposals, including altered domains and results.
@@ -145,6 +146,12 @@ a tail operation using successor transport against plain Lean lists. The Rust
 exporter checks the hidden length at every constructor. The temporary file is not Lean source. The exporter is built
 only for tests, and its ignored test is explicitly selected by `make crosscheck`.
 
+The history fixtures also check the expanded types and bodies of `Hidden`,
+`hide` and `bind`. For [Indexed](../tests/families.nk) the exporter reads
+slots 0, 1, 2 and 99 directly from the generated family table for depths
+0–10, including missing children and out-of-range queries. Lean computes the
+expected entries from the source recurrence, not from the generated body.
+
 **Agreement is finite testing, not a refinement theorem.** The Rust encoder and text protocol are
 not verified. No claim is made that all Rust-accepted programs translate or
 that all valid derivations are recognized. In particular the checker does
@@ -155,9 +162,3 @@ reflect a budget limit. The model does not prove Rust replay, source
 elaboration, the lazy evaluator, native compilation, Nix or external builds
 correct. The [production trust inventory](../crates/verify/TRUST.md) is
 unchanged by these proofs.
-
-The history fixtures also check the expanded types and bodies of `Hidden`,
-`hide` and `bind`. For [Indexed](../tests/families.nk) the exporter reads
-slots 0, 1, 2 and 99 directly from the generated family table for depths
-0–10, including missing children and out-of-range queries. Lean computes the
-expected entries from the source recurrence, not from the generated body.

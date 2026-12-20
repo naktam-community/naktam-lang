@@ -94,3 +94,40 @@ fn primitive_signatures_cannot_introduce_proofs() {
         assert!(!env.host_layouts.contains_key("postulate"));
     }
 }
+
+#[test]
+fn failed_interfaces_publish_neither_prefixes_nor_erasure_masks() {
+    let mut env = Checker::default();
+    env.prelude();
+    let host = naktam_syntax::parse("opaqueValue : {a : Type} -> a -> a\nbad : 0 === 1").unwrap();
+    assert!(env.assume(&host).is_err());
+    assert!(!env.globals.contains_key("opaqueValue"));
+    assert!(!env.host_layouts.contains_key("opaqueValue"));
+    let lib = bundled("ok : 0 === 0\nok = Refl\nnotProof : Nat\nnotProof = 0").unwrap();
+    assert!(env.seal(&lib).is_err());
+    assert!(!env.globals.contains_key("ok"));
+    assert!(!env.globals.contains_key("notProof"));
+    let unsigned = bundled("unsigned = 0").unwrap();
+    assert!(env.seal(&unsigned).is_err());
+}
+
+#[test]
+fn execution_order_and_manifest_are_replay_outputs() {
+    let mut program = bundled("z = 1\na = z\nmain = inputs => a").unwrap();
+    program.keys = vec!["zlib".into(), "bash".into()];
+    let mut v = verify(program).unwrap();
+    // Even stale inspection metadata cannot redirect execution.
+    v.program.items.clear();
+    v.program.keys.clear();
+    assert_eq!(v.input_keys(), ["zlib", "bash"]);
+    let names: Vec<_> = v.ordered_definitions().map(|(name, _)| name).collect();
+    assert!(names.ends_with(&["z", "a", "main"]));
+    assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+    for name in v.definitions().keys() {
+        let fused = v
+            .recursors()
+            .get(name)
+            .is_some_and(|r| r.kind == Elimination::Fold);
+        assert_eq!(names.contains(&name.as_str()), !fused, "{name}");
+    }
+}

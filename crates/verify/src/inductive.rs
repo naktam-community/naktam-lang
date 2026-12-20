@@ -467,9 +467,11 @@ pub(super) trait Eliminate: Normalize {
         let mut handler = args[rec.implicit + index].clone();
         // Only indexed children need the constructor telescope. Keep later
         // fields bound so substitution cannot rewrite earlier arguments.
-        let mut telescope = (rec.indices != 0)
-            .then(|| self.global_type(k).map(|ty| self.nf(ty)))
-            .flatten();
+        let mut telescope = if rec.indices == 0 {
+            None
+        } else {
+            Some(self.nf(self.global_type(k)?))
+        };
         let mut ih = vec![];
         for (i, x) in xs.iter().enumerate() {
             let field = if let Some(ty) = telescope.take() {

@@ -38,9 +38,12 @@ replay implementation, including in tests. The kernel rejects residual patterns,
 recursive self-references and evidence slots. Even reflexivity must be an
 explicit `#proof`, checked by conversion.
 
-The [submission](src/kernel.rs) borrows proposed types, signatures, definitions,
-recursor layouts and the entry term. It has no local context, binding roles,
-proof table, unifier, search indexes or cached reductions. Replay owns a dedicated `Environment` with plain global types and a fresh
+The [submission](src/submit.rs) supplies declaration headers and input keys,
+plus proposed types, signatures, definitions, recursor layouts and entry term.
+Headers contain names, spans, parameter counts and constructor order, not
+source expressions. The submission has no local context, binding roles,
+proof table, unifier, search indexes or cached reductions. Replay owns a
+dedicated `Environment` with plain global types and a fresh
 snapshot of the computational declarations. It cannot store elaboration
 bindings, solutions or theorem rewrites. Both passes use the same conversion
 implementation; only elaboration implements its resolution, pattern and
@@ -60,8 +63,19 @@ term is not evidence of an invalid source judgment.
 
 ## Declaration boundary
 
-Replay checks the item sequence, not the frontend's name tables. Each
-signature must precede exactly one declaration in that batch. Definitions
+Replay checks the item sequence, not the frontend's name tables. It records
+runtime definition order as each body is admitted, including the libraries
+retained after bootstrap. A generated fold adapter lives in conversion only;
+execution uses its checked fused layout. Sealed batches do not publish their
+bodies. Replay rejects duplicate input keys and an entry application without
+`main`. Both the evaluator and Nix backend use the exported key sequence,
+not source metadata. `Verified::program` remains available for inspection.
+
+Host and sealed batches stage their signatures before publishing any. The
+kernel derives host erasure masks from the checked telescopes. An invalid
+later declaration cannot publish a partial batch or an orphan mask.
+
+Each signature must precede exactly one declaration in that batch. Definitions
 cannot replace preceding globals, primitive operators or internal markers.
 A program can repeat a bundled data declaration (for example `Option`),
 but its family, constructors, handler order and eliminator layouts must

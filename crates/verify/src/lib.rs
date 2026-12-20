@@ -14,6 +14,7 @@ mod lower;
 mod normalize;
 mod proof;
 mod records;
+mod submit;
 
 use Term::*;
 use arithmetic::Integers;
@@ -170,6 +171,7 @@ pub struct Verified {
     pub types: BTreeMap<String, String>,
 }
 impl Verified {
+    /// Source for inspection only; not consulted by execution or lowering.
     pub fn program(&self) -> &Program {
         &self.program
     }
@@ -186,22 +188,16 @@ impl Verified {
     pub fn definitions(&self) -> &BTreeMap<String, Code> {
         &self.core.definitions
     }
-    /// Bind checked bodies in source order, including the implicit prelude.
+    /// Input names in the exact order used to check the entry application.
+    pub fn input_keys(&self) -> &[String] {
+        &self.core.keys
+    }
+    /// Bind checked bodies in replay order, including the admitted libraries.
     pub fn ordered_definitions(&self) -> impl Iterator<Item = (&str, &Code)> {
-        arithmetic::NATURALS
-            .items
+        self.core
+            .order
             .iter()
-            .chain(&FOUNDATION.items)
-            .chain(&LIBRARY.items)
-            .chain(&host::BUILD.adapters.items)
-            .chain(&self.program.items)
-            .filter_map(|item| {
-                if let ItemKind::Def(name, _) = &item.kind {
-                    Some((name.as_str(), &self.core.definitions[name]))
-                } else {
-                    None
-                }
-            })
+            .map(|name| (name.as_str(), &self.core.definitions[name]))
     }
     pub fn layouts(&self) -> &BTreeMap<String, Vec<bool>> {
         &self.core.layouts
@@ -262,6 +258,9 @@ struct Checker {
 struct State {
     fresh: Cell<Id>,
     defs: BTreeMap<String, Term>,
+    // Only replay appends to this order. Generated fold adapters are
+    // conversion definitions; execution uses the admitted fused layout.
+    order: Vec<String>,
     text_lists: RefCell<BTreeMap<String, Term>>,
     signatures: BTreeMap<String, Term>,
     families: BTreeMap<String, Vec<String>>,
@@ -286,6 +285,7 @@ impl State {
     fn snapshot(&self) -> Self {
         Self {
             defs: self.defs.clone(),
+            order: self.order.clone(),
             recursors: self.recursors.clone(),
             families: self.families.clone(),
             constructors: self.constructors.clone(),
@@ -481,31 +481,23 @@ impl Checker {
     }
     fn assume(&mut self, signatures: &naktam_syntax::File) -> anyhow::Result<()> {
         use anyhow::Context;
-        let mut kernel = kernel::Kernel::new(self);
+        // Signatures may refer to previous declarations in this batch.
+        // Stage them together: a late error must not leak any assumptions.
+        let mut staged = self.prelude_context();
+        let mut kernel = self.kernel();
         for item in &signatures.items {
             let ItemKind::Signature(n, t) = &item.kind else {
                 anyhow::bail!("expected a primitive signature");
             };
-            let ty = self
+            let ty = staged
                 .form(t)
                 .with_context(|| format!("invalid built-in {n}"))?;
-            let sort = kernel
-                .opaque(n, &ty)
-                .with_context(|| format!("invalid host signature {n}"))?;
-            anyhow::ensure!(sort != c("Prop"), "cannot assume a proof `{n}`");
-            // Host implementations consume only explicit operands. Record
-            // the checked interface's erasure mask, never one from user code.
-            let (args, _) = inductive::peel(ty.clone());
-            if args.iter().any(|(m, ..)| *m != Mode::Explicit) {
-                self.host_layouts.insert(
-                    n.clone(),
-                    args.into_iter()
-                        .map(|(m, ..)| m == Mode::Explicit)
-                        .collect(),
-                );
-            }
-            self.install(n, ty, None, Role::Primitive);
+            kernel.host(n, &ty)?;
+            staged.install(n, ty, None, Role::Primitive);
         }
+        self.host_layouts = kernel.host_layouts();
+        self.fresh.set(staged.fresh.get());
+        self.globals = staged.globals;
         Ok(())
     }
     // Literal storage, iterative elimination, comparison and optional hashes
@@ -561,7 +553,7 @@ impl Checker {
             return Err(diagnostics::Errors(lib.report.errors).into());
         }
         // Keep only the replayed environment, never elaborator state or spans.
-        let checked = kernel::Kernel::new(self).recheck_library(p, &lib.submission())?;
+        let checked = self.kernel().recheck_library(&lib.submission(p))?;
         let mut next = Self {
             hints: self.hints.clone(),
             arithmetic_laws: self.arithmetic_laws.clone(),
@@ -613,13 +605,16 @@ impl Checker {
     }
     fn seal(&mut self, p: &Program) -> anyhow::Result<Self> {
         let checked = self.checked_library(p)?;
-        let mut interface = kernel::Kernel::new(self);
-        self.fresh.set(checked.fresh.get());
+        let mut interface = self.kernel();
+        let mut exports = Vec::new();
         for item in &p.items {
             let ItemKind::Def(name, _) = &item.kind else {
                 continue;
             };
-            let ty = &checked.signatures[name];
+            let ty = checked
+                .signatures
+                .get(name)
+                .ok_or_else(|| anyhow::anyhow!("missing sealed signature `{name}`"))?;
             let sort = interface.opaque(name, ty)?;
             anyhow::ensure!(
                 sort == c("Prop") || inductive::peel(ty.clone()).1 == c("Prop"),
@@ -630,6 +625,10 @@ impl Checker {
             } else {
                 Role::Predicate
             };
+            exports.push((name, ty, role));
+        }
+        self.fresh.set(checked.fresh.get());
+        for (name, ty, role) in exports {
             self.install(name, ty.clone(), None, role);
             if role == Role::Theorem {
                 self.index_introduction(name, ty);
@@ -638,13 +637,12 @@ impl Checker {
         Ok(checked)
     }
     fn run(p: &Program, collect_info: bool) -> (Analysis, Option<kernel::Executable>) {
-        let mut s = PRELUDE.with(Self::prelude_context);
+        let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
         s.collect_info = collect_info;
-        let kernel = kernel::Kernel::new(&s);
         s.elaborate(p);
         if s.report.errors.is_empty() {
-            match kernel.recheck(p, &s.submission()) {
+            match kernel.recheck(&s.submission(p)) {
                 Ok(core) => return (s.report, Some(core)),
                 Err(d) => s.report.errors.push(d),
             }
@@ -836,7 +834,7 @@ pub fn verify(program: Program) -> anyhow::Result<Verified> {
     let (report, core) = Checker::run(&program, false);
     Ok(Verified {
         program,
-        core: core.ok_or_else(|| diagnostics::Errors(report.errors))?,
+        core: core.ok_or(diagnostics::Errors(report.errors))?,
         types: report.types,
     })
 }

@@ -113,11 +113,11 @@ impl Checker {
 
     // Selection consumes one lambda per binding, including hidden indices.
     // Only nonempty paths consisting entirely of child edges are smaller.
-    fn pattern_paths<'a>(
+    fn pattern_paths(
         &self,
         pat: &Pattern,
         mut path: Option<&mut Vec<usize>>,
-        body: &mut &'a Term,
+        body: &mut &Term,
         out: &mut BTreeMap<Id, Vec<usize>>,
     ) -> Result<()> {
         if !pat.constructor {

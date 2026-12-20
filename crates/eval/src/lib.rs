@@ -535,7 +535,6 @@ impl<'p> Machine<'p> {
         })
     }
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
-        let p = verified.program();
         self.layouts = verified.layouts().clone();
         self.host_layouts = verified.host_layouts().clone();
         // Proof and type eliminators are erased. In particular an
@@ -562,7 +561,8 @@ impl<'p> Machine<'p> {
         }
         if let Some(entry) = verified.entry() {
             let inputs = Rec(Rc::new(
-                p.keys
+                verified
+                    .input_keys()
                     .iter()
                     .map(|n| (n.clone(), Rc::new(Drv(Ref::Input(n.clone())))))
                     .collect(),

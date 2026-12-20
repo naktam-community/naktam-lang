@@ -165,7 +165,7 @@ impl Checker {
         let checked = self.checked_library(laws)?;
         // Validate every alias before modifying the environment. Only
         // the signatures of checked proofs, never their bodies, escape.
-        let mut interface = kernel::Kernel::new(self);
+        let mut interface = self.kernel();
         let mut rules = vec![];
         let mut aliases = vec![];
         for item in &laws.items {

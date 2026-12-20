@@ -73,7 +73,7 @@ fn validate(program: &Verified, g: Graph) -> Result<Graph> {
                 Part::Literal(s) => ensure!(!s.contains('\0'), "NUL in argument"),
                 Part::Output(Ref::Node(n)) => ensure!(*n < i, "not in dependency order"),
                 Part::Output(Ref::Input(k)) => {
-                    ensure!(program.program().keys.contains(k), "unknown input {k}")
+                    ensure!(program.input_keys().contains(k), "unknown input {k}")
                 }
             }
         }
@@ -159,13 +159,13 @@ pub fn register(
     program: &Verified,
     paths: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
-    register_graph(lower(program)?, &program.program().keys, paths)
+    register_graph(lower(program)?, program.input_keys(), paths)
 }
 
 /// Realize one exported derivation by store path, without evaluating Nix code.
 pub fn build(program: &Verified, paths: BTreeMap<String, String>, output: &str) -> Result<()> {
     let graph = validate(program, naktam_eval::selected_graph(program, output)?)?;
-    let drvs = register_graph(graph, &program.program().keys, paths)?;
+    let drvs = register_graph(graph, program.input_keys(), paths)?;
     let status = Command::new("nix")
         .args([
             "build",

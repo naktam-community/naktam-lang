@@ -30,7 +30,7 @@ fn encode(t: &Term, scope: &[Id]) -> String {
 
 fn judgment(out: &mut String, base: &Checker, t: &Term, a: &Term) -> bool {
     assert!(t.closed() && a.closed());
-    let mut k = Kernel::new(base);
+    let mut k = base.kernel();
     k.reserve(highest(t).max(highest(a))).unwrap();
     let ok = k.classifier(a).and_then(|_| k.check(t, a)).is_ok();
     writeln!(out, "check\t{ok}\t{}\t{}", encode(t, &[]), encode(a, &[])).unwrap();
@@ -69,7 +69,7 @@ family = a => x => x === x
     let mut core = base.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::new(base).recheck(&p, &core.submission()).unwrap();
+    base.kernel().recheck(&core.submission(&p)).unwrap();
     for name in ["identity", "second", "family"] {
         assert!(judgment(
             out,
@@ -253,9 +253,7 @@ fn families(out: &mut String, base: &Checker) {
         variants.push(wrong);
         for (i, ty) in variants.into_iter().enumerate() {
             core.globals.get_mut(&name).unwrap().ty = ty.clone();
-            let ok = Kernel::new(base)
-                .recheck(&program, &core.submission())
-                .is_ok();
+            let ok = base.kernel().recheck(&core.submission(&program)).is_ok();
             assert_eq!(ok, i == 0);
             writeln!(
                 out,
@@ -318,9 +316,7 @@ fn indexed_families(out: &mut String, base: &Checker) {
                 _ => **domain = call("D", [Nat(0u8.into())]),
             }
             core.globals.get_mut(&name).unwrap().ty = ty.clone();
-            let ok = Kernel::new(base)
-                .recheck(&program, &core.submission())
-                .is_ok();
+            let ok = base.kernel().recheck(&core.submission(&program)).is_ok();
             assert_eq!(ok, mutation == 0);
             writeln!(
                 out,
@@ -393,7 +389,7 @@ fn dependent_transport(out: &mut String, base: &Checker) {
         }
     }
     for forward in [true, false] {
-        let mut k = Kernel::new(base);
+        let mut k = base.kernel();
         let (i, n) = k.bind("n", &c("Nat"));
         let (p, family) = k.bind("P", &arrow(c("Nat"), c("Type")));
         let h = k.env.id();
@@ -424,7 +420,7 @@ fn dependent_transport(out: &mut String, base: &Checker) {
 }
 
 fn equality_proofs(out: &mut String, base: &Checker) {
-    let mut k = Kernel::new(base);
+    let mut k = base.kernel();
     let (_, x) = k.bind("x", &c("Nat"));
     let zero = Nat(0u8.into());
     let eq = |x, y| call("=", [c("Nat"), x, y]);
@@ -558,7 +554,7 @@ fn symbolic(out: &mut String, base: &Checker) {
 fn numbers(out: &mut String, base: &Checker) {
     // Also exercise the actual conversion dispatcher and, where unary
     // reduction fits the budget, the checked recursor bodies without it.
-    let mut reference = Kernel::new(base).env;
+    let mut reference = base.kernel().env;
     reference.compact = false;
     let nz = Local(reference.id(), "nz".into());
     let big = (BigUint::from(1u8) << 257usize) + 19u8;

@@ -836,3 +836,14 @@ main = across (n => Nat) 3 17";
         "cannot establish evidence",
     );
 }
+
+#[test]
+fn nested_manifest_premises_share_the_same_expansion_budget() {
+    // Below the grouping depth cap; the sum of the individual proofs
+    // and their lists, not any single prefix, exhausts the budget.
+    let src = format!(
+        "p : Requires [{}\"z\"] [\"z\"]\np = evidence",
+        "\"z\", ".repeat(5000)
+    );
+    reject(&src, "bounded proof term");
+}

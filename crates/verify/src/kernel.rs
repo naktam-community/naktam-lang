@@ -6,31 +6,41 @@ use anyhow::{Context, Result as Checked, bail, ensure};
 use naktam_core::term::Fields;
 
 mod data;
+use submit::{Declaration, Header, Submission};
 
 // A signature is not an axiom. It must precede exactly one declaration in
 // this batch, even if a global by the same name already exists. Do not rely
 // on the frontend's definition, constructor or type tables for this check.
-fn declarations(p: &Program) -> Result<()> {
+fn declarations(core: &Submission<'_>) -> Result<()> {
+    let mut keys = BTreeSet::new();
+    for key in core.keys {
+        if !keys.insert(key) {
+            return Err(Diagnostic::new(
+                None,
+                format!("core check failed: duplicate input `{key}`"),
+            ));
+        }
+    }
     let mut pending = BTreeMap::new();
     let mut defined = BTreeSet::new();
-    for item in &p.items {
+    for item in &core.headers {
         let error = |msg: &str, n: &str| {
             Diagnostic::new(
                 item.name_span.clone(),
                 format!("core check failed: {msg} `{n}`"),
             )
         };
-        let (name, fields) = match &item.kind {
-            ItemKind::Signature(n, _) => {
+        let (name, fields) = match item.kind {
+            Declaration::Signature(n) => {
                 if defined.contains(n) || pending.insert(n, &item.name_span).is_some() {
                     return Err(error("duplicate or late signature", n));
                 }
                 continue;
             }
-            ItemKind::Data(n, _, ctors) => (n, ctors.as_slice()),
-            ItemKind::Def(n, _) => (n, &[][..]),
+            Declaration::Data(n, _, ref ctors) => (n, ctors.as_slice()),
+            Declaration::Def(n) => (n, &[][..]),
         };
-        for n in std::iter::once(name).chain(fields.iter().map(|(k, _)| k)) {
+        for n in std::iter::once(name).chain(fields.iter().copied()) {
             // Qualified names are used by the linker and private libraries.
             // Only checked arithmetic and order have operator names.
             if special(n)
@@ -46,6 +56,17 @@ fn declarations(p: &Program) -> Result<()> {
             }
             pending.remove(n);
         }
+    }
+    if core.entry.is_some()
+        && !core
+            .headers
+            .iter()
+            .any(|h| matches!(h.kind, Declaration::Def(n) if n == "main"))
+    {
+        return Err(Diagnostic::new(
+            None,
+            "core check failed: entry without main",
+        ));
     }
     if let Some((n, span)) = pending.first_key_value() {
         return Err(Diagnostic::new(
@@ -65,36 +86,10 @@ fn highest(t: &Term) -> Id {
     id
 }
 
-// Only proposed judgments and layouts cross the replay boundary. In
-// particular no unifier, proof search, reductions or branch refinements.
-pub(super) struct Submission<'a> {
-    types: BTreeMap<&'a str, &'a Term>,
-    signatures: &'a BTreeMap<String, Term>,
-    defs: &'a BTreeMap<String, Term>,
-    recursors: &'a BTreeMap<String, Recursor>,
-    entry: Option<&'a Term>,
-}
-
-impl Checker {
-    pub(super) fn submission(&self) -> Submission<'_> {
-        Submission {
-            types: self
-                .globals
-                .iter()
-                .map(|(n, b)| (n.as_str(), &b.ty))
-                .collect(),
-            signatures: &self.signatures,
-            defs: &self.defs,
-            recursors: &self.recursors,
-            entry: self.entry.as_ref(),
-        }
-    }
-}
-
 pub(super) struct Environment {
     pub(super) state: State,
     pub(super) globals: BTreeMap<String, Term>,
-    compact: bool,
+    pub(super) compact: bool,
 }
 impl std::ops::Deref for Environment {
     type Target = State;
@@ -144,6 +139,8 @@ pub(super) fn substitution(env: &State, a: &Term, x: &Term, y: &Term, sort: Term
 
 #[derive(Debug)]
 pub(super) struct Executable {
+    pub(super) order: Vec<String>,
+    pub(super) keys: Vec<String>,
     pub(super) definitions: BTreeMap<String, Code>,
     pub(super) entry: Option<Code>,
     pub(super) entry_type: Option<Code>,
@@ -153,40 +150,60 @@ pub(super) struct Executable {
 }
 
 impl Kernel {
-    pub(super) fn new(prelude: &Checker) -> Self {
+    pub(super) fn new(env: Environment) -> Self {
         Self {
-            env: Environment {
-                state: prelude.state.snapshot(),
-                globals: prelude
-                    .globals
-                    .iter()
-                    .map(|(k, b)| (k.clone(), b.ty.clone()))
-                    .collect(),
-                compact: prelude.arithmetic_laws.is_some(),
-            },
+            env,
             locals: Vec::new(),
             entry_type: None,
         }
     }
 
-    // Elaboration probe only. This temporary context can contain proposed
-    // globals. No environment, facts or caches from it pass into replay.
-    pub(super) fn candidate(context: &Checker, body: &Term, ty: &Term) -> bool {
-        Self::new(context).check(body, ty).is_ok()
+    // A disposable elaboration probe can check a proposed lowering, never
+    // export an executable or update a subsequent replay environment.
+    pub(super) fn candidate(mut self, body: &Term, ty: &Term) -> bool {
+        self.check(body, ty).is_ok()
     }
 
     // Both host assumptions and sealed definitions need a closed interface
     // that is well formed without unfolding any opaque implementation.
-    pub(super) fn opaque(&mut self, name: &str, ty: &Term) -> Checked<Term> {
+    fn interface_sort(&mut self, name: &str, ty: &Term) -> Checked<Term> {
         ensure!(
             !self.env.globals.contains_key(name),
             "duplicate declaration"
         );
         ensure!(ty.closed(), "open signature");
         self.reserve(highest(ty))?;
-        let sort = self.form(ty)?;
+        self.form(ty)
+    }
+
+    pub(super) fn opaque(&mut self, name: &str, ty: &Term) -> Checked<Term> {
+        let sort = self.interface_sort(name, ty)?;
         self.env.globals.insert(name.into(), ty.clone());
         Ok(sort)
+    }
+
+    // Only the host interface uses this entry point. Derive its runtime
+    // mask here, from the same closed telescope that was just admitted.
+    pub(super) fn host(&mut self, name: &str, ty: &Term) -> Checked<()> {
+        let sort = self
+            .interface_sort(name, ty)
+            .with_context(|| format!("invalid host signature {name}"))?;
+        ensure!(sort != c("Prop"), "cannot assume a proof `{name}`");
+        self.env.globals.insert(name.into(), ty.clone());
+        let mut mask = vec![];
+        let mut rest = ty;
+        while let Pi(mode, _, _, _, b) = rest {
+            mask.push(*mode == Mode::Explicit);
+            rest = b;
+        }
+        if mask.contains(&false) {
+            self.env.host_layouts.insert(name.into(), mask);
+        }
+        Ok(())
+    }
+
+    pub(super) fn host_layouts(self) -> BTreeMap<String, Vec<bool>> {
+        self.env.state.host_layouts
     }
 
     fn reserve(&self, largest: Id) -> Checked<()> {
@@ -195,8 +212,8 @@ impl Kernel {
         Ok(())
     }
 
-    fn replay(&mut self, p: &Program, core: &Submission<'_>) -> Result<()> {
-        declarations(p)?;
+    fn replay(&mut self, core: &Submission<'_>) -> Result<()> {
+        declarations(core)?;
         // Open binders above every ID in the submitted terms, not above an
         // unchecked counter from the elaborator.
         let largest = core
@@ -211,8 +228,8 @@ impl Kernel {
             .unwrap_or_default();
         self.reserve(largest)
             .map_err(|e| Diagnostic::new(None, format!("core check failed: {e}")))?;
-        for item in &p.items {
-            if let Err(e) = self.declaration(item, core, &p.keys) {
+        for item in &core.headers {
+            if let Err(e) = self.declaration(item, core) {
                 return Err(Diagnostic::new(
                     item.name_span.clone(),
                     format!("core check failed: {e:#}"),
@@ -222,17 +239,13 @@ impl Kernel {
         Ok(())
     }
 
-    pub(super) fn recheck_library(
-        mut self,
-        p: &Program,
-        core: &Submission<'_>,
-    ) -> Result<Environment> {
-        self.replay(p, core)?;
+    pub(super) fn recheck_library(mut self, core: &Submission<'_>) -> Result<Environment> {
+        self.replay(core)?;
         Ok(self.env)
     }
 
-    pub(super) fn recheck(mut self, p: &Program, core: &Submission<'_>) -> Result<Executable> {
-        self.replay(p, core)?;
+    pub(super) fn recheck(mut self, core: &Submission<'_>) -> Result<Executable> {
+        self.replay(core)?;
         // Export only what was admitted here, not the elaborator's maps.
         let mut layouts = BTreeMap::new();
         for (name, slots) in &self.env.constructors {
@@ -244,6 +257,8 @@ impl Kernel {
         }
         let export = |t: Term| t.into_code().map_err(|msg| Diagnostic::new(None, msg));
         Ok(Executable {
+            order: self.env.state.order,
+            keys: core.keys.to_vec(),
             definitions: self
                 .env
                 .state
@@ -259,16 +274,16 @@ impl Kernel {
         })
     }
 
-    fn declaration(&mut self, item: &Item, core: &Submission<'_>, keys: &[String]) -> Checked<()> {
-        match &item.kind {
-            ItemKind::Signature(n, _) => {
+    fn declaration(&mut self, item: &Header<'_>, core: &Submission<'_>) -> Checked<()> {
+        match item.kind {
+            Declaration::Signature(n) => {
                 let ty = core.signatures.get(n).context("missing signature")?;
                 ensure!(ty.closed(), "open signature `{n}`");
                 self.form(ty)?;
                 self.env.signatures.insert(n.clone(), ty.clone());
             }
-            ItemKind::Data(n, params, ctors) => self.data(n, params.len(), ctors, core)?,
-            ItemKind::Def(n, _) => {
+            Declaration::Data(n, params, ref ctors) => self.data(n, params, ctors, core)?,
+            Declaration::Def(n) => {
                 ensure!(!self.env.globals.contains_key(n), "cannot redefine `{n}`");
                 let ty = *core.types.get(n.as_str()).context("missing type")?;
                 let body = core.defs.get(n).context("missing definition")?;
@@ -284,8 +299,9 @@ impl Kernel {
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
                 self.env.globals.insert(n.clone(), ty.clone());
                 self.env.defs.insert(n.clone(), body.clone());
+                self.env.order.push(n.clone());
                 if n == "main" {
-                    self.entry_type = Some(self.entry(ty, core.entry, keys)?);
+                    self.entry_type = Some(self.entry(ty, core.entry, core.keys)?);
                     self.env.entry = core.entry.cloned();
                 }
             }

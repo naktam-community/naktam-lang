@@ -9,12 +9,10 @@ fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
     let mut core = base.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::new(&base).recheck(&p, &core.submission()).unwrap();
+    base.kernel().recheck(&core.submission(&p)).unwrap();
     assert!(core.proof_terms.is_empty());
     change(&mut core);
-    let d = Kernel::new(&base)
-        .recheck(&p, &core.submission())
-        .expect_err(src);
+    let d = base.kernel().recheck(&core.submission(&p)).expect_err(src);
     assert!(d.span.is_some() && d.message.contains(message), "{d:?}");
 }
 
@@ -337,8 +335,9 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
     core.prelude();
     let prelude = core.prelude_context();
     core.elaborate(&original);
-    Kernel::new(&prelude)
-        .recheck(&original, &core.submission())
+    prelude
+        .kernel()
+        .recheck(&core.submission(&original))
         .unwrap();
     for (indices, error) in [
         (&[0, 0, 1][..], "duplicate or late signature"),
@@ -349,9 +348,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
     ] {
         let mut p = original.clone();
         p.items = indices.iter().map(|&i| original.items[i].clone()).collect();
-        let d = Kernel::new(&prelude)
-            .recheck(&p, &core.submission())
-            .unwrap_err();
+        let d = prelude.kernel().recheck(&core.submission(&p)).unwrap_err();
         assert!(d.message.contains(error), "{d:?}");
     }
     for name in [
@@ -376,8 +373,9 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
         *n = name.into();
         core.global(name, c("Nat"), None);
         core.defs.insert(name.into(), Nat(1u8.into()));
-        let d = Kernel::new(&prelude)
-            .recheck(&p, &core.submission())
+        let d = prelude
+            .kernel()
+            .recheck(&core.submission(&p))
             .expect_err(name);
         assert!(
             d.message.contains("cannot redefine") || d.message.contains("reserved core name"),
@@ -390,7 +388,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
 fn opaque_interfaces_reserve_their_own_binder_identities() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut k = Kernel::new(&prelude);
+    let mut k = prelude.kernel();
     let sig = |i| {
         Pi(
             Mode::Explicit,
@@ -701,14 +699,12 @@ fn requires_lemmas(src: &str, names: &[&str]) {
     let prelude = core.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::new(&prelude)
-        .recheck(&p, &core.submission())
-        .unwrap();
+    prelude.kernel().recheck(&core.submission(&p)).unwrap();
     for &name in names {
-        let mut kernel = Kernel::new(&prelude);
+        let mut kernel = prelude.kernel();
         assert!(!kernel.env.defs.contains_key(name));
         kernel.env.globals.remove(name).unwrap();
-        let d = kernel.recheck(&p, &core.submission()).expect_err(name);
+        let d = kernel.recheck(&core.submission(&p)).expect_err(name);
         assert!(d.message.contains(name), "{name}: {d:?}");
     }
 }
@@ -781,10 +777,10 @@ tag = b => Refl",
     .unwrap();
     env.seal(&library).unwrap();
     let program = bundled("p : Tagged True\np = evidence").unwrap();
-    let kernel = Kernel::new(&env);
+    let kernel = env.kernel();
     env.elaborate(&program);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
-    kernel.recheck(&program, &env.submission()).unwrap();
+    kernel.recheck(&env.submission(&program)).unwrap();
 }
 
 #[test]
@@ -1021,8 +1017,10 @@ fn literal_bridge_rejects_an_incompatible_checked_family() {
         src.replace("ListCons a (List a)", "ListCons Nat (List a)"),
         src.replace("Some a", "Some Nat"),
     ] {
-        let mut base = Checker::default();
-        base.builtin = true;
+        let mut base = Checker {
+            builtin: true,
+            ..Checker::default()
+        };
         base.global("Type", c("#Kind"), None);
         base.global("Prop", c("Type"), None);
         let data = base.checked_library(&bundled(&changed).unwrap()).unwrap();
@@ -1098,7 +1096,7 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 fn field_copy_uses_the_source_type_and_the_destination_label() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut kernel = Kernel::new(&prelude);
+    let mut kernel = prelude.kernel();
     let fields = |a, b| Fields::from([("old".into(), a), ("new".into(), b)]);
     let copy = |source: &str, target: &str| {
         call(
@@ -1264,11 +1262,11 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
     let err = env.build_adapters(&duplicate).unwrap_err();
     assert!(err.to_string().contains("duplicate build adapter shape"));
     assert!(!env.globals.contains_key("other"));
-    let kernel = Kernel::new(&env);
+    let kernel = env.kernel();
     env.elaborate(&use_it);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
     assert!(env.defs["f"].references_global("pass"));
-    kernel.recheck(&use_it, &env.submission()).unwrap();
+    kernel.recheck(&env.submission(&use_it)).unwrap();
 }
 
 #[test]
@@ -1600,13 +1598,11 @@ fn reduced_replay_does_not_read_even_a_valid_reflexivity_slot() {
     assert_eq!(core.defs["p"], c("#proof"));
     core.defs.insert("p".into(), Certificate(1));
     core.proof_terms.insert(1, c("#proof"));
-    let error = Kernel::new(&base)
-        .recheck(&p, &core.submission())
-        .unwrap_err();
+    let error = base.kernel().recheck(&core.submission(&p)).unwrap_err();
     assert!(error.message.contains("compressed evidence"));
     core.defs.insert("p".into(), c("#proof"));
     core.proof_terms.clear();
-    Kernel::new(&base).recheck(&p, &core.submission()).unwrap();
+    base.kernel().recheck(&core.submission(&p)).unwrap();
 }
 
 #[test]
@@ -1747,7 +1743,7 @@ fn a_corrupt_table_cannot_return_the_universe() {
 fn replay_locals_and_let_values_are_scoped_even_on_failure() {
     let mut base = Checker::default();
     base.prelude();
-    let mut k = Kernel::new(&base);
+    let mut k = base.kernel();
     let bad = Lam(
         1,
         "x".into(),
@@ -1764,7 +1760,7 @@ fn substitution_requires_the_payload_at_the_witness_carrier() {
     // witness still cannot be used for the premise at List Nat.
     let mut base = Checker::default();
     base.prelude();
-    let mut k = Kernel::new(&base);
+    let mut k = base.kernel();
     let list = |a| c("List").app(c(a));
     let eq = |a, x| call("=", [list(a), List(vec![]), x]);
     let (_, xs) = k.bind("xs", &list("Nat"));
@@ -1789,7 +1785,7 @@ fn substitution_requires_the_payload_at_the_witness_carrier() {
 fn large_carrier_substitutions_follow_the_supplied_direction() {
     let mut base = Checker::default();
     base.prelude();
-    let mut k = Kernel::new(&base);
+    let mut k = base.kernel();
     let carrier = arrow(c("Type"), c("Type"));
     let (_, x) = k.bind("x", &carrier);
     let (_, y) = k.bind("y", &carrier);
@@ -1843,4 +1839,51 @@ fn manifest_proofs_share_suffixes_instead_of_repeating_them() {
         count
     }
     assert!(texts(body) <= 4 * n);
+}
+
+#[test]
+fn replay_rejects_duplicate_inputs_and_orphan_entries() {
+    let mut base = Checker::default();
+    base.prelude();
+    let mut program = bundled("item = 1").unwrap();
+    let mut core = base.prelude_context();
+    core.elaborate(&program);
+    program.keys = vec!["cc".into(), "cc".into()];
+    let err = base
+        .kernel()
+        .recheck(&core.submission(&program))
+        .unwrap_err();
+    assert!(err.message.contains("duplicate input"));
+    program.keys.clear();
+    core.entry = Some(c("item"));
+    let err = base
+        .kernel()
+        .recheck(&core.submission(&program))
+        .unwrap_err();
+    assert!(err.message.contains("entry without main"));
+}
+
+#[test]
+fn shared_manifest_tails_are_checked_before_use() {
+    let src = format!(
+        "p : Member \"k\" [{}\"k\"]\np = evidence",
+        "\"z\", ".repeat(260)
+    );
+    reject(
+        &src,
+        |core| {
+            let App(_, retained) = core.defs.get_mut("p").unwrap() else {
+                panic!()
+            };
+            // Corrupt only the shared binding, leaving both the original
+            // membership goal and every theorem application untouched.
+            let App(lambda, args) = &mut retained[1] else {
+                panic!()
+            };
+            assert!(matches!(**lambda, Lam(..)));
+            assert_eq!(args[0].named().0, "#list.blocks");
+            args[0] = List(vec![Text("wrong".into())]);
+        },
+        "expected Member",
+    );
 }

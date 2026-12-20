@@ -84,10 +84,8 @@ pub fn list_comparison<P: Phase>(body: &Term<P>) -> bool {
         };
         Some((Local(*i, x.clone()), Local(*j, xs.clone()), body))
     }
-    fn branches<'a, P: Phase>(
-        body: &'a Term<P>,
-        a: &Term<P>,
-    ) -> Option<(&'a Term<P>, Term<P>, Term<P>, &'a Term<P>)> {
+    type Branches<'a, P> = (&'a Term<P>, Term<P>, Term<P>, &'a Term<P>);
+    fn branches<'a, P: Phase>(body: &'a Term<P>, a: &Term<P>) -> Option<Branches<'a, P>> {
         let ("recList", [element, Lam(_, _, result), nil, cons]) = body.named() else {
             return None;
         };
