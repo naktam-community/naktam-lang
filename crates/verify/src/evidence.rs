@@ -240,7 +240,7 @@ impl Checker {
             .iter()
             .enumerate()
             .rev()
-            .filter(|(_, b)| b.evidence)
+            .filter(|(_, b)| b.role == Role::Hypothesis)
             .filter_map(|(slot, b)| {
                 let fact = self.nf(&b.ty);
                 let ("=", [carrier, x, y]) = fact.named() else {
@@ -350,7 +350,12 @@ impl Checker {
         {
             return Some(member(i));
         }
-        for (local, binding) in self.locals.iter().enumerate().filter(|(_, b)| b.evidence) {
+        for (local, binding) in self
+            .locals
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.role == Role::Hypothesis)
+        {
             let fact = self.nf(&binding.ty);
             if self.defeq(&fact, &goal) {
                 return Some(Proof::Local(local));

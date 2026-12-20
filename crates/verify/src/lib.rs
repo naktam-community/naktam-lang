@@ -1,6 +1,8 @@
 //! Bidirectional elaboration followed by core rechecking. Only after both passes
 //! succeed can we mint the capability consumed by the evaluator and Nix backends.
 mod arithmetic;
+#[cfg(test)]
+mod audit;
 mod diagnostics;
 mod evidence;
 mod host;
@@ -168,13 +170,24 @@ impl Verified {
         &self.core.host_layouts
     }
 }
+// Erased theorem application and local evidence are different authorities.
+// In particular, an opaque host signature is never a checked theorem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Ordinary,
+    Hypothesis,
+    Theorem,
+    Predicate,
+    Primitive,
+}
+
 #[derive(Clone)]
 struct Binding {
     name: String,
     ty: Term,
     value: Term,
     span: Option<Span>,
-    evidence: bool,
+    role: Role,
 }
 #[derive(Clone, Default)]
 struct Hints {
@@ -233,6 +246,9 @@ impl Checker {
             .or_else(|| self.globals.get(n))
     }
     fn global(&mut self, n: &str, ty: Term, span: Option<Span>) {
+        self.install(n, ty, span, Role::Ordinary);
+    }
+    fn install(&mut self, n: &str, ty: Term, span: Option<Span>, role: Role) {
         if !self.builtin {
             self.report.types.insert(n.into(), ty.to_string());
             if let Some(s) = &span {
@@ -246,7 +262,7 @@ impl Checker {
                 ty,
                 value: c(n),
                 span,
-                evidence: false,
+                role,
             },
         );
     }
@@ -277,13 +293,17 @@ impl Checker {
         {
             self.record(s.clone(), &ty, span.clone());
         }
-        let evidence = evidence || self.predicate(&self.nf(&ty));
+        let role = if evidence || self.predicate(&self.nf(&ty)) {
+            Role::Hypothesis
+        } else {
+            Role::Ordinary
+        };
         self.locals.push(Binding {
             name: n.into(),
             ty,
             value,
             span,
-            evidence,
+            role,
         });
     }
     fn record(&mut self, span: Span, ty: &Term, definition: Option<Span>) {
@@ -363,9 +383,12 @@ impl Checker {
             .unwrap_or_else(|e| panic!("invalid natural arithmetic: {e:#}"));
         self.assume(
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
-        );
-        self.assume(&records::ROWS.operations);
-        self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"));
+        )
+        .expect("invalid primitive signatures");
+        self.assume(&records::ROWS.operations)
+            .expect("invalid row operations");
+        self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"))
+            .expect("invalid scalar operations");
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
         self.list_proofs()
@@ -373,26 +396,30 @@ impl Checker {
         *self = self
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
-        self.assume(&host::BUILD.operations);
+        self.assume(&host::BUILD.operations)
+            .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
             .unwrap_or_else(|e| panic!("invalid build adapters: {e:#}"));
-        self.assume(&records::ROWS.maps);
+        self.assume(&records::ROWS.maps)
+            .expect("invalid map operations");
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;
     }
-    fn assume(&mut self, signatures: &naktam_syntax::File) {
+    fn assume(&mut self, signatures: &naktam_syntax::File) -> anyhow::Result<()> {
+        use anyhow::Context;
         let mut kernel = kernel::Kernel::new(self);
         for item in &signatures.items {
             let ItemKind::Signature(n, t) = &item.kind else {
-                panic!("expected a primitive signature");
+                anyhow::bail!("expected a primitive signature");
             };
             let ty = self
                 .form(t)
-                .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
-            kernel
+                .with_context(|| format!("invalid built-in {n}"))?;
+            let sort = kernel
                 .opaque(n, &ty)
-                .unwrap_or_else(|e| panic!("invalid host signature {n}: {e:#}"));
+                .with_context(|| format!("invalid host signature {n}"))?;
+            anyhow::ensure!(sort != c("Prop"), "cannot assume a proof `{n}`");
             // Host implementations consume only explicit operands. Record
             // the checked interface's erasure mask, never one from user code.
             let (args, _) = inductive::peel(ty.clone());
@@ -404,8 +431,9 @@ impl Checker {
                         .collect(),
                 );
             }
-            self.global(n, ty, None);
+            self.install(n, ty, None, Role::Primitive);
         }
+        Ok(())
     }
     // Literal storage, iterative elimination, comparison and optional hashes
     // assume these constructors. Check this interface once at bootstrap.
@@ -511,9 +539,13 @@ impl Checker {
                 sort == c("Prop") || inductive::peel(ty.clone()).1 == c("Prop"),
                 "{name} is not a proof or predicate"
             );
-            self.global(name, ty.clone(), None);
-            if sort == c("Prop") {
-                self.globals.get_mut(name).unwrap().evidence = true;
+            let role = if sort == c("Prop") {
+                Role::Theorem
+            } else {
+                Role::Predicate
+            };
+            self.install(name, ty.clone(), None, role);
+            if role == Role::Theorem {
                 self.index_introduction(name, ty);
             }
         }

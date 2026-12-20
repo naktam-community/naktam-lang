@@ -779,6 +779,8 @@ fn erased_applications_require_previously_sealed_proofs() {
         reject(
             "empty : {a : Type} -> List a\nempty = []",
             |core| {
+                // Only the replayed prelude can assign this authority.
+                core.globals.get_mut(name).unwrap().role = Role::Theorem;
                 let Lam(_, _, body) = core.defs.get_mut("empty").unwrap() else {
                     panic!()
                 };

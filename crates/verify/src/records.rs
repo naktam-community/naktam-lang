@@ -101,16 +101,19 @@ impl Checker {
         if let Row(mut fs) = selection {
             return Some((fs.remove(k)?, None));
         }
-        self.locals.iter().filter(|b| b.evidence).find_map(|b| {
-            let fact = self.nf(&b.ty);
-            let ("=", [carrier, lhs, Row(fs)]) = fact.named() else {
-                return None;
-            };
-            if carrier != &c("Schema") || fs.len() != 1 || !self.defeq(lhs, &selection) {
-                return None;
-            }
-            Some((fs.get(k)?.clone(), Some((b.value.clone(), b.ty.clone()))))
-        })
+        self.locals
+            .iter()
+            .filter(|b| b.role == Role::Hypothesis)
+            .find_map(|b| {
+                let fact = self.nf(&b.ty);
+                let ("=", [carrier, lhs, Row(fs)]) = fact.named() else {
+                    return None;
+                };
+                if carrier != &c("Schema") || fs.len() != 1 || !self.defeq(lhs, &selection) {
+                    return None;
+                }
+                Some((fs.get(k)?.clone(), Some((b.value.clone(), b.ty.clone()))))
+            })
     }
     pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
         let (v, t) = self.judge(r, None)?;

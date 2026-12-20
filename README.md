@@ -325,7 +325,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
-The [primitive signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [private build interface](crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters. The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
+The [trust inventory](crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [private build interface](crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
 
 ## Minimal grammar
 

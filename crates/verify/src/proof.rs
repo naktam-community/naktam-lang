@@ -28,7 +28,7 @@ fn apply(env: &Checker, name: &str, args: &[Arg<'_>]) -> Option<Term> {
     // Only previously sealed proofs, never a predicate, a computational
     // global, or the declaration currently being checked.
     let theorem = env.globals.get(name)?;
-    if !theorem.evidence {
+    if theorem.role != Role::Theorem {
         return None;
     }
     instantiate(env, theorem.ty.clone(), args)
@@ -110,7 +110,7 @@ pub(super) enum Side {
 
 fn premise(env: &Checker, slot: usize) -> Option<Term> {
     let b = env.locals.get(slot)?;
-    b.evidence.then(|| env.nf(&b.ty))
+    (b.role == Role::Hypothesis).then(|| env.nf(&b.ty))
 }
 
 // A compact sequence of sealed applications. The last argument of the

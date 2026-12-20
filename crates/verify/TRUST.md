@@ -415,6 +415,50 @@ fundamental. [Primitive signatures](src/primitives.nk) are assumptions;
 [prelude declarations](src/prelude.nk) and [lemmas](src/lemmas.nk) are checked.
 The latter are exposed only as opaque proofs. Some rules have no signature.
 
+### Assumed signatures
+
+These are the entire set of globals admitted through `Checker::assume`.
+The [bootstrap audit](src/audit.rs) compares the installed names and argument
+modes with this table, checks the runtime erasure masks and accounts for
+all other prelude globals. `E` is explicit, `I` an implicit index, `P` a
+proof argument, and `-` means no arguments. Only `E` is evaluated in host
+calls. The signatures live in [primitives](src/primitives.nk),
+[scalars](src/scalars.nk), [rows](src/rows.nk), [maps](src/maps.nk) and
+[host](src/host.nk); the table is a regression check, not an input to replay.
+
+| Primitive | Slots | Why the interface remains |
+| --- | --- | --- |
+| `Text` | `-` | Carrier for literal strings and opaque store references. |
+| `#cmp.concat` | `E` | Join text without losing the identity of contextual parts. |
+| `#cmp.hasPrefix` | `EE` | Inspect plain strings; Naktam derives equality and reserved-prefix policy. |
+| `Schema` | `-` | Carrier for finite label-to-type rows with fields of either small sort. |
+| `Record` | `E` | Type of a heterogeneous value indexed by its row. |
+| `#row.schemaKeys` | `E` | Enumerate actual labels so a client cannot omit a field from a proof obligation. |
+| `#row.select` | `EEE` | Obtain the empty or singleton schema for a dynamic label without resizing its field. |
+| `#row.copy` | `IEEE` | Move the corresponding binding under a destination label without forcing its value. |
+| `#row.union` | `EE` | Compute the result type of a right-biased overlay on heterogeneous rows. |
+| `#row.overlay` | `IIEE` | Combine the corresponding bindings; disjointness and replacement policy are checked separately. |
+| `KnownMap` | `EE` | Carrier of host inputs with an element type and a possibly abstract manifest. |
+| `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
+| `#map.replace` | `IIIPPEE` | Update opaque map bindings from a typed record while retaining the manifest. |
+| `Drv` | `-` | Opaque handle for a host input or a registered graph node. |
+| `#nix.node` | `IPPEEEEEE` | Register a graph node after checking the environment obligations. |
+| `#nix.output` | `E` | Introduce a contextual output reference, not a guessed store path. |
+| `NativeImage` | `-` | Opaque representation of a compiled image. |
+| `linuxX86_64` | `EE` | Pass the staged program and arity to the machine-code backend. |
+| `imageChunks` | `E` | Expose the backend's image representation as transportable text chunks. |
+
+Bootstrap rejects a primitive whose signature has sort `Prop`. Only checked,
+sealed theorems can be used for erased global proof applications; hypotheses
+come from the local telescope. This check excludes direct proof postulates,
+not every inconsistent assumption: an arbitrary data-producing function
+could still have an uninhabited result. The exact types and implementations
+of these interfaces remain trusted. The sorts, equality rules, entry value
+`#inputs` and computation rules are not extra signature declarations; their
+separate obligations are described above and below.
+
+### Trusted rules and execution dependencies
+
 | Area | What is trusted and why it remains |
 | --- | --- |
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
