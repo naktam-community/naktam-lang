@@ -402,7 +402,26 @@ impl<'p> Machine<'p> {
                         Ok(Nat(if a > b { a - b } else { BigUint::default() }))
                     }
                     ("*", [Nat(a), Nat(b)]) => Ok(Nat(a * b)),
-                    ("==" | "!=", [a, b]) => Ok(boolean(equal(a, b)? == (n == "=="))),
+                    ("#cmp.nat", [Nat(a), Nat(b)]) => Ok(boolean(a == b)),
+                    ("#cmp.text", [a, b]) => Ok(boolean(a.plain()? == b.plain()?)),
+                    (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
+                        let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
+                            let partial = self.apply(compare.clone(), x.clone())?;
+                            match self.apply(partial, y.clone())? {
+                                Ctor(n, 0, _) if n == "True" => Ok(true),
+                                Ctor(n, 0, _) if n == "False" => Ok(false),
+                                _ => bail!("invalid comparison result"),
+                            }
+                        })?;
+                        Ok(boolean(same))
+                    }
+                    ("#cmp.concat", [Seq(xs)]) => {
+                        let mut parts = vec![];
+                        for x in xs.iter() {
+                            parts.extend(x.text()?.iter().cloned());
+                        }
+                        Ok(Str(Rc::new(parts)))
+                    }
                     ("#map.get", [_, _, k, _, r]) => self.field(r, &k.plain()?),
                     ("#map.lookup", [_, _, r, k]) => {
                         let mut fields = vec![Implicit(Box::new(Erased))];
@@ -467,8 +486,9 @@ impl<'p> Machine<'p> {
                             | "-"
                             | "*"
                             | "#nat.quotient"
-                            | "=="
-                            | "!="
+                            | "#cmp.nat"
+                            | "#cmp.text"
+                            | "#cmp.concat"
                             | "#map.get"
                             | "#map.lookup"
                             | "#map.replace"
@@ -480,13 +500,6 @@ impl<'p> Machine<'p> {
                 }
             }
             T::Lam(..) | T::Case(_) => Closure(env.clone(), t),
-            T::App(f, xs) if matches!(&**f,T::Const(n) if n=="#concat") => {
-                let mut parts = vec![];
-                for x in xs {
-                    parts.extend(self.eval(env, x)?.text()?.iter().cloned())
-                }
-                Str(Rc::new(parts))
-            }
             T::App(f, xs) => {
                 let mut value = self.eval(env, f)?;
                 for x in xs {
@@ -543,7 +556,9 @@ impl<'p> Machine<'p> {
             .collect();
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
-            let x = if let Some(erased) = substitution_prefix(body) {
+            let x = if name == compact::LIST_COMPARE && compact::list_comparison(body) {
+                Builtin(name.into(), vec![])
+            } else if let Some(erased) = substitution_prefix(body) {
                 Transport(erased)
             } else {
                 self.bind(&env, body)
@@ -565,31 +580,6 @@ impl<'p> Machine<'p> {
             self.force(&main)
         }
     }
-}
-fn equal<'p>(a: &Value<'p>, b: &Value<'p>) -> Result<bool> {
-    Ok(match (a, b) {
-        (Implicit(_), Implicit(_)) => true,
-        (Nat(x), Nat(y)) => x == y,
-        (Str(_), Str(_)) => a.plain()? == b.plain()?,
-        (Ctor(x, _, _), Ctor(y, _, _)) if x != y => false,
-        (Seq(xs), Seq(ys)) => equal_items(xs.iter(), ys.iter())?,
-        (Ctor(_, _, xs), Ctor(_, _, ys)) => equal_items(xs.iter(), ys.iter())?,
-        _ => bail!("unsupported computational equality"),
-    })
-}
-fn equal_items<'a, 'p: 'a>(
-    xs: impl ExactSizeIterator<Item = &'a Value<'p>>,
-    ys: impl ExactSizeIterator<Item = &'a Value<'p>>,
-) -> Result<bool> {
-    if xs.len() != ys.len() {
-        return Ok(false);
-    }
-    for (x, y) in xs.zip(ys) {
-        if !equal(x, y)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 pub fn evaluate(program: &Verified) -> Result<String> {
     Ok(Machine::default().run(program)?.show())

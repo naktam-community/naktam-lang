@@ -1,0 +1,69 @@
+pub const ZERO: &str = "NatZero";
+pub const SUCC: &str = "NatSucc";
+pub const NIL: &str = "ListNil";
+pub const CONS: &str = "ListCons";
+
+use crate::term::{Term, Term::*, c, call};
+
+pub const LIST_COMPARE: &str = "#cmp.list";
+
+// Recognize the checked two-list recursion before substituting the compact
+// loop. Names alone do not justify a shortcut. A different implementation
+// falls back to ordinary evaluation and conversion.
+pub fn list_comparison(body: &Term) -> bool {
+    fn pair(body: &Term) -> Option<(Term, Term, &Term)> {
+        let Lam(i, x, rest) = body else { return None };
+        let Lam(j, xs, body) = &**rest else {
+            return None;
+        };
+        Some((Local(*i, x.clone()), Local(*j, xs.clone()), body))
+    }
+    fn branches<'a>(body: &'a Term, first: &str, second: &str) -> Option<(&'a Term, &'a Term)> {
+        let Case(arms) = body else { return None };
+        let [(p, x), (q, y)] = arms.as_slice() else {
+            return None;
+        };
+        let simple = |p: &crate::Pattern| p.constructor && p.args.iter().all(|a| !a.constructor);
+        (simple(p) && simple(q) && p.name == first && q.name == second).then_some((x, y))
+    }
+    fn recognize(body: &Term) -> Option<bool> {
+        let (a, eq, body) = pair(body)?;
+        let (nil, cons) = branches(body, NIL, CONS)?;
+        let (empty, nonempty) = branches(nil, NIL, CONS)?;
+        let (_, _, different) = pair(nonempty)?;
+        let (x, xs, rest) = pair(cons)?;
+        let (short, both) = branches(rest, NIL, CONS)?;
+        let (y, ys, step) = pair(both)?;
+        let (Ann(test, _), [check]) = step.split() else {
+            return None;
+        };
+        let (again, stop) = branches(test, "True", "False")?;
+        Some(
+            *empty == c("True")
+                && *different == c("False")
+                && *short == c("False")
+                && *stop == c("False")
+                && *check == eq.clone().app(x).app(y)
+                && *again == call(LIST_COMPARE, [a, eq, xs, ys]),
+        )
+    }
+    recognize(body) == Some(true)
+}
+
+// No recursion on the length of the input. The caller still applies the
+// actual comparator and propagates neutral results or execution errors.
+pub fn compare_pairs<T, E>(
+    left: impl ExactSizeIterator<Item = T>,
+    right: impl ExactSizeIterator<Item = T>,
+    mut compare: impl FnMut(T, T) -> Result<bool, E>,
+) -> Result<bool, E> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (x, y) in left.zip(right) {
+        if !compare(x, y)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}

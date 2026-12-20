@@ -44,6 +44,66 @@ fn checks_inserted_arguments_before_computing_the_result() {
 }
 
 #[test]
+fn comparison_and_interpolation_require_typed_applications() {
+    for op in ["==", "!=", "#concat"] {
+        replace(
+            "main = True",
+            call(op, [c("True"), c("True")]),
+            "unknown or malformed primitive",
+        );
+    }
+    replace(
+        "main = True",
+        call(
+            "#cmp.list",
+            [c("Nat"), c("#cmp.text"), List(vec![]), List(vec![])],
+        ),
+        "expected Nat",
+    );
+    replace(
+        "main = True",
+        call("#cmp.nat", [Text("a".into()), Text("a".into())]),
+        "expected Nat",
+    );
+    replace(
+        "main = \"ok\"",
+        call("#cmp.concat", [List(vec![Text("ok".into()), c("True")])]),
+        "expected Text",
+    );
+}
+
+#[test]
+fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
+    use naktam_core::compact::{LIST_COMPARE, list_comparison};
+    let mut env = Checker::default();
+    env.prelude();
+    let compare = |eq, x, y| call(LIST_COMPARE, [c("Nat"), eq, List(vec![x]), List(vec![y])]);
+    let n = Nat(1u8.into());
+    let stuck = compare(c("#cmp.nat"), Local(env.id(), "x".into()), n.clone());
+    assert_eq!(env.nf(&stuck), stuck);
+    let never = Lam(
+        env.id(),
+        "x".into(),
+        Box::new(Lam(env.id(), "y".into(), Box::new(c("False")))),
+    );
+    assert_eq!(env.nf(&compare(never, n.clone(), n.clone())), c("False"));
+    let body = env.defs.get_mut(LIST_COMPARE).unwrap();
+    assert!(list_comparison(body));
+    // A well-typed change to the nil/nil branch must disable the fast path.
+    let Lam(_, _, rest) = body else { panic!() };
+    let Lam(_, _, rest) = &mut **rest else {
+        panic!()
+    };
+    let Case(left) = &mut **rest else { panic!() };
+    let Case(right) = &mut left[0].1 else {
+        panic!()
+    };
+    right[0].1 = c("False");
+    assert!(!list_comparison(body));
+    assert_eq!(env.nf(&compare(c("#cmp.nat"), n.clone(), n)), c("False"));
+}
+
+#[test]
 fn evidence_is_replayed_in_the_actual_scope() {
     let src = "f : (x : Nat) -> ?{x > 0} -> Nat\nf = x => x\nmain = f 1";
     replace(

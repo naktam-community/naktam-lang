@@ -1,0 +1,4 @@
+-- Contextual text is concatenated without flattening store references.
+concat : List Text -> Text
+text : Text -> Text -> Bool
+nat : Nat -> Nat -> Bool

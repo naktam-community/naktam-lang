@@ -1,0 +1,22 @@
+-- Only the leaf comparisons on compact naturals and text are supplied by
+-- the host. Composite values take an explicit comparison for their elements.
+not : Bool -> Bool
+not = \{ True => False; False => True; }
+
+bool : Bool -> Bool -> Bool
+bool = \{ True => b => b; False => not; }
+
+option : {a : Type} -> (a -> a -> Bool) -> Option a -> Option a -> Bool
+option = eq => \{
+  None => \{ None => True; Some y => False; };
+  Some x => \{ None => False; Some y => eq x y; };
+}
+
+list : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+list = eq => \{
+  ListNil => \{ ListNil => True; ListCons y ys => False; };
+  ListCons x xs => \{
+    ListNil => False;
+    ListCons y ys => \{ True => list eq xs ys; False => False; } (eq x y);
+  };
+}

@@ -149,10 +149,12 @@ impl Checker {
             E::Text(s) => (Text(s.clone()), c("Text")),
             E::Concat(xs) => (
                 call(
-                    "#concat",
-                    xs.iter()
-                        .map(|x| self.check(x, &c("Text")))
-                        .collect::<Result<Vec<_>>>()?,
+                    "#cmp.concat",
+                    [List(
+                        xs.iter()
+                            .map(|x| self.check(x, &c("Text")))
+                            .collect::<Result<Vec<_>>>()?,
+                    )],
                 ),
                 c("Text"),
             ),
@@ -289,17 +291,23 @@ impl Checker {
                 if matches!(op.as_str(), "===" | "==" | "!=") {
                     let (x, ty) = self.judge(a, None)?;
                     let y = self.check(b, &ty)?;
-                    if op != "===" && !self.comparable(&self.nf(&ty)) {
-                        return Err(
-                            self.error(e, "computational equality is not defined at this type")
-                        );
-                    }
                     if op == "===" {
                         // The endpoints alone do not identify their type: all
                         // synthesized proofs, for example, erase to #proof.
                         (call("=", [ty, x, y]), c("Prop"))
                     } else {
-                        (call(op, [x, y]), c("Bool"))
+                        let eq = comparison(&self.nf(&ty)).ok_or_else(|| {
+                            self.error(e, "computational equality is not defined at this type")
+                        })?;
+                        let test = eq.app(x).app(y);
+                        (
+                            if op == "!=" {
+                                c("#cmp.not").app(test)
+                            } else {
+                                test
+                            },
+                            c("Bool"),
+                        )
                     }
                 } else {
                     // Infix syntax selects a global even when a local binding
@@ -314,13 +322,6 @@ impl Checker {
                 }
             }
         })
-    }
-    pub(super) fn comparable(&self, ty: &Term) -> bool {
-        match ty.named() {
-            ("Nat" | "Text" | "Bool", []) => true,
-            ("List" | "Option", [x]) => self.comparable(x),
-            _ => false,
-        }
     }
     // Only expose the function spine here. A full normal form in a result
     // type can erase the name (and hence domain) of a stuck match. Keep
@@ -697,6 +698,18 @@ impl Checker {
         })
     }
 }
+// Comparator selection is elaboration, not a kernel notion of comparability.
+fn comparison(ty: &Term) -> Option<Term> {
+    Some(match ty.named() {
+        ("Nat", []) => c("#cmp.nat"),
+        ("Text", []) => c("#cmp.text"),
+        ("Bool", []) => c("#cmp.bool"),
+        ("List", [a]) => call("#cmp.list", [a.clone(), comparison(a)?]),
+        ("Option", [a]) => call("#cmp.option", [a.clone(), comparison(a)?]),
+        _ => return None,
+    })
+}
+
 fn binder(e: &Expr, n: &str) -> Option<Span> {
     if n.is_empty() { None } else { e.binder.clone() }
 }

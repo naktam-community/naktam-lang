@@ -541,18 +541,6 @@ impl Kernel {
                 );
                 self.application(substitution(&self.env, a, x, y, sort.clone()), &args[4..])?
             }
-            ("==" | "!=", [x, y]) => {
-                let a = self.infer(x)?;
-                ensure!(self.env.comparable(&self.env.nf(&a)), "not comparable: {a}");
-                self.check(y, &a)?;
-                c("Bool")
-            }
-            ("#concat", xs) => {
-                for x in xs {
-                    self.check(x, &c("Text"))?;
-                }
-                c("Text")
-            }
             _ => bail!("unknown or malformed primitive `{n}`"),
         })
     }

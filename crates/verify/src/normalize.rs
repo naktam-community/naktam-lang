@@ -90,6 +90,29 @@ impl Checker {
                     g = *h;
                 }
                 if let Const(n) = &g {
+                    if n == compact::LIST_COMPARE
+                        && let [_, compare, List(left), List(right)] = xs.as_slice()
+                        && self.defs.get(n).is_some_and(compact::list_comparison)
+                    {
+                        let result = compact::compare_pairs(left.iter(), right.iter(), |x, y| {
+                            if let Const(n) = compare
+                                && let Some(b) = scalar_equal(n, x, y)
+                            {
+                                return Ok(b);
+                            }
+                            let test = compare.clone().app(x.clone()).app(y.clone());
+                            match self.reduce(&test, depth + 1, fuel).named() {
+                                ("True", []) => Ok(true),
+                                ("False", []) => Ok(false),
+                                _ => Err(()),
+                            }
+                        });
+                        return match result {
+                            Ok(true) => c("True"),
+                            Ok(false) => c("False"),
+                            Err(()) => App(Box::new(g), xs),
+                        };
+                    }
                     if let Some(i) = self.recursive.get(n)
                         && let Some(x) = xs.get(*i)
                         && self.is_constructor(x)
@@ -166,12 +189,12 @@ impl Checker {
                     x.clone(),
                 ],
             ),
-            ("==" | "!=", [a, b]) => c(if equal_values(a, b)? == (op == "==") {
+            ("#cmp.nat" | "#cmp.text", [x, y]) => c(if scalar_equal(op, x, y)? {
                 "True"
             } else {
                 "False"
             }),
-            ("#concat", xs) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
+            ("#cmp.concat", [List(xs)]) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
                 xs.iter()
                     .filter_map(|x| {
                         if let Text(s) = x {
@@ -271,6 +294,16 @@ impl Checker {
     }
 }
 
+// Canonical scalar leaves need no further normalization. A neutral term
+// (including contextual text) does not establish inequality.
+fn scalar_equal(op: &str, x: &Term, y: &Term) -> Option<bool> {
+    match (op, x, y) {
+        ("#cmp.nat", Nat(a), Nat(b)) => Some(a == b),
+        ("#cmp.text", Text(a), Text(b)) => Some(a == b),
+        _ => None,
+    }
+}
+
 // A neutral schema or label is not evidence of absence. Skip only known
 // distinct labels, and stop at the first shadowing extension.
 fn select_field(mut row: &Term, key: &str) -> Option<Term> {
@@ -286,32 +319,5 @@ fn select_field(mut row: &Term, key: &str) -> Option<Term> {
         Row(fs) => Some(fs.get(key).map_or_else(|| Row(BTreeMap::new()), singleton)),
         _ if row != original => Some(call("#row.select", [row.clone(), Text(key.to_owned())])),
         _ => None,
-    }
-}
-
-// Mirror the evaluator's computational equality for canonical comparable data.
-// A neutral argument (including contextual text) is not a known inequality.
-fn equal_values(a: &Term, b: &Term) -> Option<bool> {
-    match (a, b) {
-        (Nat(a), Nat(b)) => Some(a == b),
-        (Text(a), Text(b)) => Some(a == b),
-        (List(xs), List(ys)) => {
-            if xs.len() != ys.len() {
-                return Some(false);
-            }
-            for (x, y) in xs.iter().zip(ys) {
-                if !equal_values(x, y)? {
-                    return Some(false);
-                }
-            }
-            Some(true)
-        }
-        _ => match (a.named(), b.named()) {
-            (("True" | "False", []), ("True" | "False", [])) => Some(a == b),
-            (("None", [_]), ("None", [_])) => Some(true),
-            (("Some", [_, x]), ("Some", [_, y])) => equal_values(x, y),
-            (("Some", [_, _]), ("None", [_])) | (("None", [_]), ("Some", [_, _])) => Some(false),
-            _ => None,
-        },
     }
 }

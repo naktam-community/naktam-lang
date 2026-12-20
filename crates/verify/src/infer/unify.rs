@@ -33,9 +33,7 @@ impl Checker {
                 // overloaded primitives with erased domains need conversion.
                 let typed = match &**f {
                     Local(..) => true,
-                    Const(n) => {
-                        self.globals.contains_key(n) || matches!(n.as_str(), "=" | "#concat")
-                    }
+                    Const(n) => self.globals.contains_key(n) || n == "=",
                     _ => false,
                 };
                 if f == g && typed {

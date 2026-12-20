@@ -639,6 +639,9 @@ mod tests {
         assert_eq!(select(c("False")), Some(c("False")));
         // This can happen when normalization runs out of fuel. No local or
         // metavariable is present, but the first pattern might still match.
-        assert_eq!(select(call("==", [Nat(1u8.into()), Nat(1u8.into())])), None);
+        assert_eq!(
+            select(call("#cmp.nat", [Nat(1u8.into()), Nat(1u8.into())])),
+            None
+        );
     }
 }

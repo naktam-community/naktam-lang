@@ -175,6 +175,13 @@ impl Term {
         }
         None
     }
+    fn comparison(&self) -> Option<(&Term, &Term)> {
+        match self.named() {
+            ("#cmp.nat" | "#cmp.text" | "#cmp.bool", [x, y])
+            | ("#cmp.option" | "#cmp.list", [_, _, x, y]) => Some((x, y)),
+            _ => None,
+        }
+    }
 }
 impl fmt::Display for Term {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -201,6 +208,14 @@ impl fmt::Display for Term {
             Lam(_, n, b) => write!(f, "{n} => {b}"),
             Ann(x, _) | Guard(x, _) => x.fmt(f),
             App(g, xs) => {
+                if let Some((x, y)) = self.comparison() {
+                    return write!(f, "{x} == {y}");
+                }
+                if let ("#cmp.not", [t]) = self.named()
+                    && let Some((x, y)) = t.comparison()
+                {
+                    return write!(f, "{x} != {y}");
+                }
                 match self.named() {
                     ("#row.insert", [_, _, k, _, _, Record(patch), base])
                         if let Some(x) = patch.get("value") =>
@@ -240,10 +255,7 @@ impl fmt::Display for Term {
                 }
                 if let Const(op) = &**g
                     && let [a, b] = xs.as_slice()
-                    && matches!(
-                        &**op,
-                        "==" | "!=" | "+" | "-" | "*" | ">" | ">=" | "<" | "<="
-                    )
+                    && matches!(&**op, "+" | "-" | "*" | ">" | ">=" | "<" | "<=")
                 {
                     return write!(f, "{a} {op} {b}");
                 }

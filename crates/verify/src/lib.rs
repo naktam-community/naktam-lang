@@ -55,6 +55,9 @@ fn library() -> anyhow::Result<Program> {
     let names = BTreeMap::from([("subst".into(), "#subst".into())]);
     Resolver::new(0, names, BTreeMap::new()).items(&mut equality)?;
     prelude.items.extend(equality.items);
+    prelude
+        .items
+        .extend(comparison_file(include_str!("compare.nk"))?.items);
     prelude.items.extend(records::ROWS.library.items.clone());
     let pairs = naktam_syntax::parse(include_str!("pairs.nk"))?;
     let certify = naktam_syntax::parse(include_str!("certify.nk"))?;
@@ -77,6 +80,12 @@ fn library() -> anyhow::Result<Program> {
 }
 
 static LIBRARY: LazyLock<Program> = LazyLock::new(|| library().expect("bundled prelude"));
+fn comparison_file(source: &str) -> anyhow::Result<naktam_syntax::File> {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut file = naktam_syntax::parse(source)?;
+    Resolver::new(0, declarations(&file, Some("#cmp")), BTreeMap::new()).items(&mut file)?;
+    Ok(file)
+}
 // Predicate name, infix spelling in core and source, introduction theorem.
 const ORDER: [(&str, &str, &str); 4] = [
     ("Greater", ">", "#order.greater"),
@@ -346,6 +355,7 @@ impl Checker {
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );
         self.assume(&records::ROWS.operations);
+        self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"));
         self.assume(&host::BUILD.inspection);
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));

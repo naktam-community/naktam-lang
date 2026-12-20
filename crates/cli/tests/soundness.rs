@@ -121,10 +121,46 @@ fn computational_equality_agrees_with_evaluation_on_nested_values() {
         ("[Some 1] == [None]", "False"),
         ("Some [1] != Some [1, 2]", "True"),
         (r#"Some ["hi"] != Some ["hi"]"#, "False"),
+        ("Some [True, False] != Some [False, True]", "True"),
+        ("[Some True, None] == [Some True, None]", "True"),
     ] {
         let src = format!("p : ({expr}) === {want}\np = Refl\nmain = {expr}");
         assert_eq!(eval(&src), want);
     }
+}
+
+#[test]
+fn compact_list_comparison_agrees_with_ordinary_recursion() {
+    // An unqualified copy has no fast path. Compare both branches in
+    // conversion and execution, including an explicit element test.
+    let definitions = include_str!("../../verify/src/compare.nk");
+    let src = format!(
+        r#"{definitions}
+eq : Nat -> Nat -> Bool
+eq = x => y => x == y
+same : (xs : List Nat) -> (ys : List Nat) -> Bool
+same = xs => ys => list eq xs ys == (xs == ys)
+cases = [same [] [], same [1] [], same [] [1], same [1, 2] [1, 2], same [1, 2] [1, 3]]
+ok : cases === [True, True, True, True, True]
+ok = Refl
+main = cases"#
+    );
+    assert_eq!(eval(&src), "[True, True, True, True, True]");
+    let xs = (0..512)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_eq!(
+        eval(&format!(
+            "xs = [{xs}]\nok : (xs == xs) === True\nok = Refl\nmain = xs == xs"
+        )),
+        "True"
+    );
+    assert_eq!(
+        eval("xs = foldNat [] (n => acc => listCons n acc) 10000\nmain = xs == xs"),
+        "True"
+    );
+    reject("main = { x = 1 } == { x = 1 }", "computational equality");
 }
 
 #[test]
