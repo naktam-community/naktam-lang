@@ -212,16 +212,21 @@ main = 1"#;
 }
 
 #[test]
+fn weak_order_follows_from_strict_order_or_equality_but_not_conversely() {
+    let src = include_str!("../../../tests/order.nk");
+    assert_eq!(eval(src), "1");
+    for bad in [
+        src.replace("(x > y) -> x >= y", "(x >= y) -> x > y"),
+        src.replace("(x < y) -> x <= y", "(x < y) -> y <= x"),
+        src.replace("(x === y) -> x <= y", "(x === y) -> x < y"),
+    ] {
+        reject(&bad, "cannot establish evidence");
+    }
+}
+
+#[test]
 fn reversed_orders_reuse_symbolic_evidence_and_checked_introductions() {
-    let src = r"strict : (x : Nat) -> (y : Nat) -> (x > y) -> y < x
-strict = x => y => h => evidence
-weak : (x : Nat) -> (y : Nat) -> (x >= y) -> y <= x
-weak = x => y => h => evidence
-fromDifference : (x : Nat) -> (y : Nat) -> (0 === y - x) -> y <= x
-fromDifference = x => y => h => evidence
-positive : (x : Nat) -> (y : Nat) -> (x > 0) -> 0 < (x + y) * x
-positive = x => y => h => evidence
-main = 1";
+    let src = include_str!("../../../tests/order.nk");
     assert_eq!(eval(src), "1");
     for bad in [
         src.replace("y < x", "x < y"),

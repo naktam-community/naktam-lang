@@ -1,0 +1,22 @@
+weakGreater : (x : Nat) -> (y : Nat) -> (x > y) -> x >= y
+weakGreater = x => y => h => evidence
+
+weakLess : (x : Nat) -> (y : Nat) -> (x < y) -> x <= y
+weakLess = x => y => h => evidence
+
+equal : (x : Nat) -> (y : Nat) -> (x === y) -> x <= y
+equal = x => y => h => evidence
+
+strict : (x : Nat) -> (y : Nat) -> (x > y) -> y < x
+strict = x => y => h => evidence
+
+reverseWeak : (x : Nat) -> (y : Nat) -> (x >= y) -> y <= x
+reverseWeak = x => y => h => evidence
+
+fromDifference : (x : Nat) -> (y : Nat) -> (0 === y - x) -> y <= x
+fromDifference = x => y => h => evidence
+
+positive : (x : Nat) -> (y : Nat) -> (x > 0) -> 0 < (x + y) * x
+positive = x => y => h => evidence
+
+main = 1

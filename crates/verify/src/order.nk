@@ -33,6 +33,23 @@ less = x => y => h => h
 atMost : (x : Nat) -> (y : Nat) -> AtLeast y x -> AtMost x y
 atMost = x => y => h => h
 
+-- Weakening needs no arithmetic oracle. In the successor/successor case
+-- both truncated differences reduce to those of the predecessors.
+weaken : (x : Nat) -> (y : Nat) -> Greater x y -> AtLeast x y
+weaken = \{
+  NatZero => y => impossible => impossible (AtLeast 0 y);
+  NatSucc x => \{
+    NatZero => h => Refl;
+    NatSucc y => h => weaken x y h;
+  };
+}
+
+weakenLess : (x : Nat) -> (y : Nat) -> Less x y -> AtMost x y
+weakenLess = x => y => weaken y x
+
+equalAtLeast : (x : Nat) -> (y : Nat) -> (x === y) -> AtLeast x y
+equalAtLeast = x => y => h => subst h (AtLeast x) Refl
+
 addLeft : (x : Nat) -> (y : Nat) -> Greater x 0 -> Greater (x + y) 0
 addLeft = x => \{
   NatZero => hx => hx;

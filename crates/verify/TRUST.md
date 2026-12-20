@@ -96,7 +96,10 @@ and replay checks it again by conversion. There is no predecessor or
 comparison result in the certificate. The `<` and `<=` theorems take proofs
 of `>` and `>=` at swapped operands. Thus `0 < x * y` can reuse the same
 proof of positivity as division, including local premises. Proof search
-only tries these conversions in one direction.
+only tries these conversions in one direction. Separate theorems weaken
+strict comparisons to non-strict comparisons by recursion on the operands,
+and turn equality into non-strict order by substitution. These are Naktam
+proofs, not properties assumed by the search algorithm.
 
 ### Natural arithmetic
 

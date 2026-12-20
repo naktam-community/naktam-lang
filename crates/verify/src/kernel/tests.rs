@@ -633,6 +633,14 @@ both = x => y => hx => hy => 42 / (x * y)"#,
 }
 
 #[test]
+fn weakening_requires_the_specific_library_proofs() {
+    requires_lemmas(
+        include_str!("../../../../tests/order.nk"),
+        &["#order.weaken", "#order.weakenLess", "#order.equalAtLeast"],
+    );
+}
+
+#[test]
 fn introductions_come_from_sealed_signatures_not_the_search_index() {
     let mut env = Checker::default();
     env.prelude();

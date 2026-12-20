@@ -385,7 +385,7 @@ main = {
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](crates/verify/src/pairs.nk) and [certification function](crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](tests/pairs.nk) for examples with data and proofs in either field.
 - Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. `Record s`, `HasField`, `Missing` and `extend` describe generic schemas; concrete schemas are inferred. [`HasField` and `Missing`](crates/verify/src/schema.nk) compare the selected schema with a singleton or an empty row. See [tests/schemas.nk](tests/schemas.nk).
 
-The [order predicates and positivity proofs](crates/verify/src/order.nk) are checked Naktam definitions. For example, proving `5 > 2` uses `NatSucc 2 === 5 - 2`. To prove `x * y > 0` from local evidence, the checker applies the product theorem to proofs of `x > 0` and `y > 0`.
+The [order library](crates/verify/src/order.nk) supplies checked Naktam proofs. For example, proving `5 > 2` uses `NatSucc ((5 - 2) - 1) === 5 - 2`. To prove `x * y > 0`, the checker applies the product theorem to proofs of `x > 0` and `y > 0`. It can also derive `x <= y` from `x < y` or `x === y`, but not the converse. See [tests/order.nk](tests/order.nk).
 
 `All p [x, y]` requires evidence for both `p x` and `p y`. Conversely, given a local proof of `All p [x, y]`, `evidence` can recover either fact. This is how `Requires ["cc", "ld"] keys` lets a function project `inputs.cc` without knowing the entire list of keys. It does not imply membership in a different list.
 
