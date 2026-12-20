@@ -1,6 +1,6 @@
 !{
   P = "Std/Path.nk", Cmd = "Std/Process.nk", B = "Std/Build.nk",
-  L = "Std/List.nk", Task = "Std/Task.nk",
+  BoolOps = "Std/Bool.nk", L = "Std/List.nk", Task = "Std/Task.nk",
 }
 
 -- A staged computation. Only this module introduces instructions or names
@@ -11,6 +11,17 @@ none : Effects
 none = { readWork = False, writeWork = False, writeOutput = False, process = False, parallel = False }
 build : Effects
 build = { readWork = True, writeWork = True, writeOutput = True, process = True, parallel = True }
+
+-- A computation can request fewer effects than its enclosing scope. Joining
+-- the two budgets must not add a single capability to the larger one.
+join : Effects -> Effects -> Effects
+join = x => y => {
+  readWork = BoolOps.or x.readWork y.readWork,
+  writeWork = BoolOps.or x.writeWork y.writeWork,
+  writeOutput = BoolOps.or x.writeOutput y.writeOutput,
+  process = BoolOps.or x.process y.process,
+  parallel = BoolOps.or x.parallel y.parallel,
+}
 
 Unit ::= { Done : Unit; }
 Bytes ::= { Local : Text -> Bytes; }
@@ -27,12 +38,29 @@ emit = \{ Stage f => f; }
 pure : (caps : Effects) -> {a : Type} -> a -> IO caps a
 pure = caps => x => Stage (v => { next = v, result = x, code = "", args = [] })
 
-bind : {caps : Effects} -> {a : Type} -> {b : Type} -> IO caps a -> (a -> IO caps b) -> IO caps b
-bind = first => k => Stage (v => {
+compose : {left : Effects} -> {a : Type} -> {right : Effects} -> {b : Type}
+        -> IO left a -> (a -> IO right b) -> Text -> Fragment b
+compose = first => k => v => {
   x = emit first v;
   y = emit (k x.result) x.next;
   { next = y.next, result = y.result, code = "${x.code}${y.code}", args = L.append x.args y.args }
-})
+}
+
+weaken : (into : Effects) -> {caps : Effects} -> {a : Type} -> IO caps a
+       -> ?{join caps into === into} -> IO into a
+weaken = into => job => Stage (emit job)
+
+stage : (caps : Effects) -> {a : Type} -> (Text -> Fragment a) -> IO caps a
+stage = caps => f => Stage f
+
+-- Sequence different budgets without requiring a caller to choose a common
+-- scope. The continuation still only sees its own declared permissions.
+bindWith : {left : Effects} -> {a : Type} -> {right : Effects} -> {b : Type}
+         -> IO left a -> (a -> IO right b) -> IO (join left right) b
+bindWith = first => k => stage (join left right) (compose first k)
+
+bind : {caps : Effects} -> {a : Type} -> {b : Type} -> IO caps a -> (a -> IO caps b) -> IO caps b
+bind = first => k => Stage (compose first k)
 
 -- All user text (including paths with store context) travels in argv, never
 -- in generated source. ARG expands to a fixed slot, even in loops or children.
@@ -142,7 +170,7 @@ compile = program => {
 {
   Effects = Effects, none = none, build = build,
   IO = IO, Unit = Unit, Done = Done, Bytes = Bytes, Binding = Binding, Set = Set,
-  pure = pure, bind = bind, read = read, replace = replace, text = text,
+  pure = pure, bind = bind, bindWith = bindWith, join = join, weaken = weaken, read = read, replace = replace, text = text,
   write = write, writeWork = writeWork, makeExecutable = makeExecutable,
   readExecutable = readExecutable, writeExecutable = writeExecutable, link = link, alias = alias,
   directory = directory, execute = execute, serial = serial, parallel = parallel,

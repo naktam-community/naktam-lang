@@ -1,5 +1,5 @@
 !{
-  Linux = "Linux.nk",
+  Linux = "Linux.nk", ELF = "Std/ELF.nk",
   A = "Std/Action.nk", Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk",
   L = "Std/List.nk", P = "Std/Path.nk", Task = "Std/Task.nk", Process = "Std/Process.nk",
 }
@@ -29,12 +29,9 @@ installResource = \{
 }
 
 -- Linux-specific output policy is part of the plan, not the interpreter.
-strip = file => tool Linux.strip ["-S", "-p", file]
-fixElf = file => [tool Linux.patchelf ["--shrink-rpath", file], strip file]
-
 publish = name => src => {
-  dest = P.bin P.output name;
-  listCons (A.Publish src dest) (fixElf (B.destination dest))
+  exe = ELF.Executable src (P.bin P.output name);
+  [ELF.install exe, ELF.shrink Linux.kit exe, ELF.strip Linux.kit exe]
 }
 
 schedule : Text -> C.Executable host -> List Resource -> Task.Plan A.Action
@@ -51,10 +48,10 @@ installLibraries = kind => names => {
   dest = P.file lib;
   alias = name => A.Symlink (dest names.shared) (dest name);
   links = (\{ True => []; False => [alias names.soname]; }) (names.shared == names.soname);
-  archive = [A.Install (P.file P.work names.archive) (dest names.archive),
-    strip (B.destination (dest names.archive))];
-  shared = L.concat [[A.InstallLibrary (P.file P.work names.shared) (dest names.shared)],
-    fixElf (B.destination (dest names.shared)), [alias names.link], links];
+  ar = ELF.Static (P.file P.work names.archive) (dest names.archive);
+  so = ELF.Library (P.file P.work names.shared) (dest names.shared);
+  archive = [ELF.install ar, ELF.strip Linux.kit ar];
+  shared = L.append [ELF.install so, ELF.shrink Linux.kit so, ELF.strip Linux.kit so, alias names.link] links;
   L.append ((\{ True => archive; False => []; }) (Lib.hasArchive kind))
     ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }

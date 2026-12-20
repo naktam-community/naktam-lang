@@ -27,10 +27,14 @@ rewriteEdit = (edit : F.Rewrite) => (\{
   F.Template src dest changes => rewriteFile src dest changes;
 }) edit
 
-copy = src => dest => IO.bind (IO.read caps src) (IO.writeWork caps dest)
-install = src => dest => IO.bind (IO.read caps src) (IO.write caps dest)
+reading = override IO.none { readWork = True }
+writing = override IO.none { writeOutput = True }
+copy = src => dest => IO.weaken caps (IO.bindWith (IO.read reading src)
+  (IO.writeWork (override IO.none { writeWork = True }) dest))
+install = src => dest => IO.weaken caps (IO.bindWith (IO.read reading src) (IO.write writing dest))
 installLibrary = src => dest => IO.bind (install src dest) (done => IO.makeExecutable caps dest)
-publish = src => dest => IO.bind (IO.readExecutable caps src) (IO.writeExecutable caps dest)
+publish = src => dest => IO.weaken caps (IO.bindWith (IO.readExecutable reading src) (IO.writeExecutable writing dest))
+script = src => dest => IO.weaken caps (IO.bindWith (IO.read reading src) (IO.writeExecutable writing dest))
 write = dest => content => IO.bind (IO.text caps content) (IO.write caps dest)
 
 program : Task.Plan Action -> Action
@@ -39,6 +43,6 @@ program = steps => IO.schedule caps steps
 {
   Action = Action, Binding = IO.Binding, Set = IO.Set, Execute = execute, run = run,
   Rewrite = rewriteEdit, Copy = copy, Install = install, InstallLibrary = installLibrary,
-  Publish = publish, Write = write, Directory = IO.directory caps,
+  Publish = publish, InstallScript = script, Write = write, Directory = IO.directory caps,
   Symlink = IO.link caps, Alias = IO.alias caps, program = program,
 }

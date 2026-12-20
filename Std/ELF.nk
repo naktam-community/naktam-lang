@@ -1,0 +1,49 @@
+!{
+  A = "Std/Action.nk", B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  TC = "Std/Toolchain.nk", T = "Std/Platform.nk",
+}
+
+-- Keep the work and output paths together. Archives contain relocatable
+-- objects, but unlike programs and shared objects have no dynamic section.
+Kind ::= { Program : Kind; Shared : Kind; Archive : Kind; }
+Product : Kind -> Type
+Product ::= {
+  Executable : P.Path P.Work P.Executable -> P.Path P.Output P.Executable -> Product Program;
+  Library : P.Path P.Work P.File -> P.Path P.Output P.File -> Product Shared;
+  Static : P.Path P.Work P.File -> P.Path P.Output P.File -> Product Archive;
+}
+
+install : {kind : Kind} -> Product kind -> A.Action
+install = \{
+  Executable src dest => A.Publish src dest;
+  Library src dest => A.InstallLibrary src dest;
+  Static src dest => A.Install src dest;
+}
+
+destination : {kind : Kind} -> Product kind -> Text
+destination = \{
+  Executable _ dest => B.destination dest;
+  Library _ dest => B.destination dest;
+  Static _ dest => B.destination dest;
+}
+
+strip : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "strip" tools}
+      -> {kind : Kind} -> Product kind -> A.Action
+strip = kit => product => A.run (Cmd.command (TC.resolve kit TC.Strip) ["-S", "-p", destination product])
+
+dynamic : Kind -> Bool
+dynamic = \{ Program => True; Shared => True; Archive => False; }
+
+shrink : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "patchelf" tools}
+       -> {kind : Kind} -> Product kind -> ?{dynamic kind === True} -> A.Action
+shrink = kit => product => A.run (Cmd.command (TC.resolve kit TC.PatchElf) ["--shrink-rpath", destination product])
+
+-- Nix's compiler wrapper takes its search directory via NIX_LDFLAGS.
+wrapperRpath : P.Path P.Output P.Directory -> Text
+wrapperRpath = dir => "-rpath ${B.destination dir}"
+
+{
+  Kind = Kind, Program = Program, Shared = Shared, Archive = Archive, Product = Product,
+  Executable = Executable, Library = Library, Static = Static,
+  install = install, strip = strip, shrink = shrink, wrapperRpath = wrapperRpath,
+}

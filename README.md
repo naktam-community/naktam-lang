@@ -147,6 +147,8 @@ ls -l result/lib
 
 [OggRecipe.nk](pkgs/OggRecipe.nk) builds just the shared library and runs both upstream self-tests. It separates the source version (`1.3.6`) from the library filename (`libogg.so.0.8.6`) and SONAME (`libogg.so.0`). `S.staticLibrary ogg` is a type error because the installed linkage is `Lib.Shared`. `libvorbis` asks for evidence that the provider includes a shared library and all three Ogg headers. It accepts a dual provider too.
 
+[Std.ELF](Std/ELF.nk) pairs each product’s working and installed paths. `ELF.install` sets executable permissions for programs and shared libraries, but not archives. All three can be stripped; `ELF.shrink` requires a dynamic product and a kit with `patchelf`. `ELF.wrapperRpath` takes an output directory, not a file or an arbitrary string. These checks describe the plan, not the bytes of the files.
+
 ### Tools and tests built with a library
 
 `Native.Suite kind` describes a group of C programs that use one of the package's installed libraries. `Lib.useArchive kind` requires evidence that the producer builds an archive; `Lib.useShared kind` requires a shared object. These selections are also used by the library targets in [CMakeExport.nk](pkgs/CMakeExport.nk). For example, `Lib.useArchive Lib.Shared` fails before any derivation is registered.
@@ -172,6 +174,8 @@ main = {
 ```
 
 This prints generated C++17 source and two arguments. It never opens `notes`, creates `copy` or starts a process. Remove `writeOutput` and verification fails. The continuation receives an opaque `Bytes` value representing a local in the generated program, not the contents of a file on the evaluator's machine. It can use that same read more than once. This is staged IO, not a general runtime evaluator for arbitrary Naktam functions. Only a computation returning `Unit` can become a builder.
+
+When the steps have different budgets, `I.bindWith (I.read r src) (I.write w dest)` has budget `I.join r w`, the field-wise union. `I.weaken I.build job` embeds the result in a larger budget without emitting any instructions. It requires evidence that joining the old budget into the new one leaves the new one unchanged. Weakening a copy to a read-only budget fails.
 
 [Std.Action](Std/Action.nk) implements installation, publication, rewriting and other package operations as compositions of these effects. `A.Action` is `IO.IO IO.build IO.Unit`. `A.program` lowers a `Task.Plan A.Action` to a single computation. `IO.compile` generates direct calls and control flow, **not** an instruction stream for a separate interpreter. All paths, flags, substitutions, environment bindings and other input data stay in separate argv slots with their Nix references. The compiler assigns static argument indices and checks the argument count before execution. No input text is interpolated into code.
 
@@ -343,11 +347,12 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
+| [Std.ELF](Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
-| [Std.IO](Std/IO.nk) | `Effects`, `none`, `build`, `IO`, `Unit`, `Bytes`, `pure`, `bind`, `read`, `write`, `writeWork`, `replace`, `execute`, `serial`, `parallel`, `schedule`, `compile` |
-| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `program` |
+| [Std.IO](Std/IO.nk) | `Effects`, `none`, `build`, `IO`, `Unit`, `Bytes`, `pure`, `bind`, `bindWith`, `join`, `weaken`, `read`, `write`, `writeWork`, `replace`, `execute`, `serial`, `parallel`, `schedule`, `compile` |
+| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `InstallScript`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `program` |
 | [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |

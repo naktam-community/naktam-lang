@@ -33,6 +33,7 @@ modules!(
     "Bool",
     "Build",
     "C",
+    "ELF",
     "Equality",
     "File",
     "IO",

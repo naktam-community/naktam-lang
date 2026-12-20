@@ -1,5 +1,5 @@
 !{
-  Runtime = "Runtime.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk",
+  Runtime = "Runtime.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", ELF = "Std/ELF.nk", P = "Std/Path.nk",
 }
 
 -- This is the entire search path for native builds, not the bootstrap PATH.
@@ -10,7 +10,7 @@ kit = TC.kit host tools
 
 -- These markers select the host wrapper flags on the pinned GNU toolchain.
 -- A different target needs its own adapter, not just a different system name.
-libdir = B.destination (P.dir P.output "lib")
+libdir = P.dir P.output "lib"
 environment = (policy : TC.Hardening) => (runtime : Runtime.Runtime (T.Linux T.X86_64) tools) =>
   (seed : Text) => {
     PATH = P.render (Runtime.searchPath runtime),
@@ -20,12 +20,11 @@ environment = (policy : TC.Hardening) => (runtime : Runtime.Runtime (T.Linux T.X
     NIX_ENFORCE_PURITY = "1", NIX_ENFORCE_NO_NATIVE = "1",
     SOURCE_DATE_EPOCH = "315532800", TZ = "UTC",
     NIX_CFLAGS_COMPILE = "-frandom-seed=${seed}",
-    NIX_LDFLAGS = "-rpath ${libdir}",
+    NIX_LDFLAGS = ELF.wrapperRpath libdir,
   }
 
 {
   host = host, tools = tools, kit = kit, environment = environment TC.hardened,
   cc = TC.compiler kit TC.CC, gcc = TC.compiler kit TC.GCC, ar = TC.archiver kit TC.Ar,
-  strip = TC.resolve kit TC.Strip, patchelf = TC.resolve kit TC.PatchElf,
   cmp = TC.resolve kit TC.Compare, gzip = TC.resolve kit TC.Gzip,
 }

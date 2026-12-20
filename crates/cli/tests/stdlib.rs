@@ -569,3 +569,86 @@ main = {expr}"#
         reject(&src(expr), message);
     }
 }
+
+#[test]
+fn io_composition_unions_requirements_and_weakening_only_adds_permissions() {
+    let src = |expr: &str| {
+        format!(
+            r#"!{{ I = "Std/IO.nk", P = "Std/Path.nk" }}
+r = override I.none {{ readWork = True }}
+w = override I.none {{ writeOutput = True }}
+copy : I.IO (override r {{ writeOutput = True }}) I.Unit
+copy = I.bindWith (I.read r (P.file P.work "src")) (I.write w (P.file P.output "dest"))
+main = {expr}"#
+        )
+    };
+    assert_eq!(
+        eval(&src("I.compile (I.weaken I.build copy)")),
+        eval(&src("I.compile copy"))
+    );
+    assert_eq!(
+        eval(&src("(I.compile copy).args")),
+        r#"["./src", "./dest"]"#
+    );
+    for caps in ["r", "w", "I.none"] {
+        reject(
+            &src(&format!("I.weaken {caps} copy")),
+            "cannot establish evidence",
+        );
+    }
+    for field in [
+        "readWork",
+        "writeWork",
+        "writeOutput",
+        "process",
+        "parallel",
+    ] {
+        reject(
+            &src(&format!(
+                "I.weaken (override I.build {{ {field} = False }}) (I.pure I.build I.Done)"
+            )),
+            "cannot establish evidence",
+        );
+    }
+}
+
+#[test]
+fn elf_installation_distinguishes_archives_dynamic_images_and_scripts() {
+    let src = |expr: &str| {
+        format!(
+            r#"!{{ E = "Std/ELF.nk", P = "Std/Path.nk", TC = "Std/Toolchain.nk",
+  T = "Std/Platform.nk", A = "Std/Action.nk", I = "Std/IO.nk" }}
+host = T.Linux T.X86_64
+kit = TC.kit host ["patchelf", "strip"]
+src = P.file P.work "lib"
+dest = P.file P.output "lib"
+ar = E.Static src dest
+so = E.Library src dest
+exe = E.Executable (P.executable P.work "tool") (P.bin P.output "tool")
+main = {expr}"#
+        )
+    };
+    for product in ["exe", "ar", "so"] {
+        let code = eval(&src(&format!("(I.compile (E.install {product})).source")));
+        assert_eq!(code.contains("0755"), product != "ar");
+        check(&src(&format!("E.strip kit {product}"))).unwrap();
+        if product != "ar" {
+            check(&src(&format!("E.shrink kit {product}"))).unwrap();
+        }
+    }
+    reject(&src("E.shrink kit ar"), "cannot establish evidence");
+    reject(&src("E.strip (TC.kit host []) so"), r#"Member "strip""#);
+    reject(
+        &src("E.shrink (TC.kit host []) exe"),
+        r#"Member "patchelf""#,
+    );
+    for expr in [
+        "E.Static dest src",
+        "E.Executable src dest",
+        "E.wrapperRpath dest",
+        "E.strip kit dest",
+        "A.InstallScript src dest",
+    ] {
+        reject(&src(expr), "Type mismatch");
+    }
+}
