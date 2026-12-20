@@ -53,6 +53,12 @@ private def swapPairs : List Nat → List Nat
   | x :: y :: rest => y :: x :: swapPairs rest
   | xs => xs
 
+-- In the selector fixtures v0 is List, v1 is Bool.
+private def alternating : Nat → Term
+  | 0 => .nat
+  | 1 => .var 1
+  | n+2 => .app (.var 0) (alternating n)
+
 private def compareCase (fields : List String) : Option Bool := do
   match fields with
   | ["check", result, t, a] =>
@@ -69,6 +75,10 @@ private def compareCase (fields : List String) : Option Bool := do
     guard (table == "true" || table == "false")
     let expected := Data.indexedSignature (.var 0) (table == "true")
     return toString (expected == (← parseTerm signature)) == ok
+  | ["selector", depth, slot, got] =>
+    let n ← depth.toNat?
+    let entries := [alternating n, alternating (n-1)]
+    return Data.selectType entries (← slot.toNat?) == (← parseTerm got)
   | ["law", op, i, j, got] =>
     let atoms : List Arithmetic.Expr := [.lit 0, .lit 1, .lit 2, .var 0, .var 1]
     let x ← atoms[← i.toNat?]?

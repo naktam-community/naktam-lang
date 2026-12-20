@@ -74,6 +74,10 @@ fn library() -> anyhow::Result<Program> {
     names.insert("nonzero".into(), "#order.nonzero".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut index)?;
     prelude.items.extend(index.items);
+    let mut history = naktam_syntax::parse(include_str!("history.nk"))?;
+    Resolver::new(0, declarations(&history, Some("#history")), BTreeMap::new())
+        .items(&mut history)?;
+    prelude.items.extend(history.items);
     prelude
         .items
         .extend(comparison_file(include_str!("compare.nk"))?.items);

@@ -165,34 +165,19 @@ impl History {
         kind == Elimination::Induct && !self.is_empty()
     }
 
-    // A record of proofs still lives in Type. Keep induction in Prop by
-    // passing its table to a continuation: ∀ P : Prop, (Table -> P) -> P.
-    // No consumer can recover the table as computational data.
-    pub(super) fn proposition(env: &Checker, table: Term) -> Term {
-        let i = env.id();
-        let p = Local(i, String::new());
-        Pi(
-            Mode::Explicit,
-            i,
-            String::new(),
-            Box::new(c("Prop")),
-            Box::new(arrow(arrow(table, p.clone()), p)),
-        )
-    }
-
-    // Unpack each child only inside the proof of P. The matrix uses the
-    // bound records exactly as in computational history, including when a
-    // nested split moves their types through another motive.
-    pub(super) fn introduce(env: &Checker, table: Term, records: Vec<Term>) -> Term {
-        let p = env.var();
-        let k = env.var();
-        let proofs: Vec<_> = records.iter().map(|_| env.var()).collect();
-        let mut body = k.clone().app(table);
-        for (proof, record) in proofs.iter().zip(records).rev() {
-            let continuation = lambdas([record].into_iter(), body);
-            body = proof.clone().app(p.clone()).app(continuation);
+    // The checked library sequences the proof continuations. Supply the
+    // actual fiber of each child and the specialized result record type.
+    pub(super) fn introduce(env: &Checker, table: Term, ty: Term, children: &[Column]) -> Term {
+        let proofs: Vec<_> = children.iter().map(|_| env.var()).collect();
+        let mut body = call("#history.hide", [ty.clone(), table]);
+        for (proof, child) in proofs.iter().zip(children).rev() {
+            let continuation = lambdas([child.value.clone()].into_iter(), body);
+            body = call(
+                "#history.bind",
+                [child.ty.clone(), ty.clone(), proof.clone(), continuation],
+            );
         }
-        lambdas(proofs.into_iter().chain([p, k]), body)
+        lambdas(proofs.into_iter(), body)
     }
 
     fn label(path: &[usize]) -> String {
@@ -266,24 +251,23 @@ impl History {
             return body;
         }
         if kind == Elimination::Family {
-            // Type cannot be a record field. Build a finite selector using
-            // ordinary Nat elimination. Unreachable paths and out-of-range
-            // queries get a total small default, never a fabricated type.
-            let mut rest: Option<Term> = None;
-            for path in self.0.iter().rev() {
+            // Generate only the slot order and child references. The
+            // checked library defines both Nat handlers and the default.
+            // Delay *both* arguments: otherwise conversion may recursively
+            // force the next slot even for a read at zero.
+            return self.0.iter().rev().fold(c("#history.empty"), |rest, path| {
                 let value = match path.split_first() {
                     None => body.clone(),
                     Some((i, tail)) if *i < ih.len() => self.read(&ih[*i], tail, kind),
-                    _ => c("Nat"),
+                    _ => c("#history.empty").app(Nat(0u8.into())),
                 };
                 let n = env.var();
-                let next = rest.map_or_else(|| c("Nat"), |f| f.app(n.clone()));
-                rest = Some(call(
-                    "#family.Nat",
-                    [value, lambdas([n, env.var()].into_iter(), next)],
-                ));
-            }
-            return rest.expect("nonempty history");
+                let tail = lambdas([n.clone()].into_iter(), rest.app(n));
+                call(
+                    "#history.push",
+                    [Lam(env.id(), String::new(), Box::new(value)), tail],
+                )
+            });
         }
         // A missing child means the corresponding pattern cannot match.
         // Use the current result as a total, unforced default for that slot.

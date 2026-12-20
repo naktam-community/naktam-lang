@@ -190,7 +190,7 @@ impl Matrix<'_> {
         let proof_table = root && self.calls.history.erased(self.kind);
         let mut result = if proof_table {
             self.plan.probe = true;
-            History::proposition(env, history.clone())
+            c("#history.Hidden").app(history.clone())
         } else {
             history.clone()
         };
@@ -343,7 +343,7 @@ impl Matrix<'_> {
                 body = self.calls.history.pack(env, body, &ih, self.kind);
             }
             body = if proof_table {
-                History::introduce(env, body, ih)
+                History::introduce(env, body, specialize(&history, &handler.node), &hypotheses)
             } else {
                 lambdas(ih.into_iter(), body)
             };

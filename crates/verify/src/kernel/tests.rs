@@ -1533,6 +1533,9 @@ fn proof_history_cannot_read_the_child_instead_of_the_grandchild() {
             }
             let body = &core.defs["lengthProof"];
             assert!(body.references_global("inductD"));
+            for helper in ["#history.Hidden", "#history.hide", "#history.bind"] {
+                assert!(body.references_global(helper));
+            }
             assert!(!body.any(&|t| matches!(t, Case(..))));
             let changed = corrupt(body);
             core.defs.insert("lengthProof".into(), changed);
@@ -1725,8 +1728,11 @@ fn a_corrupt_table_cannot_return_the_universe() {
         include_str!("../../../../tests/families.nk"),
         |core| {
             fn corrupt(t: &Term) -> Term {
-                if let ("#family.Nat", [_, next]) = t.named() {
-                    return call("#family.Nat", [c("Type"), next.clone()]);
+                if let ("#history.push", [Lam(id, ..), next]) = t.named() {
+                    return call(
+                        "#history.push",
+                        [Lam(*id, String::new(), Box::new(c("Type"))), next.clone()],
+                    );
                 }
                 t.map_children(corrupt)
             }

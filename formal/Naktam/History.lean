@@ -79,6 +79,23 @@ def selectType : List Term → Nat → Term
   | x :: _, 0 => x
   | _ :: rest, i+1 => selectType rest i
 
+/-- `history.nk` takes two suspended arguments to avoid evaluating a
+    descendant slot when the current result is requested. -/
+def pushType (first rest : Nat → Term) : Nat → Term
+  | 0 => first 0
+  | n+1 => rest n
+
+def compileTypes (xs : List (Nat → Term)) : Nat → Term :=
+  xs.foldr pushType (fun _ => .nat)
+
+theorem compileTypes_select (xs : List (Nat → Term)) (i : Nat) :
+    compileTypes xs i = selectType (xs.map (fun f => f 0)) i := by
+  induction xs generalizing i with
+  | nil => rfl
+  | cons f xs ih => cases i with
+    | zero => rfl
+    | succ i => exact ih i
+
 theorem selectType_lookup (xs : List Term) (i : Nat) :
     selectType xs i = xs[i]?.getD .nat := by
   induction xs generalizing i with
@@ -175,6 +192,11 @@ namespace ProofHistory
     access to it only to prove a proposition. -/
 def Hidden (T : Type) : Prop := ∀ P : Prop, (T → P) → P
 
+theorem hide {A : Type} (x : A) : Hidden A := fun _ k => k x
+
+theorem bind {A B : Type} (h : Hidden A) (f : A → Hidden B) : Hidden B :=
+  fun p k => h p (fun x => f x p k)
+
 /-- Unpack the finitely many child records inside a single continuation.
     Plain arguments contribute no induction hypotheses. -/
 theorem gather {T : Value → Type} (args : Args)
@@ -210,8 +232,8 @@ theorem induction {T : Value → Type} {P : Value → Prop}
       (∀ i v, childAt args i = some v → T v) → T (.node tag args))
     (read : ∀ v, T v → P v) (v : Value) (h : Valid d v) : P v := by
   apply eliminate (P := fun x => Hidden (T x)) _ v h (P v) (read v)
-  intro tag args valid ih goal k
-  exact gather args ih goal (fun tables => k (pack tag args valid tables))
+  intro tag args valid ih
+  exact bind (gather args ih) (fun tables => hide (pack tag args valid tables))
 
 end ProofHistory
 end Naktam.Data

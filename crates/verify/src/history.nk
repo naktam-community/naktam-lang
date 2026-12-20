@@ -1,0 +1,20 @@
+-- A finite selector can return a small type, but Type cannot itself be
+-- stored in a record. Missing entries and out-of-range reads default to Nat.
+empty : Nat -> Type
+empty = i => Nat
+
+push : (Nat -> Type) -> (Nat -> Type) -> Nat -> Type
+push = first => rest => \{
+  NatZero => first 0;
+  NatSucc n => rest n;
+}
+
+-- A proof history is available to a consumer of propositions only.
+Hidden : Type -> Prop
+Hidden = a => (p : Prop) -> (a -> p) -> p
+
+hide : {a : Type} -> a -> Hidden a
+hide = x => p => k => k x
+
+bind : {a : Type} -> {b : Type} -> Hidden a -> (a -> Hidden b) -> Hidden b
+bind = h => f => p => k => h p (x => f x p k)

@@ -30,6 +30,7 @@ open Naktam
 #print axioms Data.family_no_resize
 #print axioms Data.fold_node
 #print axioms Data.history_read
+#print axioms Data.compileTypes_select
 #print axioms Data.selectType_history
 #print axioms Data.Dependent.history_read
 #print axioms Data.ProofHistory.induction

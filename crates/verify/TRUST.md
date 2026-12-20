@@ -446,8 +446,9 @@ the fields they depend on. Replay must check each projected suffix's type.
 
 For [deep proofs](../../tests/proof-descent.nk), a record `T` of proofs is
 still a type. To keep the motive in `Prop`, each induction hypothesis has
-type `(p : Prop) -> (T -> p) -> p`. The handler opens the child records
-inside the continuation, packs a new record and passes it onward. The final
+type `Hidden T`, defined as `(p : Prop) -> (T -> p) -> p`. The
+[checked history library](src/history.nk) supplies `bind` to open each
+child record inside the continuation and `hide` to return the new record. The final
 consumer reads the empty path. No proof is eliminated into data.
 
 [History.lean](../../formal/Naktam/History.lean) proves the path lookup
@@ -459,7 +460,8 @@ distinguishes child ordinals from hidden and plain fields.
 For [deep type-valued results](../../tests/families.nk), a record would
 have to contain `Type`. Instead `#familyTable.D` returns a selector. The
 empty path gets slot zero, then the other paths in lexicographic order.
-Each handler builds its selector with `#family.Nat`; a nonempty path reads
+Each handler applies `#history.push` to suspended entries. Its checked
+Naktam body uses `#family.Nat`; a nonempty path reads
 the suffix slot from the corresponding child hypothesis. Missing children
 and out-of-range slots default to `Nat`. Even a wrong slot must return a
 small type. This checks typing, not agreement with the source equations.

@@ -35,3 +35,12 @@ unitAcross : (n : Nat) -> D (1 * n) -> D (n - 0)
 unitAcross = n => d => d
 unitValue : D 2
 unitValue = unitAcross 2 (S (S Z))
+
+Indexed : {n : Nat} -> D n -> Type
+Indexed = \{
+  Z => Nat;
+  S Z => Bool;
+  S (S x) => List (Indexed x);
+}
+indexedOdd : Indexed (S (S (S (S (S Z)))))
+indexedOdd = [[True]]

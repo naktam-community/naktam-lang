@@ -38,6 +38,14 @@ fn judgment(out: &mut String, base: &Checker, t: &Term, a: &Term) -> bool {
 }
 
 fn judgments(out: &mut String, base: &Checker) {
+    for name in ["#history.Hidden", "#history.hide", "#history.bind"] {
+        assert!(judgment(
+            out,
+            base,
+            &base.defs[name],
+            &base.nf(&base.globals[name].ty)
+        ));
+    }
     // Exercise actual elaborated definitions including the private #subst rule.
     for name in ["cast", "transport", "rewrite"] {
         assert!(judgment(
@@ -322,6 +330,44 @@ fn indexed_families(out: &mut String, base: &Checker) {
             .unwrap();
         }
         core.globals.get_mut(&name).unwrap().ty = original;
+    }
+}
+
+// Read every slot of the actual lowered recurrence, not only the empty
+// path exposed by the source definition. Abstract Bool and List as globals
+// in the external telescope of the logical fragment.
+fn selectors(out: &mut String, base: &Checker) {
+    let p = bundled(include_str!("../../../../tests/families.nk")).unwrap();
+    let env = base.checked_library(&p).unwrap();
+    assert!(env.defs["Indexed"].references_global("#history.push"));
+    assert!(env.defs["#history.push"].references_global("#family.Nat"));
+    let boolean = env.id();
+    let list = env.id();
+    fn project(t: &Term, boolean: Id, list: Id) -> Term {
+        match t {
+            Const(n) if n == "List" => Local(list, n.clone()),
+            Const(n) if n == "Bool" => Local(boolean, n.clone()),
+            _ => t.map_children(|x| project(x, boolean, list)),
+        }
+    }
+    let mut value = c("Z");
+    for n in 0..=10u8 {
+        let size = Nat(n.into());
+        let mut term = env.expose_alias(&call("Indexed", [size.clone(), value.clone()]));
+        assert_eq!(term.named().0, "#familyTable.D");
+        let App(_, args) = &mut term else { panic!() };
+        assert_eq!(args.pop(), Some(Nat(0u8.into())));
+        for slot in [0u8, 1, 2, 99] {
+            let query = term.clone().app(Nat(slot.into()));
+            let got = env.nf(&query);
+            assert!(
+                !got.references_global("#history.push"),
+                "stuck at {n},{slot}"
+            );
+            let output = encode(&project(&got, boolean, list), &[boolean, list]);
+            writeln!(out, "selector\t{n}\t{slot}\t{output}").unwrap();
+        }
+        value = call("S", [size, value]);
     }
 }
 
@@ -705,6 +751,7 @@ fn emit_formal_cases() {
     judgments(&mut out, &base);
     families(&mut out, &base);
     indexed_families(&mut out, &base);
+    selectors(&mut out, &base);
     dependent_transport(&mut out, &base);
     equality_proofs(&mut out, &base);
     symbolic(&mut out, &base);
