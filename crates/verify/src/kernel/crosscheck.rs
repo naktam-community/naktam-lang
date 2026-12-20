@@ -340,7 +340,9 @@ fn dependent_transport(out: &mut String, base: &Checker) {
                     .fold(base.hints.equality_bodies["sym"].clone(), Term::app);
                 project(base, &base.expose_alias(&body), i, h)
             }
-            ("transport" | "rewrite", _) => project(base, &base.expose_alias(t), i, h),
+            ("transport" | "rewrite" | "#index.pull" | "#index.pullProof", _) => {
+                project(base, &base.expose_alias(t), i, h)
+            }
             _ => t.map_children(|x| project(base, x, i, h)),
         }
     }
@@ -480,6 +482,30 @@ fn coverage(out: &mut String, base: &Checker) {
         }
         let result = base.covered(&c("Nat"), &arms);
         writeln!(out, "covered\t{result}\t{tags}").unwrap();
+    }
+}
+
+// Compare the actual table of checked conclusions, independently of
+// literal computation. Include overlapping patterns and unmatched inputs.
+fn symbolic(out: &mut String, base: &Checker) {
+    let atoms = [
+        Nat(0u8.into()),
+        Nat(1u8.into()),
+        Nat(2u8.into()),
+        Local(base.id(), "x".into()),
+        Local(base.id(), "y".into()),
+    ];
+    for op in ["+", "-", "*"] {
+        for (i, x) in atoms.iter().enumerate() {
+            for (j, y) in atoms.iter().enumerate() {
+                let result = base.rewrite(op, &[x.clone(), y.clone()]);
+                let result = result.map_or_else(
+                    || "none".into(),
+                    |v| atoms.iter().position(|a| *a == v).unwrap().to_string(),
+                );
+                writeln!(out, "law\t{op}\t{i}\t{j}\t{result}").unwrap();
+            }
+        }
     }
 }
 
@@ -681,6 +707,7 @@ fn emit_formal_cases() {
     indexed_families(&mut out, &base);
     dependent_transport(&mut out, &base);
     equality_proofs(&mut out, &base);
+    symbolic(&mut out, &base);
     numbers(&mut out, &base);
     lists(&mut out, &base);
     rows(&mut out);

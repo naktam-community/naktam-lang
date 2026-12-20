@@ -3,7 +3,7 @@ import Naktam.Arithmetic
 namespace Naktam.Arithmetic
 
 /-- Open arithmetic before evaluating unknown operands. The separate
-    simplifier may use the four equations from natural-laws.nk. -/
+    simplifier may use the six equations from natural-laws.nk. -/
 inductive Expr where
   | var (i : Nat)
   | lit (n : Nat)
@@ -24,6 +24,8 @@ def eval (ρ : Nat → Nat) : Expr → Nat
 def rewrite : Expr → Expr
   | .plus (.lit 0) b => b
   | .times (.lit 0) _ => .lit 0
+  | .times (.lit 1) b => b
+  | .times a (.lit 1) => a
   | .minus a (.lit 0) => a
   | .minus a b => if a = b then .lit 0 else .minus a b
   | t => t

@@ -33,34 +33,15 @@ const OPERATIONS: &str = concat!(
 pub(super) static NATURALS: LazyLock<Program> =
     LazyLock::new(|| program(OPERATIONS).expect("natural operations"));
 
-// Only contract a binary operation to zero or a matched operand. This
-// fragment needs neither recursive rewriting nor substitution under binders.
-#[derive(Clone)]
-enum Pattern {
-    ZeroLeft,
-    ZeroRight,
-    Same,
-}
-
-impl Pattern {
-    // Use the same matcher on the proof statement and at the use site.
-    fn bind<'a>(&self, x: &'a Term, y: &'a Term) -> Option<&'a Term> {
-        let zero = BigUint::default();
-        match self {
-            Self::ZeroLeft if matches!(x, Nat(n) if n == &zero) => Some(y),
-            Self::ZeroRight if matches!(y, Nat(n) if n == &zero) => Some(x),
-            Self::Same if x == y => Some(x),
-            _ => None,
-        }
-    }
-}
-
+// A checked law is a flat pattern with one bound natural, possibly
+// repeated. None denotes that parameter; Some denotes a fixed literal.
+// No expansion or substitution under a binder is possible.
 #[derive(Clone)]
 pub(super) struct Law {
     theorem: String,
     op: String,
-    pattern: Pattern,
-    returns_zero: bool,
+    inputs: [Option<BigUint>; 2],
+    output: Option<BigUint>,
 }
 
 impl Law {
@@ -77,31 +58,40 @@ impl Law {
         if **domain != c("Nat") || carrier != domain.as_ref() {
             return None;
         }
-        let pattern = [Pattern::ZeroLeft, Pattern::ZeroRight, Pattern::Same]
-            .into_iter()
-            .find(|p| matches!(p.bind(x, y), Some(Local(j, _)) if i == j))?;
-        let zero = Nat(BigUint::default());
-        if !matches!(rhs, Local(j, _) if i == j) && rhs != &zero {
+        let atom = |t: &Term| match t {
+            Local(j, _) if i == j => Some(None),
+            Nat(k) => Some(Some(k.clone())),
+            _ => None,
+        };
+        let inputs = [atom(x)?, atom(y)?];
+        if inputs.iter().all(Option::is_some) {
             return None;
         }
         Some(Self {
             theorem: format!("#law.{name}"),
             op: op.into(),
-            pattern,
-            returns_zero: rhs == &zero,
+            inputs,
+            output: atom(rhs)?,
         })
     }
 
-    fn reduce(&self, op: &str, x: &Term, y: &Term) -> Option<Term> {
-        if self.op != op {
+    // Return the very argument used to simplify the expression. Witness
+    // generation must not reinterpret the statement or guess an operand.
+    fn apply<'a>(&self, op: &str, x: &'a Term, y: &'a Term) -> Option<(&'a Term, Term)> {
+        if op != self.op {
             return None;
         }
-        let value = self.pattern.bind(x, y)?;
-        Some(if self.returns_zero {
-            Nat(BigUint::default())
-        } else {
-            value.clone()
-        })
+        let mut arg = None;
+        for (pattern, value) in self.inputs.iter().zip([x, y]) {
+            match pattern {
+                Some(k) if !matches!(value, Nat(n) if n == k) => return None,
+                Some(_) => (),
+                None if arg.is_some_and(|v| v != value) => return None,
+                None => arg = Some(value),
+            }
+        }
+        let arg = arg?;
+        Some((arg, self.output.clone().map_or_else(|| arg.clone(), Nat)))
     }
 }
 
@@ -213,13 +203,12 @@ impl Checker {
             let (op, [x, y]) = lhs.named() else {
                 return None;
             };
-            let law = laws
-                .iter()
-                .find(|l| l.reduce(op, x, y).as_ref() == Some(rhs))?;
-            let arg @ Local(..) = law.pattern.bind(x, y)? else {
-                return None;
-            };
-            Some(c(&law.theorem).app(arg.clone()))
+            laws.iter().find_map(|law| {
+                let (arg @ Local(..), result) = law.apply(op, x, y)? else {
+                    return None;
+                };
+                (result == *rhs).then(|| c(&law.theorem).app(arg.clone()))
+            })
         };
         direct(left, right)
             .or_else(|| {
@@ -231,7 +220,14 @@ impl Checker {
                 if goal.metas() {
                     return None;
                 }
-                self.rewrite_goal(goal, 16)
+                let simple = self.simplify(goal);
+                let ("=", [_, x, y]) = simple.named() else {
+                    return None;
+                };
+                if !self.defeq(x, y) {
+                    return None;
+                }
+                self.transport_laws(&c("#proof"), &simple, goal)
             })
     }
 
@@ -243,8 +239,7 @@ impl Checker {
         let App(head, args) = t else { return None };
         if let (op, [x, y]) = t.named() {
             for law in self.arithmetic_laws.as_ref()? {
-                if let Some(rhs) = law.reduce(op, x, y) {
-                    let arg = law.pattern.bind(x, y)?;
+                if let Some((arg, rhs)) = law.apply(op, x, y) {
                     let proof = c(&law.theorem).app(arg.clone());
                     return Some((Local(hole, String::new()), t.clone(), rhs, proof));
                 }
@@ -260,24 +255,6 @@ impl Checker {
         None
     }
 
-    fn rewrite_goal(&self, goal: &Term, budget: usize) -> Option<Term> {
-        let budget = budget.checked_sub(1)?;
-        let id = self.id();
-        let (ctx, from, to, proof) = self.law_context(goal, id)?;
-        let next = self.nf(&self.subst(&ctx, id, &to));
-        let ("=", [_, x, y]) = next.named() else {
-            return None;
-        };
-        let rest = if self.defeq(x, y) {
-            c("#proof")
-        } else {
-            self.rewrite_goal(&next, budget)?
-        };
-        let reverse = call("sym", [c("Nat"), from.clone(), to.clone(), proof]);
-        let family = Lam(id, String::new(), Box::new(ctx));
-        Some(call("rewrite", [c("Nat"), to, from, family, reverse, rest]))
-    }
-
     // Join the synthesized and expected indices by explicit substitutions.
     // Keep named families in the motives, even when their applications
     // simplify to a product. Replay must type-check each intermediate step.
@@ -290,10 +267,10 @@ impl Checker {
         {
             return None;
         }
-        let op = if self.predicate(got) || self.predicate(want) {
-            "rewrite"
+        let (op, pull) = if self.predicate(got) || self.predicate(want) {
+            ("rewrite", "#index.pullProof")
         } else {
-            "transport"
+            ("transport", "#index.pull")
         };
         let mut left = got.clone();
         let mut right = want.clone();
@@ -308,8 +285,8 @@ impl Checker {
             } else {
                 let (ctx, from, to, proof) = self.law_context(&right, id)?;
                 right = self.subst(&ctx, id, &to);
-                let reverse = call("sym", [c("Nat"), from.clone(), to.clone(), proof]);
-                back.push(call(op, [c("Nat"), to, from, family(ctx), reverse]));
+                self.globals.get(pull)?;
+                back.push(call(pull, [c("Nat"), from, to, family(ctx), proof]));
             }
             if self.defeq(&left, &right) {
                 return Some(back.into_iter().rev().fold(result, |x, f| f.app(x)));
@@ -325,7 +302,7 @@ impl Checker {
         self.arithmetic_laws
             .as_ref()?
             .iter()
-            .find_map(|law| law.reduce(op, x, y))
+            .find_map(|law| Some(law.apply(op, x, y)?.1))
     }
 }
 impl<T: Normalize> Integers for T {}

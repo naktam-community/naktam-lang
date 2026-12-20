@@ -66,6 +66,7 @@ fn library() -> anyhow::Result<Program> {
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
     let mut index = naktam_syntax::parse(include_str!("index.nk"))?;
     let mut names = declarations(&index, Some("#index"));
+    names.insert("subst".into(), "#subst".into());
     names.insert(
         "successorPositive".into(),
         "#order.successorPositive".into(),

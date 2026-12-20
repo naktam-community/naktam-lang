@@ -187,23 +187,23 @@ defining reductions at rigid variables. For example, multiplying `x` by
 For subtraction it checks `0 - y`, `NatSucc x - 0` and the two-successor
 case independently of the symbolic laws. Dropping a proof can remove a
 rewrite but cannot weaken the checks that justify literal computation.
-[Four checked proofs](src/natural-laws.nk) supply the other directions:
-`0 + x`, `0 * x`, `x - 0` and `x - x`. Bootstrap compiles their checked
-statements, not their names, into a private table. Only a binary arithmetic
-operation on `(0, x)`, `(x, 0)` or `(x, x)` can contract, and only to zero
-or the matched natural `x`. The same matcher reads the theorem and selects
-an operand during conversion. Other shapes stop bootstrap. No rule is active
+[Six checked proofs](src/natural-laws.nk) supply the other directions:
+`0 + x`, `0 * x`, `x - 0`, `x - x`, `1 * x` and `x * 1`. Bootstrap compiles
+their checked statements, not their names, into a private table. The left
+side must be a binary arithmetic operation on a single parameter (possibly
+repeated) and optional literal. The right side is the parameter or a literal.
+The matcher returns both the substitution and the result, so selection and
+proof generation cannot disagree about which operand a theorem uses. Other shapes stop bootstrap. No rule is active
 during bootstrap replay; user proofs cannot extend the table. The proof
 bodies are not exported. Private `#law` signatures let the elaborator emit
 ordinary theorem applications for direct equalities such as `x - x === 0`,
 including a reversed conclusion using symmetry. For nested expressions
 such as `n + (n - n) === n` the elaborator can abstract one arithmetic
-application at a time from the goal and use `rewrite` with the symmetric
-law. It does not move the hole across binders. Each motive and proof is
+application at a time from the goal and use [pullProof](src/index.nk) to reverse the law. It does not move the hole across binders. Each motive and proof is
 checked, with at most 16 proposed steps. For dependent types, the elaborator
 can transport the supplied value forward along laws in its inferred type,
 then backward along laws in the expected type. For example `D 0` can supply
-`D (n - n)` via symmetry of `subtractSelf n`. Exposing a function type this
+`D (n - n)` via `pull` on `subtractSelf n`. Exposing a function type this
 way requires transporting the function before applying it. The order library explicitly
 uses the checked subtraction results for equality and nonzero elimination.
 
@@ -213,7 +213,7 @@ whereas a rigid `0 + x` does not. `simplify` explicitly opts into checked laws;
 Product comparison, lambda opening and compact list callbacks preserve the
 selected mode. Manifest caches are separate. Only elaboration may use the
 law table; the kernel calls `nf` and `defeq` and never imports these rewrites.
-[Laws.lean](../../formal/Naktam/Laws.lean) proves the four rewrites preserve
+[Laws.lean](../../formal/Naktam/Laws.lean) proves the six rewrites preserve
 evaluation and that transporting through equal simplified indices and back
 preserves a dependent payload. This is a semantic model, not a proof that
 the Rust elaborator finds the right witnesses.

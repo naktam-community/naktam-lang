@@ -28,3 +28,10 @@ evenCase : Alternating 4
 evenCase = [[1]]
 oddCase : Alternating 5
 oddCase = [[True]]
+
+-- The inferred and expected indices meet at n. Neither 1 * n nor n - 0
+-- reduces at an unknown n, so both transports need checked witnesses.
+unitAcross : (n : Nat) -> D (1 * n) -> D (n - 0)
+unitAcross = n => d => d
+unitValue : D 2
+unitValue = unitAcross 2 (S (S Z))

@@ -69,6 +69,17 @@ private def compareCase (fields : List String) : Option Bool := do
     guard (table == "true" || table == "false")
     let expected := Data.indexedSignature (.var 0) (table == "true")
     return toString (expected == (← parseTerm signature)) == ok
+  | ["law", op, i, j, got] =>
+    let atoms : List Arithmetic.Expr := [.lit 0, .lit 1, .lit 2, .var 0, .var 1]
+    let x ← atoms[← i.toNat?]?
+    let y ← atoms[← j.toNat?]?
+    let t : Arithmetic.Expr ← match op with
+      | "+" => some (.plus x y)
+      | "-" => some (.minus x y)
+      | "*" => some (.times x y)
+      | _ => none
+    let result ← if got == "none" then some t else atoms[← got.toNat?]?
+    return decide (t.rewrite = result)
   | ["dependent", forward, ok, proof] =>
     guard (forward == "true" || forward == "false")
     let ctx := push (push (push empty .nat) (.pi .explicit .nat (.sort .type)))

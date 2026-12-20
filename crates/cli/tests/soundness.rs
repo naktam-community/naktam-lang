@@ -713,7 +713,7 @@ positive : (n : Nat) -> NatSucc n > 0
 positive = n => evidence
 main = 1";
     let v = check(laws).unwrap();
-    assert!(v.definitions()["nested"].references_global("rewrite"));
+    assert!(v.definitions()["nested"].references_global("#index.pullProof"));
     assert!(v.definitions()["positive"].references_global("#order.successorPositive"));
     for (name, proof) in [
         ("sub", "subtractSelf"),
@@ -738,8 +738,8 @@ fn type_families_and_dependent_arithmetic_use_checked_applications() {
         assert!(!v.definitions()[name].references_global(name));
         assert!(!v.types.contains_key(rec));
     }
-    for name in ["zeroAt", "toZero"] {
-        assert!(v.definitions()[name].references_global("transport"));
+    for (name, op) in [("zeroAt", "#index.pull"), ("toZero", "transport")] {
+        assert!(v.definitions()[name].references_global(op));
         assert!(v.definitions()[name].references_global("#law.subtractSelf"));
     }
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[[7]]");
@@ -811,4 +811,28 @@ x = 8
 main = x";
     assert_eq!(eval(src), "8");
     reject(&src.replace("Family 6", "Family 5"), "Bool");
+}
+
+#[test]
+fn unit_laws_use_the_checked_match_and_both_directions_of_transport() {
+    let src = r"one : (x : Nat) -> 1 * x === x
+one = x => Refl
+back : (x : Nat) -> x === 1 * x
+back = x => Refl
+across : (p : Nat -> Type) -> (n : Nat) -> p (1 * n) -> p (n - 0)
+across = p => n => v => v
+main = across (n => Nat) 3 17";
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    for name in ["one", "back", "across"] {
+        assert!(v.definitions()[name].references_global("#law.oneMultiply"));
+    }
+    let body = &v.definitions()["across"];
+    for name in ["transport", "#index.pull", "#law.subtractZero"] {
+        assert!(body.references_global(name), "{body}");
+    }
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "17");
+    reject(
+        "bad : (n : Nat) -> 2 * n === n\nbad = n => Refl",
+        "cannot establish evidence",
+    );
 }

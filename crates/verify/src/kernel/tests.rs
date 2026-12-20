@@ -1688,7 +1688,7 @@ f = n => Z",
             let App(head, args) = body.as_mut() else {
                 panic!()
             };
-            assert_eq!(**head, c("transport"));
+            assert_eq!(**head, c("#index.pull"));
             args[4] = c("#proof");
         },
         "cannot establish evidence",

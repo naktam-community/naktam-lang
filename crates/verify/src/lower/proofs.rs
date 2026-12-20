@@ -53,7 +53,12 @@ impl Checker {
                 "could not expand evidence into a bounded proof term",
             ));
         };
-        if matches!(term, Local(..)) || matches!(term.named().0, "#subst" | "") {
+        if term != c("#proof")
+            && !self
+                .globals
+                .get(term.named().0)
+                .is_some_and(|b| b.role == Role::Theorem)
+        {
             term = call("#evidence.retain", [self.zonk(goal), term]);
         }
         self.proof_terms.insert(id, term);

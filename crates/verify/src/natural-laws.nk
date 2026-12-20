@@ -20,3 +20,13 @@ subtractSelf = \{
   NatZero => Refl;
   NatSucc n => subtractSelf n;
 }
+
+-- Both directions are proved with compact computation and rewriting off.
+oneMultiply : (x : Nat) -> 1 * x === x
+oneMultiply = \{
+  NatZero => Refl;
+  NatSucc n => subst (oneMultiply n) ((m : Nat) => NatSucc (1 * n) === NatSucc m) Refl;
+}
+
+multiplyOne : (x : Nat) -> x * 1 === x
+multiplyOne = x => zeroAdd x
