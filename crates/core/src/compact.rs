@@ -2,6 +2,7 @@ pub const ZERO: &str = "NatZero";
 pub const SUCC: &str = "NatSucc";
 pub const NIL: &str = "ListNil";
 pub const CONS: &str = "ListCons";
+pub const QUOTIENT: &str = "#nat.quotient";
 
 use crate::term::{Term, Term::*, c, call};
 use num_bigint::BigUint;
@@ -48,6 +49,22 @@ pub fn calculate(op: &str, a: &BigUint, b: &BigUint) -> Option<BigUint> {
         }
         "*" => a * b,
         _ => return None,
+    })
+}
+
+// The first group consumes left + 1 units, each later group n. This also
+// covers intermediate states, not just divide's initial countdown of n - 1.
+pub fn quotient(x: &BigUint, n: &BigUint, left: &BigUint) -> Option<BigUint> {
+    if *n == BigUint::default() {
+        return None;
+    }
+    let first = left + 1u8;
+    Some(if &first == n {
+        x / n
+    } else if x < &first {
+        BigUint::default()
+    } else {
+        (x - first) / n + 1u8
     })
 }
 

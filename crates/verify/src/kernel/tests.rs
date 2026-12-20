@@ -981,7 +981,12 @@ fn quotient_requires_a_refutation_for_the_actual_divisor() {
         "main = 8 / 2",
         call(
             "#nat.quotient",
-            [Nat(8u8.into()), Nat(2u8.into()), c("#proof")],
+            [
+                Nat(8u8.into()),
+                Nat(2u8.into()),
+                c("#proof"),
+                Nat(1u8.into()),
+            ],
         ),
         "cannot establish evidence",
     );
@@ -993,7 +998,10 @@ fn quotient_requires_a_refutation_for_the_actual_divisor() {
                     panic!()
                 };
                 let nonzero = call("#order.nonzero", [y.clone(), h.clone()]);
-                let forged = call("#nat.quotient", [x.clone(), Nat(n.into()), nonzero]);
+                let forged = call(
+                    "#nat.quotient",
+                    [x.clone(), Nat(n.into()), nonzero, Nat(1u8.into())],
+                );
                 core.defs.insert("main".into(), forged);
             },
             "expected",

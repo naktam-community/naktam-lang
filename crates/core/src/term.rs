@@ -268,7 +268,9 @@ impl fmt::Display for Term {
                     }
                     return write!(f, "{a} = {b}");
                 }
-                if let ("#nat.quotient" | "divide", [a, b, _]) = self.named() {
+                if let ("divide", [a, b, _]) | (crate::compact::QUOTIENT, [a, b, _, _]) =
+                    self.named()
+                {
                     return write!(f, "{a} / {b}");
                 }
                 if let Const(op) = &**g

@@ -111,13 +111,14 @@ proofs, not properties assumed by the search algorithm.
 
 ### Natural arithmetic
 
-[Addition, multiplication and truncated subtraction](src/naturals.nk) are
-structurally recursive definitions. [Bootstrap](src/arithmetic.rs) checks
+[Addition, multiplication and truncated subtraction](src/naturals.nk) and
+the [quotient worker](src/arithmetic.nk) are structurally recursive Naktam
+definitions. [Bootstrap](src/arithmetic.rs) checks
 them before using compact arithmetic, including before interpreting `x + 1`
 as a successor or cancelling offsets in index inversion. `NatZero` and
 `NatSucc` on concrete literals still use the literal representation.
 
-For each operator the checker verifies the binary signature and tests its
+For each operator the checker verifies the numeric inputs and result and tests its
 defining reductions at rigid variables. For example, multiplying `x` by
 `NatSucc y` must reduce to `x * y + x` without a Rust multiplication rule.
 [Four checked proofs](src/natural-laws.nk) supply the other directions:
@@ -130,7 +131,7 @@ while checking the library; user proofs cannot extend the table. The proof
 bodies are not exported.
 
 Afterwards conversion and evaluation share [compact operations](../core/src/compact.rs)
-on literal pairs. Symbolic successor equations use the checked definitions;
+on concrete inputs. Symbolic successor equations for `+`, `*` and `-` use the checked definitions;
 large literal offsets and factors with a neutral operand stay compact.
 [Tests](../cli/tests/core.rs) compare both paths with an ordinary copy of
 the definitions. The use of these equalities in conversion, its termination
@@ -140,9 +141,20 @@ formally verified.
 Infix arithmetic and order use ordinary application checking. `/` selects
 [divide](src/prelude.nk), whose local `n > 0` evidence is converted by the
 checked `nonzero` theorem into `(n === 0) -> (r : Prop) -> r`. This is the
-actual third argument required by the [integer quotient](src/arithmetic.nk).
-The kernel has no division-specific typing rule. Conversion and evaluation
-compute a quotient only on concrete integers with a nonzero divisor.
+actual third argument required by the quotient worker, not a Rust typing
+rule. Its fourth argument counts down from `n - 1`. Each successor of the
+dividend consumes one step. At zero on the counter the worker counts a
+complete group and resets the counter. Bootstrap checks all three defining
+equations with the shortcut disabled, including the reset at a symbolic
+divisor and the step at an arbitrary remaining count.
+
+For a counter `k`, the first group needs `k + 1` units and all later groups
+need `n`. The compact implementation uses big-integer division directly
+when `k + 1` is `n`, and accounts separately for the first group otherwise.
+Conversion leaves partial and symbolic applications neutral, and neither
+conversion nor execution performs integer division by zero. This optimization
+is still trusted; checking the recursive equations does not prove the Rust
+implementation correct.
 
 ### Schema evidence
 
@@ -397,7 +409,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
-| Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the [quotient interface](src/arithmetic.nk), the scalar operations and their reductions. `+`, `-`, `*`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
+| Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, selection and field copying, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the two host operations described above. The host supplies only `KnownMap Drv` at entry. |

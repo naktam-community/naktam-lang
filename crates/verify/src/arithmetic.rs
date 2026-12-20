@@ -1,7 +1,7 @@
 //! Check integer definitions and rewrite laws with the shortcuts disabled.
 use super::*;
 use anyhow::{Result as Checked, ensure};
-use naktam_core::compact::{SUCC, calculate};
+use naktam_core::compact::{QUOTIENT, SUCC, calculate, quotient};
 use naktam_elab::resolve::Resolver;
 use num_bigint::BigUint;
 
@@ -11,7 +11,7 @@ fn resolve(source: &str) -> Checked<naktam_syntax::File> {
         ("add", "+"),
         ("subtract", "-"),
         ("multiply", "*"),
-        ("quotient", "#nat.quotient"),
+        ("quotient", QUOTIENT),
         ("subst", "#subst"),
     ]
     .into_iter()
@@ -25,8 +25,13 @@ fn program(source: &str) -> Checked<Program> {
     Ok(naktam_elab::elaborate(&resolve(source)?, vec![])?)
 }
 
+const OPERATIONS: &str = concat!(
+    include_str!("naturals.nk"),
+    "\n",
+    include_str!("arithmetic.nk")
+);
 pub(super) static NATURALS: LazyLock<Program> =
-    LazyLock::new(|| program(include_str!("naturals.nk")).expect("natural operations"));
+    LazyLock::new(|| program(OPERATIONS).expect("natural operations"));
 
 // Only contract a binary operation to zero or a matched operand. This
 // fragment needs neither recursive rewriting nor substitution under binders.
@@ -101,12 +106,10 @@ impl Law {
 impl Checker {
     pub(super) fn arithmetic(&mut self) -> Checked<()> {
         *self = self.checked_library(&NATURALS)?;
-        self.enable_arithmetic(&program(include_str!("natural-laws.nk"))?)?;
-        self.assume(&resolve(include_str!("arithmetic.nk"))?);
-        Ok(())
+        self.enable_arithmetic(&program(include_str!("natural-laws.nk"))?)
     }
 
-    // The right-successor equations are definitional. Check them on rigid
+    // The constructor equations are definitional. Check them on rigid
     // variables, not a sample of machine integers. The other rewrites need
     // induction. Compile only their rechecked statements, never user equations.
     fn enable_arithmetic(&mut self, laws: &Program) -> Checked<()> {
@@ -120,11 +123,30 @@ impl Checker {
                 "invalid `{op}` signature"
             );
         }
+        // The worker has three natural inputs and a fixed argument that may
+        // depend on the divisor, but not the shrinking dividend. The checked
+        // divide application, not this shortcut, checks the actual proof type.
+        let worker = self
+            .globals
+            .get(QUOTIENT)
+            .ok_or_else(|| anyhow::anyhow!("missing quotient"))?;
+        let (inputs, result) = inductive::peel(worker.ty.clone());
+        ensure!(
+            inputs.len() == 4
+                && result == c("Nat")
+                && [0, 1, 3].into_iter().all(|i| inputs[i].3 == c("Nat"))
+                && !inputs[2].3.free(inputs[0].1),
+            "invalid quotient signature"
+        );
         let x = Local(self.id(), "x".into());
         let y = Local(self.id(), "y".into());
+        let h = Local(self.id(), "nz".into());
+        let left = Local(self.id(), "left".into());
         let z = Nat(0u8.into());
         let succ = |n: &Term| c(SUCC).app(n.clone());
         let bin = |op, x: &Term, y: &Term| call(op, [x.clone(), y.clone()]);
+        let count =
+            |x: &Term, k: &Term| call(QUOTIENT, [x.clone(), y.clone(), h.clone(), k.clone()]);
         for (lhs, rhs) in [
             (bin("+", &x, &z), x.clone()),
             (bin("+", &x, &succ(&y)), succ(&bin("+", &x, &y))),
@@ -132,6 +154,12 @@ impl Checker {
             (bin("*", &x, &succ(&y)), bin("+", &bin("*", &x, &y), &x)),
             (bin("-", &z, &y), z.clone()),
             (bin("-", &succ(&x), &succ(&y)), bin("-", &x, &y)),
+            (count(&z, &left), z.clone()),
+            (
+                count(&succ(&x), &z),
+                succ(&count(&x, &bin("-", &y, &Nat(1u8.into())))),
+            ),
+            (count(&succ(&x), &succ(&left)), count(&x, &left)),
         ] {
             ensure!(self.defeq(&lhs, &rhs), "invalid equation: {lhs} = {rhs}");
         }
@@ -149,11 +177,19 @@ impl Checker {
         Ok(())
     }
 
-    // None delegates to the checked body, including at symbolic successors.
-    // Keep a neutral application compact when unfolding would expand a
-    // literal offset/factor or get stuck matching the second operand.
-    pub(super) fn integer(&self, op: &str, x: &Term, y: &Term) -> Option<Term> {
+    // None delegates to the checked body. Keep a neutral application compact
+    // when unfolding would expand a literal offset, factor or dividend.
+    pub(super) fn integer(&self, op: &str, args: &[Term]) -> Option<Term> {
         let rules = self.arithmetic_laws.as_ref()?;
+        if op == QUOTIENT {
+            if let [Nat(x), Nat(n), _, Nat(left)] = args
+                && let Some(result) = quotient(x, n, left)
+            {
+                return Some(Nat(result));
+            }
+            return Some(call(op, args.iter().cloned()));
+        }
+        let [x, y] = args else { return None };
         if !matches!(op, "+" | "-" | "*") {
             return None;
         }
@@ -188,7 +224,6 @@ impl Checker {
 mod tests {
     use super::*;
 
-    const OPERATIONS: &str = include_str!("naturals.nk");
     const LAWS: &str = include_str!("natural-laws.nk");
 
     fn arithmetic(source: &str) -> Checker {
@@ -207,12 +242,41 @@ mod tests {
             ("NatSucc (add x n)", "add x n"),
             ("add (multiply x n) x", "add (multiply x n) n"),
             ("subtract x y", "subtract x 0"),
+            ("n => nz => left => 0", "n => nz => left => 1"),
+            ("nz (n - 1)", "nz n"),
+            ("quotient x n nz left", "quotient x n nz 0"),
         ] {
             let mut env = arithmetic(&OPERATIONS.replace(from, to));
             let err = env.enable_arithmetic(&program(LAWS).unwrap()).unwrap_err();
             assert!(err.to_string().contains("invalid equation"), "{err:#}");
             assert!(env.arithmetic_laws.is_none());
         }
+    }
+
+    #[test]
+    fn countdown_shortcut_agrees_with_recursion_even_between_resets() {
+        let reference = arithmetic(OPERATIONS);
+        let mut fast = arithmetic(OPERATIONS);
+        fast.enable_arithmetic(&program(LAWS).unwrap()).unwrap();
+        let nz = Local(reference.id(), "nz".into());
+        let count = |x: u8, n: u8, left: u8| {
+            call(
+                QUOTIENT,
+                [Nat(x.into()), Nat(n.into()), nz.clone(), Nat(left.into())],
+            )
+        };
+        for x in 0..=12 {
+            for n in 1..=5 {
+                for left in 0..=6 {
+                    let t = count(x, n, left);
+                    assert_eq!(fast.nf(&t), reference.nf(&t), "x={x}, n={n}, left={left}");
+                }
+                assert_eq!(fast.nf(&count(x, n, n - 1)), Nat((x / n).into()));
+            }
+        }
+        // Invalid calls cannot compute just because a proof slot was filled.
+        let zero = count(12, 0, 0);
+        assert_eq!(fast.nf(&zero), zero);
     }
 
     #[test]

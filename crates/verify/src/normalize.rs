@@ -1,7 +1,6 @@
 use super::*;
 use Term::*;
 use naktam_core::compact;
-use num_bigint::BigUint;
 
 // A flat list loop can do bounded work per position without spending the
 // whole unfolding budget. Only the outermost loop gets this allowance:
@@ -158,9 +157,7 @@ impl Checker {
                     g = *h;
                 }
                 if let Const(n) = &g {
-                    if let [x, y] = xs.as_slice()
-                        && let Some(value) = self.integer(n, x, y)
-                    {
+                    if let Some(value) = self.integer(n, &xs) {
                         return value;
                     }
                     if n == compact::LIST_COMPARE
@@ -226,12 +223,10 @@ impl Checker {
             let head = self.primitive(op, prefix, depth, fuel)?;
             return Some(rest.iter().cloned().fold(head, Term::app));
         }
-        let zero = BigUint::default();
         Some(match (op, args) {
             // An erased witness can be evidence from local hypotheses. Only
             // matching endpoints justify computation during conversion.
             ("#subst", [_, x, y, _, _, _, v]) if self.same_nf(x, y, depth, fuel) => v.clone(),
-            ("#nat.quotient", [Nat(a), Nat(b), _]) if b != &zero => Nat(a / b),
             ("#cmp.text", [Text(x), Text(y)]) => c(if x == y { "True" } else { "False" }),
             ("#cmp.concat", [List(xs)]) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
                 xs.iter()

@@ -37,7 +37,7 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
 fn library() -> anyhow::Result<Program> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut prelude = naktam_syntax::parse(include_str!("prelude.nk"))?;
-    let mut names = BTreeMap::from([("quotient".into(), "#nat.quotient".into())]);
+    let mut names = BTreeMap::from([("quotient".into(), naktam_core::compact::QUOTIENT.into())]);
     names.insert("nonzero".into(), "#order.nonzero".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
     let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;

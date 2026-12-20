@@ -16,4 +16,4 @@ Requires : List Text -> List Text -> Prop
 Requires = needed => available => All (key => Member key available) needed
 
 divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
-divide = x => n => quotient x n (nonzero n evidence)
+divide = x => n => quotient x n (nonzero n evidence) (n - 1)

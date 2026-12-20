@@ -428,10 +428,9 @@ impl<'p> Machine<'p> {
                             None => self.apply(miss.clone(), Erased),
                         }
                     }
-                    ("#nat.quotient", [Nat(a), Nat(b), _]) => {
-                        ensure!(*b != BigUint::default(), "division by zero");
-                        Ok(Nat(a / b))
-                    }
+                    (compact::QUOTIENT, [Nat(x), Nat(n), _, Nat(left)]) => Ok(Nat(
+                        compact::quotient(x, n, left).context("division by zero")?,
+                    )),
                     ("#row.copy", [_, source, target, Rec(r)]) => Ok(Rec(Rc::new(
                         compact::select(r, &source.plain()?, &target.plain()?),
                     ))),
@@ -475,7 +474,6 @@ impl<'p> Machine<'p> {
                             | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"
-                            | "#nat.quotient"
                             | "#cmp.text"
                             | "#cmp.concat"
                             | "#map.probe"
@@ -544,7 +542,7 @@ impl<'p> Machine<'p> {
             .collect();
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
-            let x = if matches!(name, "+" | "-" | "*")
+            let x = if matches!(name, "+" | "-" | "*" | compact::QUOTIENT)
                 || (name == compact::LIST_COMPARE && compact::list_comparison(body))
             {
                 Builtin(name.into(), vec![])

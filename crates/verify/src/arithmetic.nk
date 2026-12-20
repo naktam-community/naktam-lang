@@ -1,2 +1,11 @@
--- The remaining integer primitive requires a refutation of zero.
-quotient : Nat -> (n : Nat) -> ((n === 0) -> (r : Prop) -> r) -> Nat
+-- Count complete groups of n, consuming one unit of the dividend per step.
+-- The final argument counts down to the next complete group; divide starts
+-- it at n - 1. A reset counts one group and preserves the nonzero proof.
+quotient : Nat -> (n : Nat) -> ((n === 0) -> (r : Prop) -> r) -> Nat -> Nat
+quotient = \{
+  NatZero => n => nz => left => 0;
+  NatSucc x => n => nz => \{
+    NatZero => NatSucc (quotient x n nz (n - 1));
+    NatSucc left => quotient x n nz left;
+  };
+}

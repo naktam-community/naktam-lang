@@ -68,6 +68,39 @@ main = {{ same = cases ordinary == cases compact, large = (big + 1) * big - big 
 }
 
 #[test]
+fn division_matches_an_ordinary_copy_of_the_checked_countdown() {
+    let worker = include_str!("../../verify/src/arithmetic.nk");
+    let src = format!(
+        r"{worker}
+positive : Nat -> Prop
+positive = \{{ NatZero => (r : Prop) -> r; NatSucc n => 0 === 0; }}
+nz : (k : Nat) -> (NatSucc k === 0) -> (r : Prop) -> r
+nz = k => eq => rewrite positive eq Refl
+ordinary : Nat -> Nat -> Nat
+ordinary = x => k => quotient x (NatSucc k) (nz k) k
+fast : Nat -> Nat -> Nat
+fast = x => k => x / NatSucc k
+cases : (Nat -> Nat -> Nat) -> List Nat
+cases = f => [f 0 0, f 5 0, f 2 2, f 3 2, f 4 2, f 8 2, f 11 3]
+agree : cases ordinary === cases fast
+agree = Refl
+big = 1000000000000000000000000000000
+large : (big * big + 1) / big === big
+large = Refl
+main = {{ same = cases ordinary == cases fast, large = (big * big + 1) / big }}"
+    );
+    let v = checked(&src).unwrap();
+    for name in ["#nat.quotient", "quotient"] {
+        assert!(v.definitions()[name].references_global(name));
+        assert!(!v.host_layouts().contains_key(name));
+    }
+    assert_eq!(
+        naktam_eval::evaluate(&v).unwrap(),
+        "{ large = 1000000000000000000000000000000, same = True }"
+    );
+}
+
+#[test]
 fn arithmetic_operators_use_global_telescopes_without_reserving_local_names() {
     let src = r#"nonzero = n => n
 quotient = n => n + 3

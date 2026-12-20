@@ -310,10 +310,10 @@ Requires : List Text -> List Text -> Prop
 Requires = needed => available => All (key => Member key available) needed
 
 divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
-divide = x => n => quotient x n (nonzero n evidence)
+divide = x => n => quotient x n (nonzero n evidence) (n - 1)
 ```
 
-These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias. Its [map interface](crates/verify/src/maps.nk) exposes one read operation and a checked replacement contract. [Naktam adapters](crates/verify/src/map-policy.nk) require membership evidence for static projection and return `Option` for dynamic lookup. `/` calls `divide`. Its two private imports are a [proof that a positive natural cannot be zero](crates/verify/src/order.nk) and the [integer quotient operation](crates/verify/src/arithmetic.nk), which requires that proof.
+These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias. Its [map interface](crates/verify/src/maps.nk) exposes one read operation and a checked replacement contract. [Naktam adapters](crates/verify/src/map-policy.nk) require membership evidence for static projection and return `Option` for dynamic lookup. `/` calls `divide`. Its two private imports are a [proof that a positive natural cannot be zero](crates/verify/src/order.nk) and a [checked recursive worker](crates/verify/src/arithmetic.nk) that requires that proof. The worker counts complete groups of `n`, starting its countdown at `n - 1`.
 
 The [definitions of `+`, `-` and `*`](crates/verify/src/naturals.nk) recurse on `Nat`. Before enabling fast integer operations, the checker validates their defining equations and derives its symbolic simplifications from [checked Naktam proofs](crates/verify/src/natural-laws.nk). Large literal operands still use compact integers, not chains of successors.
 
