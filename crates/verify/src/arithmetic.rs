@@ -153,6 +153,7 @@ impl Checker {
             (bin("*", &x, &z), z.clone()),
             (bin("*", &x, &succ(&y)), bin("+", &bin("*", &x, &y), &x)),
             (bin("-", &z, &y), z.clone()),
+            (bin("-", &succ(&x), &z), succ(&x)),
             (bin("-", &succ(&x), &succ(&y)), bin("-", &x, &y)),
             (count(&z, &left), z.clone()),
             (
@@ -251,6 +252,17 @@ mod tests {
             assert!(err.to_string().contains("invalid equation"), "{err:#}");
             assert!(env.arithmetic_laws.is_none());
         }
+    }
+
+    #[test]
+    fn literal_subtraction_does_not_rely_on_a_symbolic_rewrite_being_installed() {
+        // The proof of x - 0 would also catch this change, but the choice
+        // of symbolic laws must not determine whether literals are safe.
+        let mut env = arithmetic(&OPERATIONS.replace("NatZero => NatSucc x;", "NatZero => x;"));
+        let laws = program("").unwrap();
+        let err = env.enable_arithmetic(&laws).unwrap_err();
+        assert!(err.to_string().contains("invalid equation"), "{err:#}");
+        assert!(env.arithmetic_laws.is_none());
     }
 
     #[test]

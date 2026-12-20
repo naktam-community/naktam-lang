@@ -6,6 +6,20 @@ produces the definitions and runtime layouts used by the evaluator. This is a
 second typing judgment, **not a machine-checked proof of kernel soundness** or
 of equivalence between normalization, evaluation and the backends.
 
+The practical boundary is what can make replay accept a judgment, not the
+size of the Rust crate. A new library predicate should need a checked
+definition and proofs, and possibly a way for elaboration to find them.
+It should not need a new certificate rule. Similarly, a new recipe shape
+can be a checked adapter without giving the kernel another host operation.
+
+The [inventory](#remaining-trust-inventory) distinguishes three reasons to
+keep Rust here: rules needed to check those definitions, compact operations
+that avoid expanding literals or repeated proofs, and observations that
+require access to a representation or the host. Moving a fast path to the
+evaluator alone would not solve the cost of conversion on the same inputs.
+Conversely, a checked specification does not remove a fast path from the
+trusted base if replay actually uses it.
+
 ## Declaration boundary
 
 Replay checks the item sequence, not the frontend's name tables. Each
@@ -129,6 +143,9 @@ as a successor or cancelling offsets in index inversion. `NatZero` and
 For each operator the checker verifies the numeric inputs and result and tests its
 defining reductions at rigid variables. For example, multiplying `x` by
 `NatSucc y` must reduce to `x * y + x` without a Rust multiplication rule.
+For subtraction it checks `0 - y`, `NatSucc x - 0` and the two-successor
+case independently of the symbolic laws. Dropping a proof can remove a
+rewrite but cannot weaken the checks that justify literal computation.
 [Four checked proofs](src/natural-laws.nk) supply the other directions:
 `0 + x`, `0 * x`, `x - 0` and `x - x`. Bootstrap compiles their checked
 statements, not their names, into a private table. Only a binary arithmetic
