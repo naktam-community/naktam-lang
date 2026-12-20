@@ -450,6 +450,24 @@ impl Kernel {
                 self.check(y, a)?;
                 c("Prop")
             }
+            ("#subst", [a, x, y, sort, family, witness, value]) => {
+                // Type itself may be the carrier (cast), not the result
+                // sort of an arbitrary large family. In particular #Kind
+                // cannot be passed as either a carrier or a motive sort.
+                if a != &c("Type") {
+                    self.check(a, &c("Type"))?;
+                }
+                self.check(x, a)?;
+                self.check(y, a)?;
+                ensure!(
+                    matches!(sort, Const(s) if s == "Type" || s == "Prop"),
+                    "invalid substitution sort"
+                );
+                self.check(family, &arrow(a.clone(), sort.clone()))?;
+                self.check(witness, &call("=", [a.clone(), x.clone(), y.clone()]))?;
+                self.check(value, &family.clone().app(x.clone()))?;
+                family.clone().app(y.clone())
+            }
             ("==" | "!=", [x, y]) => {
                 let a = self.infer(x)?;
                 ensure!(self.env.comparable(&self.env.nf(&a)), "not comparable: {a}");

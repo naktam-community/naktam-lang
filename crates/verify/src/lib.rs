@@ -34,6 +34,10 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
 fn library() -> anyhow::Result<Program> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut prelude = naktam_syntax::parse(include_str!("prelude.nk"))?;
+    let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;
+    let names = BTreeMap::from([("subst".into(), "#subst".into())]);
+    Resolver::new(0, names, BTreeMap::new()).items(&mut equality)?;
+    prelude.items.extend(equality.items);
     let pairs = naktam_syntax::parse(include_str!("pairs.nk"))?;
     let certify = naktam_syntax::parse(include_str!("certify.nk"))?;
     for domain in ["Type", "Prop"] {

@@ -65,6 +65,17 @@ family to the matching constructor or projection. The kernel checks these
 ordinary applications, including the implicit parameters and any evidence.
 There is no pair-specific rule for checking, reduction or evaluation.
 
+### Equality elimination
+
+[The equality library](src/equality.nk) alone imports `subst`. The core
+rule checks a carrier `A` (a small type or `Type` itself), `x, y : A`, a
+sort `S` (`Type` or `Prop`), `P : A -> S`, a witness of `x === y` and a
+payload of type `P x`. The result has type `P y`. Conversion reduces this
+application only at definitionally equal endpoints, even for constant
+families. The evaluator recognizes a checked wrapper returning its last
+argument through substitution and skips the erased prefix, including when
+partially applied. The public function names have no operational rules.
+
 ## Literal representation
 
 The [initial data declarations](src/data.nk) use only the two sorts. They
@@ -93,7 +104,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, pattern refinement, coverage and structural decrease still use [shared rules](src/inductive.rs). |
-| Equality | Typed `===`, reflexivity, `transport`, `rewrite` and `cast` have special typing or computation rules. Sort restrictions distinguish type and proposition motives; a common eliminator would have to preserve them. |
+| Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |

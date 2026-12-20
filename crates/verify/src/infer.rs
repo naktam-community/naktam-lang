@@ -421,6 +421,9 @@ impl Checker {
                 (op.app(value), result)
             }
             E::Var(n) => {
+                if n == "#subst" {
+                    return self.substitution(e, &args);
+                }
                 if special(n) && self.find(n).is_none() {
                     return self.special(e, n, &args);
                 }
@@ -529,6 +532,39 @@ impl Checker {
             _ => (),
         }
     }
+    // Only equality.nk imports this rule. Infer the carrier and endpoints
+    // from the witness and the target sort from the family, never from a
+    // requested conclusion. Replay checks all seven operands independently.
+    fn substitution(&mut self, e: &Expr, args: &[&Expr]) -> Result<Judgment> {
+        let [witness, family, value] = args else {
+            return Err(self.error(e, "expected equality, family and payload"));
+        };
+        let (eq, ty) = self.judge(witness, None)?;
+        let ty = self.nf(&ty);
+        let ("=", [a, x, y]) = ty.named() else {
+            return Err(self.error(witness, "expected equality"));
+        };
+        let (p, ty) = self.judge(family, None)?;
+        let Pi(Mode::Explicit, _, _, domain, sort) = self.nf(&ty) else {
+            return Err(self.error(family, "expected a family"));
+        };
+        if !self.defeq(&domain, a) || !matches!(sort.named(), ("Type" | "Prop", [])) {
+            return Err(self.error(
+                family,
+                "expected a type or proposition family on the equality carrier",
+            ));
+        }
+        let value = self.check(value, &p.clone().app(x.clone()))?;
+        let goal = p.clone().app(y.clone());
+        Ok((
+            call(
+                "#subst",
+                [a.clone(), x.clone(), y.clone(), *sort, p, eq, value],
+            ),
+            goal,
+        ))
+    }
+
     // Resolve the surface overload using the two sorts, not the spelling of
     // the predicate. The rest of each application uses its checked signature.
     fn pair_operation(&self, op: &str, pair: &Term, e: &Expr) -> Result<Judgment> {

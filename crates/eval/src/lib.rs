@@ -127,6 +127,22 @@ struct Machine<'p> {
 fn boolean<'p>(b: bool) -> Value<'p> {
     Ctor(if b { "True" } else { "False" }.into(), 0, vec![])
 }
+// A checked substitution wrapper returns its final argument unchanged.
+// Recognize the body, not the public function's name. Erase the prefix
+// before evaluating any indices (which may themselves mention builders).
+fn substitution_prefix(mut body: &T) -> Option<usize> {
+    let mut count = 0;
+    let mut last = None;
+    while let T::Lam(id, _, rest) = body {
+        count += 1;
+        last = Some(*id);
+        body = rest;
+    }
+    match body.named() {
+        ("#subst", [_, _, _, _, _, _, T::Local(id, _)]) if Some(*id) == last => Some(count - 1),
+        _ => None,
+    }
+}
 fn matches_pattern<'p>(p: &Pattern, x: &Value<'p>, bindings: &mut Vec<Value<'p>>) -> bool {
     if !p.constructor {
         if p.name != "_" {
@@ -438,10 +454,8 @@ impl<'p> Machine<'p> {
                     Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
                     Ctor(n.clone(), layout.len(), vec![])
-                } else if n == "transport" || n == "rewrite" {
-                    Transport(5) // carrier, endpoints, family, equality
-                } else if n == "cast" {
-                    Transport(3) // source type, destination type, equality
+                } else if n == "#subst" {
+                    Transport(6)
                 } else if self.recursors.contains_key(n)
                     || matches!(
                         n.as_str(),
@@ -530,9 +544,12 @@ impl<'p> Machine<'p> {
             .collect();
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
-            let x = self
-                .bind(&env, body)
-                .with_context(|| format!("evaluating {name}"))?;
+            let x = if let Some(erased) = substitution_prefix(body) {
+                Transport(erased)
+            } else {
+                self.bind(&env, body)
+                    .with_context(|| format!("evaluating {name}"))?
+            };
             self.globals.insert(name.into(), Rc::new(x));
         }
         if let Some(entry) = verified.entry() {

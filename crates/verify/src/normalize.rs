@@ -125,8 +125,7 @@ impl Checker {
         // Spines are flat. A fold, recursor or projection can return a
         // function; reduce its saturated prefix before applying the rest.
         let arity = match op {
-            "transport" | "rewrite" => 6,
-            "cast" => 4,
+            "#subst" => 7,
             _ => self.recursors.get(op).map_or(args.len(), |r| {
                 r.implicit + r.branches.len() + r.indices + 1
             }),
@@ -140,11 +139,7 @@ impl Checker {
         Some(match (op, args) {
             // An erased witness can be evidence from local hypotheses. Only
             // matching endpoints justify computation during conversion.
-            ("transport" | "rewrite", [_, x, y, _, _, v]) | ("cast", [x, y, _, v])
-                if self.same_nf(x, y, depth, fuel) =>
-            {
-                v.clone()
-            }
+            ("#subst", [_, x, y, _, _, _, v]) if self.same_nf(x, y, depth, fuel) => v.clone(),
             ("+", [Nat(a), Nat(b)]) => Nat(a + b),
             ("*", [Nat(a), Nat(b)]) => Nat(a * b),
             ("-", [Nat(a), Nat(b)]) => Nat(if a > b { a - b } else { zero }),

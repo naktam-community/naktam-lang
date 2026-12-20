@@ -440,3 +440,32 @@ fn pair_fields_and_projection_families_are_rechecked_as_applications() {
         "unknown or malformed primitive",
     );
 }
+
+#[test]
+fn substitution_reconstructs_the_goal_before_it_can_reduce() {
+    let original = [
+        c("Nat"),
+        Nat(1u8.into()),
+        Nat(1u8.into()),
+        c("Type"),
+        Lam(1, "k".into(), Box::new(c("Nat"))),
+        c("#proof"),
+        Nat(7u8.into()),
+    ];
+    // Even though the family ignores the index and both endpoints reduce
+    // to 1, the proof and the payload still have to check at their own types.
+    for (slot, bad, msg) in [
+        (0, c("Bool"), "expected Bool"),
+        (1, c("True"), "expected Nat"),
+        (2, Nat(2u8.into()), "cannot establish evidence"),
+        (3, c("#Kind"), "invalid substitution sort"),
+        (3, c("Prop"), "expected Prop"),
+        (4, Lam(1, "k".into(), Box::new(c("Type"))), "expected Type"),
+        (5, c("True"), "found Bool"),
+        (6, c("False"), "expected Nat"),
+    ] {
+        let mut args = original.clone();
+        args[slot] = bad;
+        replace("main = 7", call("#subst", args), msg);
+    }
+}

@@ -1,0 +1,11 @@
+-- The private substitution rule follows an equality through a family.
+-- Specialize it to the three public interfaces, including the identity
+-- family on Type. None of these signatures is assumed by the kernel.
+transport : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Type) -> (x === y) -> p x -> p y
+transport = p => xy => value => subst xy p value
+
+rewrite : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Prop) -> (x === y) -> p x -> p y
+rewrite = p => xy => proof => subst xy p proof
+
+cast : {a : Type} -> {b : Type} -> (a === b) -> a -> b
+cast = ab => value => subst ab ((t : Type) => t) value

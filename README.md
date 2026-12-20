@@ -409,7 +409,7 @@ reindex = eq => xs => transport (Vec a) eq xs
 
 `sym xy` reverses the direction. `trans xy yz` joins two proofs. `cong f xy` proves `f x === f y` for a function with a fixed small result type. Use `congType` for a type-valued family. For example, `congType (Vec a) eq` proves `Vec a m === Vec a n`, so `cast (congType (Vec a) eq) xs` is another way to implement `reindex`. `cast` takes an equality between small types, not a runtime type tag.
 
-The [primitive signatures](crates/verify/src/primitives.nk) for `rewrite`, `transport` and `cast` are trusted. The four [equality lemmas](crates/verify/src/lemmas.nk) are written in Naktam and pass both verification stages before becoming available as opaque proofs. The checker reduces an elimination to its payload only when the endpoints are definitionally equal. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
+[`rewrite`, `transport` and `cast`](crates/verify/src/equality.nk) are checked Naktam functions over one private equality substitution rule. `cast` uses the identity family on `Type`. The four [equality lemmas](crates/verify/src/lemmas.nk) also pass both verification stages before becoming available as opaque proofs. The checker reduces a substitution to its payload only when the endpoints are definitionally equal. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
 
 ### Inductives and recursion
 

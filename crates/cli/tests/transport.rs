@@ -109,3 +109,26 @@ main = { default = transport (d => Drv) eq (build "payload") }"#;
     assert_eq!(graph.nodes[0].name, "payload");
     assert_eq!(graph.outputs["default"], naktam_eval::Ref::Node(0));
 }
+
+#[test]
+fn public_equality_operations_are_checked_wrappers_not_postulates() {
+    let src = r#"subst = x => x
+same : 3 === 3
+same = Refl
+proof : 3 > 0
+proof = evidence
+p : rewrite (n => n > 0) same proof === proof
+p = Refl
+main = subst (cast Refl (transport (n => Nat) same 8))"#;
+    let v = checked(src).unwrap();
+    for op in ["transport", "rewrite", "cast"] {
+        assert!(v.definitions()[op].references_global("#subst"));
+    }
+    assert!(
+        !naktam_verify::prelude_names()
+            .iter()
+            .any(|n| n == "subst" || n == "#subst")
+    );
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "8");
+    reject("main = subst Refl (x => Nat) 1", "Unknown identifier");
+}

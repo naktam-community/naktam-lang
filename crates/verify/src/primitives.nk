@@ -9,9 +9,6 @@ Missing : Schema -> Text -> Prop
 KnownMap : Type -> List Text -> Type
 Member : Text -> List Text -> Prop
 All : {a : Type} -> (a -> Prop) -> List a -> Prop
-transport : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Type) -> (x === y) -> p x -> p y
-rewrite : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Prop) -> (x === y) -> p x -> p y
-cast : {a : Type} -> {b : Type} -> (a === b) -> a -> b
 NativeImage : Type
 linuxX86_64 : Nat -> List { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } } -> NativeImage
 imageChunks : NativeImage -> List Text
