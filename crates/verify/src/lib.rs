@@ -35,6 +35,23 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
+// Transparent dependencies of the sealed proofs. Keep these definitions
+// in evaluation order too: transport is used by the row library.
+fn foundation() -> anyhow::Result<Program> {
+    use naktam_elab::resolve::Resolver;
+    let mut file = naktam_syntax::parse(include_str!("equality.nk"))?;
+    file.items
+        .extend(naktam_syntax::parse(include_str!("list-prefix.nk"))?.items);
+    let names = BTreeMap::from([
+        ("subst".into(), "#subst".into()),
+        ("prefix".into(), "#list.prefix".into()),
+    ]);
+    Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
+    Ok(naktam_elab::elaborate(&file, vec![])?)
+}
+static FOUNDATION: LazyLock<Program> =
+    LazyLock::new(|| foundation().expect("bundled proof dependencies"));
+
 // Sorts are not first-class universe parameters. Link the same ordinary
 // declarations at each supported sort, then check every instance in full.
 fn library() -> anyhow::Result<Program> {
@@ -43,10 +60,6 @@ fn library() -> anyhow::Result<Program> {
     let mut names = BTreeMap::from([("quotient".into(), naktam_core::compact::QUOTIENT.into())]);
     names.insert("nonzero".into(), "#order.nonzero".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
-    let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;
-    let names = BTreeMap::from([("subst".into(), "#subst".into())]);
-    Resolver::new(0, names, BTreeMap::new()).items(&mut equality)?;
-    prelude.items.extend(equality.items);
     let mut index = naktam_syntax::parse(include_str!("index.nk"))?;
     let mut names = declarations(&index, Some("#index"));
     names.insert(
@@ -124,6 +137,8 @@ pub enum Elimination {
     Fold,
     Rec,
     Induct,
+    /// Private constant result Type. There is no motive argument.
+    Family,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recursor {
@@ -131,6 +146,11 @@ pub struct Recursor {
     pub implicit: usize,
     pub indices: usize,
     pub kind: Elimination,
+}
+impl Recursor {
+    fn parameters(&self) -> usize {
+        self.implicit - usize::from(self.kind != Elimination::Family)
+    }
 }
 #[derive(Debug)]
 pub struct Verified {
@@ -160,6 +180,7 @@ impl Verified {
         arithmetic::NATURALS
             .items
             .iter()
+            .chain(&FOUNDATION.items)
             .chain(&LIBRARY.items)
             .chain(&host::BUILD.adapters.items)
             .chain(&self.program.items)
@@ -266,7 +287,7 @@ impl Checker {
         self.install(n, ty, span, Role::Ordinary);
     }
     fn install(&mut self, n: &str, ty: Term, span: Option<Span>, role: Role) {
-        if !self.builtin {
+        if !self.builtin && !n.starts_with("#family.") {
             self.report.types.insert(n.into(), ty.to_string());
             if let Some(s) = &span {
                 self.record(s.clone(), &ty, span.clone());
@@ -413,8 +434,13 @@ impl Checker {
             .expect("invalid scalar operations");
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
+        *self = self
+            .checked_library(&FOUNDATION)
+            .unwrap_or_else(|e| panic!("invalid proof dependencies: {e:#}"));
         self.list_proofs()
             .unwrap_or_else(|e| panic!("invalid bundled list proofs: {e:#}"));
+        self.lemmas()
+            .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         *self = self
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
@@ -424,15 +450,13 @@ impl Checker {
             .unwrap_or_else(|e| panic!("invalid build adapters: {e:#}"));
         self.assume(&records::ROWS.maps)
             .expect("invalid map operations");
-        self.lemmas()
-            .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.offset_lemmas()
             .unwrap_or_else(|e| panic!("invalid index lemma: {e:#}"));
         self.builtin = false;
     }
     fn assume(&mut self, signatures: &naktam_syntax::File) -> anyhow::Result<()> {
         use anyhow::Context;
-        let mut kernel = kernel::Kernel::new(self).computational();
+        let mut kernel = kernel::Kernel::new(self);
         for item in &signatures.items {
             let ItemKind::Signature(n, t) = &item.kind else {
                 anyhow::bail!("expected a primitive signature");
@@ -507,6 +531,7 @@ impl Checker {
     }
     fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
         let mut lib = self.prelude_context();
+        lib.expand_evidence = true;
         lib.elaborate(p);
         if !lib.report.errors.is_empty() {
             return Err(diagnostics::Errors(lib.report.errors).into());
@@ -515,9 +540,7 @@ impl Checker {
         Ok(Self {
             hints: self.hints.clone(),
             arithmetic_laws: self.arithmetic_laws.clone(),
-            ..kernel::Kernel::new(self)
-                .computational()
-                .recheck_library(p, &lib)?
+            ..kernel::Kernel::new(self).recheck_library(p, &lib)?
         })
     }
     // Check the definitions while transparent, then seal them together with
@@ -526,6 +549,7 @@ impl Checker {
         use naktam_elab::resolve::{Resolver, declarations};
         let mut file = naktam_syntax::parse(include_str!("list-proofs.nk"))?;
         let mut names = declarations(&file, Some("#list"));
+        names.insert("prefix".into(), "#list.prefix".into());
         for name in ["All", "Member"] {
             names.remove(name);
         }
@@ -556,7 +580,7 @@ impl Checker {
     }
     fn seal(&mut self, p: &Program) -> anyhow::Result<Self> {
         let checked = self.checked_library(p)?;
-        let mut interface = kernel::Kernel::new(self).computational();
+        let mut interface = kernel::Kernel::new(self);
         self.fresh.set(checked.fresh.get());
         for item in &p.items {
             let ItemKind::Def(name, _) = &item.kind else {
@@ -589,8 +613,11 @@ impl Checker {
         s.builtin = false;
         s.collect_info = collect_info;
         s.expand_evidence = reduced;
-        let kernel = kernel::Kernel::new(&s);
-        let kernel = if reduced { kernel.reduced() } else { kernel };
+        let kernel = match reduced {
+            #[cfg(feature = "compat")]
+            false => kernel::Kernel::compat(&s),
+            _ => kernel::Kernel::new(&s),
+        };
         s.elaborate(p);
         if s.report.errors.is_empty() {
             match kernel.recheck(p, &s) {
@@ -610,19 +637,24 @@ impl Checker {
                 continue;
             }
             let before = self.report.errors.len();
+            if self.expand_evidence {
+                self.proof_terms = Some(BTreeMap::new());
+            }
             let result = self.item(item, &keys);
             if result.is_ok() {
                 self.finish_proofs();
-                if self.expand_evidence
-                    && let ItemKind::Def(n, _) = &item.kind
-                    && let Some(body) = self.expanded_proofs(&self.defs[n], false)
-                {
-                    self.defs.insert(n.clone(), body);
+                if self.expand_evidence {
+                    self.expand_item(&item.kind);
                 }
             } else {
                 // An interrupted application can leave Refl waiting for
                 // arguments. Don't obscure the actual type error with metas.
                 self.pending.clear();
+            }
+            if self.expand_evidence {
+                // Evidence slots belong to this item's telescope. Only
+                // the expanded terms can be used by later declarations.
+                self.certificates.clear();
             }
             self.proof_terms = None;
             self.locals.clear();
@@ -695,16 +727,13 @@ impl Checker {
                     sig = Some(arrow(call("Packages", [keys.clone()]), self.meta()));
                 }
                 let info_start = self.deferred_info.len();
-                // The ordinary path only needs expansion for proof matches
-                // whose binders will move. Reduced replay also requests
-                // explicit applications for standalone evidence.
+                // Compatibility replay still needs expansion for proof
+                // matches whose binders will move.
                 let mut body = e;
                 while let E::Lambda(_, _, next) = &body.kind {
                     body = next;
                 }
-                if self.expand_evidence
-                    || self.proof_signatures.contains(n) && matches!(body.kind, E::Match(_))
-                {
+                if self.proof_signatures.contains(n) && matches!(body.kind, E::Match(_)) {
                     self.proof_terms = Some(BTreeMap::new());
                 }
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
@@ -729,9 +758,7 @@ impl Checker {
                     .references_global(n)
                     .then(|| self.structural(n, e, &v))
                     .transpose()?;
-                if self.signatures.contains_key(n)
-                    && let Some(lowered) = self.lower_match(n, &v, &ty, decreasing.as_ref())
-                {
+                if let Some(lowered) = self.lower_match(n, &v, &ty, decreasing.as_ref()) {
                     v = lowered;
                 } else if let Some(calls) = decreasing {
                     self.recursive.insert(n.clone(), calls.position);
@@ -792,17 +819,26 @@ pub fn prelude_names() -> Vec<String> {
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p, true, false).0
+    Checker::run(p, true, true).0
 }
+/// Replay user declarations without recursive applications, pattern
+/// judgments, certificates or theorem-directed conversion. No retry.
 pub fn verify(program: Program) -> anyhow::Result<Verified> {
-    verify_with(program, false)
+    verify_with(program, true)
 }
 
-/// Replay user declarations without recursive applications, pattern
-/// judgments, compressed evidence or theorem-directed conversion. This is
-/// deliberately stricter than `verify`; there is no compatibility retry.
-pub fn verify_reduced(program: Program) -> anyhow::Result<Verified> {
-    verify_with(program, true)
+/// Explicit spelling retained for callers of the original reduced API.
+pub use verify as verify_reduced;
+
+/// Requires the non-default `compat` Cargo feature. Never falls back.
+pub fn verify_compat(program: Program) -> anyhow::Result<Verified> {
+    #[cfg(feature = "compat")]
+    return verify_with(program, false);
+    #[cfg(not(feature = "compat"))]
+    {
+        let _ = program;
+        anyhow::bail!("compatibility replay is not compiled in; rebuild with --features compat")
+    }
 }
 
 fn verify_with(program: Program, reduced: bool) -> anyhow::Result<Verified> {

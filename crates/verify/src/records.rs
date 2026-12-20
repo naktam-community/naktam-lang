@@ -77,8 +77,8 @@ impl Checker {
                 if self.large(&t) {
                     return Err(self.error(x, "record fields must have small types"));
                 }
+                values.insert(k.clone(), Self::callback(v, &t));
                 types.insert(k.clone(), t);
-                values.insert(k.clone(), v);
             }
         }
         let ty = call("Record", [Row(types)]);

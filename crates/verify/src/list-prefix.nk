@@ -1,0 +1,6 @@
+-- Kept transparent: conversion checks exactly which elements were skipped.
+prefix : {a : Type} -> List a -> List a -> List a
+prefix = ys => \{
+  ListNil => ys;
+  ListCons x xs => ListCons x (prefix ys xs);
+}

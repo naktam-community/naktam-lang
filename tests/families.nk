@@ -1,0 +1,18 @@
+Family : Nat -> Type
+Family = \{ NatZero => Nat; NatSucc n => List (Family n); }
+
+D : Nat -> Type
+D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
+
+Shape : {n : Nat} -> D n -> Type
+Shape = \{ Z => Nat; S d => List (Shape d); }
+
+zeroAt : (n : Nat) -> D (n - n)
+zeroAt = n => Z
+toZero : (n : Nat) -> D (n - n) -> D 0
+toZero = n => d => d
+
+xs : Family 2
+xs = [[7]]
+main : Shape (S (S (toZero 4 (zeroAt 4))))
+main = xs

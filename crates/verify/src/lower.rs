@@ -7,7 +7,7 @@ mod history;
 mod proofs;
 mod transport;
 use history::{History, Recursion};
-use transport::Transport;
+use transport::{Facts, Transport};
 
 // A row keeps its pattern slots in executable (depth-first) order. Splitting
 // a field replaces just that slot, so hidden binders still line up with the
@@ -67,22 +67,38 @@ struct Plan {
     probe: bool,
 }
 
+impl Plan {
+    fn new() -> Self {
+        Self {
+            budget: 10000,
+            probe: false,
+        }
+    }
+}
+
 struct Matrix<'a> {
     env: &'a Checker,
     kind: Elimination,
     calls: &'a Recursion,
     changing: &'a [(usize, Term)],
+    trailing: &'a [Term],
     indices: &'a [Term],
     plan: &'a mut Plan,
 }
 
 impl Matrix<'_> {
-    fn decide(&mut self, rows: &[Arm<'_>], goal: &Term, ih: &[Column]) -> Option<Term> {
+    fn decide(
+        &mut self,
+        rows: &[Arm<'_>],
+        goal: &Term,
+        ih: &[Column],
+        facts: &Facts,
+    ) -> Option<Term> {
         let first = rows.first()?;
         // Never pick a test from a later row. On a neutral field an earlier
         // alternative must stay stuck, not fall through to a wildcard.
         if let Some((_, column)) = first.slots.iter().find(|(p, _)| p.constructor) {
-            return self.split(rows, column, goal, Some(ih));
+            return self.split(rows, column, goal, Some(ih), facts);
         }
         let mut rhs = first.branch;
         let mut bindings = vec![];
@@ -92,6 +108,11 @@ impl Matrix<'_> {
             }
             let Lam(i, _, body) = rhs else { return None };
             bindings.push((*i, column.value.clone()));
+            rhs = body;
+        }
+        for arg in self.trailing {
+            let Lam(i, _, body) = rhs else { return None };
+            bindings.push((*i, arg.clone()));
             rhs = body;
         }
         let rhs = if self.calls.paths_empty() {
@@ -110,6 +131,7 @@ impl Matrix<'_> {
         column: &Column,
         goal: &Term,
         outer_ih: Option<&[Column]>,
+        facts: &Facts,
     ) -> Option<Term> {
         let root = outer_ih.is_none();
         let env = self.env;
@@ -119,7 +141,7 @@ impl Matrix<'_> {
         let (family, args) = column.ty.named();
         let rec = self.kind.name(family);
         let layout = env.recursors.get(&rec)?;
-        let (params, indices) = args.split_at_checked(layout.implicit - 1)?;
+        let (params, indices) = args.split_at_checked(layout.parameters())?;
         if indices.len() != layout.indices {
             return None;
         }
@@ -144,8 +166,8 @@ impl Matrix<'_> {
             self.plan.probe |= !indices.is_empty() || goal.free(id);
             indices.iter().map(|_| env.var()).collect()
         };
-        let transport = if root && !generalized {
-            Transport::new(env, family, params, indices, self.kind)
+        let transport = if !generalized && !nested_index && !indices.is_empty() {
+            Transport::new(env, family, params, indices, self.kind, facts)
         } else {
             None
         };
@@ -192,6 +214,9 @@ impl Matrix<'_> {
                 lifted.push((i, field, env.id()));
             }
         }
+        if let Some(step) = &transport {
+            result = step.motive(&motive_indices, result);
+        }
         for (i, field, fresh) in lifted.iter().rev() {
             let tail = env.subst(&result, *i, &Local(*fresh, String::new()));
             result = Pi(
@@ -202,14 +227,18 @@ impl Matrix<'_> {
                 Box::new(tail),
             );
         }
-        if let Some(step) = &transport {
-            result = step.motive(&motive_indices, result);
+        let mut term = call(&rec, params.iter().cloned());
+        if self.kind == Elimination::Family {
+            if result != c("Type") {
+                return None;
+            }
+        } else {
+            let motive = lambdas(
+                motive_indices.into_iter().chain([x.clone()]),
+                env.specialize(env.subst(&result, id, &x), &abstraction),
+            );
+            term = term.app(motive);
         }
-        let motive = lambdas(
-            motive_indices.into_iter().chain([x.clone()]),
-            env.specialize(env.subst(&result, id, &x), &abstraction),
-        );
-        let mut term = call(&rec, params.iter().cloned()).app(motive);
         for (ctor, _) in &layout.branches {
             self.plan.budget = self.plan.budget.checked_sub(rows.len())?;
             let handler = Handler::open(env, ctor, params)?;
@@ -283,11 +312,17 @@ impl Matrix<'_> {
                     .collect(),
             };
             let target = specialize(goal, &handler.node);
-            let mut decide = || self.decide(&specialized, &target, &hypotheses);
+            let mut decide = |facts: &Facts| self.decide(&specialized, &target, &hypotheses, facts);
             let branch = if let Some(step) = &transport {
-                step.handler(env, ty.named().1.get(params.len()..)?, &target, decide)?
+                step.handler(
+                    env,
+                    ty.named().1.get(params.len()..)?,
+                    &target,
+                    facts,
+                    decide,
+                )?
             } else {
-                decide()?
+                decide(facts)?
             };
             let mut body = specialize(&branch, &handler.node);
             for (i, _, fresh) in lifted.iter().rev() {
@@ -308,16 +343,17 @@ impl Matrix<'_> {
         if !generalized {
             term = indices.iter().cloned().fold(term, Term::app);
         }
-        if let Some(step) = transport {
-            term = lambdas(
-                [column.value.clone()].into_iter(),
-                step.apply(term.app(column.value.clone())),
-            );
-        } else if !root {
+        if transport.is_some() || !root {
             term = term.app(column.value.clone());
         }
         for (_, field, _) in lifted {
             term = term.app(field.value.clone());
+        }
+        if let Some(step) = transport {
+            term = step.apply(term);
+            if root {
+                term = lambdas([column.value.clone()].into_iter(), term);
+            }
         }
         Some(term)
     }
@@ -328,8 +364,8 @@ impl Checker {
         Local(self.id(), String::new())
     }
 
-    // Descend through trailing binders and typed matching lambdas in function
-    // position. An annotation remains a synthesis boundary after translation.
+    // Follow trailing binders, then look for typed callbacks even under
+    // lets, records, and applications with an arbitrary head.
     fn lower_inner(&self, value: Term, ty: &Term, kind: Elimination, plan: &mut Plan) -> Term {
         if !value.any(&|t| matches!(t, Case(_))) {
             return value;
@@ -342,14 +378,49 @@ impl Checker {
             (value @ Case(_), _) => self
                 .compile_match(&value, ty, kind, &Recursion::default(), plan)
                 .unwrap_or(value),
-            (App(f, xs), _)
-                if xs.len() == 1 && matches!(&*f, Ann(fun, _) if matches!(&**fun, Case(_))) =>
-            {
-                let Ann(fun, sig) = *f else { unreachable!() };
-                let fun = self.lower_inner(*fun, &sig, kind, plan);
-                App(Box::new(fun.annotated(*sig)), xs)
+            (App(f, xs), _) if matches!(&*f, Lam(..)) && xs.len() == 1 => {
+                // A block returns its final expression, not a function
+                // from the let-bound value. Keep the sharing boundary.
+                let Lam(i, n, body) = *f else { unreachable!() };
+                plan.probe = true;
+                let body = self.lower_inner(*body, ty, kind, plan);
+                Lam(i, n, Box::new(body)).app(self.lower_embedded(&xs[0], plan))
             }
-            (value, _) => value,
+            (value, _) => self.lower_embedded(&value, plan),
+        }
+    }
+
+    fn lower_embedded(&self, value: &Term, plan: &mut Plan) -> Term {
+        if let Ann(fun, sig) = value
+            && fun.any(&|t| matches!(t, Case(_)))
+        {
+            plan.probe = true;
+            // The callback's result sort is independent of the enclosing
+            // definition. This is only a hint; replay checks the motive.
+            let (_, result) = inductive::peel(*sig.clone());
+            let head = result.named().0;
+            let proof = head == "="
+                || self
+                    .globals
+                    .get(head)
+                    .is_some_and(|b| inductive::peel(b.ty.clone()).1 == c("Prop"));
+            let kind = if proof {
+                Elimination::Induct
+            } else {
+                Elimination::Rec
+            };
+            let fun = self.lower_inner(*fun.clone(), sig, kind, plan);
+            return fun.annotated(self.lower_embedded(sig, plan));
+        }
+        value.map_children(|t| self.lower_embedded(t, plan))
+    }
+
+    // Types can contain ordinary calls with matching arguments too.
+    pub(super) fn lower_type(&self, ty: Term) -> Term {
+        if self.expand_evidence && ty.any(&|t| matches!(t, Case(_))) {
+            self.lower_embedded(&ty, &mut Plan::new())
+        } else {
+            ty
         }
     }
 
@@ -382,10 +453,8 @@ impl Checker {
         } else {
             Elimination::Rec
         };
-        let mut plan = Plan {
-            budget: 10000,
-            probe: expanded.is_some(),
-        };
+        let mut plan = Plan::new();
+        plan.probe = expanded.is_some();
         let term = self
             .compile_match(
                 value,
@@ -431,8 +500,18 @@ impl Checker {
             body = next;
         }
         let Case(arms) = body else { return None };
+        if !matches!(ty, Pi(..)) {
+            plan.probe = true;
+            ty = self.nf(&ty);
+        }
         let Pi(Mode::Explicit, id, _, domain, mut range) = ty else {
             return None;
+        };
+        let domain = if self.recursors.contains_key(&kind.name(domain.named().0)) {
+            *domain
+        } else {
+            plan.probe = true;
+            self.nf(&domain)
         };
         let (family, args) = domain.named();
         let layout = self.recursors.get(&kind.name(family))?;
@@ -477,14 +556,33 @@ impl Checker {
             }
             range = Box::new(Pi(m, i, n, a, range));
         }
-        if kind == Elimination::Rec && self.large(&range) {
-            return None;
+        // A polymorphic result can be too large for recD. For a uniform
+        // trailing binder, return a lambda and eliminate at its small
+        // codomain instead. For Type itself the private eliminator fixes
+        // that result directly: no application of a small motive to Type.
+        let mut kind = kind;
+        let mut trailing = vec![];
+        while kind == Elimination::Rec && self.large(&range) {
+            if *range == c("Type") {
+                kind = Elimination::Family;
+                break;
+            }
+            let Pi(_, i, _, a, b) = *range else {
+                return None;
+            };
+            if !calls.paths_empty() || !indices.is_empty() || !changing.is_empty() || a.free(id) {
+                return None;
+            }
+            plan.probe = true;
+            let arg = self.var();
+            range = Box::new(self.subst(&b, i, &arg));
+            trailing.push(arg);
         }
         let x = self.var();
         let goal = self.subst(&range, id, &x);
         let column = Column {
             value: x,
-            ty: *domain.clone(),
+            ty: domain.clone(),
         };
         let rows: Vec<_> = arms
             .iter()
@@ -498,11 +596,17 @@ impl Checker {
             kind,
             calls,
             changing: &changing,
+            trailing: &trailing,
             indices,
             plan,
         };
-        let mut term = matrix.split(&rows, &column, &goal, None)?;
-        if !changing.is_empty() || !indices.is_empty() || !calls.history.is_empty() {
+        let mut term = matrix.split(&rows, &column, &goal, None, &Facts::new())?;
+        if !trailing.is_empty() {
+            let value = self.var();
+            term = term.app(value.clone());
+            outer.push(value);
+            outer.extend(trailing);
+        } else if !changing.is_empty() || !indices.is_empty() || !calls.history.is_empty() {
             let value = self.var();
             let mut target = calls
                 .history
@@ -580,7 +684,7 @@ count = n => \{ NatSucc k => count (NatSucc n) k; NatZero => n; }",
             env.keep_matches = keep_matches;
             env.elaborate(&p);
             assert!(env.report.errors.is_empty());
-            kernel::Kernel::new(&base)
+            kernel::Kernel::compat(&base)
                 .recheck_library(&p, &env)
                 .unwrap()
         };
@@ -743,7 +847,7 @@ main = [f (Mk True 4 Refl), f (Mk False True Refl)]";
                 "{name}: {body}"
             );
         }
-        for theorem in ["inductNat", "trans", "sym"] {
+        for theorem in ["inductNat", "#subst"] {
             assert!(core.defs["flip"].references_global(theorem));
         }
         core.certificates.clear();
@@ -767,7 +871,6 @@ main = isZero (shrink (S Z))";
         core.elaborate(&p);
         assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
         let env = kernel::Kernel::new(&base)
-            .reduced()
             .recheck_library(&p, &core)
             .unwrap();
         assert!(env.defs["shrink"].references_global("#index.cancelOffset"));

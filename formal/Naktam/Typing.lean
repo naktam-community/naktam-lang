@@ -17,7 +17,8 @@ def product (s r : Level) : Level :=
 def Admits (m : Mode) (s : Level) := m = .evidence → s = .prop
 
 /-- The internal classifier may label a judgment, never a domain or
-    annotation. The equality eliminator allows Type as a special carrier. -/
+    annotation. Only Prop-valued elimination admits arbitrary formed carriers;
+    computational transport also accepts Type itself for casts. -/
 inductive HasType : Ctx → Term → Term → Prop where
   | localVar : Γ i = some a → HasType Γ (.var i) a
   | prop : HasType Γ (.sort .prop) (.sort .type)
@@ -35,7 +36,7 @@ inductive HasType : Ctx → Term → Term → Prop where
       HasType Γ (.eq a x y) (.sort .prop)
   | refl : HasType Γ a (.sort s) → HasType Γ x a → HasType Γ y a → Converts x y →
       HasType Γ .refl (.eq a x y)
-  | transport : HasType Γ a (.sort r) → (r = .type ∨ a = .sort .type) → s ≠ .kind →
+  | transport : HasType Γ a (.sort r) → ((s = .prop ∨ r = .type) ∨ a = .sort .type) → s ≠ .kind →
       HasType Γ x a → HasType Γ y a → HasType Γ p (.pi .explicit a (.sort s)) →
       HasType Γ e (.eq a x y) → HasType Γ v (.app p x) →
       HasType Γ (.transport s a x y p e v) (.app p y)

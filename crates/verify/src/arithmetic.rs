@@ -205,7 +205,7 @@ impl Checker {
         let ("=", [a, left, right]) = goal.named() else {
             return None;
         };
-        if *a != c("Nat") {
+        if left == right || !matches!(a.named(), ("Nat" | "Bool", [])) {
             return None;
         }
         let laws = self.arithmetic_laws.as_ref()?;
@@ -221,11 +221,102 @@ impl Checker {
             };
             Some(c(&law.theorem).app(arg.clone()))
         };
-        direct(left, right).or_else(|| {
-            let proof = direct(right, left)?;
-            self.globals.get("sym")?;
-            Some(call("sym", [a.clone(), right.clone(), left.clone(), proof]))
-        })
+        direct(left, right)
+            .or_else(|| {
+                let proof = direct(right, left)?;
+                self.globals.get("sym")?;
+                Some(call("sym", [a.clone(), right.clone(), left.clone(), proof]))
+            })
+            .or_else(|| {
+                if !self.expand_evidence || goal.metas() {
+                    return None;
+                }
+                self.rewrite_goal(goal, 16)
+            })
+    }
+
+    // Find one theorem application under an application spine, never
+    // across a binder. The surrounding type becomes the motive
+    // of ordinary equality elimination; the kernel checks that it really
+    // is a family, including any dependent arguments in the spine.
+    fn law_context(&self, t: &Term, hole: Id) -> Option<(Term, Term, Term, Term)> {
+        let App(head, args) = t else { return None };
+        if let (op, [x, y]) = t.named() {
+            for law in self.arithmetic_laws.as_ref()? {
+                if let Some(rhs) = law.reduce(op, x, y) {
+                    let arg = law.pattern.bind(x, y)?;
+                    let proof = c(&law.theorem).app(arg.clone());
+                    return Some((Local(hole, String::new()), t.clone(), rhs, proof));
+                }
+            }
+        }
+        for (i, arg) in args.iter().enumerate() {
+            if let Some((ctx, from, to, proof)) = self.law_context(arg, hole) {
+                let mut args = args.clone();
+                args[i] = ctx;
+                return Some((App(head.clone(), args), from, to, proof));
+            }
+        }
+        None
+    }
+
+    fn rewrite_goal(&self, goal: &Term, budget: usize) -> Option<Term> {
+        let budget = budget.checked_sub(1)?;
+        let id = self.id();
+        let (ctx, from, to, proof) = self.law_context(goal, id)?;
+        let next = self.nf(&self.subst(&ctx, id, &to));
+        let ("=", [_, x, y]) = next.named() else {
+            return None;
+        };
+        let rest = if self.defeq(x, y) {
+            c("#proof")
+        } else {
+            self.rewrite_goal(&next, budget)?
+        };
+        let reverse = call("sym", [c("Nat"), from.clone(), to.clone(), proof]);
+        let family = Lam(id, String::new(), Box::new(ctx));
+        Some(call("rewrite", [c("Nat"), to, from, family, reverse, rest]))
+    }
+
+    // Join the synthesized and expected indices by explicit substitutions.
+    // Keep named families in the motives, even when their applications
+    // simplify to a product. Replay must type-check each intermediate step.
+    pub(super) fn transport_laws(&self, value: &Term, got: &Term, want: &Term) -> Option<Term> {
+        if !self.expand_evidence
+            || got == want
+            || got.metas()
+            || want.metas()
+            || !self.globals.contains_key("sym")
+            || self.defeq(got, want)
+        {
+            return None;
+        }
+        let op = if self.predicate(got) || self.predicate(want) {
+            "rewrite"
+        } else {
+            "transport"
+        };
+        let mut left = got.clone();
+        let mut right = want.clone();
+        let mut result = value.clone();
+        let mut back = vec![];
+        for _ in 0..16 {
+            let id = self.id();
+            let family = |ctx| Lam(id, String::new(), Box::new(ctx));
+            if let Some((ctx, from, to, proof)) = self.law_context(&left, id) {
+                left = self.subst(&ctx, id, &to);
+                result = call(op, [c("Nat"), from, to, family(ctx), proof, result]);
+            } else {
+                let (ctx, from, to, proof) = self.law_context(&right, id)?;
+                right = self.subst(&ctx, id, &to);
+                let reverse = call("sym", [c("Nat"), from.clone(), to.clone(), proof]);
+                back.push(call(op, [c("Nat"), to, from, family(ctx), reverse]));
+            }
+            if self.defeq(&left, &right) {
+                return Some(back.into_iter().rev().fold(result, |x, f| f.app(x)));
+            }
+        }
+        None
     }
 
     // The same constructor equations checked above, keeping the recursive

@@ -77,6 +77,35 @@ family = a => x => x === x
         .clone()
         .annotated(core.globals["identity"].ty.clone());
     let eq = |x, y| call("=", [c("Nat"), x, y]);
+    // Only erased substitution admits proof and large family carriers.
+    // In each case the rejected Type motive would otherwise be valid.
+    for a in [eq(lit(1), lit(1)), arrow(c("Nat"), c("Type"))] {
+        let endpoint = var(1);
+        for (sort, result, payload) in [
+            ("Prop", eq(lit(0), lit(0)), c("#proof")),
+            ("Type", c("Nat"), lit(0)),
+        ] {
+            let t = lam(
+                1,
+                call(
+                    "#subst",
+                    [
+                        a.clone(),
+                        endpoint.clone(),
+                        endpoint.clone(),
+                        c(sort),
+                        lam(2, result.clone()),
+                        c("#proof"),
+                        payload,
+                    ],
+                ),
+            );
+            assert_eq!(
+                judgment(out, base, &t, &arrow(a.clone(), result)),
+                sort == "Prop"
+            );
+        }
+    }
     let beta = lam(1, var(1)).app(lit(4));
     let mut terms = vec![
         c("Prop"),

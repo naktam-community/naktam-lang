@@ -4,7 +4,48 @@ use super::*;
 use Argument::{Derive, Fact, Value};
 use proof::{Input, Proof, Run, Side, arguments};
 
+// A shared argument is a judgment already obtained by inversion or by
+// checking an earlier node. Its term may be discarded only when the range
+// does not depend on it. The input language cannot construct these nodes.
+enum Argument<'a> {
+    Value(&'a Term, Term),
+    Fact(Term),
+    Derive(&'a proof::Proof),
+}
+
 impl Kernel {
+    fn spine<'a>(
+        &mut self,
+        mut ty: Term,
+        args: impl IntoIterator<Item = Argument<'a>>,
+    ) -> Checked<Term> {
+        for arg in args {
+            let Pi(_, i, _, a, b) = ty else {
+                bail!("not a function: {ty}")
+            };
+            let value = match arg {
+                Argument::Value(x, ty) => {
+                    self.convert(&ty, &a)?;
+                    Some(x)
+                }
+                Argument::Fact(ty) => {
+                    self.convert(&ty, &a)?;
+                    None
+                }
+                Argument::Derive(p) => {
+                    ensure!(self.proves(p, &a), "invalid premise");
+                    None
+                }
+            };
+            ty = match value {
+                Some(x) if i != 0 => self.env.subst(&b, i, x),
+                None if b.free(i) => bail!("dependent use of erased proof"),
+                _ => *b,
+            };
+        }
+        Ok(ty)
+    }
+
     fn hypothesis(&mut self, slot: usize) -> Option<Term> {
         let binding = self.env.locals.get(slot)?;
         if binding.role != Role::Hypothesis {

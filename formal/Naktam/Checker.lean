@@ -70,7 +70,7 @@ def synth (c : Checker) (fuel : Nat) (Γ : Ctx) (t : Term) :
     return ⟨_,.eq ha hx.down hy.down⟩
   | .transport s a x y p e v => do
     let ⟨r,ha⟩ ← c.form fuel Γ a
-    if h : (r = .type ∨ a = .sort .type) ∧ s ≠ .kind then
+    if h : ((s = .prop ∨ r = .type) ∨ a = .sort .type) ∧ s ≠ .kind then
       let hx ← c.check Γ x a
       let hy ← c.check Γ y a
       let hp ← c.check Γ p (.pi .explicit a (.sort s))

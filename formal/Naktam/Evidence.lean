@@ -34,6 +34,16 @@ theorem motive_typed (ha : HasType Γ a (.sort r)) (hx : HasType Γ x a) :
   · exact .eq (ha.weaken a) (hx.weaken a) v
   · exact .eq (ha.weaken a) v (hx.weaken a)
 
+/-- Specialization used by symmetry and transitivity. No resizing premise
+    is needed, even when r is kind or prop. The payload still has to inhabit
+    the actual motive at the starting endpoint. -/
+theorem subst_typed (ha : HasType Γ a (.sort r)) (hx : HasType Γ x a)
+    (hy : HasType Γ y a) (hf : HasType Γ fixed a) (he : HasType Γ e (.eq a x y))
+    (hv : HasType Γ v (.app (motive left a fixed) x)) :
+    HasType Γ (.transport .prop a x y (motive left a fixed) e v)
+      (.app (motive left a fixed) y) :=
+  .transport ha (.inl (.inl rfl)) (by decide) hx hy (motive_typed ha hf) he hv
+
 /-- Reconstruct the fixed endpoint, including the reflexive payload used
     for symmetry. This expansion can fail and is not trusted for typing. -/
 def expand (c : Checker) (fuel : Nat) (Γ : Ctx) : Evidence → Option Term

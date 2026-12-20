@@ -108,21 +108,31 @@ impl Checker {
         let (mut v, ty) = result?;
         // Use the original goal, before compatibility simplification has
         // removed the operation that a checked arithmetic theorem proves.
+        let mut witnessed = false;
         if let Certificate(id) = v
             && matches!(self.certificates.get(&id), Some(proof::Proof::Refl))
             && let Some(goal) = original
-            && matches!(goal.named(), ("=", [Const(n), _, _]) if n == "Nat")
+            && matches!(goal.named(), ("=", [Const(n), _, _]) if n == "Nat" || n == "Bool")
             && let Some(proof) = self.law_witness(&self.nf(goal))
         {
             self.certificates.remove(&id);
             v = proof;
+            witnessed = true;
         }
         if let Some(want) = &expected
             && !self.unify(&ty, want)
         {
             return Err(self.mismatch(e, want, &ty));
         }
-        let ty = self.zonk(&ty);
+        let mut ty = self.zonk(&ty);
+        if !witnessed
+            && self.expand_evidence
+            && let Some(want) = original
+            && let Some(transport) = self.transport_laws(&v, &ty, &self.zonk(want))
+        {
+            v = transport;
+            ty = self.zonk(want);
+        }
         if !self.builtin
             && !matches!(e.kind, E::Hole)
             && let Some(span) = &e.span
@@ -289,7 +299,7 @@ impl Checker {
                 };
                 let vs = xs
                     .iter()
-                    .map(|x| self.check(x, &ty))
+                    .map(|x| self.check_argument(x, &ty))
                     .collect::<Result<_>>()?;
                 (List(vs), call("List", [ty]))
             }
@@ -346,7 +356,11 @@ impl Checker {
         if matches!(ty, Pi(..)) {
             return ty;
         }
-        let reduced = self.simplify(&ty);
+        let reduced = if self.expand_evidence {
+            self.nf(&ty)
+        } else {
+            self.simplify(&ty)
+        };
         if matches!(reduced, Pi(..)) {
             reduced
         } else {
@@ -357,7 +371,7 @@ impl Checker {
     // Packages (keys n) must yield KnownMap Drv (keys n), not a bare stuck
     // case for which the kernel cannot synthesize a type. This only guides
     // inference: the original operand type is still checked by conversion.
-    fn expose_alias(&self, ty: &Term) -> Term {
+    pub(super) fn expose_alias(&self, ty: &Term) -> Term {
         let mut head = ty.clone();
         for _ in 0..96 {
             let (f, args) = head.split();
@@ -435,6 +449,25 @@ impl Checker {
         ty
     }
 
+    // Retain the callback telescope until lowering. The head may be a
+    // local function, and later arguments may still solve domain metas.
+    fn check_argument(&mut self, e: &Expr, ty: &Term) -> Result<Term> {
+        let value = self.check(e, ty)?;
+        Ok(Self::callback(value, ty))
+    }
+
+    pub(super) fn callback(value: Term, ty: &Term) -> Term {
+        let mut body = &value;
+        loop {
+            match body {
+                Lam(_, _, rest) => body = rest,
+                App(f, args) if args.len() == 1 && matches!(**f, Lam(..)) => body = f,
+                Case(_) => return value.annotated(ty.clone()),
+                _ => return value,
+            }
+        }
+    }
+
     fn check_data(&mut self, args: &mut [Argument<'_>]) -> Result<()> {
         // Check data before callbacks so `map (x => x.name) records` has
         // a concrete domain. No binder or evidence from one argument is in
@@ -444,7 +477,7 @@ impl Checker {
                 && !matches!(e.kind, E::Lambda(..) | E::Match(_) | E::Hole)
                 && !matches!(&spine(e).0.kind, E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none())
             {
-                *arg = Argument::Ready(self.check(e, ty)?);
+                *arg = Argument::Ready(self.check_argument(e, ty)?);
             }
         }
         Ok(())
@@ -454,7 +487,7 @@ impl Checker {
         for arg in args.drain(..) {
             head = head.app(match arg {
                 Argument::Ready(x) => x,
-                Argument::Later(e, ty) => self.check(e, &ty)?,
+                Argument::Later(e, ty) => self.check_argument(e, &ty)?,
             });
         }
         Ok(head)
@@ -545,6 +578,16 @@ impl Checker {
                 head = self.finish_arguments(head, &mut plan)?;
                 fun = self.expose_function(fun);
             }
+            if self.expand_evidence && !matches!(fun, Pi(..)) {
+                // A theorem can expose an arrow, but it cannot silently
+                // change the type of the function being applied.
+                let exposed = self.simplify(&fun);
+                if matches!(exposed, Pi(..))
+                    && let Some(f) = self.transport_laws(&head, &fun, &exposed)
+                {
+                    (head, fun) = self.instantiate(f, exposed, &mut obligations);
+                }
+            }
             let Pi(Mode::Explicit, i, _, a, b) = fun else {
                 return Err(self.error(arg, format!("not a function: {fun}")));
             };
@@ -558,7 +601,7 @@ impl Checker {
                 if dependent && a.metas() {
                     self.check_data(&mut plan)?;
                 }
-                let x = self.check(arg, &a)?;
+                let x = self.check_argument(arg, &a)?;
                 let rest = self.subst(&b, i, &x);
                 plan.push(Argument::Ready(x));
                 rest

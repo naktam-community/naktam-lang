@@ -9,18 +9,24 @@ export NIX_CONFIG="allow-import-from-derivation = false
 pure-eval = true
 eval-cache = false"
 
-# Reduced checking is opt-in and never retries the compatibility path.
-for file in offsets proof-descent branch-proofs; do
-    "$cli" check --reduced "tests/$file.nk"
+# The default and explicit reduced paths must cover the whole corpus.
+for file in tests/*.nk pkgs/main.nk; do
+    args=()
+    if [[ $file == tests/copy.nk ]]; then args=(coreutils); fi
+    "$cli" check "$file" "${args[@]}"
+    "$cli" check --reduced "$file" "${args[@]}"
 done
 cat > "$tmp/residual.nk" <<'NK'
 Family : Nat -> Type
-Family = \{ NatZero => Nat; NatSucc n => Family n; }
+Family = \{ NatZero => Nat; NatSucc NatZero => Bool; NatSucc (NatSucc n) => Family n; }
 main = 0
 NK
-"$cli" check "$tmp/residual.nk"
-if "$cli" check --reduced "$tmp/residual.nk" 2> "$tmp/error"; then exit 1; fi
-grep -q 'residual recursion' "$tmp/error"
+for flag in '' --reduced; do
+    if "$cli" check ${flag:+"$flag"} "$tmp/residual.nk" 2> "$tmp/error"; then exit 1; fi
+    grep -q 'residual recursion' "$tmp/error"
+done
+if "$cli" check --compat "$tmp/residual.nk" 2> "$tmp/error"; then exit 1; fi
+grep -q -- "--features compat" "$tmp/error"
 
 # The example flake must work from the checked-in wrappers alone.
 for file in main modular; do

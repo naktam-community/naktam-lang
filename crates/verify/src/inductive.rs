@@ -48,7 +48,7 @@ pub(super) fn lambdas(vars: impl DoubleEndedIterator<Item = Term>, body: Term) -
 }
 
 impl Elimination {
-    pub(super) const ALL: [Self; 3] = [Self::Rec, Self::Induct, Self::Fold];
+    pub(super) const ALL: [Self; 4] = [Self::Rec, Self::Induct, Self::Fold, Self::Family];
 
     pub(super) fn name(self, n: &str) -> String {
         let prefix = match self {
@@ -57,6 +57,7 @@ impl Elimination {
             Self::Fold => "fold",
             Self::Rec => "rec",
             Self::Induct => "induct",
+            Self::Family => return format!("#family.{n}"),
         };
         if let Some((namespace, base)) = n.rsplit_once('.') {
             format!("{namespace}.{prefix}{base}")
@@ -124,6 +125,7 @@ impl Checker {
             *m = Mode::Implicit;
         }
         let mut constructors = vec![];
+        let mut family_elimination = true;
         for (ctor, expr) in ctors {
             if (self.globals.contains_key(ctor) && !existing) || special(ctor) {
                 return Err(err(format!("reserved constructor `{ctor}`")));
@@ -132,6 +134,7 @@ impl Checker {
             if ty.metas() {
                 return Err(err(format!("ambiguous constructor {ctor}")));
             }
+            let ty = self.lower_type(self.expanded_proofs(&ty, false).unwrap_or(ty));
             let (mut fields, result) = peel(self.nf(&ty));
             for (j, (_, _, x, _)) in fields.iter_mut().enumerate() {
                 if x.is_empty() {
@@ -149,7 +152,14 @@ impl Checker {
                 )));
             }
             let mut slots = vec![Slot::Hidden; params.len()];
-            for (m, _, _, a) in &fields {
+            for (m, i, _, a) in &fields {
+                let forced = *m == Mode::Implicit
+                    && actual[params.len()..]
+                        .iter()
+                        .any(|x| matches!(x, Local(j, _) if i == j));
+                if !forced && self.large(a) {
+                    family_elimination = false;
+                }
                 if *m == Mode::Evidence {
                     return Err(err("constructor evidence must be an explicit field".into()));
                 }
@@ -186,6 +196,9 @@ impl Checker {
             return Ok(());
         }
         for kind in Elimination::ALL {
+            if kind == Elimination::Family && !family_elimination {
+                continue;
+            }
             let name = kind.name(n);
             if self.globals.contains_key(&name) {
                 return Err(err(format!("duplicate eliminator {name}")));
@@ -215,7 +228,9 @@ impl Checker {
                 c("Type")
             };
             let apply = |ty: &Term, v: Term| {
-                if dependent {
+                if kind == Elimination::Family {
+                    c("Type")
+                } else if dependent {
                     ty.named()
                         .1
                         .iter()
@@ -228,16 +243,18 @@ impl Checker {
                 }
             };
             let mut args = telescope.clone();
-            args.push((
-                if dependent {
-                    Mode::Explicit
-                } else {
-                    Mode::Implicit
-                },
-                mid,
-                "result".into(),
-                mty,
-            ));
+            if kind != Elimination::Family {
+                args.push((
+                    if dependent {
+                        Mode::Explicit
+                    } else {
+                        Mode::Implicit
+                    },
+                    mid,
+                    "result".into(),
+                    mty,
+                ));
+            }
             let mut branches = vec![];
             for (ctor, fields, result) in &constructors {
                 let slots = &self.constructors[ctor];
@@ -278,7 +295,7 @@ impl Checker {
             self.global(&name, ty, Some(span.clone()));
             let layout = Recursor {
                 branches,
-                implicit: telescope.len() + 1,
+                implicit: telescope.len() + usize::from(kind != Elimination::Family),
                 indices: indices.len(),
                 kind,
             };
@@ -446,13 +463,13 @@ impl Checker {
             } else {
                 None
             };
-            if i < rec.implicit - 1 {
+            if i < rec.parameters() {
                 continue;
             }
             if slots[i] == Slot::Child {
                 let mut sub = call(n, args[..handlers].iter().cloned());
                 if let Some(domain) = field {
-                    for index in domain.named().1.iter().skip(rec.implicit - 1) {
+                    for index in domain.named().1.iter().skip(rec.parameters()) {
                         sub = sub.app(index.clone());
                     }
                 }

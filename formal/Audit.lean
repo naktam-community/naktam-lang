@@ -17,11 +17,13 @@ open Naktam
 #print axioms Lists.loop_correct
 #print axioms Lists.length_pass
 #print axioms Evidence.sound
+#print axioms Evidence.subst_typed
 #print axioms Evidence.trace_iff
 #print axioms Evidence.Run.expand
 #print axioms Arithmetic.compact_correct
 #print axioms Arithmetic.Expr.simplify_sound
 #print axioms Data.eliminate
+#print axioms Data.family_no_resize
 #print axioms Data.fold_node
 #print axioms Data.history_read
 #print axioms Data.Dependent.history_read
@@ -29,6 +31,7 @@ open Naktam
 #print axioms Data.coverage
 #print axioms Data.select_compiled
 #print axioms Data.dispatch_node
+#print axioms Data.Indexed.select_payload
 #print axioms Rows.Fits.overlay
 #print axioms erase_observation
 

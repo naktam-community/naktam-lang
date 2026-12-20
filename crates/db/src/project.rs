@@ -111,7 +111,10 @@ impl Bundle {
         self.verify_with(naktam_verify::verify)
     }
     pub fn verify_reduced(&self) -> anyhow::Result<Verified> {
-        self.verify_with(naktam_verify::verify_reduced)
+        self.verify()
+    }
+    pub fn verify_compat(&self) -> anyhow::Result<Verified> {
+        self.verify_with(naktam_verify::verify_compat)
     }
     fn verify_with(
         &self,

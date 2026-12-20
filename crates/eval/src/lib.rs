@@ -596,12 +596,12 @@ impl<'p> Machine<'p> {
         let p = verified.program();
         self.layouts = verified.layouts().clone();
         self.host_layouts = verified.host_layouts().clone();
-        // Proposition-valued eliminators are erased. In particular an
+        // Proof and type eliminators are erased. In particular an
         // induction proof over a large literal must not iterate at runtime.
         self.recursors = verified
             .recursors()
             .iter()
-            .filter(|(_, rec)| rec.kind != Elimination::Induct)
+            .filter(|(_, rec)| matches!(rec.kind, Elimination::Rec | Elimination::Fold))
             .map(|(n, rec)| (n.as_str(), rec))
             .collect();
         let env = Rc::new(Locals::new());

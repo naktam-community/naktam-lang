@@ -185,11 +185,29 @@ impl Kernel {
         );
         for kind in Elimination::ALL {
             let elim = kind.name(name);
+            // A large existential field would let a small package act as a
+            // universe. Only a hidden variable literally repeated as a
+            // result index is already fixed by the scrutinee's type.
+            if kind == Elimination::Family
+                && family.constructors.iter().any(|ctor| {
+                    ctor.fields.iter().any(|f| {
+                        self.env.large(&f.domain)
+                            && !(f.mode == Implicit
+                                && ctor.result.named().1[nparams..].contains(&f.var))
+                    })
+                })
+            {
+                ensure!(
+                    !core.globals.contains_key(&elim),
+                    "unsafe type elimination for `{name}`"
+                );
+                continue;
+            }
             let ty = &core.globals.get(&elim).context("missing eliminator")?.ty;
             ensure!(ty.closed(), "open eliminator `{elim}`");
             let layout = Recursor {
                 branches: branches.clone(),
-                implicit: nparams + 1,
+                implicit: nparams + usize::from(kind != Elimination::Family),
                 indices: family.indices.len(),
                 kind,
             };
@@ -235,7 +253,7 @@ impl Kernel {
         let constant = rule == Elimination::Fold;
         if constant {
             exact(&self.take(&mut ty, &Implicit, &motive)?, &c("Type"))?;
-        } else {
+        } else if rule != Elimination::Family {
             let mut kind = self.take(&mut ty, &Explicit, &motive)?;
             self.consume(&mut kind, &Explicit, &family.indices)?;
             exact(&self.take(&mut kind, &Explicit, &fresh())?, &domain)?;
@@ -251,6 +269,9 @@ impl Kernel {
         // The indices come from the actual field/result, never from the
         // proposed hypothesis. All instances were validated during formation.
         let target = |instance: &Term, value: Term| {
+            if rule == Elimination::Family {
+                return c("Type");
+            }
             if constant {
                 return motive.clone();
             }

@@ -34,3 +34,26 @@ here = k => xs => r => yes => no => yes Refl
 
 there : (k : Text) -> (x : Text) -> (xs : List Text) -> Member k xs -> Member k (ListCons x xs)
 there = k => x => xs => h => r => yes => no => no h
+
+-- Group long manifest proofs without a trusted rule for list slices.
+weaken : (k : Text) -> (ys : List Text) -> (xs : List Text)
+      -> Member k ys -> Member k (prefix ys xs)
+weaken = k => ys => \{
+  ListNil => h => h;
+  ListCons x xs => h => there k x (prefix ys xs) (weaken k ys xs h);
+}
+
+join : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (xs : List a)
+    -> All p xs -> All p ys -> All p (prefix ys xs)
+join = p => ys => \{
+  ListNil => left => right => right;
+  ListCons x xs => left => right =>
+    prepend p x (prefix ys xs) (head p x xs left) (join p ys xs (tail p x xs left) right);
+}
+
+suffix : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (xs : List a)
+      -> All p (prefix ys xs) -> All p ys
+suffix = p => ys => \{
+  ListNil => h => h;
+  ListCons x xs => h => suffix p ys xs (tail p x (prefix ys xs) h);
+}

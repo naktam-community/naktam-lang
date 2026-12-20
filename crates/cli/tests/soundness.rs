@@ -1,6 +1,6 @@
 //! Programs that previously passed verification despite a false conclusion or a
 //! non-decreasing recursive call. Require a checker error, not a parse error.
-use naktam_verify::{diagnostics, verify};
+use naktam_verify::{diagnostics, verify, verify_compat};
 
 fn reject(src: &str, message: &str) {
     let program = naktam_db::compile(src.into(), vec![]).unwrap();
@@ -127,20 +127,31 @@ f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
 
 #[test]
 fn constructor_fields_cannot_encode_a_small_universe() {
+    let reject_large = |src: &str| {
+        reject(src, "residual pattern");
+        #[cfg(feature = "compat")]
+        {
+            let p = naktam_db::compile(src.into(), vec![]).unwrap();
+            let errors = diagnostics(verify_compat(p).unwrap_err());
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.span.is_some() && e.message.contains("binds a large field"))
+            );
+        }
+    };
     let src = r"Box ::= { Pack : Type -> Box; }
 decode : Box -> Type
 decode = \{ Pack a => a; }";
-    reject(src, "binds a large field");
-    reject(
+    reject_large(src);
+    reject_large(
         &src.replace("Box -> Type", "Box -> Nat -> Type")
             .replace("a => a;", "a => n => a;"),
-        "binds a large field",
     );
-    reject(
+    reject_large(
         r"Box ::= { Pack : Type -> Box; }
 decode : Option Box -> Type
 decode = \{ Some (Pack a) => a; None => Nat; }",
-        "binds a large field",
     );
 
     // An already determined type index is not an existential field.
@@ -706,8 +717,14 @@ zero : (x : Nat) -> 0 === 0 * x
 zero = x => Refl
 minus : (x : Nat) -> x - 0 === x
 minus = x => Refl
+nested : (n : Nat) -> n + (n - n) === n
+nested = n => Refl
+positive : (n : Nat) -> NatSucc n > 0
+positive = n => evidence
 main = 1";
     let v = check(laws).unwrap();
+    assert!(v.definitions()["nested"].references_global("rewrite"));
+    assert!(v.definitions()["positive"].references_global("#order.successorPositive"));
     for (name, proof) in [
         ("sub", "subtractSelf"),
         ("one", "zeroAdd"),
@@ -719,34 +736,80 @@ main = 1";
 }
 
 #[test]
-fn reduced_replay_does_not_retry_the_compatibility_kernel() {
-    let long = format!(
-        r#"p : Member "k" [{}"k"]
-p = evidence"#,
-        "\"z\", ".repeat(70)
+fn reduced_replay_does_not_retry_residual_recursion() {
+    // A history of type-valued results would require a large table.
+    let src = r"Family : Nat -> Type
+Family = \{ NatZero => Nat; NatSucc NatZero => Bool; NatSucc (NatSucc n) => Family n; }
+main = 1";
+    reject(src, "residual recursion");
+    let result = verify_compat(naktam_db::compile(src.into(), vec![]).unwrap());
+    #[cfg(feature = "compat")]
+    result.unwrap();
+    #[cfg(not(feature = "compat"))]
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("--features compat")
     );
-    for (definition, reason) in [
-        (
-            r"Family : Nat -> Type
-Family = \{ NatZero => Nat; NatSucc n => Family n; }",
-            "residual recursion",
-        ),
-        (
-            r"Family : Bool -> Type
-Family = \{ True => Nat; False => Bool; }",
-            "residual pattern",
-        ),
-        (long.as_str(), "compressed evidence"),
-        (
-            r"f : (n : Nat) -> n + (n - n) === n
-f = n => Refl",
-            "cannot establish evidence",
-        ),
-    ] {
-        let src = format!("{definition}\nmain = 1");
-        let program = || naktam_db::compile(src.clone(), vec![]).unwrap();
-        verify(program()).unwrap();
-        let error = naktam_verify::verify_reduced(program()).expect_err(&src);
-        assert!(error.to_string().contains(reason), "{src}: {error:#}");
+}
+
+#[test]
+fn type_families_and_dependent_arithmetic_use_checked_applications() {
+    let src = include_str!("../../../tests/families.nk");
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    for (name, rec) in [("Family", "#family.Nat"), ("Shape", "#family.D")] {
+        assert!(v.definitions()[name].references_global(rec));
+        assert!(!v.definitions()[name].references_global(name));
+        assert!(!v.types.contains_key(rec));
     }
+    for name in ["zeroAt", "toZero"] {
+        assert!(v.definitions()[name].references_global("transport"));
+        assert!(v.definitions()[name].references_global("#law.subtractSelf"));
+    }
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[[7]]");
+}
+
+#[test]
+fn long_manifest_derivations_use_checked_prefix_lemmas() {
+    let src = format!(
+        r#"p : Member "k" [{0}"k"]
+p = evidence
+all : Requires [{0}"k"] ["z", "k"]
+all = evidence
+pick : (p : Text -> Prop) -> All p [{0}"k"] -> p "k"
+pick = p => h => evidence
+main = 1"#,
+        "\"z\", ".repeat(256)
+    );
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    for (name, lemma) in [("p", "weaken"), ("all", "join"), ("pick", "suffix")] {
+        assert!(v.definitions()[name].references_global(&format!("#list.{lemma}")));
+    }
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "1");
+}
+
+#[test]
+fn matching_callbacks_lower_in_local_calls_signatures_and_proof_arguments() {
+    let src = r"Flag : Type
+Flag = Bool
+apply : {a : Type} -> {b : Type} -> (a -> b) -> a -> b
+apply = f => x => f x
+choose : Nat -> ((Flag -> Nat) -> Flag -> Nat) -> Nat
+choose = n => run => run (\{ True => n; False => 1; }) True
+computed : apply (\{ True => 3; False => 9; }) True === 3
+computed = Refl
+use : ((n : Nat) -> n === n) -> 0 === 0
+use = f => f 0
+p : 0 === 0
+p = use (\{ NatZero => Refl; NatSucc k => Refl; })
+main = {
+  x = apply (\{ Some a => a; None => 0; }) (Some 8);
+  [choose x apply, apply (\{ True => 9; False => x; }) False]
+}";
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    assert!(v.definitions()["p"].references_global("inductNat"));
+    assert!(v.definitions()["choose"].references_global("recBool"));
+    assert!(v.definitions()["main"].references_global("recOption"));
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[8, 8]");
 }

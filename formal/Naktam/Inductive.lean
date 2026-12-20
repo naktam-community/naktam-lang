@@ -151,6 +151,33 @@ def eliminate {d : Decl} {P : Value → Sort u}
 termination_by sizeOf v
 decreasing_by exact p.2
 
+/-- The private family eliminator returns a term of the fixed sort Type.
+    It does not take Type as an argument to a small motive. -/
+abbrev FamilyStep := Nat → (args : Args) → (∀ i v, childAt args i = some v → Term) → Term
+
+def family (step : FamilyStep) (v : Value) (h : Valid d v) : Term :=
+  eliminate (P := fun _ => Term) (fun tag args _ ih => step tag args ih) v h
+
+def FormsTypes (d : Decl) (step : FamilyStep) : Prop :=
+  ∀ tag args, Valid d (.node tag args) → ∀ ih : ∀ i v, childAt args i = some v → Term,
+    (∀ i v e, HasType empty (ih i v e) (.sort .type)) →
+    HasType empty (step tag args ih) (.sort .type)
+
+theorem family_typed (hs : FormsTypes d step) (h : Valid d v) :
+    HasType empty (family step v h) (.sort .type) := by
+  refine eliminate (P := fun t => ∀ ht : Valid d t,
+    HasType empty (family step t ht) (.sort .type)) ?_ v h h
+  intro tag args valid ih hv
+  unfold family
+  rw [eliminate.eq_1]
+  exact hs tag args valid _ (fun i x e => ih i x e _)
+
+theorem family_no_resize (hs : FormsTypes d step) (h : Valid d v) :
+    ¬ Converts (family step v h) (.sort .type) := by
+  intro e
+  have := Naktam.no_resize (family_typed hs h) e
+  contradiction
+
 /-- Adapter from the dependent handler convention to the fold convention:
     keep payloads and replace each child in place with its own hypothesis. -/
 def adapt {α : Type} (args : Args) (ih : ∀ i v, childAt args i = some v → α) :
@@ -210,3 +237,42 @@ theorem dispatch_node (arms : List (Nat × (Args → α))) (h : Valid d (.node t
   cases arms.lookup tag <;> rfl
 
 end Naktam.Data
+
+namespace Naktam.Data.Indexed
+
+/-- Model the nested split in tests/coverage.nk, allowing any positive
+    literal offset and any number of nested constructor tests. -/
+inductive Spine (α : Type) (k : Nat) : Nat → Type where
+  | leaf : α → Spine α k 0
+  | step : Spine α k i → Spine α k (i + (k + 1))
+
+variable {α : Type} {k i : Nat}
+
+def payload : ∀ {i}, Spine α k i → α
+  | _, .leaf x => x
+  | _, .step child => payload child
+
+/-- The outer handler knows an equality about the index, not the shape
+    of the child. A split must supply both handlers. Only an equality
+    contradiction can discharge an omitted branch, and a successful step
+    passes the cancelled equality to its own nested split. -/
+def select : ∀ (depth : Nat) {i}, Spine α k i → i = depth * (k + 1) → α
+  | 0, _, .leaf x, _ => x
+  | 0, _, .step _, h => by simp at h
+  | _+1, _, .leaf _, h => by simp [Nat.succ_mul] at h
+  | d+1, _, .step child, h =>
+    select d child (Nat.add_right_cancel (h.trans (Nat.succ_mul d (k + 1))))
+
+theorem select_payload (depth : Nat) (v : Spine α k i) (h : i = depth * (k + 1)) :
+    select depth v h = payload v := by
+  induction depth generalizing i with
+  | zero =>
+    cases v with
+    | leaf => rfl
+    | step => simp at h
+  | succ depth ih =>
+    cases v with
+    | leaf => simp [Nat.succ_mul] at h
+    | step child => exact ih child (Nat.add_right_cancel (h.trans (Nat.succ_mul depth (k + 1))))
+
+end Naktam.Data.Indexed

@@ -19,7 +19,7 @@ fn reject_core(src: &str, keep_matches: bool, change: impl FnOnce(&mut Checker),
     let mut core = Checker::default();
     core.prelude();
     core.keep_matches = keep_matches;
-    let (before, after) = (Kernel::new(&core), Kernel::new(&core));
+    let (before, after) = (Kernel::compat(&core), Kernel::compat(&core));
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
     before.recheck(&p, &core).unwrap();
@@ -347,7 +347,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
     core.prelude();
     let prelude = core.prelude_context();
     core.elaborate(&original);
-    Kernel::new(&prelude).recheck(&original, &core).unwrap();
+    Kernel::compat(&prelude).recheck(&original, &core).unwrap();
     for (indices, error) in [
         (&[0, 0, 1][..], "duplicate or late signature"),
         (&[1, 0], "duplicate or late signature"),
@@ -357,7 +357,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
     ] {
         let mut p = original.clone();
         p.items = indices.iter().map(|&i| original.items[i].clone()).collect();
-        let d = Kernel::new(&prelude).recheck(&p, &core).unwrap_err();
+        let d = Kernel::compat(&prelude).recheck(&p, &core).unwrap_err();
         assert!(d.message.contains(error), "{d:?}");
     }
     for name in [
@@ -382,7 +382,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
         *n = name.into();
         core.global(name, c("Nat"), None);
         core.defs.insert(name.into(), Nat(1u8.into()));
-        let d = Kernel::new(&prelude).recheck(&p, &core).expect_err(name);
+        let d = Kernel::compat(&prelude).recheck(&p, &core).expect_err(name);
         assert!(
             d.message.contains("cannot redefine") || d.message.contains("reserved core name"),
             "{d:?}"
@@ -394,7 +394,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
 fn opaque_interfaces_reserve_their_own_binder_identities() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut k = Kernel::new(&prelude);
+    let mut k = Kernel::compat(&prelude);
     let sig = |i| {
         Pi(
             Mode::Explicit,
@@ -748,9 +748,9 @@ fn requires_lemmas(src: &str, names: &[&str]) {
     let prelude = core.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::new(&prelude).recheck(&p, &core).unwrap();
+    Kernel::compat(&prelude).recheck(&p, &core).unwrap();
     for &name in names {
-        let mut kernel = Kernel::new(&prelude);
+        let mut kernel = Kernel::compat(&prelude);
         assert!(!kernel.env.defs.contains_key(name));
         kernel.env.globals.remove(name).unwrap();
         let d = kernel.recheck(&p, &core).expect_err(name);
@@ -829,7 +829,7 @@ tag = b => Refl",
     .unwrap();
     env.seal(&library).unwrap();
     let program = bundled("p : Tagged True\np = evidence").unwrap();
-    let kernel = Kernel::new(&env);
+    let kernel = Kernel::compat(&env);
     env.elaborate(&program);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
     assert!(kernel.env.hints.introductions.is_empty());
@@ -922,7 +922,7 @@ fn list_replay_checks_each_theorem_domain_and_conclusion() {
     let k = Text("cc".into());
     let goal = call("Member", [k.clone(), List(vec![k])]);
     let proof = evidence::member(0);
-    assert!(Kernel::new(&env).proves(&proof, &goal));
+    assert!(Kernel::compat(&env).proves(&proof, &goal));
     let original = env.globals["#list.here"].ty.clone();
     for pos in [0, 1, 2] {
         let mut ty = original.clone();
@@ -932,7 +932,7 @@ fn list_replay_checks_each_theorem_domain_and_conclusion() {
             _ => *binder(&mut ty, 1).1 = call("Member", [Text("as".into()), List(vec![])]),
         }
         env.globals.get_mut("#list.here").unwrap().ty = ty;
-        assert!(!Kernel::new(&env).proves(&proof, &goal));
+        assert!(!Kernel::compat(&env).proves(&proof, &goal));
     }
 }
 
@@ -968,7 +968,7 @@ extendMark = x => xs => h => Refl",
             proofs: vec![],
         },
     ];
-    assert!(Kernel::new(&env).proves(&Proof::Chain(None, runs.clone()), &goal));
+    assert!(Kernel::compat(&env).proves(&Proof::Chain(None, runs.clone()), &goal));
     for change in 0..6 {
         let mut bad = runs.clone();
         match change {
@@ -979,14 +979,14 @@ extendMark = x => xs => h => Refl",
             4 => bad[1].proofs.push(Proof::Refl),
             _ => bad[0].name = "Marked",
         }
-        assert!(!Kernel::new(&env).proves(&Proof::Chain(None, bad), &goal));
+        assert!(!Kernel::compat(&env).proves(&Proof::Chain(None, bad), &goal));
     }
     // Ordinary explicit arguments are evidence only at a proposition.
     let program = bundled(
         "useMark : (xs : List Bool) -> Marked xs -> Marked xs\nuseMark = xs => h => evidence",
     )
     .unwrap();
-    let kernel = Kernel::new(&env);
+    let kernel = Kernel::compat(&env);
     env.elaborate(&program);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
     assert_eq!(env.certificates.values().next(), Some(&Proof::Local(1)));
@@ -1174,7 +1174,7 @@ fn equality_search_compiles_checked_bodies_but_replay_needs_no_templates() {
     let prelude = core.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    let kernel = Kernel::new(&prelude);
+    let kernel = Kernel::compat(&prelude);
     assert!(kernel.env.hints.equality_steps.is_empty());
     kernel.recheck(&p, &core).unwrap();
     for (lemma, slot, bad) in [
@@ -1388,7 +1388,7 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 fn field_copy_uses_the_source_type_and_the_destination_label() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut kernel = Kernel::new(&prelude);
+    let mut kernel = Kernel::compat(&prelude);
     let fields = |a, b| Fields::from([("old".into(), a), ("new".into(), b)]);
     let copy = |source: &str, target: &str| {
         call(
@@ -1554,7 +1554,7 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
     let err = env.build_adapters(&duplicate).unwrap_err();
     assert!(err.to_string().contains("duplicate build adapter shape"));
     assert!(!env.globals.contains_key("other"));
-    let kernel = Kernel::new(&env);
+    let kernel = Kernel::compat(&env);
     assert!(kernel.env.hints.adapters.is_empty());
     env.elaborate(&use_it);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
@@ -1662,8 +1662,9 @@ fn nested_coverage_rechecks_the_executable_slots() {
         (3, "incorrect pattern layout"),
         (5, "non-exhaustive"),
     ] {
-        reject(
+        reject_core(
             src,
+            true,
             |core| {
                 let Case(arms) = core.defs.get_mut("pick").unwrap() else {
                     panic!()
@@ -1761,7 +1762,7 @@ fn streaming_replay_agrees_for_directed_equality_trees() {
     use proof::{Proof, Side};
     let mut env = Checker::default();
     env.prelude();
-    let mut k = Kernel::new(&env);
+    let mut k = Kernel::compat(&env);
     let carrier = arrow(c("Type"), c("Type"));
     let (_, x) = k.bind("x", &carrier, false);
     let (_, y) = k.bind("y", &carrier, false);
@@ -2029,5 +2030,127 @@ fn replay_rejects_a_wrong_offset_in_an_otherwise_valid_transport() {
             core.defs.insert("back".into(), corrupt(body));
         },
         "expected",
+    );
+}
+
+#[test]
+fn reduced_replay_checks_nested_index_witnesses_without_the_source_refinements() {
+    reject_reduced(
+        include_str!("../../../../tests/coverage.nk"),
+        |core| {
+            let body = &core.defs["pick"];
+            assert!(body.references_global("#index.cancel"));
+            assert!(body.references_global("#index.absurd"));
+            assert!(!body.any(&|t| matches!(t, Case(_) | Certificate(_))));
+            // The inner D m handler needs m === 0, not just m + 1 === 1.
+            fn corrupt(t: &Term) -> Term {
+                if t.named().0 == "#index.cancel" {
+                    return c("#proof");
+                }
+                t.map_children(corrupt)
+            }
+            core.defs.insert("pick".into(), corrupt(body));
+        },
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn reduced_replay_does_not_read_even_a_valid_reflexivity_slot() {
+    let p = bundled("p : 1 === 1\np = Refl\nmain = 1").unwrap();
+    let mut base = Checker::default();
+    base.prelude();
+    let mut core = base.prelude_context();
+    core.elaborate(&p);
+    assert!(matches!(core.defs["p"], Certificate(_)));
+    Kernel::compat(&base).recheck(&p, &core).unwrap();
+    let error = Kernel::new(&base).recheck(&p, &core).unwrap_err();
+    assert!(error.message.contains("compressed evidence"));
+    core.defs.insert("p".into(), c("#proof"));
+    core.certificates.clear();
+    Kernel::new(&base).recheck(&p, &core).unwrap();
+}
+
+// Run the normal lowering pipeline first. The kernel must reject the edited
+// term without consulting the original proof search or source patterns.
+fn reject_reduced(src: &str, edit: impl FnOnce(&mut Checker), reason: &str) {
+    let p = bundled(src).unwrap();
+    let mut base = Checker::default();
+    base.prelude();
+    let mut core = base.prelude_context();
+    core.expand_evidence = true;
+    core.elaborate(&p);
+    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
+    Kernel::new(&base).recheck(&p, &core).unwrap();
+    assert!(core.certificates.is_empty());
+    edit(&mut core);
+    let error = Kernel::new(&base).recheck(&p, &core).unwrap_err();
+    assert!(error.message.contains(reason), "{error:?}");
+}
+
+#[test]
+fn type_elimination_rechecks_eligibility_and_fixed_result() {
+    reject_reduced(
+        "Box ::= { Pack : Type -> Box; }",
+        |core| {
+            assert!(!core.recursors.contains_key("#family.Box"));
+            core.global(
+                "#family.Box",
+                arrow(arrow(c("Type"), c("Type")), arrow(c("Box"), c("Type"))),
+                None,
+            );
+        },
+        "unsafe type elimination",
+    );
+    reject_reduced(
+        "Tree ::= Leaf | Node Tree",
+        |core| {
+            let ty = &mut core.globals.get_mut("#family.Tree").unwrap().ty;
+            // The recursive result is a small type, not an arbitrary value.
+            let (node, _) = binder(ty, 1);
+            *binder(node, 1).0 = c("Nat");
+        },
+        "invalid eliminator",
+    );
+}
+
+#[test]
+fn reduced_replay_rejects_a_changed_manifest_prefix() {
+    let src = format!(
+        "p : Member \"k\" [{}\"k\"]\np = evidence",
+        "\"z\", ".repeat(71)
+    );
+    reject_reduced(
+        &src,
+        |core| {
+            let App(head, args) = core.defs.get_mut("p").unwrap() else {
+                panic!()
+            };
+            assert_eq!(**head, c("#list.weaken"));
+            let List(chunk) = &mut args[2] else { panic!() };
+            chunk[0] = Text("different".into());
+        },
+        "expected Member",
+    );
+}
+
+#[test]
+fn dependent_laws_do_not_authorize_reflexivity_in_replay() {
+    reject_reduced(
+        r"D : Nat -> Type
+D ::= { Z : D 0; }
+f : (n : Nat) -> D (n - n)
+f = n => Z",
+        |core| {
+            let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {
+                panic!()
+            };
+            let App(head, args) = body.as_mut() else {
+                panic!()
+            };
+            assert_eq!(**head, c("transport"));
+            args[4] = c("#proof");
+        },
+        "cannot establish evidence",
     );
 }
