@@ -394,7 +394,7 @@ The [list comparison library](crates/verify/src/compare.nk) checks `sameLength` 
 
 The [kernel trust inventory](crates/verify/TRUST.md) describes the current elimination-based core. The installed prelude contains no self-recursive definitions. Signed, flat matches can elaborate to ordinary recursor applications; [indexed and nested coverage](crates/verify/src/indices.rs) remains available for cases that need it. These are internal changes, not new syntax.
 
-The design target is a small **logical core**, separate from the **host interface**. The prototype still does more in Rust than that target:
+The design target is a small **logical core**, separate from the **host interface**. The [Rust reduction roadmap](ROADMAP.md) tracks the remaining work. The prototype still does more in Rust than that target:
 
 | Layer | Responsibility |
 | --- | --- |
