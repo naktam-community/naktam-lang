@@ -313,86 +313,12 @@ impl Checker {
                 kind,
             };
             if kind == Elimination::Fold {
-                self.defs
-                    .insert(name.clone(), self.fold_adapter(n, &layout));
+                let adapter = self.fold_adapter(n, &layout);
+                self.defs.insert(name.clone(), adapter);
             }
             self.recursors.insert(name, layout);
         }
         Ok(())
-    }
-    // A fold is a recursor with a constant motive. Keep *all* field slots
-    // while constructing the handler, including hidden indices. Replace
-    // recursive fields in place with the hypotheses appended by rec.
-    pub(super) fn fold_adapter(&self, family: &str, layout: &Recursor) -> Term {
-        let fresh = || Local(self.id(), String::new());
-        let vars = |n: usize| (0..n).map(|_| fresh()).collect::<Vec<_>>();
-        let params = vars(layout.implicit - 1);
-        let result = fresh();
-        let handlers = vars(layout.branches.len());
-        let values = vars(layout.indices + 1);
-        let motive = lambdas(vars(values.len()).into_iter(), result.clone());
-        let mut body = call(&Elimination::Rec.name(family), params.clone()).app(motive);
-        for ((ctor, _), handler) in layout.branches.iter().zip(&handlers) {
-            let slots = &self.constructors[ctor][params.len()..];
-            let fields = vars(slots.len());
-            let mut ih = vec![];
-            let mut branch = handler.clone();
-            for (slot, field) in slots.iter().zip(&fields) {
-                branch = if *slot == Slot::Child {
-                    let h = fresh();
-                    ih.push(h.clone());
-                    branch.app(h)
-                } else {
-                    branch.app(field.clone())
-                };
-            }
-            body = body.app(lambdas(fields.into_iter().chain(ih), branch));
-        }
-        body = values.iter().cloned().fold(body, Term::app);
-        lambdas(
-            params
-                .into_iter()
-                .chain([result])
-                .chain(handlers)
-                .chain(values),
-            body,
-        )
-    }
-
-    pub(super) fn is_constructor(&self, v: &Term) -> bool {
-        matches!(v, Nat(_) | List(_))
-            || self.successor(v).is_some()
-            || self.constructors.contains_key(v.named().0)
-    }
-    // Expose just one constructor. Literal lists carry no type argument;
-    // eliminators know it, and patterns skip the uniform parameter.
-    fn constructor<'a>(
-        &self,
-        v: &'a Term,
-        element: Option<&Term>,
-    ) -> Option<(&'a str, Cow<'a, [Term]>)> {
-        match v {
-            Nat(n) if *n == Default::default() => Some((compact::ZERO, Cow::Borrowed(&[]))),
-            Nat(n) => Some((compact::SUCC, Cow::Owned(vec![Nat(n - 1u8)]))),
-            List(xs) => {
-                let mut fields: Vec<_> = element.cloned().into_iter().collect();
-                if let Some((x, tail)) = xs.split_first() {
-                    fields.extend([x.clone(), List(tail.to_vec())]);
-                    Some((compact::CONS, Cow::Owned(fields)))
-                } else {
-                    Some((compact::NIL, Cow::Owned(fields)))
-                }
-            }
-            _ if let Some(x) = self.successor(v) => {
-                Some((compact::SUCC, Cow::Borrowed(std::slice::from_ref(x))))
-            }
-            _ => {
-                let (name, args) = v.named();
-                self.constructors
-                    .contains_key(name)
-                    .then_some((name, Cow::Borrowed(args)))
-            }
-        }
     }
     // None means the scrutinee is stuck, not that this branch failed. Only
     // distinct canonical constructors justify trying a later alternative.
@@ -431,7 +357,84 @@ impl Checker {
         }
         None
     }
-    pub(super) fn reduce_recursor(
+}
+impl<T: Normalize> Eliminate for T {}
+pub(super) trait Eliminate: Normalize {
+    // A fold is a recursor with a constant motive. Keep *all* field slots
+    // while constructing the handler, including hidden indices. Replace
+    // recursive fields in place with the hypotheses appended by rec.
+    fn fold_adapter(&self, family: &str, layout: &Recursor) -> Term {
+        let fresh = || Local(self.id(), String::new());
+        let vars = |n: usize| (0..n).map(|_| fresh()).collect::<Vec<_>>();
+        let params = vars(layout.implicit - 1);
+        let result = fresh();
+        let handlers = vars(layout.branches.len());
+        let values = vars(layout.indices + 1);
+        let motive = lambdas(vars(values.len()).into_iter(), result.clone());
+        let mut body = call(&Elimination::Rec.name(family), params.clone()).app(motive);
+        for ((ctor, _), handler) in layout.branches.iter().zip(&handlers) {
+            let slots = &self.constructors[ctor][params.len()..];
+            let fields = vars(slots.len());
+            let mut ih = vec![];
+            let mut branch = handler.clone();
+            for (slot, field) in slots.iter().zip(&fields) {
+                branch = if *slot == Slot::Child {
+                    let h = fresh();
+                    ih.push(h.clone());
+                    branch.app(h)
+                } else {
+                    branch.app(field.clone())
+                };
+            }
+            body = body.app(lambdas(fields.into_iter().chain(ih), branch));
+        }
+        body = values.iter().cloned().fold(body, Term::app);
+        lambdas(
+            params
+                .into_iter()
+                .chain([result])
+                .chain(handlers)
+                .chain(values),
+            body,
+        )
+    }
+
+    fn is_constructor(&self, v: &Term) -> bool {
+        matches!(v, Nat(_) | List(_))
+            || self.successor(v).is_some()
+            || self.constructors.contains_key(v.named().0)
+    }
+    // Expose just one constructor. Literal lists carry no type argument;
+    // eliminators know it, and patterns skip the uniform parameter.
+    fn constructor<'a>(
+        &self,
+        v: &'a Term,
+        element: Option<&Term>,
+    ) -> Option<(&'a str, Cow<'a, [Term]>)> {
+        match v {
+            Nat(n) if *n == Default::default() => Some((compact::ZERO, Cow::Borrowed(&[]))),
+            Nat(n) => Some((compact::SUCC, Cow::Owned(vec![Nat(n - 1u8)]))),
+            List(xs) => {
+                let mut fields: Vec<_> = element.cloned().into_iter().collect();
+                if let Some((x, tail)) = xs.split_first() {
+                    fields.extend([x.clone(), List(tail.to_vec())]);
+                    Some((compact::CONS, Cow::Owned(fields)))
+                } else {
+                    Some((compact::NIL, Cow::Owned(fields)))
+                }
+            }
+            _ if let Some(x) = self.successor(v) => {
+                Some((compact::SUCC, Cow::Borrowed(std::slice::from_ref(x))))
+            }
+            _ => {
+                let (name, args) = v.named();
+                self.constructors
+                    .contains_key(name)
+                    .then_some((name, Cow::Borrowed(args)))
+            }
+        }
+    }
+    fn reduce_recursor(
         &self,
         n: &str,
         rec: &Recursor,
@@ -464,7 +467,9 @@ impl Checker {
         let mut handler = args[rec.implicit + index].clone();
         // Only indexed children need the constructor telescope. Keep later
         // fields bound so substitution cannot rewrite earlier arguments.
-        let mut telescope = (rec.indices != 0).then(|| self.nf(&self.globals[k].ty));
+        let mut telescope = (rec.indices != 0)
+            .then(|| self.global_type(k).map(|ty| self.nf(ty)))
+            .flatten();
         let mut ih = vec![];
         for (i, x) in xs.iter().enumerate() {
             let field = if let Some(ty) = telescope.take() {
@@ -496,7 +501,7 @@ impl Checker {
         Some(ih.into_iter().fold(handler, apply))
     }
 
-    pub(super) fn successor<'a>(&self, v: &'a Term) -> Option<&'a Term> {
+    fn successor<'a>(&self, v: &'a Term) -> Option<&'a Term> {
         let (x, k) = self.offset(v)?;
         (*k == 1u8.into()).then_some(x)
     }
@@ -619,7 +624,7 @@ impl Checker {
         if !self.covered(domain, &cases) {
             return Err(self.error(e, format!("non-exhaustive match on {domain}")));
         }
-        Ok((Case(cases), expected.unwrap().clone()))
+        Ok((Case((), cases), expected.unwrap().clone()))
     }
 }
 

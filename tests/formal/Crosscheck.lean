@@ -65,6 +65,10 @@ private def compareCase (fields : List String) : Option Bool := do
       [(.explicit, .var 0), (.explicit, .nat), (.explicit, .var 0)]]
     let expected := Data.familySignature (.var 0) (table == "true") tree
     return toString (expected == (← parseTerm signature)) == ok
+  | ["indexed", table, ok, signature] =>
+    guard (table == "true" || table == "false")
+    let expected := Data.indexedSignature (.var 0) (table == "true")
+    return toString (expected == (← parseTerm signature)) == ok
   | ["dependent", forward, ok, proof] =>
     guard (forward == "true" || forward == "false")
     let ctx := push (push (push empty .nat) (.pi .explicit .nat (.sort .type)))

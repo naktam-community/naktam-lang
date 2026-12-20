@@ -37,25 +37,32 @@ fn arguments<'a>(env: &Checker, source: &'a Term) -> Option<Vec<(&'a Term, Term)
 pub(super) struct Rule {
     pub name: String,
     pub operand: Option<usize>,
+    pub arity: usize,
 }
 
 impl Rule {
+    pub(super) fn values<'a>(&self, goal: &'a Term) -> Option<&'a [Term]> {
+        self.source(goal)?.named().1.get(..self.arity)
+    }
+    fn source<'a>(&self, goal: &'a Term) -> Option<&'a Term> {
+        match self.operand {
+            None => Some(goal),
+            Some(i) => goal.named().1.get(i),
+        }
+    }
     pub(super) fn premises(&self, env: &Checker, goal: &Term) -> Option<Vec<Term>> {
-        let source = match self.operand {
-            None => goal,
-            Some(i) => goal.named().1.get(i)?,
-        };
-        let args = arguments(env, source)?;
+        let args = arguments(env, self.source(goal)?)?;
+        let args = args.get(..self.arity)?;
         let theorem = env.globals.get(&self.name)?;
         if theorem.role != Role::Theorem {
             return None;
         }
         let mut conclusion = theorem.ty.clone();
-        for (value, ty) in args {
+        for &(value, ref ty) in args {
             let Pi(_, i, _, domain, body) = conclusion else {
                 return None;
             };
-            if !env.compatible(&ty, &domain) {
+            if !env.compatible(ty, &domain) {
                 return None;
             }
             conclusion = env.subst(&body, i, value);

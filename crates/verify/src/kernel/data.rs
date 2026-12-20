@@ -56,13 +56,13 @@ impl Kernel {
         self.form(ty)
             .with_context(|| format!("in type of `{name}`"))?;
         if let Some(previous) = self.env.globals.get(name) {
-            self.convert(ty, &previous.ty)?;
+            self.convert(ty, previous)?;
         }
         if let Some(sig) = self.env.signatures.get(name) {
             self.convert(ty, sig)?;
         }
         if !self.env.globals.contains_key(name) {
-            self.env.global(name, ty.clone(), None);
+            self.env.globals.insert(name.into(), ty.clone());
         }
         Ok(self.env.nf(ty))
     }
@@ -229,7 +229,7 @@ impl Kernel {
                     repeated && self.env.recursors.get(&elim) == Some(&layout),
                     "duplicate or changed eliminator `{elim}`"
                 );
-                self.convert(ty, &old.ty)?;
+                self.convert(ty, old)?;
                 continue;
             }
             if kind == Elimination::Fold {
@@ -241,7 +241,7 @@ impl Kernel {
                     .with_context(|| format!("invalid fold adapter `{elim}`"))?;
                 self.env.defs.insert(elim.clone(), body);
             }
-            self.env.global(&elim, ty.clone(), None);
+            self.env.globals.insert(elim.clone(), ty.clone());
             self.env.recursors.insert(elim, layout);
         }
         Ok(())

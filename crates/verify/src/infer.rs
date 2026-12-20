@@ -452,7 +452,7 @@ impl Checker {
             match body {
                 Lam(_, _, rest) => body = rest,
                 App(f, args) if args.len() == 1 && matches!(**f, Lam(..)) => body = f,
-                Case(_) => return value.annotated(ty.clone()),
+                Case(..) => return value.annotated(ty.clone()),
                 _ => return value,
             }
         }

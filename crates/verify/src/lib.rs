@@ -16,11 +16,14 @@ mod proof;
 mod records;
 
 use Term::*;
+use arithmetic::Integers;
 pub use diagnostics::diagnostics;
+use inductive::Eliminate;
 use naktam_core::{
     Diagnostic, Expr, ExprKind as E, Item, ItemKind, Mode, Pattern, Program, Span, spine,
-    term::{Id, Term, arrow, c, call},
+    term::{Code, Id, Term, arrow, c, call},
 };
+use normalize::Normalize;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
@@ -168,18 +171,18 @@ impl Verified {
     pub fn recursors(&self) -> &BTreeMap<String, Recursor> {
         &self.core.recursors
     }
-    pub fn entry(&self) -> Option<&Term> {
+    pub fn entry(&self) -> Option<&Code> {
         self.core.entry.as_ref()
     }
     /// Result type after the kernel checked the entry application, if any.
-    pub fn entry_type(&self) -> Option<&Term> {
+    pub fn entry_type(&self) -> Option<&Code> {
         self.core.entry_type.as_ref()
     }
-    pub fn definitions(&self) -> &BTreeMap<String, Term> {
+    pub fn definitions(&self) -> &BTreeMap<String, Code> {
         &self.core.definitions
     }
     /// Bind checked bodies in source order, including the implicit prelude.
-    pub fn ordered_definitions(&self) -> impl Iterator<Item = (&str, &Term)> {
+    pub fn ordered_definitions(&self) -> impl Iterator<Item = (&str, &Code)> {
         arithmetic::NATURALS
             .items
             .iter()
@@ -231,14 +234,10 @@ struct Hints {
 }
 #[derive(Default)]
 struct Checker {
-    fresh: Cell<Id>,
+    state: State,
     globals: BTreeMap<String, Binding>,
     locals: Vec<Binding>,
-    defs: BTreeMap<String, Term>,
-    // Per pass: the kernel never imports the elaborator's reductions.
-    text_lists: RefCell<BTreeMap<String, Term>>,
     simplified_text_lists: RefCell<BTreeMap<String, Term>>,
-    signatures: BTreeMap<String, Term>,
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,
     collect_info: bool,
@@ -247,23 +246,57 @@ struct Checker {
     proof_terms: BTreeMap<Id, Term>,
     hints: Hints,
     scopes: BTreeMap<Id, Id>,
+    proof_signatures: BTreeSet<String>,
+    report: Analysis,
+    builtin: bool,
+    arithmetic_laws: Option<Vec<arithmetic::Law>>,
+}
+// Computational declarations and per-pass local reductions. No binding
+// roles, unifier state, proof hints or theorem rewrites live here.
+#[derive(Default)]
+struct State {
+    fresh: Cell<Id>,
+    defs: BTreeMap<String, Term>,
+    text_lists: RefCell<BTreeMap<String, Term>>,
+    signatures: BTreeMap<String, Term>,
     families: BTreeMap<String, Vec<String>>,
     constructors: BTreeMap<String, Vec<inductive::Slot>>,
     host_layouts: BTreeMap<String, Vec<bool>>,
     recursors: BTreeMap<String, Recursor>,
-    proof_signatures: BTreeSet<String>,
-    report: Analysis,
     entry: Option<Term>,
     let_values: BTreeMap<Id, Term>,
-    builtin: bool,
-    arithmetic_laws: Option<Vec<arithmetic::Law>>,
 }
-impl Checker {
+impl std::ops::Deref for Checker {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.state
+    }
+}
+impl std::ops::DerefMut for Checker {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+}
+impl State {
+    fn snapshot(&self) -> Self {
+        Self {
+            defs: self.defs.clone(),
+            recursors: self.recursors.clone(),
+            families: self.families.clone(),
+            constructors: self.constructors.clone(),
+            host_layouts: self.host_layouts.clone(),
+            fresh: self.fresh.clone(),
+            ..Self::default()
+        }
+    }
+
     fn id(&self) -> Id {
         let id = self.fresh.get() + 1;
         self.fresh.set(id);
         id
     }
+}
+impl Checker {
     fn meta(&mut self) -> Term {
         Meta(self.id())
     }
@@ -389,21 +422,9 @@ impl Checker {
         Self {
             hints: self.hints.clone(),
             arithmetic_laws: self.arithmetic_laws.clone(),
-            ..self.replay_context()
-        }
-    }
-    fn replay_context(&self) -> Self {
-        Self {
             globals: self.globals.clone(),
-            defs: self.defs.clone(),
-            recursors: self.recursors.clone(),
-            families: self.families.clone(),
-            constructors: self.constructors.clone(),
-            host_layouts: self.host_layouts.clone(),
-            fresh: self.fresh.clone(),
+            state: self.state.snapshot(),
             builtin: true,
-            // Enable compact arithmetic only after its library is admitted.
-            arithmetic_laws: self.arithmetic_laws.as_ref().map(|_| Vec::new()),
             ..Self::default()
         }
     }
@@ -535,11 +556,19 @@ impl Checker {
             return Err(diagnostics::Errors(lib.report.errors).into());
         }
         // Keep only the replayed environment, never elaborator state or spans.
-        Ok(Self {
+        let checked = kernel::Kernel::new(self).recheck_library(p, &lib.submission())?;
+        let mut next = Self {
             hints: self.hints.clone(),
             arithmetic_laws: self.arithmetic_laws.clone(),
-            ..kernel::Kernel::new(self).recheck_library(p, &lib.submission())?
-        })
+            state: checked.state,
+            builtin: true,
+            ..Self::default()
+        };
+        for (name, ty) in checked.globals {
+            let role = self.globals.get(&name).map_or(Role::Ordinary, |b| b.role);
+            next.install(&name, ty, None, role);
+        }
+        Ok(next)
     }
     // Check the definitions while transparent, then seal them together with
     // their theorems. This keeps symbolic goals and long manifests compact.

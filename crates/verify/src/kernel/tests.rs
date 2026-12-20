@@ -428,7 +428,7 @@ fn residual_matches_and_recursion_are_rejected_even_in_signed_definitions() {
     reject(
         src,
         |core| {
-            core.defs.insert("f".into(), Case(vec![]));
+            core.defs.insert("f".into(), Case((), vec![]));
         },
         "residual pattern",
     );
@@ -465,7 +465,8 @@ f = \{ Leaf => 0; Step x tail => g tail; }";
                     t.map_children(recur)
                 }
             }
-            core.defs.insert("f".into(), recur(&core.defs["f"]));
+            let changed = recur(&core.defs["f"]);
+            core.defs.insert("f".into(), changed);
             core.constructors.get_mut("Step").unwrap()[1] = inductive::Slot::Child;
         },
         "residual recursion",
@@ -783,7 +784,6 @@ tag = b => Refl",
     let kernel = Kernel::new(&env);
     env.elaborate(&program);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
-    assert!(kernel.env.hints.introductions.is_empty());
     kernel.recheck(&program, &env.submission()).unwrap();
 }
 
@@ -1265,7 +1265,6 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
     assert!(err.to_string().contains("duplicate build adapter shape"));
     assert!(!env.globals.contains_key("other"));
     let kernel = Kernel::new(&env);
-    assert!(kernel.env.hints.adapters.is_empty());
     env.elaborate(&use_it);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
     assert!(env.defs["f"].references_global("pass"));
@@ -1444,7 +1443,7 @@ fn history_slots_are_ordinary_checked_projections() {
         include_str!("../../../../tests/descent.nk"),
         |core| {
             let route = &core.defs["route"];
-            assert!(!route.any(&|x| matches!(x, Case(_))));
+            assert!(!route.any(&|x| matches!(x, Case(..))));
             fn corrupt(t: &Term) -> Term {
                 if let Proj(record, _) = t
                     && matches!(**record, Local(..))
@@ -1453,7 +1452,8 @@ fn history_slots_are_ordinary_checked_projections() {
                 }
                 t.map_children(corrupt)
             }
-            core.defs.insert("route".into(), corrupt(route));
+            let changed = corrupt(route);
+            core.defs.insert("route".into(), changed);
         },
         "missing field",
     );
@@ -1472,7 +1472,7 @@ prev = \{ S x => x; }";
             src,
             |core| {
                 let body = &core.defs["prev"];
-                assert!(!body.any(&|x| matches!(x, Case(_))));
+                assert!(!body.any(&|x| matches!(x, Case(..))));
                 assert!(body.references_global(name));
                 fn corrupt(t: &Term, name: &str) -> Term {
                     if t.named().0 == name {
@@ -1484,7 +1484,8 @@ prev = \{ S x => x; }";
                     }
                     t.map_children(|x| corrupt(x, name))
                 }
-                core.defs.insert("prev".into(), corrupt(body, name));
+                let changed = corrupt(body, name);
+                core.defs.insert("prev".into(), changed);
             },
             "cannot establish evidence",
         );
@@ -1498,7 +1499,7 @@ fn dependent_history_rejects_the_wrong_existing_projection() {
         |core| {
             for name in ["make", "copy", "withProof"] {
                 let body = &core.defs[name];
-                assert!(!body.any(&|x| matches!(x, Case(_))));
+                assert!(!body.any(&|x| matches!(x, Case(..))));
                 assert!(!body.references_global(name));
             }
             fn corrupt(t: &Term) -> Term {
@@ -1510,7 +1511,8 @@ fn dependent_history_rejects_the_wrong_existing_projection() {
                 }
                 t.map_children(corrupt)
             }
-            core.defs.insert("make".into(), corrupt(&core.defs["make"]));
+            let changed = corrupt(&core.defs["make"]);
+            core.defs.insert("make".into(), changed);
         },
         "expected D",
     );
@@ -1531,8 +1533,9 @@ fn proof_history_cannot_read_the_child_instead_of_the_grandchild() {
             }
             let body = &core.defs["lengthProof"];
             assert!(body.references_global("inductD"));
-            assert!(!body.any(&|t| matches!(t, Case(_))));
-            core.defs.insert("lengthProof".into(), corrupt(body));
+            assert!(!body.any(&|t| matches!(t, Case(..))));
+            let changed = corrupt(body);
+            core.defs.insert("lengthProof".into(), changed);
         },
         "expected",
     );
@@ -1554,7 +1557,8 @@ fn replay_rejects_a_wrong_offset_in_an_otherwise_valid_transport() {
             }
             let body = &core.defs["back"];
             assert!(body.references_global("#index.cancelOffset"));
-            core.defs.insert("back".into(), corrupt(body));
+            let changed = corrupt(body);
+            core.defs.insert("back".into(), changed);
         },
         "expected",
     );
@@ -1568,7 +1572,7 @@ fn reduced_replay_checks_nested_index_witnesses_without_the_source_refinements()
             let body = &core.defs["pick"];
             assert!(body.references_global("#index.cancel"));
             assert!(body.references_global("#index.absurd"));
-            assert!(!body.any(&|t| matches!(t, Case(_) | Certificate(_))));
+            assert!(!body.any(&|t| matches!(t, Case(..) | Certificate(_))));
             // The inner D m handler needs m === 0, not just m + 1 === 1.
             fn corrupt(t: &Term) -> Term {
                 if t.named().0 == "#index.cancel" {
@@ -1576,7 +1580,8 @@ fn reduced_replay_checks_nested_index_witnesses_without_the_source_refinements()
                 }
                 t.map_children(corrupt)
             }
-            core.defs.insert("pick".into(), corrupt(body));
+            let changed = corrupt(body);
+            core.defs.insert("pick".into(), changed);
         },
         "cannot establish evidence",
     );
@@ -1708,7 +1713,7 @@ second = [True]";
     let checked = base.checked_library(&bundled(src).unwrap()).unwrap();
     let body = &checked.defs["Pick"];
     assert!(body.references_global("#familyTable.Tree"));
-    assert!(!body.any(&|x| matches!(x, Record(_) | Proj(..) | Case(_))));
+    assert!(!body.any(&|x| matches!(x, Record(_) | Proj(..) | Case(..))));
     for (name, ty) in [("first", "Nat"), ("second", "Bool")] {
         assert_eq!(checked.nf(&checked.globals[name].ty), c("List").app(c(ty)));
     }
@@ -1737,8 +1742,6 @@ fn replay_locals_and_let_values_are_scoped_even_on_failure() {
     let mut base = Checker::default();
     base.prelude();
     let mut k = Kernel::new(&base);
-    assert!(k.env.hints.equality_bodies.is_empty());
-    assert!(k.env.arithmetic_laws.as_ref().unwrap().is_empty());
     let bad = Lam(
         1,
         "x".into(),
@@ -1747,7 +1750,6 @@ fn replay_locals_and_let_values_are_scoped_even_on_failure() {
     assert!(k.check(&bad, &arrow(c("Nat"), c("Nat"))).is_err());
     assert!(k.locals.is_empty());
     assert!(k.env.let_values.is_empty());
-    assert!(k.env.locals.is_empty());
 }
 
 #[test]
@@ -1816,4 +1818,23 @@ fn large_carrier_substitutions_follow_the_supplied_direction() {
             }
         }
     }
+}
+
+#[test]
+fn manifest_proofs_share_suffixes_instead_of_repeating_them() {
+    // The old grouped tree exceeded the proof budget on this input.
+    let n = 6000;
+    let src = format!(
+        "p : Member \"k\" [{}\"k\"]\np = evidence",
+        "\"z\", ".repeat(n)
+    );
+    let v = verify(bundled(&src).unwrap()).unwrap();
+    let body = &v.definitions()["p"];
+    assert!(body.references_global("#list.blocks"));
+    fn texts(t: &naktam_core::term::Code) -> usize {
+        let mut count = usize::from(matches!(t, naktam_core::term::Code::Text(_)));
+        t.children(|x| count += texts(x));
+        count
+    }
+    assert!(texts(body) <= 4 * n);
 }

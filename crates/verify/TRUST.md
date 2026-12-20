@@ -40,13 +40,20 @@ explicit `#proof`, checked by conversion.
 
 The [submission](src/kernel.rs) borrows proposed types, signatures, definitions,
 recursor layouts and the entry term. It has no local context, binding roles,
-proof table, unifier, search indexes or cached reductions. The kernel still
-uses `Checker` storage for its own globals and shared normalization routines.
-Its local stack contains only fresh IDs and checked types, not elaborator
-bindings, proof roles or inference data. That environment starts from the preceding checked library with
-empty theorem rewrites and caches. Compact computation, including successor
-offsets, stays enabled once its dependencies are checked. The temporary
+proof table, unifier, search indexes or cached reductions. Replay owns a dedicated `Environment` with plain global types and a fresh
+snapshot of the computational declarations. It cannot store elaboration
+bindings, solutions or theorem rewrites. Both passes use the same conversion
+implementation; only elaboration implements its resolution, pattern and
+rewrite hooks. Compact computation, including successor offsets, stays
+enabled once its dependencies are checked. The local stack holds only fresh
+IDs and checked domains. A checked let computing a literal text list may
+cache that result until the binder leaves scope. The temporary
 candidate probe used by elaboration never supplies this environment.
+
+The export traversal moves admitted definitions, entry and result type into
+`Code` (`Term<Final>`). The three draft-only variants require an uninhabited
+payload in this phase. Export rejects a residual even inside an annotation;
+the evaluator has no runtime recovery path for such terms.
 
 Lowering and proof expansion are incomplete. Failure to construct an explicit
 term is not evidence of an invalid source judgment.
@@ -109,7 +116,8 @@ including the actual terms `x` and `y`, like any other application.
 when the goal would still be provable by search.
 
 Search indexes these theorems by their conclusions, looking for leading
-parameters in order in `P x y` or `P (f x y) z`. This is a heuristic, not a
+parameters in order in `P x y` or `P (f x y) z`, allowing fixed trailing
+literals. This includes the normalized `n + 1` in `successorPositive`. This is a heuristic, not a
 new inference rule. Replay never consults the index. Neither pass needs to
 name the introduction lemmas for comparisons, sums or products.
 
@@ -133,12 +141,14 @@ about the blocks. Conversion computes [blocks and prefix](src/list-prefix.nk)
 on the actual arguments. Changing even an unrelated key changes the goal.
 There is no trusted slice operation or membership-specific replay rule.
 
-A group has at most 16 blocks of 16 elements. Its outer application mentions
-the untouched suffix once, rather than copying it for every block. Groups
-can repeat within a shared 65,536-unit budget for nodes, list lengths and
-copies per derivation. This limits copying, not a guarantee of linear cost
-or a universal limit on manifest length. [Tests](../cli/tests/soundness.rs)
-cover 1,024 skipped positions and rejection on budget exhaustion.
+A group has at most 16 blocks of 16 elements. Each group binds the next
+suffix with an ordinary let applying `blocks` to its local tail. This gives
+linear stored list syntax for a single traversal with fixed parameters and
+bounded element proofs, **not** linear conversion time or peak memory.
+Both the 65,536-unit expansion budget and a 32-group nesting limit apply.
+[Tests](src/kernel/tests.rs) count literals in a 6,000-position proof;
+[CLI tests](../cli/tests/soundness.rs) exercise all three operations and
+reject over-budget expansion.
 
 ### Natural order
 

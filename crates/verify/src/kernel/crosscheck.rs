@@ -260,6 +260,71 @@ fn families(out: &mut String, base: &Checker) {
     }
 }
 
+fn indexed_families(out: &mut String, base: &Checker) {
+    let program =
+        bundled("D : Nat -> Type\nD ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }").unwrap();
+    let mut core = base.prelude_context();
+    core.elaborate(&program);
+    assert!(core.report.errors.is_empty());
+    let carrier = core.id();
+    fn abstract_d(t: &Term, id: Id) -> Term {
+        if t == &c("D") {
+            Local(id, "D".into())
+        } else {
+            t.map_children(|x| abstract_d(x, id))
+        }
+    }
+    for kind in [Elimination::Family, Elimination::FamilyTable] {
+        let table = kind == Elimination::FamilyTable;
+        let name = kind.name("D");
+        let original = core.globals[&name].ty.clone();
+        for mutation in 0..=5 {
+            let mut ty = original.clone();
+            let Pi(_, _, _, _, rest) = &mut ty else {
+                panic!()
+            };
+            let Pi(_, _, _, handler, tail) = &mut **rest else {
+                panic!()
+            };
+            let Pi(m, _, _, _, step) = &mut **handler else {
+                panic!()
+            };
+            let Pi(_, _, _, child, ih) = &mut **step else {
+                panic!()
+            };
+            let Pi(_, _, _, hyp, _) = &mut **ih else {
+                panic!()
+            };
+            let Pi(mode, _, _, _, scrutinee) = &mut **tail else {
+                panic!()
+            };
+            let Pi(_, _, _, domain, _) = &mut **scrutinee else {
+                panic!()
+            };
+            match mutation {
+                0 => (),
+                1 => *m = Mode::Explicit,
+                2 => **child = call("D", [Nat(0u8.into())]),
+                3 => **hyp = c("Nat"),
+                4 => *mode = Mode::Explicit,
+                _ => **domain = call("D", [Nat(0u8.into())]),
+            }
+            core.globals.get_mut(&name).unwrap().ty = ty.clone();
+            let ok = Kernel::new(base)
+                .recheck(&program, &core.submission())
+                .is_ok();
+            assert_eq!(ok, mutation == 0);
+            writeln!(
+                out,
+                "indexed\t{table}\t{ok}\t{}",
+                encode(&abstract_d(&ty, carrier), &[carrier])
+            )
+            .unwrap();
+        }
+        core.globals.get_mut(&name).unwrap().ty = original;
+    }
+}
+
 // Keep the arithmetic expression neutral in Lean: abstract n-n as i and
 // subtractSelf n as h : i = 0. Expand the checked transport and symmetry
 // bodies, never replace a law with definitional equality.
@@ -421,8 +486,8 @@ fn coverage(out: &mut String, base: &Checker) {
 fn numbers(out: &mut String, base: &Checker) {
     // Also exercise the actual conversion dispatcher and, where unary
     // reduction fits the budget, the checked recursor bodies without it.
-    let mut reference = base.replay_context();
-    reference.arithmetic_laws = None;
+    let mut reference = Kernel::new(base).env;
+    reference.compact = false;
     let nz = Local(reference.id(), "nz".into());
     let big = (BigUint::from(1u8) << 257usize) + 19u8;
     for x in (0u32..=16).map(BigUint::from).chain([big.clone()]) {
@@ -484,7 +549,7 @@ tail = \{ C _ xs => xs; }"#,
     for name in ["swap", "tail"] {
         let body = &env.defs[name];
         assert!(body.references_global("recV") && !body.references_global(name));
-        assert!(!body.any(&|t| matches!(t, Case(_))));
+        assert!(!body.any(&|t| matches!(t, Case(..))));
     }
     assert!(env.defs["tail"].references_global("transport"));
     env
@@ -539,7 +604,7 @@ stride = \{
     let compiled = base.checked_library(&program).unwrap();
     let body = &compiled.defs["stride"];
     assert!(body.references_global("recList") && !body.references_global("stride"));
-    assert!(!body.any(&|t| matches!(t, Case(_))));
+    assert!(!body.any(&|t| matches!(t, Case(..))));
     // Encode the outcome of the comparison at each position as a trit:
     // false / true / stuck. Vary the shorter side and both empty cases.
     let lam = |id, body| Lam(id, String::new(), Box::new(body));
@@ -613,6 +678,7 @@ fn emit_formal_cases() {
     let mut out = String::new();
     judgments(&mut out, &base);
     families(&mut out, &base);
+    indexed_families(&mut out, &base);
     dependent_transport(&mut out, &base);
     equality_proofs(&mut out, &base);
     numbers(&mut out, &base);

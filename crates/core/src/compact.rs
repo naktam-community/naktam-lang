@@ -4,7 +4,7 @@ pub const NIL: &str = "ListNil";
 pub const CONS: &str = "ListCons";
 pub const QUOTIENT: &str = "#nat.quotient";
 
-use crate::term::{Term, Term::*, c, call};
+use crate::term::{Phase, Term, Term::*};
 use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
@@ -73,15 +73,21 @@ pub const LIST_COMPARE: &str = "#cmp.pairs";
 // Recognize the checked two-list recursion before substituting the compact
 // loop. Names alone do not justify a shortcut. A different implementation
 // falls back to ordinary evaluation and conversion.
-pub fn list_comparison(body: &Term) -> bool {
-    fn pair(body: &Term) -> Option<(Term, Term, &Term)> {
+pub fn list_comparison<P: Phase>(body: &Term<P>) -> bool {
+    fn c<P: Phase>(n: &str) -> Term<P> {
+        Const(n.into())
+    }
+    fn pair<P: Phase>(body: &Term<P>) -> Option<(Term<P>, Term<P>, &Term<P>)> {
         let Lam(i, x, rest) = body else { return None };
         let Lam(j, xs, body) = &**rest else {
             return None;
         };
         Some((Local(*i, x.clone()), Local(*j, xs.clone()), body))
     }
-    fn branches<'a>(body: &'a Term, a: &Term) -> Option<(&'a Term, Term, Term, &'a Term)> {
+    fn branches<'a, P: Phase>(
+        body: &'a Term<P>,
+        a: &Term<P>,
+    ) -> Option<(&'a Term<P>, Term<P>, Term<P>, &'a Term<P>)> {
         let ("recList", [element, Lam(_, _, result), nil, cons]) = body.named() else {
             return None;
         };
@@ -89,7 +95,7 @@ pub fn list_comparison(body: &Term) -> bool {
         let Lam(_, _, step) = step else { return None };
         (element == a && **result == c("Bool")).then_some((nil, head, tail, step))
     }
-    fn recognize(body: &Term) -> Option<bool> {
+    fn recognize<P: Phase>(body: &Term<P>) -> Option<bool> {
         let (a, eq, body) = pair(body)?;
         let ("recList", [element, Lam(_, _, motive), nil, cons]) = body.named() else {
             return None;
@@ -97,7 +103,7 @@ pub fn list_comparison(body: &Term) -> bool {
         let Pi(crate::Mode::Explicit, _, _, second, result) = &**motive else {
             return None;
         };
-        if element != &a || **second != call("List", [a.clone()]) || **result != c("Bool") {
+        if element != &a || **second != c("List").app(a.clone()) || **result != c("Bool") {
             return None;
         }
         let (empty, _, _, different) = branches(nil, &a)?;
@@ -128,10 +134,10 @@ pub fn list_comparison(body: &Term) -> bool {
 // For the exact constant callback in the length pass, no element can
 // affect the answer. Otherwise visit the common prefix before deciding
 // from the lengths: a neutral element or evaluation error must propagate.
-pub fn compare_pairs<T, E>(
+pub fn compare_pairs<T, E, P: Phase>(
     left: impl ExactSizeIterator<Item = T>,
     right: impl ExactSizeIterator<Item = T>,
-    comparator: Option<&Term>,
+    comparator: Option<&Term<P>>,
     mut compare: impl FnMut(T, T) -> Result<bool, E>,
 ) -> Result<bool, E> {
     let equal_length = left.len() == right.len();

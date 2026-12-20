@@ -318,9 +318,21 @@ impl Checker {
         None
     }
 
+    pub(super) fn rewrite(&self, op: &str, args: &[Term]) -> Option<Term> {
+        let [x, y] = args else {
+            return None;
+        };
+        self.arithmetic_laws
+            .as_ref()?
+            .iter()
+            .find_map(|law| law.reduce(op, x, y))
+    }
+}
+impl<T: Normalize> Integers for T {}
+pub(super) trait Integers: Normalize {
     // The same constructor equations checked above, keeping the recursive
     // result named rather than exposing the entire recursor in an open index.
-    pub(super) fn constructor_step(&self, op: &str, x: &Term, y: &Term) -> Option<Term> {
+    fn constructor_step(&self, op: &str, x: &Term, y: &Term) -> Option<Term> {
         let zero = |n: &Term| matches!(n, Nat(k) if *k == BigUint::default());
         let pred = |n: &Term| match n {
             Nat(k) if !zero(n) => Some(Nat(k - 1u8)),
@@ -341,8 +353,8 @@ impl Checker {
 
     // Keep a neutral application compact when unfolding would expand a
     // literal offset, factor or dividend.
-    pub(super) fn integer(&self, op: &str, args: &[Term]) -> Option<Term> {
-        self.arithmetic_laws.as_ref()?;
+    fn integer(&self, op: &str, args: &[Term]) -> Option<Term> {
+        self.compact_enabled().then_some(())?;
         if op == QUOTIENT {
             if let [Nat(x), Nat(n), _, Nat(left)] = args
                 && let Some(result) = quotient(x, n, left)
@@ -369,21 +381,11 @@ impl Checker {
         })
     }
 
-    pub(super) fn rewrite(&self, op: &str, args: &[Term]) -> Option<Term> {
-        let [x, y] = args else {
-            return None;
-        };
-        self.arithmetic_laws
-            .as_ref()?
-            .iter()
-            .find_map(|law| law.reduce(op, x, y))
-    }
-
     // Inversion, coverage and constructor views must not assume anything
     // about addition while the definitions and proofs are being checked.
-    pub(super) fn offset<'a>(&self, t: &'a Term) -> Option<(&'a Term, &'a BigUint)> {
+    fn offset<'a>(&self, t: &'a Term) -> Option<(&'a Term, &'a BigUint)> {
         match t.named() {
-            ("+", [x, Nat(k)]) if self.arithmetic_laws.is_some() => Some((x, k)),
+            ("+", [x, Nat(k)]) if self.compact_enabled() => Some((x, k)),
             _ => None,
         }
     }

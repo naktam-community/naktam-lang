@@ -8,7 +8,7 @@ fn bootstrap_matches_the_documented_primitive_boundary() {
     env.prelude();
     for (n, body) in &env.defs {
         assert!(
-            !body.any(&|t| matches!(t, Case(_) | Certificate(_))),
+            !body.any(&|t| matches!(t, Case(..) | Certificate(_))),
             "residual pattern or evidence slot in `{n}`"
         );
         assert!(!body.references_global(n), "self reference in `{n}`");
@@ -17,7 +17,7 @@ fn bootstrap_matches_the_documented_primitive_boundary() {
     let mut masks = BTreeMap::new();
     for (name, binding) in &env.globals {
         assert!(
-            !binding.ty.any(&|t| matches!(t, Case(_) | Certificate(_))),
+            !binding.ty.any(&|t| matches!(t, Case(..) | Certificate(_))),
             "residual pattern or evidence slot in the type of `{name}`"
         );
         let ordinary = matches!(name.as_str(), "Prop" | "Type")

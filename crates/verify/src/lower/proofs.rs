@@ -6,7 +6,7 @@ use super::*;
 use proof::{Edge, Proof};
 
 // Each level must normalize inside the ordinary conversion budget. The
-// total number of groups is limited by the expansion budget, not a run cap.
+// total proof budget and the depth of nested suffix bindings are separate.
 const CHUNK: usize = 16;
 const GROUP: usize = CHUNK * CHUNK;
 
@@ -18,7 +18,8 @@ impl Checker {
             ItemKind::Signature(n, _) => {
                 let ty = self.signatures.remove(n).unwrap();
                 let ty = self.expanded_proofs(&ty, false).unwrap_or(ty);
-                self.signatures.insert(n.clone(), self.lower_type(ty));
+                let signature = self.lower_type(ty);
+                self.signatures.insert(n.clone(), signature);
             }
             ItemKind::Def(n, _) => {
                 if let Some(body) = self.expanded_proofs(&self.defs[n], false) {
@@ -52,7 +53,7 @@ impl Checker {
                 "could not expand evidence into a bounded proof term",
             ));
         };
-        if matches!(term, Local(..)) || term.named().0 == "#subst" {
+        if matches!(term, Local(..)) || matches!(term.named().0, "#subst" | "") {
             term = call("#evidence.retain", [self.zonk(goal), term]);
         }
         self.proof_terms.insert(id, term);
@@ -94,19 +95,9 @@ impl Checker {
             Proof::Equality(path) => self.equation_term(path, budget),
             Proof::Apply(rule, premises) => {
                 let goal = self.simplify(goal);
-                if let (">", [x, Nat(zero)]) = goal.named()
-                    && *zero == Default::default()
-                    && let Some(n) = self.successor(x)
-                {
-                    return Some(c("#order.successorPositive").app(n.clone()));
-                }
-                let source = match rule.operand {
-                    None => &goal,
-                    Some(i) => goal.named().1.get(i)?,
-                };
                 let mut term = call(
                     &rule.name,
-                    source.named().1.iter().map(|x| self.open_callbacks(x)),
+                    rule.values(&goal)?.iter().map(|x| self.open_callbacks(x)),
                 );
                 for (p, ty) in premises.iter().zip(rule.premises(self, &goal)?) {
                     term = term.app(self.proof_term(p, &ty, budget)?);
@@ -144,52 +135,39 @@ impl Checker {
                             "#list.here",
                             [xs.get(*i)?.clone(), List(xs[i + 1..].to_vec())],
                         );
-                        for start in (0..*i).step_by(GROUP).rev() {
-                            let end = (start + GROUP).min(*i);
-                            h = Self::group("#list.weakenBlocks", params, xs, start, end, budget)?
+                        let groups = Groups::new(self, c("Text"), xs, *i, budget)?;
+                        for (tail, blocks) in &groups.parts {
+                            h = call("#list.weakenBlocks", params.iter().cloned())
+                                .app(tail.clone())
+                                .app(blocks.clone())
                                 .app(h);
                         }
-                        Some(h)
+                        Some(groups.close(h))
                     }
                     Proof::Element { local, index } => {
                         let x = xs.get(*index)?;
                         let mut h = self.locals.get(*local)?.value.clone();
-                        for start in (0..*index).step_by(GROUP) {
-                            let end = (start + GROUP).min(*index);
-                            h = Self::group("#list.suffixBlocks", params, xs, start, end, budget)?
+                        let groups =
+                            Groups::new(self, params.first()?.clone(), xs, *index, budget)?;
+                        for (tail, blocks) in groups.parts.iter().rev() {
+                            h = call("#list.suffixBlocks", params.iter().cloned())
+                                .app(tail.clone())
+                                .app(blocks.clone())
                                 .app(h);
                         }
                         Some(
-                            call("#list.head", params.iter().cloned())
-                                .app(x.clone())
-                                .app(List(xs[index + 1..].to_vec()))
-                                .app(h),
+                            groups.close(
+                                call("#list.head", params.iter().cloned())
+                                    .app(x.clone())
+                                    .app(List(xs[index + 1..].to_vec()))
+                                    .app(h),
+                            ),
                         )
                     }
                     _ => None,
                 }
             }
         }
-    }
-
-    fn group(
-        name: &str,
-        params: &[Term],
-        xs: &[Term],
-        start: usize,
-        end: usize,
-        budget: &mut usize,
-    ) -> Option<Term> {
-        *budget = budget.checked_sub(xs.len() - start)?;
-        let blocks = xs[start..end]
-            .chunks(CHUNK)
-            .map(|chunk| List(chunk.to_vec()))
-            .collect();
-        Some(
-            call(name, params.iter().cloned())
-                .app(List(xs[end..].to_vec()))
-                .app(List(blocks)),
-        )
     }
 
     // Apply the same introduction lemmas at both levels, first to the
@@ -233,22 +211,22 @@ impl Checker {
         if xs.len() <= CHUNK {
             return block(0, budget);
         }
-        // Prove All (All p) over short blocks. The sealed lemma supplies
-        // all intermediate joins; only the outer groups repeat a suffix.
         let outer = [c("List").app(a.clone()), call("All", params.clone())];
         let mut h = call("#list.empty", params.clone());
-        for start in (0..xs.len()).step_by(GROUP).rev() {
-            let end = (start + GROUP).min(xs.len());
-            let join = Self::group("#list.joinBlocks", &params, xs, start, end, budget)?;
-            let List(blocks) = join.named().1.last()? else {
-                return None;
-            };
+        let groups = Groups::new(self, a.clone(), xs, xs.len(), budget)?;
+        for (index, (tail, bs)) in groups.parts.iter().enumerate() {
+            let start = (groups.parts.len() - 1 - index) * GROUP;
+            let List(blocks) = bs else { return None };
             let left = Self::all_block(&outer, blocks, budget, |i, budget| {
                 block(start + i * CHUNK, budget)
             })?;
-            h = join.app(left).app(h);
+            h = call("#list.joinBlocks", params.clone())
+                .app(tail.clone())
+                .app(bs.clone())
+                .app(left)
+                .app(h);
         }
-        Some(h)
+        Some(groups.close(h))
     }
 
     // Use the ordinary sealed theorems whenever the carrier visibly has
@@ -330,5 +308,51 @@ impl Checker {
             t.map_children(|x| expand(env, terms, induction, x))
         }
         Some(expand(self, terms, induction, value))
+    }
+}
+
+// Tail first. Each suffix is a local bound to the checked concatenation of
+// the preceding local and one group. The expanded tree contains a constant
+// number of copies of each block, not one suffix per group. No slice rule.
+struct Groups {
+    parts: Vec<(Term, Term)>,
+    bindings: Vec<(Id, Term)>,
+}
+impl Groups {
+    fn new(
+        env: &Checker,
+        element: Term,
+        xs: &[Term],
+        end: usize,
+        budget: &mut usize,
+    ) -> Option<Self> {
+        // Bound nested let depth as well as the total amount of syntax.
+        if end.div_ceil(GROUP) > 32 {
+            return None;
+        }
+        *budget = budget.checked_sub(xs.len())?;
+        let mut tail = List(xs[end..].to_vec());
+        let mut parts = vec![];
+        let mut bindings = vec![];
+        for start in (0..end).step_by(GROUP).rev() {
+            let bs = List(
+                xs[start..end.min(start + GROUP)]
+                    .chunks(CHUNK)
+                    .map(|chunk| List(chunk.to_vec()))
+                    .collect(),
+            );
+            parts.push((tail.clone(), bs.clone()));
+            if start != 0 {
+                let id = env.id();
+                bindings.push((id, call("#list.blocks", [element.clone(), tail, bs])));
+                tail = Local(id, String::new());
+            }
+        }
+        Some(Self { parts, bindings })
+    }
+    fn close(self, body: Term) -> Term {
+        self.bindings.into_iter().rev().fold(body, |body, (id, v)| {
+            Lam(id, String::new(), Box::new(body)).app(v)
+        })
     }
 }

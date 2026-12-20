@@ -11,7 +11,7 @@ enum Reduction {
 // A flat list loop can do bounded work per position without spending the
 // whole unfolding budget. Only the outermost loop gets this allowance:
 // invoking another comparison from a comparator cannot refill it recursively.
-struct Fuel {
+pub(super) struct Fuel {
     mode: Reduction,
     steps: usize,
     in_loop: bool,
@@ -40,15 +40,59 @@ impl Fuel {
     }
 }
 
-impl Checker {
+impl Normalize for Checker {
+    fn global_type(&self, name: &str) -> Option<&Term> {
+        self.globals.get(name).map(|b| &b.ty)
+    }
+    fn compact_enabled(&self) -> bool {
+        self.arithmetic_laws.is_some()
+    }
+    fn solution(&self, id: &Id) -> Option<&Term> {
+        self.solutions.get(id)
+    }
+    fn match_pattern(&self, arms: &[(Pattern, Term)], x: &Term) -> Option<Term> {
+        self.select(arms, x)
+    }
+    fn equation(&self, name: &str, args: &[Term]) -> Option<Term> {
+        self.rewrite(name, args)
+    }
+    fn law_cache(&self) -> &RefCell<BTreeMap<String, Term>> {
+        &self.simplified_text_lists
+    }
+    fn has_rewrites(&self) -> bool {
+        self.arithmetic_laws
+            .as_ref()
+            .is_some_and(|rules| !rules.is_empty())
+    }
+}
+// Only elaboration implements optional resolution, pattern and rewrite hooks.
+pub(super) trait Normalize: std::ops::Deref<Target = State> + Sized {
+    fn global_type(&self, name: &str) -> Option<&Term>;
+    fn compact_enabled(&self) -> bool;
+    fn solution(&self, _: &Id) -> Option<&Term> {
+        None
+    }
+    fn match_pattern(&self, _: &[(Pattern, Term)], _: &Term) -> Option<Term> {
+        None
+    }
+    fn equation(&self, _: &str, _: &[Term]) -> Option<Term> {
+        None
+    }
+    fn has_rewrites(&self) -> bool {
+        false
+    }
+    fn law_cache(&self) -> &RefCell<BTreeMap<String, Term>> {
+        &self.text_lists
+    }
+
     fn compact_integer(&self, name: &str) -> bool {
-        self.arithmetic_laws.is_some() && matches!(name, "+" | "-" | "*" | compact::QUOTIENT)
+        self.compact_enabled() && matches!(name, "+" | "-" | "*" | compact::QUOTIENT)
     }
 
     // Two unfoldings of even a single checked definition can put a free
     // local from one copy under a binder of the other. Rename that binder
     // before descending, using the same fresh supply as rigid comparison.
-    pub(super) fn subst(&self, t: &Term, id: Id, value: &Term) -> Term {
+    fn subst(&self, t: &Term, id: Id, value: &Term) -> Term {
         if id == 0 {
             return t.clone();
         }
@@ -83,9 +127,9 @@ impl Checker {
         }
     }
 
-    pub(super) fn zonk(&self, t: &Term) -> Term {
+    fn zonk(&self, t: &Term) -> Term {
         if let Meta(i) = t
-            && let Some(v) = self.solutions.get(i)
+            && let Some(v) = self.solution(i)
         {
             return self.zonk(v);
         }
@@ -94,13 +138,13 @@ impl Checker {
         }
         t.map_children(|x| self.zonk(x))
     }
-    pub(super) fn nf(&self, t: &Term) -> Term {
+    fn nf(&self, t: &Term) -> Term {
         self.reduce(t, 0, &mut Fuel::new(Reduction::Compute))
     }
 
     // Explicit compatibility operation. No checked equations enter ordinary
     // reduction, including computations beneath binders or inside callbacks.
-    pub(super) fn simplify(&self, t: &Term) -> Term {
+    fn simplify(&self, t: &Term) -> Term {
         if !self.has_rewrites() {
             return self.nf(t);
         }
@@ -128,7 +172,7 @@ impl Checker {
                 }
             }
             Meta(i) => {
-                if let Some(v) = self.solutions.get(i) {
+                if let Some(v) = self.solution(i) {
                     return next(v);
                 }
             }
@@ -146,7 +190,7 @@ impl Checker {
                         // be reused by computational conversion.
                         let cache = match mode {
                             Reduction::Compute => &self.text_lists,
-                            Reduction::WithLaws => &self.simplified_text_lists,
+                            Reduction::WithLaws => self.law_cache(),
                         };
                         if let Some(list) = cache.borrow().get(n) {
                             return list.clone();
@@ -212,7 +256,7 @@ impl Checker {
                 }
                 if let Const(n) = &g {
                     if mode == Reduction::WithLaws
-                        && let Some(value) = self.rewrite(n, &xs)
+                        && let Some(value) = self.equation(n, &xs)
                     {
                         return value;
                     }
@@ -259,7 +303,7 @@ impl Checker {
                 if let Some(x) = xs.first() {
                     let step = match &g {
                         Lam(i, _, b) => Some(self.subst(b, *i, x)),
-                        Case(arms) if self.is_constructor(x) => self.select(arms, x),
+                        Case(_, arms) if self.is_constructor(x) => self.match_pattern(arms, x),
                         _ => None,
                     };
                     if let Some(v) = step {
@@ -277,7 +321,7 @@ impl Checker {
                 return g;
             }
             // Delay lambda bodies until application; equality opens both with one rigid local.
-            Lam(..) | Case(_) => return self.zonk(t),
+            Lam(..) | Case(..) => return self.zonk(t),
             _ => return t.map_children(next),
         }
         t.clone()
@@ -322,7 +366,7 @@ impl Checker {
             ("#row.union", [Row(a), Row(b)]) => Row(compact::overlay(a, b)),
             ("#row.overlay", [_, _, Record(a), Record(b)]) => Record(compact::overlay(a, b)),
             (compact::SUCC, [Nat(n)]) => Nat(n + 1u8),
-            (compact::SUCC, [n]) if self.arithmetic_laws.is_some() => {
+            (compact::SUCC, [n]) if self.compact_enabled() => {
                 call("+", [n.clone(), Nat(1u8.into())])
             }
             (compact::NIL, [_]) => List(vec![]),
@@ -334,7 +378,7 @@ impl Checker {
     }
     // Neither binder's original ID is fresh at the comparison site. In
     // particular zero is an anonymous arrow, never a valid rigid local.
-    pub(super) fn open_both(&self, i: Id, x: &Term, j: Id, y: &Term) -> (Term, Term) {
+    fn open_both(&self, i: Id, x: &Term, j: Id, y: &Term) -> (Term, Term) {
         let rigid = Local(self.id(), String::new());
         (self.subst(x, i, &rigid), self.subst(y, j, &rigid))
     }
@@ -344,9 +388,9 @@ impl Checker {
     // occur as the codomain of an ordinary function, so a stuck application
     // of a type family is small even if its head is now a bare Case. A let
     // still stuck at the budget limit is conservatively treated as large.
-    pub(super) fn large(&self, t: &Term) -> bool {
+    fn large(&self, t: &Term) -> bool {
         match self.nf(t) {
-            Const(n) => n == "#Kind" || self.globals.get(&n).is_some_and(|b| b.ty == c("#Kind")),
+            Const(n) => n == "#Kind" || self.global_type(&n) == Some(&c("#Kind")),
             Local(i, _) => self.let_values.contains_key(&i),
             App(f, _) => matches!(*f, Lam(..)),
             Pi(_, _, _, a, b) => self.large(&a) || self.large(&b),
@@ -354,7 +398,7 @@ impl Checker {
         }
     }
     /// Closed conversion never assigns an inference variable while proving a goal.
-    pub(super) fn defeq(&self, a: &Term, b: &Term) -> bool {
+    fn defeq(&self, a: &Term, b: &Term) -> bool {
         a == b
             || self.same_nf(
                 &self.nf(a),
@@ -364,13 +408,7 @@ impl Checker {
             )
     }
 
-    fn has_rewrites(&self) -> bool {
-        self.arithmetic_laws
-            .as_ref()
-            .is_some_and(|rules| !rules.is_empty())
-    }
-
-    pub(super) fn compatible(&self, a: &Term, b: &Term) -> bool {
+    fn compatible(&self, a: &Term, b: &Term) -> bool {
         self.defeq(a, b)
             || (self.has_rewrites()
                 && self.same_nf(

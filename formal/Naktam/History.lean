@@ -72,6 +72,32 @@ theorem history_read (step : Handler α) (closed : ∀ i tail, i :: tail ∈ key
       rw [eliminate.eq_1]
       simp [pack, key, below_child _ edge, eq]
 
+/-- A fixed finite history is compiled into nested Nat handlers, with Nat
+    as the default type when the query runs past the end. -/
+def selectType : List Term → Nat → Term
+  | [], _ => .nat
+  | x :: _, 0 => x
+  | _ :: rest, i+1 => selectType rest i
+
+theorem selectType_lookup (xs : List Term) (i : Nat) :
+    selectType xs i = xs[i]?.getD .nat := by
+  induction xs generalizing i with
+  | nil => rfl
+  | cons x xs ih => cases i with
+    | zero => rfl
+    | succ i => exact ih i
+
+/-- On matched paths the integer slot selects precisely the descendant's
+    root. This does not require all paths to exist at every constructor. -/
+theorem selectType_history (step : Handler Term)
+    (closed : ∀ i tail, i :: tail ∈ keys → tail ∈ keys)
+    (slotKey : keys[i]? = some path) (h : Valid d v) (hit : follow v path = some w) :
+    ∃ hw : Valid d w, history keys step w hw [] = some (selectType
+      (keys.map fun p => (history keys step v h p).getD .nat) i) := by
+  obtain ⟨hw, result, eq, root⟩ := history_read step closed (List.mem_of_getElem? slotKey) h hit
+  refine ⟨hw, ?_⟩
+  simp [selectType_lookup, List.getElem?_map, slotKey, eq, root]
+
 /-- Total selector used in the type of a field. On a missing edge, stop
     at the current node, even when more ordinals remain. -/
 def focus : Value → List Nat → Value

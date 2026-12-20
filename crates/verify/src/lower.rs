@@ -377,7 +377,7 @@ impl Checker {
     // Follow trailing binders, then look for typed callbacks even under
     // lets, records, and applications with an arbitrary head.
     fn lower_inner(&self, value: Term, ty: &Term, kind: Elimination, plan: &mut Plan) -> Term {
-        if !value.any(&|t| matches!(t, Case(_))) {
+        if !value.any(&|t| matches!(t, Case(..))) {
             return value;
         }
         match (value, ty) {
@@ -385,7 +385,7 @@ impl Checker {
                 let range = self.subst(range, *j, &Local(i, n.clone()));
                 Lam(i, n, Box::new(self.lower_inner(*body, &range, kind, plan)))
             }
-            (value @ Case(_), _) => self
+            (value @ Case(..), _) => self
                 .compile_match(&value, ty, kind, &Recursion::default(), plan)
                 .unwrap_or(value),
             (App(f, xs), _) if matches!(&*f, Lam(..)) && xs.len() == 1 => {
@@ -402,7 +402,7 @@ impl Checker {
 
     fn lower_embedded(&self, value: &Term, plan: &mut Plan) -> Term {
         if let Ann(fun, sig) = value
-            && fun.any(&|t| matches!(t, Case(_)))
+            && fun.any(&|t| matches!(t, Case(..)))
         {
             plan.probe = true;
             // The callback's result sort is independent of the enclosing
@@ -427,7 +427,7 @@ impl Checker {
 
     // Types can contain ordinary calls with matching arguments too.
     pub(super) fn lower_type(&self, ty: Term) -> Term {
-        if ty.any(&|t| matches!(t, Case(_))) {
+        if ty.any(&|t| matches!(t, Case(..))) {
             self.lower_embedded(&ty, &mut Plan::new())
         } else {
             ty
@@ -441,7 +441,7 @@ impl Checker {
         ty: &Term,
         calls: Option<&Recursion>,
     ) -> Option<Term> {
-        if !value.any(&|t| matches!(t, Case(_))) {
+        if !value.any(&|t| matches!(t, Case(..))) {
             return None;
         }
         let expanded = self.expanded_proofs(value, self.proof_signatures.contains(name));
@@ -501,7 +501,7 @@ impl Checker {
             prefix.push(x);
             body = next;
         }
-        let Case(arms) = body else { return None };
+        let Case(_, arms) = body else { return None };
         if !matches!(ty, Pi(..)) {
             plan.probe = true;
             ty = self.nf(&ty);
@@ -731,7 +731,7 @@ identity = \{ Some True => Refl; Some False => Refl; None => Refl; }";
         base.prelude();
         let env = base.checked_library(&bundled(src).unwrap()).unwrap();
         for n in ["pick", "keep", "identity"] {
-            assert!(!env.defs[n].any(&|t| matches!(t, Case(_))), "{n}");
+            assert!(!env.defs[n].any(&|t| matches!(t, Case(..))), "{n}");
         }
         assert!(env.defs["identity"].references_global("inductBool"));
         let n = |x: u8| Nat(x.into());
@@ -799,7 +799,7 @@ unmark = k => \{ Mark p => p; }";
         let env = base.checked_library(&bundled(src).unwrap()).unwrap();
         assert!(env.defs["read"].references_global("recTag"));
         assert!(env.defs["get"].references_global("transport"));
-        assert!(!env.defs["get"].any(&|x| matches!(x, Case(_))));
+        assert!(!env.defs["get"].any(&|x| matches!(x, Case(..))));
         assert!(env.defs["unmark"].references_global("inductField"));
         assert!(env.defs["unmark"].references_global("rewrite"));
         assert!(env.defs["unmark"].references_global("#index.clash"));
@@ -817,7 +817,7 @@ main = [f (Mk True 4 Refl), f (Mk False True Refl)]";
         base.prelude();
         let env = base.checked_library(&bundled(src).unwrap()).unwrap();
         assert!(env.defs["f"].references_global("recBool"));
-        assert!(!env.defs["f"].any(&|t| matches!(t, Case(_))));
+        assert!(!env.defs["f"].any(&|t| matches!(t, Case(..))));
         assert_eq!(
             env.nf(&c("main")),
             List(vec![Nat(4u8.into()), Nat(0u8.into())])
@@ -835,7 +835,7 @@ main = [f (Mk True 4 Refl), f (Mk False True Refl)]";
             let body = &core.defs[name];
             assert!(!body.references_global(name));
             assert!(
-                !body.any(&|x| matches!(x, Case(_) | Certificate(_))),
+                !body.any(&|x| matches!(x, Case(..) | Certificate(_))),
                 "{name}: {body}"
             );
         }

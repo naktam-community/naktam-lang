@@ -91,8 +91,32 @@ impl Checker {
     }
 }
 
+pub(super) struct Environment {
+    pub(super) state: State,
+    pub(super) globals: BTreeMap<String, Term>,
+    compact: bool,
+}
+impl std::ops::Deref for Environment {
+    type Target = State;
+    fn deref(&self) -> &State {
+        &self.state
+    }
+}
+impl std::ops::DerefMut for Environment {
+    fn deref_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+}
+impl Normalize for Environment {
+    fn global_type(&self, name: &str) -> Option<&Term> {
+        self.globals.get(name)
+    }
+    fn compact_enabled(&self) -> bool {
+        self.compact
+    }
+}
 pub(super) struct Kernel {
-    env: Checker,
+    env: Environment,
     // A replay local needs only its fresh identity and checked domain.
     locals: Vec<(Id, Term)>,
     entry_type: Option<Term>,
@@ -102,7 +126,7 @@ pub(super) struct Kernel {
 // computational fragment A must be small or Type. In erased equality
 // derivations A need only be well formed, never passed as a small universe
 // argument. The family and both premises still have to check.
-pub(super) fn substitution(env: &Checker, a: &Term, x: &Term, y: &Term, sort: Term) -> Term {
+pub(super) fn substitution(env: &State, a: &Term, x: &Term, y: &Term, sort: Term) -> Term {
     let i = env.id();
     let family = Local(i, "p".into());
     let equality = call("=", [a.clone(), x.clone(), y.clone()]);
@@ -120,9 +144,9 @@ pub(super) fn substitution(env: &Checker, a: &Term, x: &Term, y: &Term, sort: Te
 
 #[derive(Debug)]
 pub(super) struct Executable {
-    pub(super) definitions: BTreeMap<String, Term>,
-    pub(super) entry: Option<Term>,
-    pub(super) entry_type: Option<Term>,
+    pub(super) definitions: BTreeMap<String, Code>,
+    pub(super) entry: Option<Code>,
+    pub(super) entry_type: Option<Code>,
     pub(super) recursors: BTreeMap<String, Recursor>,
     pub(super) layouts: BTreeMap<String, Vec<bool>>,
     pub(super) host_layouts: BTreeMap<String, Vec<bool>>,
@@ -131,7 +155,15 @@ pub(super) struct Executable {
 impl Kernel {
     pub(super) fn new(prelude: &Checker) -> Self {
         Self {
-            env: prelude.replay_context(),
+            env: Environment {
+                state: prelude.state.snapshot(),
+                globals: prelude
+                    .globals
+                    .iter()
+                    .map(|(k, b)| (k.clone(), b.ty.clone()))
+                    .collect(),
+                compact: prelude.arithmetic_laws.is_some(),
+            },
             locals: Vec::new(),
             entry_type: None,
         }
@@ -153,7 +185,7 @@ impl Kernel {
         ensure!(ty.closed(), "open signature");
         self.reserve(highest(ty))?;
         let sort = self.form(ty)?;
-        self.env.global(name, ty.clone(), None);
+        self.env.globals.insert(name.into(), ty.clone());
         Ok(sort)
     }
 
@@ -190,7 +222,11 @@ impl Kernel {
         Ok(())
     }
 
-    pub(super) fn recheck_library(mut self, p: &Program, core: &Submission<'_>) -> Result<Checker> {
+    pub(super) fn recheck_library(
+        mut self,
+        p: &Program,
+        core: &Submission<'_>,
+    ) -> Result<Environment> {
         self.replay(p, core)?;
         Ok(self.env)
     }
@@ -206,12 +242,19 @@ impl Kernel {
                 .collect();
             layouts.insert(name.clone(), layout);
         }
+        let export = |t: Term| t.into_code().map_err(|msg| Diagnostic::new(None, msg));
         Ok(Executable {
-            definitions: self.env.defs,
-            entry: self.env.entry,
-            entry_type: self.entry_type,
-            recursors: self.env.recursors,
-            host_layouts: self.env.host_layouts,
+            definitions: self
+                .env
+                .state
+                .defs
+                .into_iter()
+                .map(|(k, t)| Ok((k, export(t)?)))
+                .collect::<Result<_>>()?,
+            entry: self.env.state.entry.map(export).transpose()?,
+            entry_type: self.entry_type.map(export).transpose()?,
+            recursors: self.env.state.recursors,
+            host_layouts: self.env.state.host_layouts,
             layouts,
         })
     }
@@ -239,7 +282,7 @@ impl Kernel {
                     bail!("residual recursion in `{n}`");
                 }
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
-                self.env.global(n, ty.clone(), None);
+                self.env.globals.insert(n.clone(), ty.clone());
                 self.env.defs.insert(n.clone(), body.clone());
                 if n == "main" {
                     self.entry_type = Some(self.entry(ty, core.entry, keys)?);
@@ -365,7 +408,7 @@ impl Kernel {
                 self.locals.pop();
                 result
             }
-            (Case(_), _) => bail!("residual pattern in reduced replay"),
+            (Case(..), _) => bail!("residual pattern in reduced replay"),
             (List(xs), _) if let ("List", [a]) = want.named() => {
                 for x in xs {
                     self.check(x, a)?;
@@ -409,7 +452,18 @@ impl Kernel {
         let a = self.infer(v)?;
         let (fresh, x) = self.bind(name, &a);
         let body = self.env.subst(body, id, &x);
-        self.env.let_values.insert(fresh, v.clone());
+        // A chain of shared manifest tails should pay the conversion
+        // budget per checked let, not unfold the entire chain at every use.
+        // Cache only a fully computed literal, never a stuck open reduction.
+        let value = if matches!(a.named(), ("List", [Const(n)]) if n == "Text")
+            && let list @ List(_) = self.env.nf(v)
+            && matches!(&list, List(xs) if xs.iter().all(|x| matches!(x, Text(_))))
+        {
+            list
+        } else {
+            v.clone()
+        };
+        self.env.let_values.insert(fresh, value);
         let result = if let Some(want) = want {
             self.check(&body, want).map(|_| want.clone())
         } else {
@@ -438,7 +492,6 @@ impl Kernel {
                 .globals
                 .get(n)
                 .with_context(|| format!("unknown constant `{n}`"))?
-                .ty
                 .clone(),
             Ann(x, ty) => {
                 self.form(ty)?;
@@ -500,7 +553,7 @@ impl Kernel {
                 };
                 self.application(ty, args)?
             }
-            Meta(_) | Case(_) | Lam(..) => bail!("cannot synthesize type of {t}"),
+            Meta(_) | Case(..) | Lam(..) => bail!("cannot synthesize type of {t}"),
         })
     }
 

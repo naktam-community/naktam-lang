@@ -224,6 +224,38 @@ theorem familySignature_kind (hc : HasType Γ carrier (.sort .type))
     simp only [formed, List.all_cons, Bool.and_eq_true] at hf
     exact arrow_kind (domains_kind hc (hypotheses_kind fs) hp) (by decide) (ih hf.2)
 
+/-- A Nat-indexed family with a nullary base and a recursive constructor
+    `{n : Nat} → D n → D (n+1)`. The private result ignores the constructor's
+    result index but must bind the child's index in its original mode. -/
+def indexedArm (carrier : Term) (table child : Bool) : Term :=
+  let r := fixedResult table
+  .pi .implicit .nat (arrow .explicit (.app (shift carrier) (.var 0))
+    (if child then arrow .explicit r r else r))
+
+def indexedSignature (carrier : Term) (table : Bool) : Term :=
+  arrow .explicit (fixedResult table) (arrow .explicit (indexedArm carrier table true)
+    (indexedArm carrier table false))
+
+private theorem indexedArm_kind
+    (hc : HasType Γ carrier (.pi .explicit .nat (.sort .type))) :
+    HasType Γ (indexedArm carrier table child) (.sort .kind) := by
+  have inst : HasType (push Γ .nat) (.app (shift carrier) (.var 0)) (.sort .type) :=
+    HasType.app (m := .explicit) (b := .sort .type) (a := .nat) .type
+      (hc.weaken .nat) (.localVar rfl)
+  have tail : HasType (push Γ .nat) (if child then arrow .explicit (fixedResult table)
+      (fixedResult table) else fixedResult table) (.sort .kind) := by
+    split
+    · exact arrow_kind fixed_kind (by decide) fixed_kind
+    · exact fixed_kind
+  exact HasType.pi (m := .implicit) .nat (by intro h; contradiction)
+    (arrow_kind inst (by decide) tail)
+
+theorem indexedSignature_kind
+    (hc : HasType Γ carrier (.pi .explicit .nat (.sort .type))) :
+    HasType Γ (indexedSignature carrier table) (.sort .kind) := by
+  exact arrow_kind fixed_kind (by decide)
+    (arrow_kind (indexedArm_kind hc) (by decide) (indexedArm_kind hc))
+
 /-- The private family eliminator returns a term of the fixed sort Type.
     It does not take Type as an argument to a small motive. -/
 abbrev FamilyStep := Nat → (args : Args) → (∀ i v, childAt args i = some v → Term) → Term

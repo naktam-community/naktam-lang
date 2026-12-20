@@ -5,26 +5,47 @@ use num_bigint::BigUint;
 use std::{collections::BTreeMap, fmt};
 
 pub type Id = u32;
-pub type Fields = BTreeMap<String, Term>;
+pub type Fields<P = Draft> = BTreeMap<String, Term<P>>;
+
+/// The final phase has no inhabitants for any elaboration-only payload.
+/// Keep one definition of the recursive spine, binders and traversals.
+pub trait Phase: Clone + fmt::Debug + Eq {
+    type Hole: fmt::Display + Clone + fmt::Debug + Eq;
+    type Match: Clone + fmt::Debug + Eq;
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Term {
+pub enum Draft {}
+impl Phase for Draft {
+    type Hole = Id;
+    type Match = ();
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Final {}
+impl Phase for Final {
+    type Hole = std::convert::Infallible;
+    type Match = std::convert::Infallible;
+}
+pub type Code = Term<Final>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Term<P: Phase = Draft> {
     Const(String),
     Local(Id, String),
-    Meta(Id),
-    Pi(Mode, Id, String, Box<Term>, Box<Term>),
-    Lam(Id, String, Box<Term>),
-    App(Box<Term>, Vec<Term>),
+    Meta(P::Hole),
+    Pi(Mode, Id, String, Box<Self>, Box<Self>),
+    Lam(Id, String, Box<Self>),
+    App(Box<Self>, Vec<Self>),
     /// A checked type ascription at a synthesis boundary (value, type).
-    Ann(Box<Term>, Box<Term>),
+    Ann(Box<Self>, Box<Self>),
     /// A single proof derivation to be checked against the expected type.
-    Certificate(Id),
-    Case(Vec<(Pattern, Term)>),
+    Certificate(P::Hole),
+    Case(P::Match, Vec<(Pattern, Self)>),
     Nat(BigUint),
     Text(String),
-    List(Vec<Term>),
-    Row(Fields),
-    Record(Fields),
-    Proj(Box<Term>, String),
+    List(Vec<Self>),
+    Row(Fields<P>),
+    Record(Fields<P>),
+    Proj(Box<Self>, String),
 }
 use Term::*;
 
@@ -64,28 +85,35 @@ impl Term {
     pub fn annotated(self, ty: Term) -> Term {
         Ann(Box::new(self), Box::new(ty))
     }
-    pub fn app(self, x: Term) -> Term {
-        match self {
-            App(f, mut xs) => {
-                xs.push(x);
-                App(f, xs)
-            }
-            f => App(Box::new(f), vec![x]),
-        }
-    }
-    pub fn split(&self) -> (&Term, &[Term]) {
-        match self {
-            App(f, xs) => (f, xs),
-            _ => (self, &[]),
-        }
-    }
-    pub fn named(&self) -> (&str, &[Term]) {
-        let (head, xs) = self.split();
-        if let Const(n) = head {
-            (n, xs)
-        } else {
-            ("", xs)
-        }
+    /// Move a replayed tree across the execution boundary without copying
+    /// strings or literals. Fail closed even if replay missed a residual.
+    pub fn into_code(self) -> Result<Code, &'static str> {
+        let child = |x: Box<Term>| x.into_code().map(Box::new);
+        let terms = |xs: Vec<Term>| {
+            xs.into_iter()
+                .map(Term::into_code)
+                .collect::<Result<_, _>>()
+        };
+        let fields = |fs: Fields| {
+            fs.into_iter()
+                .map(|(k, v)| Ok((k, v.into_code()?)))
+                .collect::<Result<_, &'static str>>()
+        };
+        Ok(match self {
+            Meta(_) | Certificate(_) | Case(..) => return Err("residual elaboration term"),
+            Const(n) => Const(n),
+            Local(i, n) => Local(i, n),
+            Pi(m, i, n, a, b) => Pi(m, i, n, child(a)?, child(b)?),
+            Lam(i, n, b) => Lam(i, n, child(b)?),
+            App(f, xs) => App(child(f)?, terms(xs)?),
+            Ann(x, a) => Ann(child(x)?, child(a)?),
+            Nat(n) => Nat(n),
+            Text(t) => Text(t),
+            List(xs) => List(terms(xs)?),
+            Row(fs) => Row(fields(fs)?),
+            Record(fs) => Record(fields(fs)?),
+            Proj(x, k) => Proj(child(x)?, k),
+        })
     }
     pub fn map_children(&self, mut f: impl FnMut(&Self) -> Self) -> Self {
         match self {
@@ -103,12 +131,37 @@ impl Term {
                     _ => App(Box::new(head), xs.iter().map(f).collect()),
                 }
             }
-            Case(arms) => Case(arms.iter().map(|(p, b)| (p.clone(), f(b))).collect()),
+            Case(_, arms) => Case((), arms.iter().map(|(p, b)| (p.clone(), f(b))).collect()),
             List(xs) => List(xs.iter().map(f).collect()),
             Record(fs) => Record(fs.iter().map(|(k, v)| (k.clone(), f(v))).collect()),
             Row(fs) => Row(fs.iter().map(|(k, v)| (k.clone(), f(v))).collect()),
             Proj(r, k) => Proj(Box::new(f(r)), k.clone()),
             x => x.clone(),
+        }
+    }
+}
+impl<P: Phase> Term<P> {
+    pub fn app(self, x: Self) -> Self {
+        match self {
+            App(f, mut xs) => {
+                xs.push(x);
+                App(f, xs)
+            }
+            f => App(Box::new(f), vec![x]),
+        }
+    }
+    pub fn split(&self) -> (&Self, &[Self]) {
+        match self {
+            App(f, xs) => (f, xs),
+            _ => (self, &[]),
+        }
+    }
+    pub fn named(&self) -> (&str, &[Self]) {
+        let (head, xs) = self.split();
+        if let Const(n) = head {
+            (n, xs)
+        } else {
+            ("", xs)
         }
     }
     /// A product binds only in its range, not in its domain.
@@ -124,7 +177,7 @@ impl Term {
             }
         }
     }
-    pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Term)) {
+    pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Self)) {
         match self {
             Pi(_, _, _, a, b) | Ann(a, b) => {
                 f(a);
@@ -135,7 +188,7 @@ impl Term {
                 f(g);
                 xs.iter().for_each(f)
             }
-            Case(arms) => arms.iter().for_each(|(_, b)| f(b)),
+            Case(_, arms) => arms.iter().for_each(|(_, b)| f(b)),
             List(xs) => xs.iter().for_each(f),
             Record(fs) | Row(fs) => fs.values().for_each(f),
             _ => (),
@@ -149,6 +202,8 @@ impl Term {
     pub fn references_global(&self, name: &str) -> bool {
         self.any(&|t| matches!(t, Const(n) if n == name))
     }
+}
+impl Term {
     /// All free locals must have been introduced before `limit`. At a module
     /// boundary no free locals are allowed, so the limit is zero.
     pub fn scoped(&self, limit: Id) -> bool {
@@ -254,8 +309,10 @@ impl Term {
     pub fn metas(&self) -> bool {
         self.any(&|x| matches!(x, Meta(_)))
     }
+}
+impl<P: Phase> Term<P> {
     // Recover the public spelling for display, even with an unknown label.
-    fn singleton(&self) -> Option<(Term, &Term)> {
+    fn singleton(&self) -> Option<(Self, &Self)> {
         if let Row(fs) = self
             && fs.len() == 1
         {
@@ -267,7 +324,7 @@ impl Term {
         }
         None
     }
-    fn comparison(&self) -> Option<(&Term, &Term)> {
+    fn comparison(&self) -> Option<(&Self, &Self)> {
         match self.named() {
             ("#cmp.nat" | "#cmp.bool", [x, y])
             | ("#cmp.text", [_, x, y])
@@ -276,8 +333,11 @@ impl Term {
         }
     }
 }
-impl fmt::Display for Term {
+impl<P: Phase> fmt::Display for Term<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn call<P: Phase>(name: &str, args: impl IntoIterator<Item = Term<P>>) -> Term<P> {
+            args.into_iter().fold(Const(name.into()), Term::app)
+        }
         match self {
             Const(n) => write!(f, "{}", crate::surface_name(n)),
             Local(_, n) => write!(f, "{n}"),
@@ -419,7 +479,7 @@ impl fmt::Display for Term {
                 ("#row.narrow", [_, _, _, v, _]) => write!(f, "{v}.{k}"),
                 _ => write!(f, "{r}.{k}"),
             },
-            Case(_) => write!(f, "<match>"),
+            Case(..) => write!(f, "<match>"),
         }
     }
 }
@@ -427,6 +487,14 @@ impl fmt::Display for Term {
 #[cfg(test)]
 mod canonical_tests {
     use super::*;
+
+    #[test]
+    fn executable_export_rejects_nested_drafts_even_inside_erased_types() {
+        for residual in [Meta(1), Certificate(2), Case((), vec![])] {
+            let term = c("x").annotated(arrow(c("Nat"), List(vec![residual])));
+            assert!(term.into_code().is_err());
+        }
+    }
 
     #[test]
     fn slots_ignore_names_but_count_anonymous_arrows() {

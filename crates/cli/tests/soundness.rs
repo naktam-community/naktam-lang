@@ -797,7 +797,7 @@ main = {
 fn manifest_expansion_exhaustion_is_not_a_proof() {
     let src = format!(
         "p : Member \"k\" [{}\"k\"]\np = evidence",
-        "\"z\", ".repeat(6000)
+        "\"z\", ".repeat(8193)
     );
     reject(&src, "bounded proof term");
 }

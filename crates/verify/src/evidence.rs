@@ -187,29 +187,40 @@ impl Checker {
         if !self.globals.contains_key(head) {
             return;
         }
+        // A checked conclusion can fix trailing operands to literals.
+        // E.g. a successor normalizes to (+ n 1); only n is a parameter.
         let parameters = |xs: &[Term]| {
-            !xs.is_empty()
-                && xs.len() <= params.len()
-                && xs
-                    .iter()
-                    .zip(&params)
-                    .all(|(x, (_, i, ..))| matches!(x, Local(j, _) if i == j))
+            let count = xs
+                .iter()
+                .zip(&params)
+                .take_while(|(x, (_, i, ..))| matches!(x, Local(j, _) if i == j))
+                .count();
+            (count > 0 && xs[count..].iter().all(|x| matches!(x, Nat(_) | Text(_))))
+                .then_some(count)
         };
-        let operand = if parameters(args) {
-            None
-        } else if let Some(i) = args.iter().position(|x| parameters(x.named().1)) {
-            Some(i)
+        let (operand, arity) = if let Some(n) = parameters(args) {
+            (None, n)
+        } else if let Some(pair) = args
+            .iter()
+            .enumerate()
+            .find_map(|(i, x)| parameters(self.nf(x).named().1).map(|n| (Some(i), n)))
+        {
+            pair
         } else {
             return;
         };
-        self.hints
-            .introductions
-            .entry(head.into())
-            .or_default()
-            .push(proof::Rule {
-                name: name.into(),
-                operand,
-            });
+        let rules = self.hints.introductions.entry(head.into()).or_default();
+        let rule = proof::Rule {
+            name: name.into(),
+            operand,
+            arity,
+        };
+        // Try a direct witness before recursively searching for premises.
+        if arity == params.len() {
+            rules.insert(0, rule);
+        } else {
+            rules.push(rule);
+        }
     }
 
     fn introduce(&self, goal: &Term, depth: usize) -> Option<Proof> {

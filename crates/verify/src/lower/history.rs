@@ -82,7 +82,7 @@ impl Checker {
             prefix.push(Local(*i, n.clone()));
             value = next;
         }
-        let Case(arms) = value else {
+        let Case(_, arms) = value else {
             return Err(self.error(
                 source,
                 "recursion requires a matching lambda on the decreasing parameter",

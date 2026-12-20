@@ -4,7 +4,7 @@ pub use native::executable;
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
     compact,
-    term::{Id, Term as T},
+    term::{Code as T, Id},
 };
 use naktam_verify::{Elimination, Recursor, Verified};
 use num_bigint::BigUint;
@@ -446,13 +446,12 @@ impl<'p> Machine<'p> {
     // Execute the elaborated core, including inferred indices, not the untyped AST.
     fn eval(&mut self, env: &Rc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
         Ok(match t {
+            T::Meta(never) | T::Certificate(never) | T::Case(never, _) => match *never {},
             T::Local(i, n) => self.force(
                 env.get(i)
                     .with_context(|| format!("unbound core local {n}"))?,
             )?,
-            T::Meta(_) => bail!("unresolved metavariable in checked term"),
             T::Ann(x, _) => self.eval(env, x)?,
-            T::Case(_) | T::Certificate(_) => bail!("unlowered term in verified program"),
             T::Const(n) => {
                 if let Some(value) = self.globals.get(n).cloned() {
                     self.force(&value)
