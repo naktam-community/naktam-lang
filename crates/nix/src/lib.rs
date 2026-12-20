@@ -9,6 +9,7 @@ use std::{
 };
 
 mod emit;
+mod hints;
 pub use emit::emit;
 
 fn parts(d: &Derivation) -> impl Iterator<Item = &Part> {
@@ -103,6 +104,20 @@ fn static_out(d: &Value) -> Option<String> {
     Some(path.into())
 }
 
+fn show<'a>(paths: impl Iterator<Item = &'a String>) -> Result<Value> {
+    let result = Command::new("nix")
+        .args(["derivation", "show"])
+        .args(paths)
+        .output()
+        .context("failed to run nix derivation show")?;
+    ensure!(
+        result.status.success(),
+        "cannot inspect derivations: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(serde_json::from_slice(&result.stdout)?)
+}
+
 // One Nix startup per batch, not per pinned source archive.
 fn inspect<K: Ord + Clone + std::fmt::Display>(
     paths: &BTreeMap<K, String>,
@@ -116,17 +131,7 @@ fn inspect<K: Ord + Clone + std::fmt::Display>(
             "input `{key}`: expected {key}=/nix/store/….drv with a static out output"
         );
     }
-    let result = Command::new("nix")
-        .args(["derivation", "show"])
-        .args(paths.values())
-        .output()
-        .context("failed to run nix derivation show")?;
-    ensure!(
-        result.status.success(),
-        "cannot inspect derivations: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let data: Value = serde_json::from_slice(&result.stdout)?;
+    let data = show(paths.values())?;
     paths
         .iter()
         .map(|(key, path)| {
@@ -211,11 +216,11 @@ fn schedule(g: &Graph) -> Schedule<'_> {
     plan
 }
 
-fn add_node(
+fn specification(
     d: &Derivation,
     inputs: &BTreeMap<String, Path>,
     nodes: &BTreeMap<usize, Path>,
-) -> Result<String> {
+) -> Value {
     let mut drvs = BTreeMap::new();
     let mut render = |parts: &ContextText| {
         let mut text = String::new();
@@ -251,7 +256,10 @@ fn add_node(
     } else {
         json!({})
     };
-    let spec = json!({"version":4,"name":d.name,"system":d.system,"args":args,"builder":builder,"env":env,"inputs":{"drvs":drvs,"srcs":[]},"outputs":{"out":output}});
+    json!({"version":4,"name":d.name,"system":d.system,"args":args,"builder":builder,"env":env,"inputs":{"drvs":drvs,"srcs":[]},"outputs":{"out":output}})
+}
+
+fn add_node(spec: &Value) -> Result<String> {
     let mut cmd = Command::new("nix")
         .args(["derivation", "add"])
         .stdin(Stdio::piped())
@@ -288,16 +296,26 @@ fn register_graph(
     let inputs = inspect(&paths)?;
     let mut nodes = BTreeMap::new();
     let mut registered = BTreeMap::new();
+    let index = hints::Index::open(&g, &plan);
     for (depth, ids) in plan.layers.into_iter().rev() {
         // Nix accepts one derivation per add. Bound concurrent processes
         // and inspect intermediate paths once per dependency layer.
         let mut batch = BTreeMap::new();
-        let add = |i: usize| add_node(&g.nodes[i], &inputs, &nodes);
-        for chunk in ids.chunks(4) {
+        let mut pending = Vec::new();
+        for i in ids {
+            let spec = specification(&g.nodes[i], &inputs, &nodes);
+            if let Some(path) = index.as_ref().and_then(|idx| idx.lookup(i, &spec)) {
+                registered.insert(i, format!("/nix/store/{}", path.drv));
+                nodes.insert(i, path);
+            } else {
+                pending.push((i, spec));
+            }
+        }
+        for chunk in pending.chunks(4) {
             std::thread::scope(|scope| -> Result<()> {
                 let jobs: Vec<_> = chunk
                     .iter()
-                    .map(|&i| (i, scope.spawn(move || add(i))))
+                    .map(|(i, spec)| (*i, scope.spawn(move || add_node(spec))))
                     .collect();
                 for (i, job) in jobs {
                     batch.insert(i, job.join().unwrap()?);
@@ -309,6 +327,9 @@ fn register_graph(
             nodes.extend(inspect(&batch)?);
         }
         registered.extend(batch);
+    }
+    if let Some(index) = index {
+        index.save(&registered);
     }
     Ok(g.outputs
         .into_iter()

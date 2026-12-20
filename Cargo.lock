@@ -317,6 +317,7 @@ dependencies = [
  "naktam-eval",
  "naktam-verify",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

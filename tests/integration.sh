@@ -54,6 +54,42 @@ wrapped=$(nix eval --raw --expr "(($literal) {}).default.drvPath")
 registered=$("$cli" add "$tmp/literal.nk" | python3 -c 'import json,sys;print(json.load(sys.stdin)["default"])')
 [[ $wrapped == "$registered" ]]
 
+# A cached path is only a hint. Exercise partial hits and the fixed-output
+# case where changing the URL leaves the output path, but not the drv, equal.
+(
+    cd "$tmp"
+    export XDG_CACHE_HOME="$tmp/cache" REAL_NIX="$(command -v nix)" CALLS="$tmp/calls"
+    mkdir bin
+    cat > bin/nix <<'SH'
+#!/usr/bin/env bash
+if [[ $1 == derivation ]]; then echo "$2" >> "$CALLS"; fi
+exec "$REAL_NIX" "$@"
+SH
+    chmod +x bin/nix
+    export PATH="$tmp/bin:$PATH"
+    cat > reuse.nk <<'NK'
+!{ B = "Std/Build.nk" }
+main = {
+  src = B.fetchurl "example.tar.gz" "https://example.invalid/a" "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  other = package (B.recipe "independent" "x86_64-linux" "/bin/false" []);
+  app = package (B.recipe "consumer" "x86_64-linux" "/bin/false" [src.out]);
+  { default = app, other = other }
+}
+NK
+    first=$("$cli" add reuse.nk)
+    [[ $(grep -c '^add$' calls) == 3 ]]
+    : > calls
+    [[ $("$cli" add reuse.nk) == "$first" && $(cat calls) == show ]]
+    sed -i 's|invalid/a|invalid/b|' reuse.nk
+    : > calls
+    second=$("$cli" add reuse.nk)
+    [[ $first != "$second" && $(grep -c '^add$' calls) == 2 ]]
+    # A malformed index must not prevent registration or influence results.
+    echo broken > "$XDG_CACHE_HOME"/naktam/*.json
+    : > calls
+    [[ $("$cli" add reuse.nk) == "$second" && $(grep -c '^add$' calls) == 3 ]]
+)
+
 # Register the source recipes, including fixed-output fetchers and shared
 # dependencies, without compiling any of the packages in the normal suite.
 python3 pkgs/bench.py --cli "$cli" --verify
