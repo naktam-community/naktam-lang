@@ -1,9 +1,9 @@
 !{
-  A = "Std/Action.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
+  I = "Std/IO.nk", A = "Std/Action.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
   P = "Std/Path.nk", T = "Std/Task.nk", L = "Std/List.nk",
 }
 
--- Executed by tests/runner.py against the bundled native interpreter.
+-- Compile with the same ABI as the Nix builders in tests/io.py.
 main = {
   src = P.file P.work "source";
   dest = P.file (P.dir P.output "a b") "result";
@@ -22,5 +22,6 @@ main = {
     A.run (Cmd.command (P.tool "python3") ["worker.py", "link"]),
     A.Write (P.file P.output "done") "done",
   ];
-  A.arguments (L.concat [setup, jobs, finish])
+  plan = I.compile (A.program (L.concat [setup, jobs, finish]));
+  listCons plan.source plan.args
 }

@@ -51,28 +51,32 @@ def compare_sources(direct, upstream, pins):
             trees[name] = ('/nix/store/' + fetch, src, pin['outputHash'])
         elif src != pin['path']:
             raise SystemExit(f'{name}: archive differs from the upstream fixed output')
-    # The runner is built inside the graph. Audit its dependencies too, rather
-    # than counting the runner as a pin or hiding extra pins behind it.
+    # Audit the runtime and each compiled builder, not just the final edges.
     bootstrap = {Path(pins[name]).name for name in ('bash', 'stdenv')}
-    runner, = (key for key in inputs if key.endswith('-naktam-run.drv'))
-    if set(inputs[runner]['inputs']['drvs']) != bootstrap:
-        raise SystemExit('unexpected runner bootstrap inputs')
-    tools = inputs[runner]['args'][4:]
+    runtime, = (key for key in inputs if key.endswith('-naktam-runtime.drv'))
+    if set(inputs[runtime]['inputs']['drvs']) != bootstrap:
+        raise SystemExit('unexpected runtime bootstrap inputs')
+    tools = inputs[runtime]['args'][6:]
     expected_tools = {'cc', 'gcc', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz'}
     if len(tools) != len(expected_tools) or set(tools) != expected_tools:
         raise SystemExit(f'unexpected native tool manifest: {tools}')
+    programs = set()
     for name in ('tree', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
         drv = data[Path(direct[name]).name]
-        root = inputs[runner]['env']['out']
-        expected = root + '/bin/naktam-run'
+        root = inputs[runtime]['env']['out']
+        program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
+        programs.add(program)
+        if inputs[program]['builder'] != root + '/bin/compile' or set(inputs[program]['inputs']['drvs']) != {runtime}:
+            raise SystemExit(f'{name}: unexpected builder compilation inputs')
+        expected = inputs[program]['env']['out']
         if drv['env']['PATH'] != root + '/tools' or drv['env']['SOURCE_DATE_EPOCH'] != '315532800':
             raise SystemExit(f'{name}: unexpected native build environment')
         for wrapper in ('CC', 'BINTOOLS'):
             if drv['env'][f'NIX_{wrapper}_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu'] != '1':
                 raise SystemExit(f'{name}: missing host marker for {wrapper}')
         if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap:
-            raise SystemExit(f'{name}: expected the shared native builder and no direct pins')
-    external = {Path(dep).name for dep in deps} - set(data) - fetches - {runner}
+            raise SystemExit(f'{name}: expected a compiled native builder and no direct pins')
+    external = {Path(dep).name for dep in deps} - set(data) - fetches - {runtime} - programs
     if external != bootstrap:
         raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
     return trees

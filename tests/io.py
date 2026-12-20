@@ -1,4 +1,4 @@
-"""Run an actual Naktam action plan without provisioning a Nix toolchain."""
+"""Compile and run a Naktam IO program without provisioning a Nix toolchain."""
 
 import json
 import os
@@ -34,9 +34,13 @@ def worker(name, *args):
 
 
 def test(cli, root):
-    runner = root / 'runner'
-    subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', 'Std/runner.cc', '-o', runner], check=True)
-    args = json.loads(subprocess.check_output([cli, 'eval', 'tests/actions.nk']))
+    builder = root / 'builder'
+    source, *args = json.loads(subprocess.check_output([cli, 'eval', 'tests/actions.nk']))
+    assert '$(literal)' not in source and '@key@' not in source
+    cpp = root / 'build.cc'
+    cpp.write_text(source)
+    subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-IStd',
+                    'Std/posix.cc', cpp, '-o', builder], check=True)
     for cores, fail in [(2, 'no'), (1, 'no'), (2, 'yes')]:
         work = root / f'{cores}-{fail}'
         work.mkdir()
@@ -44,7 +48,7 @@ def test(cli, root):
         (work / 'worker.py').symlink_to(Path(__file__).resolve())
         (work / 'source').write_text('@key@:@key@')
         env = dict(os.environ, WORKER='parent', NIX_BUILD_CORES=str(cores), FAIL=fail, out=str(out))
-        result = subprocess.run([runner, *args], cwd=work, env=env, timeout=10)
+        result = subprocess.run([builder, *args], cwd=work, env=env, timeout=10)
         assert result.returncode == (17 if fail == 'yes' else 0)
         assert (work / 'second.done').exists()
         assert (out / 'done').exists() == (fail == 'no')
@@ -55,24 +59,22 @@ def test(cli, root):
         if cores == 1:
             assert (work / 'order').read_text().splitlines() == ['first', 'second', 'third']
 
-    # Invalid framing must be rejected before the first write. Invalid work
-    # paths and failed substitutions must leave the original file untouched.
+    # Arity is checked before any work. A failed rewrite must not truncate
+    # the source, and neither traversal nor a symlink may escape the root.
     work = root / 'reject'
     work.mkdir()
     (work / 'escape').symlink_to(root)
-    (work / 'file').write_text('original')
-    for bad in [
-        ['arg', 'early', 'arg', 'data', 'write', 'batch', 'join'],
-        ['batch', 'arg', 'true', 'exec'], ['join'], ['arg'], ['set', 'FLAG'],
-        ['arg', '../escaped', 'arg', 'text', 'write'],
-        ['arg', 'escape/escaped', 'arg', 'text', 'write'],
-        ['arg', 'file', 'arg', 'file', 'arg', 'absent', 'arg', 'replacement', 'rewrite'],
-    ]:
-        result = subprocess.run([runner, args[0], *bad], cwd=work, env=dict(os.environ, out=str(work)),
+    (work / 'source').write_text('@key@')
+    for bad in [args[:-1], args + ['extra'],
+                [*args[:5], '../escaped', *args[6:]],
+                [*args[:5], 'escape/escaped', *args[6:]],
+                [args[0], 'absent', *args[2:5], args[0], *args[6:]],
+                [args[0], '', *args[2:5], args[0], *args[6:]]]:
+        result = subprocess.run([builder, *bad], cwd=work, env=dict(os.environ, out=str(work)),
                                 stderr=subprocess.PIPE, timeout=5)
-        assert result.returncode != 0 and b'naktam-run:' in result.stderr, bad
-    assert not (root / 'escaped').exists() and not (work / 'early').exists()
-    assert (work / 'file').read_text() == 'original'
+        assert result.returncode != 0 and b'naktam-io:' in result.stderr, bad
+        assert not (root / 'escaped').exists() and not (work / 'generated').exists()
+        assert (work / 'source').read_text() == '@key@'
 
 
 if __name__ == '__main__':

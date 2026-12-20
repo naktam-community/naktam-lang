@@ -61,7 +61,7 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads and one shared action runner**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, five compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
 [inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
@@ -119,11 +119,11 @@ main = {
 }
 ```
 
-`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native package builders require `Runner (Linux X86_64) tools` and plans for that same target.
+`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native package builders require `Runtime (Linux X86_64) tools` and plans for that same target.
 
 [Std.Toolchain](Std/Toolchain.nk) checks both the tool role and the declared search path. In the example, `TC.Ar` is not a C driver and `TC.GCC` is not in the manifest. Either substitution fails before execution. The compiler requires `mkdir` because its PIC plans can create object directories. `TC.manifest kit` returns the very list used in membership proofs. The lower-level `C.compiler` is still available for custom drivers.
 
-[Native.nk](pkgs/Native.nk) produces a plan of typed actions. A compiled runner executes it in one derivation per package. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
+[Native.nk](pkgs/Native.nk) produces a plan of typed actions. A generated native executable runs the plan in a single package sandbox. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
 
 ```sh
 target/release/naktam graph pkgs/tree.nk bash stdenv
@@ -155,37 +155,38 @@ ls -l result/lib
 
 The full benchmark obtains CMake separately from the pinned nixpkgs revision **only for consumer testing**. It checks version selection, runs the exported `xxHash::xxhsum` target, and compiles and runs C clients of `Ogg::ogg`, `xxHash::xxhash` and both libdeflate targets. `--verify` skips this test and does not need a CMake pin.
 
-### Native actions and the bootstrap boundary
+### Staged IO: a pure description, a native build
 
-[Std.Action](Std/Action.nk) represents effects as data. `Task.Plan A.Action` can combine work-tree edits, process calls, file installation, generated documents and links. For example, save this as `actions.nk` and run `naktam eval actions.nk` to inspect the argument vector without executing it:
+[Std.IO](Std/IO.nk) represents a computation as `IO effects a`. `effects` is a closed record of permissions, and `a` describes the result passed to the next step. `IO.pure` introduces a value; `IO.bind` sequences two computations under the same permissions. For example, save this as `copy.nk` and run `naktam eval copy.nk`:
 
 ```haskell
-!{ A = "Std/Action.nk", T = "Std/Task.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk" }
+!{ I = "Std/IO.nk", P = "Std/Path.nk" }
 main = {
-  src = P.executable P.work "tool";
-  dest = P.bin P.output "tool";
-  A.arguments (T.serial [
-    A.Publish src dest,
-    A.Execute (Cmd.command dest ["--version"]) [A.Set "LC_ALL" "C"],
-  ])
+  caps = override I.none { readWork = True, writeOutput = True };
+  src = P.file P.work "notes";
+  dest = P.file P.output "copy";
+  job = I.bind (I.read caps src) (I.write caps dest);
+  I.compile job
 }
 ```
 
-`Publish` requires a working-tree executable and an output executable. `Install` requires files instead. `Set` applies only to its command, including when jobs run concurrently. `A.arguments` preserves argument boundaries and Nix store references. The versioned stream uses separate tags and data slots, so a literal `join` argument cannot end a batch.
+This prints generated C++17 source and two arguments. It never opens `notes`, creates `copy` or starts a process. Remove `writeOutput` and verification fails. The continuation receives an opaque `Bytes` value representing a local in the generated program, not the contents of a file on the evaluator's machine. It can use that same read more than once. This is staged IO, not a general runtime evaluator for arbitrary Naktam functions. Only a computation returning `Unit` can become a builder.
 
-[Runner.nk](pkgs/Runner.nk) builds [the C++17 runner](Std/runner.cc) once using the two existing bootstrap pins. The CLI embeds the source as `Std.RunnerSource` so a graph can be evaluated offline. The bootstrap sources `stdenv/setup` to compile the runner and symlink only the declared executables into its `tools` directory. Missing tools fail the bootstrap. The five native recipes use the runner directly as their Nix builder, not a Bash command. Their plans specify single-root tar extraction, installation, RPATH cleanup, stripping and manual compression. They do **not** replay the full set of stdenv hooks.
+[Std.Action](Std/Action.nk) implements installation, publication, rewriting and other package operations as compositions of these effects. `A.Action` is `IO.IO IO.build IO.Unit`. `A.program` lowers a `Task.Plan A.Action` to a single computation. `IO.compile` generates direct calls and control flow, **not** an instruction stream for a separate interpreter. All paths, flags, substitutions, environment bindings and other input data stay in separate argv slots with their Nix references. The compiler assigns static argument indices and checks the argument count before execution. No input text is interpolated into code.
 
-[Linux.nk](pkgs/Linux.nk) declares the manifest, compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the single `PATH` directory are explicit in each native derivation; the runner reads no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
+[Runtime.nk](pkgs/Runtime.nk) bootstraps the [Linux primitives](Std/posix.cc) and the declared tools once from the two pins. A fixed Bash adapter passes only the generated source to g++ and links against the shared object file. Each native recipe has a separately cached builder derivation. The final package runs that executable directly, without a plan interpreter, shell launcher or `stdenv/setup`. Changing only argument values does not recompile the builder. The extra compilation and derivation registration are costs of this design; compiler wrappers themselves may still use Bash.
 
-[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest; a `.tar.bz2` source would fail that check because only the generic builds use bzip2. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have just three nodes (runner, archive and build).
+[Linux.nk](pkgs/Linux.nk) declares the manifest, compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the single `PATH` directory are explicit in each native derivation; there is no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
 
-The runner validates instruction framing before starting work, applies literal substitutions in order, and launches processes without interpreting shell strings. It rejects `..` and existing symlink components in built-in file operations. This is not a security boundary: recipes and tools are trusted, filesystem checks can race, and external tools (including compiler wrappers) may themselves use a shell. Nix still provides build isolation. See [tests/actions.nk](tests/actions.nk) and [tests/runner.py](tests/runner.py) for failure and concurrency tests.
+[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest; a `.tar.bz2` source would fail that check because only the generic builds use bzip2. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have just four nodes (runtime, compiled builder, archive and build).
+
+The permissions apply to operations constructed through this library. They are **not** a security boundary: an external process can use all the access provided by its sandbox. The filesystem primitives reject `..` and existing symlink components, but checks can race. Nix still provides isolation. See [tests/actions.nk](tests/actions.nk) and [tests/io.py](tests/io.py) for data separation, failure and concurrency tests.
 
 ### Scheduling independent work
 
 [Std.Task](Std/Task.nk) represents a `Plan a` as an ordered list of nonempty stages. `Task.serial` makes one stage per action; `Task.parallelBy key first rest` groups independent actions into one stage, falling back to serial order if two keys match. A stage must finish before the next can start. `Task.map` transforms actions without losing these boundaries. `Task.interpret` takes separate handlers for single actions and batches; `Task.flatten` gives a deterministic serial view.
 
-`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Code target mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The runner limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
+`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Code target mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The runtime limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
 
 ### Measuring build speed
 
@@ -207,7 +208,7 @@ Example local measurements at `9f18225` (before the typed process adapter) on a 
 | Warm store by derivation path, all 13 | 26 ms | 27 ms |
 | Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
 
-`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the shared runner (27 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` does not build the native runner.
+`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (32 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` does not build the native runtime.
 
 ## Minimal grammar
 
@@ -342,9 +343,10 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
-| [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
+| [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
-| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `arguments` |
+| [Std.IO](Std/IO.nk) | `Effects`, `none`, `build`, `IO`, `Unit`, `Bytes`, `pure`, `bind`, `read`, `write`, `writeWork`, `replace`, `execute`, `serial`, `parallel`, `schedule`, `compile` |
+| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `program` |
 | [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |

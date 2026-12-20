@@ -1,73 +1,44 @@
 !{
   P = "Std/Path.nk", Cmd = "Std/Process.nk", F = "Std/File.nk",
-  B = "Std/Build.nk", L = "Std/List.nk", Task = "Std/Task.nk",
+  IO = "Std/IO.nk", L = "Std/List.nk", Task = "Std/Task.nk",
 }
 
--- A binding is scoped to one process, including inside a parallel batch.
-Binding ::= { Set : Text -> Text -> Binding; }
-Action ::= {
-  Execute : {root : P.Root} -> Cmd.Command root -> List Binding -> Action;
-  Rewrite : F.Rewrite -> Action;
-  Copy : P.Path P.Work P.File -> P.Path P.Work P.File -> Action;
-  Install : P.Path P.Work P.File -> P.Path P.Output P.File -> Action;
-  InstallLibrary : P.Path P.Work P.File -> P.Path P.Output P.File -> Action;
-  Publish : P.Path P.Work P.Executable -> P.Path P.Output P.Executable -> Action;
-  Write : P.Path P.Output P.File -> Text -> Action;
-  Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Action;
-  Symlink : P.Path P.Output P.File -> P.Path P.Output P.File -> Action;
-  Alias : P.Path P.Output P.Executable -> P.Path P.Output P.Executable -> Action;
-}
+-- The catalog's effect budget. More restricted clients can use Std.IO directly.
+caps = IO.build
+Action : Type
+Action = IO.IO caps IO.Unit
+
+execute : {root : P.Root} -> Cmd.Command root -> List IO.Binding -> Action
+execute = cmd => env => IO.execute caps cmd env
 
 run : {root : P.Root} -> Cmd.Command root -> Action
-run = cmd => Execute cmd []
+run = cmd => execute cmd []
 
--- The runner accepts data in separate argv slots, never a command string.
--- File operations use paths relative to their typed roots; only an executable
--- from the output directory needs the Nix output placeholder in argv.
-args : Text -> List Text -> List Text
-args = op => xs => foldList (x => rest => listCons "arg" (listCons x rest)) [op] xs
-
-binding : Binding -> List Text
-binding = \{ Set key value => ["set", key, value]; }
-
-command : {root : P.Root} -> Cmd.Command root -> List Binding -> List Text
-command = cmd => env => {
-  exe = P.resolve (B.destination P.output) cmd.executable;
-  L.append (L.concat (L.map binding env)) (args "exec" (listCons exe cmd.args))
+rewriteFile : P.Path P.Work P.File -> P.Path P.Work P.File -> List F.Substitution -> Action
+rewriteFile = src => dest => changes => {
+  apply : IO.IO caps IO.Bytes -> F.Substitution -> IO.IO caps IO.Bytes = job => \{ F.Change before after =>
+    IO.bind job (bytes => IO.replace caps bytes before after); };
+  result = L.foldLeft apply (IO.read caps src) changes;
+  IO.bind result (IO.writeWork caps dest)
 }
 
-change : F.Substitution -> List Text
-change = \{ F.Change before after => [before, after]; }
+rewriteEdit = (edit : F.Rewrite) => (\{
+  F.InPlace file changes => rewriteFile file file changes;
+  F.Template src dest changes => rewriteFile src dest changes;
+}) edit
 
-rewrite : F.Rewrite -> List Text
-rewrite = \{
-  F.InPlace file changes => args "rewrite" (L.append [P.render file, P.render file] (L.concat (L.map change changes)));
-  F.Template src dest changes => args "rewrite" (L.append [P.render src, P.render dest] (L.concat (L.map change changes)));
-}
+copy = src => dest => IO.bind (IO.read caps src) (IO.writeWork caps dest)
+install = src => dest => IO.bind (IO.read caps src) (IO.write caps dest)
+installLibrary = src => dest => IO.bind (install src dest) (done => IO.makeExecutable caps dest)
+publish = src => dest => IO.bind (IO.readExecutable caps src) (IO.writeExecutable caps dest)
+write = dest => content => IO.bind (IO.text caps content) (IO.write caps dest)
 
-encode : Action -> List Text
-encode = \{
-  Execute cmd env => command cmd env;
-  Rewrite edit => rewrite edit;
-  Copy src dest => args "copy" [P.render src, P.render dest];
-  Install src dest => args "install" [P.render src, P.render dest];
-  InstallLibrary src dest => args "library" [P.render src, P.render dest];
-  Publish src dest => args "publish" [P.render src, P.render dest];
-  Write dest text => args "write" [P.render dest, text];
-  Directory src dest exclude => args "directory" [P.render src, P.render dest, exclude];
-  Symlink src dest => args "symlink" [P.render src, P.render dest];
-  Alias src dest => args "alias" [P.render src, P.render dest];
-}
-
-batch : Action -> List Action -> List Text
-batch = first => rest => L.concat [["batch"], encode first, L.concat (L.map encode rest), ["join"]]
-
-arguments : Task.Plan Action -> List Text
-arguments = steps => listCons "naktam-actions-v1" (Task.interpret encode batch steps)
+program : Task.Plan Action -> Action
+program = steps => IO.schedule caps steps
 
 {
-  Action = Action, Binding = Binding, Set = Set, Execute = Execute, run = run,
-  Rewrite = Rewrite, Copy = Copy, Install = Install, InstallLibrary = InstallLibrary,
-  Publish = Publish, Write = Write, Directory = Directory, Symlink = Symlink, Alias = Alias,
-  arguments = arguments,
+  Action = Action, Binding = IO.Binding, Set = IO.Set, Execute = execute, run = run,
+  Rewrite = rewriteEdit, Copy = copy, Install = install, InstallLibrary = installLibrary,
+  Publish = publish, Write = write, Directory = IO.directory caps,
+  Symlink = IO.link caps, Alias = IO.alias caps, program = program,
 }

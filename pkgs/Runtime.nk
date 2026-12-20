@@ -1,0 +1,59 @@
+!{
+  Source = "Std/PosixSource.nk", IO = "Std/IO.nk", T = "Std/Platform.nk",
+  B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk", TC = "Std/Toolchain.nk",
+}
+
+-- Compile the OS primitives once. The small compiler adapter only passes
+-- generated source to g++; it never receives the build program's data.
+compile = """
+  set -eu
+  printf '%s' "$1" > program.cc
+  exec "$2/bin/g++" -std=c++17 -Wall -Wextra -fstack-protector-strong -Wl,-z,relro,-z,now -I"$2" program.cc "$2/posix.o" -o "$out"
+"""
+
+bootstrap = """
+  source "$stdenv/setup"
+  mkdir -p "$out/bin" "$out/tools"
+  printf '%s' "$1" > "$out/posix.hh"
+  printf '%s' "$2" > posix.cc
+  g++ -std=c++17 -O2 -Wall -Wextra -I"$out" -c posix.cc -o "$out/posix.o"
+  ln -s "$(type -P g++)" "$out/bin/g++"
+  printf '#!%s\n%s' "$BASH" "$3" > "$out/bin/compile"
+  chmod +x "$out/bin/compile"
+  shift 3
+  for tool in "$@"; do
+    [[ $tool =~ ^[[:alnum:]_][[:alnum:]_.+-]*$ ]] || exit 1
+    exe=$(type -P -- "$tool") || { echo "missing tool: $tool" >&2; exit 1; }
+    ln -s "$exe" "$out/tools/$tool"
+  done
+"""
+
+Runtime : T.Platform -> List Text -> Type
+Runtime host tools ::= { Built : P.Path P.Store P.Directory -> Runtime host tools; }
+
+build : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools
+      -> P.Path P.Store P.Executable -> P.Path P.Store P.Directory -> Runtime host tools
+build = kit => bash => stdenv => {
+  args = ["-ec", bootstrap, "naktam-bootstrap", Source.header, Source.source, compile];
+  cmd = Cmd.append (Cmd.command bash args) (TC.manifest kit);
+  env = { stdenv = P.render stdenv, strictDeps = "1" };
+  drvInput = package (B.withEnv env (B.process (T.system host) "naktam-runtime" cmd));
+  Built (P.store drvInput)
+}
+
+searchPath : {host : T.Platform} -> {tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
+searchPath = \{ Built root => P.dir root "tools"; }
+
+-- Only the shape of the computation enters the compiler derivation. The
+-- arguments belong to the final build, including source and output references.
+prepare : {host : T.Platform} -> {tools : List Text} -> Runtime host tools -> Text
+        -> {caps : IO.Effects} -> IO.IO caps IO.Unit -> Cmd.Command P.Store
+prepare = \{ Built root => name => program => {
+  code = IO.compile program;
+  cmd = Cmd.command (P.bin root "compile") [code.source, P.render root];
+  env = { PATH = P.render (P.dir root "tools") };
+  binary = package (B.withEnv env (B.process (T.system host) "${name}-builder" cmd));
+  Cmd.command (P.storeExecutable binary) code.args
+}; }
+
+{ Runtime = Runtime, build = build, prepare = prepare, searchPath = searchPath }

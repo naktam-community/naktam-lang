@@ -246,8 +246,8 @@ fn path_roots_and_kinds_survive_command_and_edit_construction() {
 }
 
 #[test]
-fn actions_check_roots_and_file_kinds_before_encoding() {
-    let program = r#"!{ A = "Std/Action.nk", P = "Std/Path.nk", C = "Std/Process.nk", T = "Std/Task.nk" }
+fn actions_check_roots_and_file_kinds_before_compilation() {
+    let program = r#"!{ I = "Std/IO.nk", A = "Std/Action.nk", P = "Std/Path.nk", C = "Std/Process.nk", T = "Std/Task.nk" }
 src = P.file P.work "src"
 dest = P.file P.output "dest"
 tool = P.bin P.work "tool"
@@ -264,11 +264,11 @@ main = EXPR"#;
     ] {
         reject(&program.replace("EXPR", expr), "Type mismatch");
     }
-    let plan = r#"A.arguments (T.serial [A.Publish tool (P.bin P.output "tool"),
-        A.Execute (C.command tool ["", "join"]) [A.Set "FLAG" "a b"]])"#;
+    let plan = r#"(I.compile (A.program (T.serial [A.Publish tool (P.bin P.output "tool"),
+        A.Execute (C.command tool ["", "join"]) [A.Set "FLAG" "a b"]]))).args"#;
     assert_eq!(
         eval(&program.replace("EXPR", plan)),
-        r#"["naktam-actions-v1", "arg", "./bin/tool", "arg", "./bin/tool", "publish", "set", "FLAG", "a b", "arg", "./bin/tool", "arg", "", "arg", "join", "exec"]"#
+        r#"["./bin/tool", "./bin/tool", "./bin/tool", "", "join", "FLAG", "a b"]"#
     );
 }
 
@@ -524,4 +524,48 @@ main = True"#
         &src(tools, "Ar.Xz", r#"(P.file P.work "src")"#),
         "Type mismatch",
     );
+}
+
+#[test]
+fn staged_io_keeps_effects_and_runtime_values_scoped() {
+    let src = |expr: &str| {
+        format!(
+            r#"!{{ I = "Std/IO.nk", P = "Std/Path.nk", C = "Std/Process.nk" }}
+file = P.file P.work "not-on-this-machine"
+dest = P.file P.output "out"
+caps = override I.none {{ readWork = True, writeOutput = True }}
+read = I.read caps file
+main = {expr}"#
+        )
+    };
+    assert_eq!(
+        eval(&src("(I.compile (I.bind read (I.write caps dest))).args")),
+        r#"["./not-on-this-machine", "./out"]"#
+    );
+    for (expr, message) in [
+        ("I.read I.none file", "cannot establish evidence"),
+        (
+            "I.execute caps (C.command (P.tool \"cc\") []) []",
+            "cannot establish evidence",
+        ),
+        (
+            "I.bind read (I.writeWork caps file)",
+            "cannot establish evidence",
+        ),
+        (
+            "I.bind (I.text I.none \"x\") (I.write I.none dest)",
+            "cannot establish evidence",
+        ),
+        (
+            "I.parallel caps (I.pure caps I.Done) []",
+            "cannot establish evidence",
+        ),
+        ("I.bind read (b => I.pure I.none b)", "Type mismatch"),
+        ("I.compile read", "Type mismatch"),
+        ("I.read caps P.work", "Type mismatch"),
+        ("I.Local \"untrusted\"", "Local"),
+        ("I.Stage", "Stage"),
+    ] {
+        reject(&src(expr), message);
+    }
 }

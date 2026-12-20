@@ -162,13 +162,13 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     let nodes = graph["nodes"].as_array().unwrap();
     let node = |name: &str| &nodes[exports[name]["Node"].as_u64().unwrap() as usize];
     assert_eq!(exports["default"], exports["hello"]);
-    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1);
-    let runner = nodes
+    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1 + 5);
+    let runtime = nodes
         .iter()
-        .position(|n| n["name"] == "naktam-run")
+        .position(|n| n["name"] == "naktam-runtime")
         .unwrap();
     assert!(
-        nodes[runner]["builder"]
+        nodes[runtime]["builder"]
             .as_array()
             .unwrap()
             .iter()
@@ -195,10 +195,17 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             name.as_str(),
             "tree" | "zlib" | "libogg" | "xxhash" | "libdeflate"
         );
-        assert_eq!(
-            builder.iter().any(|part| part["Output"]["Node"] == runner),
-            native
-        );
+        if native {
+            let program = &nodes[builder[0]["Output"]["Node"].as_u64().unwrap() as usize];
+            assert_eq!(program["name"], format!("{name}-builder"));
+            assert!(
+                program["builder"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|part| part["Output"]["Node"] == runtime)
+            );
+        }
         assert_eq!(
             builder.iter().any(|part| part["Output"]["Input"] == "bash"),
             !native
@@ -206,6 +213,15 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         assert_eq!(node(name)["env"]["stdenv"].is_null(), native);
     }
     // Native builds should not fall back to configure, Make or genericBuild.
+    let code = |name: &str| {
+        let program = &nodes[node(name)["builder"][0]["Output"]["Node"].as_u64().unwrap() as usize];
+        program["args"][0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["Literal"].as_str().unwrap())
+            .collect::<String>()
+    };
     let native_args = |name: &str| {
         let args: Vec<String> = node(name)["args"]
             .as_array()
@@ -229,7 +245,9 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                     .collect()
             })
             .collect();
-        assert_eq!(args[0], "naktam-actions-v1");
+        let source = code(name);
+        assert_eq!(source.matches("ARG").count(), args.len() + 1); // one macro definition
+        assert!(!source.contains("/nix/store/") && !source.contains(".tar."));
         assert!(args.iter().any(|a| a == "<source>"));
         assert!(!args.iter().any(|a| matches!(
             a.as_str(),
@@ -268,31 +286,27 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     // The installed gzip program uses its own archive. Only test helpers and
     // the eight test cases can see the comparison library from zlib.
     let mut tests = Vec::new();
-    let mut cmd = Vec::new();
-    let mut args = deflate[1..].iter();
-    while let Some(tag) = args.next() {
-        match tag.as_str() {
-            "arg" => cmd.push(args.next().unwrap().as_str()),
-            "batch" | "join" => assert!(cmd.is_empty()),
-            "rewrite" | "install" | "library" | "publish" | "write" | "symlink" | "alias" => {
-                cmd.clear()
-            }
-            "exec" => {
-                if cmd.starts_with(&["gcc", "-o"]) {
-                    assert!(cmd.iter().any(|a| a.ends_with("/lib/libdeflate.a")));
-                    assert_eq!(
-                        cmd.contains(&"<zlib>/lib/libz.a"),
-                        cmd[2] != "./libdeflate-gzip"
-                    );
-                }
-                if cmd[0].starts_with("./test_") {
-                    tests.push(cmd[0]);
-                }
-                cmd.clear();
-            }
-            _ => panic!("unexpected tag {tag}"),
+    let source = code("libdeflate");
+    let mut data = deflate.as_slice();
+    // In the generated function every ARG occurrence has exactly one data slot.
+    for line in source.split_once("char **argv) {").unwrap().1.lines() {
+        let (values, rest) = data.split_at(line.matches("ARG").count());
+        data = rest;
+        if !line.contains("run({") {
+            continue;
+        }
+        if values[0] == "gcc" && values[1] == "-o" {
+            assert!(values.iter().any(|a| a.ends_with("/lib/libdeflate.a")));
+            assert_eq!(
+                values.iter().any(|a| a == "<zlib>/lib/libz.a"),
+                values[2] != "./libdeflate-gzip"
+            );
+        }
+        if values[0].starts_with("./test_") {
+            tests.push(values[0].as_str());
         }
     }
+    assert!(data.is_empty());
     assert_eq!(
         tests,
         [
@@ -307,18 +321,18 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         ]
     );
     let tree = native_args("tree");
-    assert_eq!(tree.iter().filter(|a| *a == "batch").count(), 1);
+    assert_eq!(code("tree").matches("Pool pool").count(), 1);
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
-    assert_eq!(tree.iter().filter(|a| *a == "install").count(), 1);
+    assert_eq!(code("tree").matches("write_bytes(output").count(), 1);
     let ogg = native_args("libogg");
     assert_eq!(ogg.iter().filter(|a| *a == "-fPIC").count(), 2);
     assert_eq!(ogg.iter().filter(|a| *a == "-D_V_SELFTEST").count(), 2);
     assert_eq!(ogg.iter().filter(|a| *a == "-shared").count(), 1);
     assert!(!ogg.iter().any(|a| a == "ar" || a == "cmake"));
     let zlib = native_args("zlib");
-    assert_eq!(zlib.iter().filter(|a| *a == "batch").count(), 1);
-    assert_eq!(zlib.iter().filter(|a| *a == "join").count(), 1);
+    assert_eq!(code("zlib").matches("Pool pool").count(), 1);
+    assert_eq!(code("zlib").matches("pool.join()").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-fPIC").count(), 15);
     assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-shared").count(), 1);
@@ -355,13 +369,13 @@ fn entire_catalog_needs_only_bash_and_stdenv() {
         String::from_utf8_lossy(&result.stderr)
     );
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(full["nodes"].as_array().unwrap().len(), 27);
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 32);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
     for entry in ["tree.nk", "zlib.nk"] {
         let selected = graph(entry, &["bash", "stdenv"]);
         let graph: serde_json::Value = serde_json::from_slice(&selected.stdout).unwrap();
         // Importing the catalog must not force unrelated sources.
-        assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+        assert_eq!(graph["nodes"].as_array().unwrap().len(), 4);
     }
     assert_eq!(graph("base.nk", &["bash", "stdenv"]).stdout, result.stdout);
     for only in ["bash", "stdenv"] {
@@ -382,7 +396,7 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "Phases.nk",
         "Native.nk",
         "Linux.nk",
-        "Runner.nk",
+        "Runtime.nk",
         "ZlibRecipe.nk",
         "OggRecipe.nk",
         "CMakeExport.nk",
@@ -392,13 +406,13 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ R = "Runner.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    let program = r#"!{ R = "Runtime.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
-  runner = S.runner tools;
-  z = S.buildLibrary runner C.zlib;
+  runtime = S.runtime tools;
+  z = S.buildLibrary runtime C.zlib;
   hello = S.build tools C.hello;
-  ogg = S.buildLibrary runner C.libogg;
+  ogg = S.buildLibrary runtime C.libogg;
   zstatic = S.staticLibrary z;
   zshared = S.sharedLibrary z;
   oggshared = S.sharedLibrary ogg;
@@ -408,14 +422,14 @@ main = inputs => {
   EXPR
 }"#;
     for (expr, expected) in [
-        ("S.buildNative tools.bash C.tree", "Runner.Runner"),
+        ("S.buildNative tools.bash C.tree", "Runtime.Runtime"),
         (
-            "(r : R.Runner (T.Linux T.AArch64) []) => S.buildLibrary r C.zlib",
+            "(r : R.Runtime (T.Linux T.AArch64) []) => S.buildLibrary r C.zlib",
             "AArch64",
         ),
         (
-            "(r : R.Runner (T.Linux T.X86_64) []) => S.buildNative r C.tree",
-            "Runner.Runner",
+            "(r : R.Runtime (T.Linux T.X86_64) []) => S.buildNative r C.tree",
+            "Runtime.Runtime",
         ),
         ("override C.tree { executable = arm }", "AArch64"),
         ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),

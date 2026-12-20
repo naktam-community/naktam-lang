@@ -14,12 +14,14 @@ macro_rules! modules {
                 uri: concat!("naktam-std:///Std/", $name, ".nk"),
                 source: include_str!(concat!("../../../Std/", $name, ".nk")),
             }),+,
-            // The runner is an ordinary source input, not a trusted builtin.
-            // Keep the C++ directly compilable and ship it in offline CLIs.
+            // Ordinary source data for the bootstrap, not trusted builtins.
             StandardModule {
-                name: "Std.RunnerSource",
-                uri: "naktam-std:///Std/RunnerSource.nk",
-                source: concat!("{ source = \"\"\"\n", include_str!("../../../Std/runner.cc"), "\n\"\"\" }\n"),
+                name: "Std.PosixSource",
+                uri: "naktam-std:///Std/PosixSource.nk",
+                source: concat!(
+                    "{ header = \"\"\"\n", include_str!("../../../Std/posix.hh"),
+                    "\n\"\"\", source = \"\"\"\n", include_str!("../../../Std/posix.cc"), "\n\"\"\" }\n"
+                ),
             },
         ];
     };
@@ -33,6 +35,7 @@ modules!(
     "C",
     "Equality",
     "File",
+    "IO",
     "Library",
     "List",
     "Nat",

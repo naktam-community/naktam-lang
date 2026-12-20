@@ -1,5 +1,5 @@
 !{
-  Runner = "Runner.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk",
+  Runtime = "Runtime.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk",
 }
 
 -- This is the entire search path for native builds, not the bootstrap PATH.
@@ -11,9 +11,9 @@ kit = TC.kit host tools
 -- These markers select the host wrapper flags on the pinned GNU toolchain.
 -- A different target needs its own adapter, not just a different system name.
 libdir = B.destination (P.dir P.output "lib")
-environment = (policy : TC.Hardening) => (runner : Runner.Runner (T.Linux T.X86_64) tools) =>
+environment = (policy : TC.Hardening) => (runtime : Runtime.Runtime (T.Linux T.X86_64) tools) =>
   (seed : Text) => {
-    PATH = P.render (Runner.searchPath runner),
+    PATH = P.render (Runtime.searchPath runtime),
     NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
     NIX_BINTOOLS_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
     NIX_HARDENING_ENABLE = TC.nixHardening policy,

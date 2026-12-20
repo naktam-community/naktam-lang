@@ -1,6 +1,6 @@
 !{
   Linux = "Linux.nk", Tar = "Std/Archive.nk",
-  Export = "CMakeExport.nk", A = "Std/Action.nk", Runner = "Runner.nk",
+  Export = "CMakeExport.nk", A = "Std/Action.nk", Runtime = "Runtime.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
   File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", O = "Std/Option.nk",
@@ -102,8 +102,8 @@ nativeTools = inputs => {
   bash = Path.bin (Path.store inputs.bash) "bash", stdenv = Path.store inputs.stdenv,
 }
 
-runner : NativeTools -> Runner.Runner Native.host Linux.tools
-runner = tools => Runner.build Linux.kit tools.bash tools.stdenv
+runtime : NativeTools -> Runtime.Runtime Native.host Linux.tools
+runtime = tools => Runtime.build Linux.kit tools.bash tools.stdenv
 
 -- The generic adapter lets stdenv perform unpacking.
 inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) => {
@@ -133,15 +133,15 @@ nativeSource = source => {
 version : {role : Role} -> {name : Text} -> NativeSource role name -> Text
 version = \{ Prepared src _ => src.version; }
 
-nativeBuild : Runner.Runner Native.host Linux.tools -> {role : Role} -> {name : Text}
+nativeBuild : Runtime.Runtime Native.host Linux.tools -> {role : Role} -> {name : Text}
             -> NativeSource role name -> Task.Plan A.Action -> Drv
-nativeBuild = runner => \{ Prepared src extract => steps => {
+nativeBuild = runtime => \{ Prepared src extract => steps => {
   file = B.fetchurl src.file src.url src.sha256;
-  env = merge (Linux.environment runner name) {
+  env = merge (Linux.environment runtime name) {
     src = file.out, pname = name, version = src.version,
   };
   plan = L.append (Task.serial [A.run (extract (Path.storeFile file))]) steps;
-  recipe = B.process (T.system Native.host) "${name}-${src.version}" (Runner.prepare runner plan);
+  recipe = B.process (T.system Native.host) "${name}-${src.version}" (Runtime.prepare runtime name (A.program plan));
   package (B.withEnv env recipe)
 }; }
 
@@ -153,7 +153,7 @@ NativePlan = name => {
 native : {name : Text} -> NativeSource Program name -> C.Executable Native.host -> List Native.Resource -> NativePlan name
 native = src => exe => files => { src = src, executable = exe, files = files }
 
-buildNative : Runner.Runner Native.host Linux.tools -> {name : Text} -> NativePlan name -> Artifact Program name
+buildNative : Runtime.Runtime Native.host Linux.tools -> {name : Text} -> NativePlan name -> Artifact Program name
 buildNative = engine => spec => Built (nativeBuild engine spec.src
   (Native.schedule name spec.executable spec.files))
 
@@ -206,7 +206,7 @@ sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind
               -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
 sharedLibrary = pkg => installedFile Lib.linkName pkg
 
-buildLibrary : Runner.Runner Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+buildLibrary : Runtime.Runtime Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
              -> LibraryPlan name stem headers kind -> Installed name stem headers kind
 buildLibrary = engine => spec => {
   v = version spec.src;
@@ -254,6 +254,6 @@ build = tools => spec => {
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
   NativeSource = NativeSource, nativeSource = nativeSource,
   NativePlan = NativePlan, native = native, buildNative = buildNative,
-  runner = runner, NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
+  runtime = runtime, NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,
 }

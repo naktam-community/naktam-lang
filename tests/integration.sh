@@ -100,8 +100,8 @@ args = json.load(sys.stdin)["nodes"][0]["args"]
 subprocess.run(["bash", *("".join(p["Literal"] for p in arg) for arg in args)], check=True)'
 )
 
-# Compile the same runner the Naktam bootstrap builds, then exercise real actions.
-python3 tests/runner.py "$cli"
+# Compile and run a staged program against the same POSIX primitives as Nix.
+python3 tests/io.py "$cli"
 
 # A single store input and no shell: Nix must rewrite the output placeholder
 # in cp's argv. Check it against the evaluator as well as running the result.
