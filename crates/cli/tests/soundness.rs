@@ -126,6 +126,38 @@ f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
 }
 
 #[test]
+fn constructor_fields_cannot_encode_a_small_universe() {
+    let src = r"Box ::= { Pack : Type -> Box; }
+decode : Box -> Type
+decode = \{ Pack a => a; }";
+    reject(src, "binds a large field");
+    reject(
+        &src.replace("Box -> Type", "Box -> Nat -> Type")
+            .replace("a => a;", "a => n => a;"),
+        "binds a large field",
+    );
+    reject(
+        r"Box ::= { Pack : Type -> Box; }
+decode : Option Box -> Type
+decode = \{ Some (Pack a) => a; None => Nat; }",
+        "binds a large field",
+    );
+
+    // An already determined type index is not an existential field.
+    let allowed = r"Box ::= { Pack : Type -> Box; }
+ignore : Box -> Nat
+ignore = \{ Pack _ => 7; }
+Tagged : Type -> Type
+Tagged ::= { Tag : {a : Type} -> a -> Tagged a; }
+code : (a : Type) -> Tagged a -> Type
+code = a => \{ Tag _ => a; }
+x : code Nat (Tag 3)
+x = ignore (Pack Box)
+main = x";
+    assert_eq!(eval(allowed), "7");
+}
+
+#[test]
 fn hidden_slots_agree_in_structural_recursion_conversion_and_execution() {
     let src = r#"Tree a ::= {
   Leaf : a -> Tree a;
@@ -428,9 +460,25 @@ fn a_stuck_alias_does_not_make_a_large_field_small() {
         "ignore : U110 -> Nat\nignore = t => { bad = { u = t }; 1 }",
     ] {
         let src = format!("{aliases}{program}\nmain = 3");
-        reject(&src, "expected a small type");
+        reject(&src, "record fields must have small types");
         assert_eq!(eval(&src.replace("U0 = Type", "U0 = Nat")), "3");
     }
+}
+
+#[test]
+fn a_stuck_family_application_is_still_a_small_type() {
+    // Exposing By b turns R b into a stuck application of a matching
+    // lambda, whose type cannot be synthesized from that head alone.
+    let src = r"R : Bool -> Type
+R = \{ True => Nat; False => Bool; }
+By : Bool -> Type
+By = b => List Nat -> R b
+keep : (b : Bool) -> R b -> By b
+keep = b => x => \{ ListNil => x; ListCons _ _ => x; }
+use : (b : Bool) -> By b -> Nat
+use = b => f => { r = { data = f [1] }; 7 }
+main = use True (keep True 3)";
+    assert_eq!(eval(src), "7");
 }
 
 #[test]

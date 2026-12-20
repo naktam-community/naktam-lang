@@ -166,11 +166,14 @@ implementation correct.
 
 ### Schema evidence
 
-Replay forms each field type, both in a submitted row and when synthesizing
-the type of a record literal. Its sort must be `Type` or `Prop`, not `#Kind`.
-Checking the sort rather than scanning the reduced field type matters when
-an alias outlasts the unfolding budget. The elaborator's syntactic size test
-is only an early diagnostic.
+Replay forms each field type of a submitted row at `Type` or `Prop`, never
+`#Kind`. For inferred records, replay has already typed the values. It cannot
+always re-infer their types' sorts from scratch: a reduced type family can
+have a bare matching lambda at its head. The shared size test relies on
+`#Kind` not being a legal function codomain. It inspects products recursively,
+checks the admitted sort of a constant even if an alias outlasts the unfolding
+budget, and treats residual lets as large. This test is conservative, including
+for propositions quantified over large types.
 
 The [schema library](src/schema.nk) defines `Missing` and `HasField` as
 equalities of schemas. The private [selection operation](src/rows.nk) returns
@@ -257,6 +260,15 @@ Replay walks the submitted slots against the checked constructor telescope,
 substitutes actual fields in order and checks the resulting indices against
 the branch domain. It requires exactly one hidden marker per implicit field:
 `#index` binds an existential; `_` skips a forced argument.
+
+A small datatype may package a type with a value. A constructor branch
+binding such a large field must have a small result. Otherwise matching
+`Pack : Type -> Box` could define `decode : Box -> Type` with
+`decode (Pack a)` reducing to `a`, even for `a = Box`. Replay checks all
+new bindings, including hidden existentials and nested patterns. Forced
+indices are already determined and introduce no binder. The rule uses the
+conservative size test described above. Generated folds and recursors
+already require their results at `Type` or `Prop`, not `#Kind`.
 
 Both passes check coverage on the **executable** patterns, including those
 hidden positions. A hidden marker cannot discriminate between alternatives.

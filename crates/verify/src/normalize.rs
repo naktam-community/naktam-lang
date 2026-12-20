@@ -278,9 +278,16 @@ impl Checker {
         (self.subst(x, i, &rigid), self.subst(y, j, &rigid))
     }
 
+    // For an already typed expression, not a formation check. Only Type,
+    // products and aliases (including lets) can inhabit #Kind. #Kind cannot
+    // occur as the codomain of an ordinary function, so a stuck application
+    // of a type family is small even if its head is now a bare Case. A let
+    // still stuck at the budget limit is conservatively treated as large.
     pub(super) fn large(&self, t: &Term) -> bool {
         match self.nf(t) {
-            Const(n) => n == "Type" || n == "#Kind",
+            Const(n) => n == "#Kind" || self.globals.get(&n).is_some_and(|b| b.ty == c("#Kind")),
+            Local(i, _) => self.let_values.contains_key(&i),
+            App(f, _) => matches!(*f, Lam(..)),
             Pi(_, _, _, a, b) => self.large(&a) || self.large(&b),
             _ => false,
         }

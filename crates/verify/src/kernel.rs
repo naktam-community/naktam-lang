@@ -522,8 +522,7 @@ impl Kernel {
         let mut types = Fields::new();
         for (key, x) in fs {
             let ty = self.infer(x)?;
-            self.small(&ty)
-                .with_context(|| format!("record field `{key}`"))?;
+            ensure!(!self.env.large(&ty), "large record field `{key}`");
             types.insert(key.clone(), ty);
         }
         Ok(call("Record", [Row(types)]))
@@ -637,7 +636,21 @@ impl Kernel {
                 };
                 body = self.env.subst(&tail, id, &binding.value);
             }
-            self.check(&body, &self.env.subst(b, i, &value))?;
+            let result = self.env.subst(b, i, &value);
+            // A constructor can hide a type alongside a value of that type.
+            // It cannot turn the small family into a universe by projecting
+            // that type back out. Forced arguments introduce no new locals.
+            if pat.constructor
+                && self.env.locals[mark..]
+                    .iter()
+                    .any(|b| self.env.large(&b.ty))
+            {
+                ensure!(
+                    !self.env.large(&result),
+                    "cannot return a large type from a match that binds a large field"
+                );
+            }
+            self.check(&body, &result)?;
             self.env.locals.truncate(mark);
             self.env.let_values = lets;
         }

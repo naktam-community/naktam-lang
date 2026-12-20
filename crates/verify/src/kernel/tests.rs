@@ -70,6 +70,32 @@ main = choose True (take True { values = [], f = choose True })
 }
 
 #[test]
+fn exhausted_unfolding_cannot_resize_a_declared_or_inferred_field() {
+    let mut src = String::from("U0 = Type\n");
+    for i in 1..=110 {
+        src.push_str(&format!("U{i} = U{}\n", i - 1));
+    }
+    src.push_str("ignore : U110 -> Nat\nignore = t => 1\nmain = 1");
+    let field = |ty| Fields::from([("u".into(), ty)]);
+    replace(
+        &src,
+        call("Record", [Row(field(c("U110")))]),
+        "expected a small type",
+    );
+    reject(
+        &src,
+        |core| {
+            let Lam(i, name, body) = core.defs.get_mut("ignore").unwrap() else {
+                panic!()
+            };
+            let value = Record(field(Local(*i, name.clone())));
+            **body = Lam(*i + 1, "unused".into(), body.clone()).app(value);
+        },
+        "large record field",
+    );
+}
+
+#[test]
 fn comparison_and_interpolation_require_typed_applications() {
     for op in ["==", "!=", "#concat", "#nix.hasPrefix"] {
         replace(
@@ -1586,6 +1612,32 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
             "record fields differ",
         );
     }
+}
+
+#[test]
+fn replay_checks_the_size_of_hidden_existentials_before_elimination() {
+    let src = r"Box ::= { Pack : {a : Type} -> a -> Box; }
+get : Box -> Nat
+get = \{ Pack _ => 0; }";
+    reject(
+        src,
+        |core| {
+            let ty = arrow(c("Box"), c("Type"));
+            core.signatures.insert("get".into(), ty.clone());
+            core.globals.get_mut("get").unwrap().ty = ty;
+            let Case(arms) = core.defs.get_mut("get").unwrap() else {
+                panic!()
+            };
+            let Lam(i, name, rest) = &mut arms[0].1 else {
+                panic!()
+            };
+            let Lam(_, _, body) = &mut **rest else {
+                panic!()
+            };
+            **body = Local(*i, name.clone());
+        },
+        "binds a large field",
+    );
 }
 
 #[test]
