@@ -717,7 +717,7 @@ fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
         apply("#order.greater", None, vec![]),
         apply("#order.greater", None, vec![Refl, Refl]),
         apply("#order.addLeft", Some(0), vec![Refl]),
-        Member(0),
+        evidence::member(0),
     ] {
         reject(
             "main = 12 / 3",
@@ -739,12 +739,11 @@ fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
 
 #[test]
 fn list_replay_checks_each_theorem_domain_and_conclusion() {
-    use proof::Proof;
     let mut env = Checker::default();
     env.prelude();
     let k = Text("cc".into());
     let goal = call("Member", [k.clone(), List(vec![k])]);
-    let proof = Proof::Member(0);
+    let proof = evidence::member(0);
     assert!(proof.checks(&env, &goal));
     let original = env.globals["#list.here"].ty.clone();
     for pos in [0, 1, 2] {
@@ -757,6 +756,78 @@ fn list_replay_checks_each_theorem_domain_and_conclusion() {
         env.globals.get_mut("#list.here").unwrap().ty = ty;
         assert!(!proof.checks(&env, &goal));
     }
+}
+
+#[test]
+fn chains_work_with_unrelated_predicates_and_reject_corrupt_runs() {
+    use proof::{Input::*, Proof, Run};
+    let mut env = Checker::default();
+    env.prelude();
+    env.seal(
+        &bundled(
+            r"Marked : List Bool -> Prop
+Marked = xs => xs === xs
+start : Marked []
+start = Refl
+extendMark : (x : Bool) -> (xs : List Bool) -> Marked xs -> Marked (ListCons x xs)
+extendMark = x => xs => h => Refl",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let goal = call("Marked", [List(vec![c("True"), c("False")])]);
+    let runs = vec![
+        Run {
+            name: "start",
+            inputs: &[],
+            positions: 0..1,
+            proofs: vec![],
+        },
+        Run {
+            name: "extendMark",
+            inputs: &[Head, Tail],
+            positions: 0..2,
+            proofs: vec![],
+        },
+    ];
+    assert!(Proof::Chain(None, runs.clone()).checks(&env, &goal));
+    for change in 0..6 {
+        let mut bad = runs.clone();
+        match change {
+            0 => bad[1].inputs = &[Tail, Head],
+            1 => bad[1].inputs = &[Param(0), Tail],
+            2 => bad[1].positions = 0..usize::MAX,
+            3 => bad[1].positions = 0..3,
+            4 => bad[1].proofs.push(Proof::Refl),
+            _ => bad[0].name = "Marked",
+        }
+        assert!(!Proof::Chain(None, bad).checks(&env, &goal));
+    }
+    // Ordinary explicit arguments are evidence only at a proposition.
+    let program = bundled(
+        "useMark : (xs : List Bool) -> Marked xs -> Marked xs\nuseMark = xs => h => evidence",
+    )
+    .unwrap();
+    let kernel = Kernel::new(&env);
+    env.elaborate(&program);
+    assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
+    assert_eq!(env.certificates.values().next(), Some(&Proof::Local(1)));
+    kernel.recheck(&program, &env).unwrap();
+}
+
+#[test]
+fn explicit_data_arguments_cannot_be_local_evidence() {
+    reject(
+        "f : List Bool -> List Bool\nf = xs => xs",
+        |core| {
+            let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {
+                panic!()
+            };
+            **body = Certificate(1);
+            core.certificates.insert(1, proof::Proof::Local(0));
+        },
+        "cannot establish evidence",
+    );
 }
 
 // The goal stays provable in each example. Replay must validate the particular
@@ -791,19 +862,19 @@ fn proof_replay_does_not_repeat_search() {
     wrong(
         r#"p : Member "cc" ["ld", "cc"]
 p = evidence"#,
-        Proof::Member(0),
+        evidence::member(0),
         failure,
     );
     wrong(
         r#"p : Requires ["cc", "ld"] ["cc", "ld"]
 p = evidence"#,
-        Proof::All(vec![Proof::Member(0)]),
+        evidence::all(vec![evidence::member(0)]),
         failure,
     );
     wrong(
         r#"f : {ks : List Text} -> ?{Requires ["cc", "ld"] ks} -> Packages ks -> Drv
 f = p => p.cc"#,
-        Proof::Element { local: 1, index: 1 },
+        evidence::element(1, 1),
         failure,
     );
     wrong(

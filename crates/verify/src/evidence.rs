@@ -1,5 +1,66 @@
 use super::*;
-use proof::Proof;
+use proof::{Input::*, Proof, Run};
+
+pub(super) fn member(i: usize) -> Proof {
+    Proof::Chain(
+        None,
+        vec![
+            Run {
+                name: "#list.here",
+                inputs: &[Head, Tail],
+                positions: i..i + 1,
+                proofs: vec![],
+            },
+            Run {
+                name: "#list.there",
+                inputs: &[Param(0), Head, Tail],
+                positions: 0..i,
+                proofs: vec![],
+            },
+        ],
+    )
+}
+
+pub(super) fn all(proofs: Vec<Proof>) -> Proof {
+    Proof::Chain(
+        None,
+        vec![
+            Run {
+                name: "#list.empty",
+                inputs: &[Param(0), Param(1)],
+                positions: 0..1,
+                proofs: vec![],
+            },
+            Run {
+                name: "#list.prepend",
+                inputs: &[Param(0), Param(1), Head, Tail],
+                positions: 0..proofs.len(),
+                proofs,
+            },
+        ],
+    )
+}
+
+pub(super) fn element(local: usize, i: usize) -> Proof {
+    let inputs: &'static [_] = &[Param(0), Param(1), Head, Tail];
+    Proof::Chain(
+        Some(local),
+        vec![
+            Run {
+                name: "#list.tail",
+                inputs,
+                positions: 0..i,
+                proofs: vec![],
+            },
+            Run {
+                name: "#list.head",
+                inputs,
+                positions: i..i + 1,
+                proofs: vec![],
+            },
+        ],
+    )
+}
 
 pub(super) struct Obligation {
     id: Id,
@@ -230,7 +291,7 @@ impl Checker {
         if let ("Member", [key, List(keys)]) = goal.named()
             && let Some(i) = keys.iter().position(|k| k == key)
         {
-            return Some(Proof::Member(i));
+            return Some(member(i));
         }
         for (local, binding) in self.locals.iter().enumerate().filter(|(_, b)| b.evidence) {
             let fact = self.nf(&binding.ty);
@@ -242,7 +303,7 @@ impl Checker {
                     .iter()
                     .position(|x| self.defeq(&p.clone().app(x.clone()), &goal))
             {
-                return Some(Proof::Element { local, index });
+                return Some(element(local, index));
             }
         }
         match goal.named() {
@@ -251,7 +312,7 @@ impl Checker {
                 .iter()
                 .map(|x| subgoal(p.clone().app(x.clone())))
                 .collect::<Option<_>>()
-                .map(Proof::All),
+                .map(all),
             _ => self.introduce(&goal, depth),
         }
     }

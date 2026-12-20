@@ -244,6 +244,26 @@ impl Checker {
             },
         );
     }
+    // A fully applied predicate yields Prop. Inspect only the checked
+    // signature: a partial application, or a function returning Type,
+    // cannot justify erasing a local as a proof.
+    fn predicate(&self, ty: &Term) -> bool {
+        let (name, args) = ty.named();
+        if name == "=" {
+            return args.len() == 3;
+        }
+        let Some(binding) = self.globals.get(name) else {
+            return false;
+        };
+        let mut result = &binding.ty;
+        for _ in args {
+            let Pi(_, _, _, _, body) = result else {
+                return false;
+            };
+            result = body;
+        }
+        matches!(result, Const(sort) if sort == "Prop")
+    }
     fn bind(&mut self, n: &str, ty: Term, value: Term, span: Option<Span>, evidence: bool) {
         if !n.is_empty()
             && !self.builtin
@@ -251,11 +271,7 @@ impl Checker {
         {
             self.record(s.clone(), &ty, span.clone());
         }
-        let evidence = evidence
-            || matches!(
-                self.nf(&ty).named().0,
-                "=" | ">" | "<" | ">=" | "<=" | "Member" | "All"
-            );
+        let evidence = evidence || self.predicate(&self.nf(&ty));
         self.locals.push(Binding {
             name: n.into(),
             ty,
@@ -445,29 +461,6 @@ impl Checker {
         }
         Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
         self.seal(&naktam_elab::elaborate(&file, vec![])?)?;
-        // Inversion in proof replay uses these argument types.
-        let id = self.id();
-        let a = Local(id, "a".into());
-        let list = |a| call("List", [a]);
-        let all = Pi(
-            Mode::Implicit,
-            id,
-            "a".into(),
-            Box::new(c("Type")),
-            Box::new(arrow(
-                arrow(a.clone(), c("Prop")),
-                arrow(list(a), c("Prop")),
-            )),
-        );
-        let member = arrow(c("Text"), arrow(list(c("Text")), c("Prop")));
-        anyhow::ensure!(
-            self.defeq(&self.globals["All"].ty, &all),
-            "invalid All interface"
-        );
-        anyhow::ensure!(
-            self.defeq(&self.globals["Member"].ty, &member),
-            "invalid Member interface"
-        );
         Ok(())
     }
     fn order(&mut self) -> anyhow::Result<()> {

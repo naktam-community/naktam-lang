@@ -7,9 +7,7 @@ pub(super) enum Proof {
     Refl,
     Local(usize),
     Equality(Equality),
-    Element { local: usize, index: usize },
-    All(Vec<Proof>),
-    Member(usize),
+    Chain(Option<usize>, Vec<Run>),
     Apply(Rule, Vec<Proof>),
 }
 
@@ -18,6 +16,7 @@ pub(super) enum Proof {
 // particular a normalized predicate need not synthesize a type on its own.
 // An erased subderivation supplies only its conclusion, so the rest of the
 // telescope must not depend on its proof term.
+#[derive(Clone)]
 enum Arg<'a> {
     Value(&'a Term, Term),
     Fact(Term),
@@ -52,6 +51,25 @@ fn instantiate(env: &Checker, mut ty: Term, args: &[Arg<'_>]) -> Option<Term> {
     Some(ty)
 }
 
+// Invert a checked constant application. Even a higher-order argument
+// reduced to a stuck match has a type in the original telescope.
+fn arguments<'a>(env: &Checker, source: &'a Term) -> Option<Vec<Arg<'a>>> {
+    let (head, xs) = source.named();
+    if xs.is_empty() {
+        return None;
+    }
+    let mut ty = env.globals.get(head)?.ty.clone();
+    let mut args = Vec::new();
+    for x in xs {
+        let Pi(_, i, _, domain, rest) = ty else {
+            return None;
+        };
+        args.push(Value(x, *domain));
+        ty = env.subst(&rest, i, x);
+    }
+    Some(args)
+}
+
 // A certificate can refer to the arguments of the goal itself, or of one
 // of its immediate operands. It cannot supply its own terms or their types.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,21 +84,7 @@ impl Rule {
             None => goal,
             Some(i) => goal.named().1.get(i)?,
         };
-        // Invert an already typed constant application. A normalized
-        // argument (e.g. a stuck match) need not synthesize on its own.
-        let (head, xs) = source.named();
-        if xs.is_empty() {
-            return None;
-        }
-        let mut ty = env.globals.get(head)?.ty.clone();
-        let mut args = Vec::new();
-        for x in xs {
-            let Pi(_, i, _, domain, rest) = ty else {
-                return None;
-            };
-            args.push(Value(x, *domain));
-            ty = env.subst(&rest, i, x);
-        }
+        let args = arguments(env, source)?;
         let mut conclusion = apply(env, &self.name, &args)?;
         let mut premises = vec![];
         while let Pi(_, i, _, domain, body) = conclusion {
@@ -193,88 +197,72 @@ fn step(env: &Checker, name: &str, p: &Term, q: Option<&Term>) -> Option<Term> {
     Some(env.nf(&result))
 }
 
-fn member(env: &Checker, xs: &[Term], index: usize) -> Option<Term> {
-    let k = xs.get(index)?;
-    let text = || c("Text");
-    let texts = || call("List", [text()]);
-    let suffix = |i| List(xs[i..].to_vec());
-    let mut fact = apply(
-        env,
-        "#list.here",
-        &[Value(k, text()), Value(&suffix(index + 1), texts())],
-    )?;
-    for i in (0..index).rev() {
-        fact = apply(
-            env,
-            "#list.there",
-            &[
-                Value(k, text()),
-                Value(&xs[i], text()),
-                Value(&suffix(i + 1), texts()),
-                Fact(fact),
-            ],
-        )?;
-    }
-    Some(fact)
+// A compact sequence of sealed applications. The last argument of the
+// source is a literal list. Select earlier parameters, or the fields of
+// its constructor at the current position. No predicate is privileged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Input {
+    Param(usize),
+    Head,
+    Tail,
 }
 
-struct All<'a> {
-    a: &'a Term,
-    p: &'a Term,
-    xs: &'a [Term],
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Run {
+    pub name: &'static str,
+    pub inputs: &'static [Input],
+    pub positions: std::ops::Range<usize>,
+    pub proofs: Vec<Proof>,
 }
 
-impl<'a> All<'a> {
-    fn view(ty: &'a Term) -> Option<Self> {
-        let ("All", [a, p, List(xs)]) = ty.named() else {
-            return None;
-        };
-        Some(Self { a, p, xs })
-    }
-
-    fn parameters(&self) -> [Arg<'_>; 2] {
-        [
-            Value(self.a, c("Type")),
-            Value(self.p, arrow(self.a.clone(), c("Prop"))),
-        ]
-    }
-
-    fn step(
-        &self,
-        env: &Checker,
-        name: &str,
-        i: usize,
-        head: Option<&Proof>,
-        fact: Term,
-    ) -> Option<Term> {
-        let tail = List(self.xs[i + 1..].to_vec());
-        let mut args = Vec::from(self.parameters());
-        args.push(Value(&self.xs[i], self.a.clone()));
-        args.push(Value(&tail, call("List", [self.a.clone()])));
-        args.extend(head.map(Derive));
-        args.push(Fact(fact));
-        apply(env, name, &args)
-    }
-
-    fn introduce(&self, env: &Checker, proofs: &[Proof]) -> Option<Term> {
-        if self.xs.len() != proofs.len() {
+fn chain(env: &Checker, goal: &Term, local: Option<usize>, runs: &[Run]) -> Option<Term> {
+    let source = match local {
+        Some(i) => Some(premise(env, i)?),
+        None => None,
+    };
+    let args = arguments(env, source.as_ref().unwrap_or(goal))?;
+    let (Value(List(xs), list_ty), params) = args.split_last()? else {
+        return None;
+    };
+    let ("List", [a]) = list_ty.named() else {
+        return None;
+    };
+    // From a hypothesis, walk forwards; to build a goal, work backwards.
+    // A run stores a repeated application once, even for a long manifest.
+    let mut fact = source.clone();
+    for run in runs {
+        let range = run.positions.clone();
+        if range.start > range.end
+            || range.end > xs.len() + 1
+            || !run.proofs.is_empty() && run.proofs.len() != range.len()
+        {
             return None;
         }
-        let mut fact = apply(env, "#list.empty", &self.parameters())?;
-        for (i, proof) in proofs.iter().enumerate().rev() {
-            fact = self.step(env, "#list.prepend", i, Some(proof), fact)?;
+        for offset in 0..range.len() {
+            let j = if local.is_some() {
+                offset
+            } else {
+                range.len() - 1 - offset
+            };
+            let i = range.start + j;
+            let tail = xs
+                .get(i + 1..)
+                .filter(|_| run.inputs.contains(&Input::Tail))
+                .map(|suffix| List(suffix.to_vec()));
+            let mut args = Vec::new();
+            for input in run.inputs {
+                args.push(match input {
+                    Input::Param(k) => params.get(*k)?.clone(),
+                    Input::Head => Value(xs.get(i)?, a.clone()),
+                    Input::Tail => Value(tail.as_ref()?, list_ty.clone()),
+                });
+            }
+            args.extend(run.proofs.get(j).map(Derive));
+            args.extend(fact.take().map(Fact));
+            fact = Some(apply(env, run.name, &args)?);
         }
-        Some(fact)
     }
-
-    fn project(&self, env: &Checker, source: &Term, index: usize) -> Option<Term> {
-        self.xs.get(index)?;
-        let mut fact = source.clone();
-        for i in 0..index {
-            fact = self.step(env, "#list.tail", i, None, fact)?;
-        }
-        self.step(env, "#list.head", index, None, fact)
-    }
+    fact
 }
 
 impl Proof {
@@ -287,14 +275,8 @@ impl Proof {
             (Self::Refl, ("=", [_, x, y])) => env.defeq(x, y),
             (Self::Local(i), _) => premise(env, *i).is_some_and(|p| env.defeq(&p, &goal)),
             (Self::Equality(eq), _) => eq.infer(env).is_some_and(|p| env.defeq(&p, &goal)),
-            (Self::Element { local, index }, _) => premise(env, *local)
-                .and_then(|fact| All::view(&fact)?.project(env, &fact, *index))
-                .is_some_and(|p| env.defeq(&p, &goal)),
-            (Self::All(ps), _) => All::view(&goal)
-                .and_then(|all| all.introduce(env, ps))
-                .is_some_and(|p| env.defeq(&p, &goal)),
-            (Self::Member(i), ("Member", [_, List(xs)])) => {
-                member(env, xs, *i).is_some_and(|p| env.defeq(&p, &goal))
+            (Self::Chain(local, runs), _) => {
+                chain(env, &goal, *local, runs).is_some_and(|p| env.defeq(&p, &goal))
             }
             (Self::Apply(rule, proofs), _) => rule.premises(env, &goal).is_some_and(|ps| {
                 ps.len() == proofs.len() && proofs.iter().zip(ps).all(|(p, ty)| p.checks(env, &ty))

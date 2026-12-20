@@ -34,8 +34,8 @@ expected proposition from the types and operands, then checks the proposed
 rule. For example:
 
 - For `p.cc`, where `p : KnownMap Drv ks`, the goal is `Member "cc" ks`.
-  A position selects a proof built from `here` and `there` using the **actual**
-  element. A wrong position cannot prove an unrelated key.
+  Search submits applications of `here` and `there` using positions in the
+  **actual** list. A wrong position cannot prove an unrelated key.
 - An equality certificate gives a directed tree of hypotheses, symmetry and
   composition. Replay synthesizes its conclusion from the leaves, then checks
   that conclusion against the goal. A local equation never becomes a conversion
@@ -77,12 +77,18 @@ After replay the checker verifies the exported types again with the bodies
 hidden. This keeps large manifests compact and prevents clients from depending
 on the encoding. `Requires` simply applies `All` to a membership predicate.
 
-The certificate checker builds `All` from `empty` and `prepend`, or extracts
-a fact from a local proof with `tail` and `head`. It instantiates the replayed
-theorem telescopes, checking each domain and the final conclusion by conversion.
-This compact application checker trusts inversion of the checked predicate
-interfaces for types of normalized arguments, not an asserted type from search.
-An erased proof can fill only a binder unused by the rest of the telescope.
+Search chooses `empty` and `prepend` to build `All`, or `tail` and `head`
+to project a fact. Replay knows neither predicate nor any of these lemmas by
+name. A `Chain` certificate describes runs of sealed theorem applications,
+starting at the goal or a local hypothesis. Replay inverts the checked
+signature of the source to recover the types of its parameters and final
+list argument. The certificate can select parameters, elements and suffixes,
+never supply values or their types. Each step checks the theorem domains,
+including any element proof and the previous conclusion, before comparing
+the final conclusion to the goal. Repetition keeps the certificate compact;
+replay still materializes list suffixes. Explicit local facts are recognized
+by equality formation or a saturated signature returning `Prop`, not a list
+of predicate names.
 
 ### Natural order
 
