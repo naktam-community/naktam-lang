@@ -56,7 +56,7 @@ def compare_sources(direct, upstream, pins):
     runtime, = (key for key in inputs if key.endswith('-naktam-runtime.drv'))
     if set(inputs[runtime]['inputs']['drvs']) != bootstrap:
         raise SystemExit('unexpected runtime bootstrap inputs')
-    tools = inputs[runtime]['args'][6:]
+    tools = inputs[runtime]['args'][4:]
     split = tools.index('--checks')
     tools, helpers = tools[:split], tools[split + 1:]
     expected_helpers = {'bash', 'cat', 'cmp', 'cp', 'date', 'dd', 'grep', 'mkdir', 'mv', 'rm', 'sed',
@@ -72,8 +72,8 @@ def compare_sources(direct, upstream, pins):
         root = inputs[runtime]['env']['out']
         program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
         programs.add(program)
-        if inputs[program]['builder'] != root + '/bin/compile' or set(inputs[program]['inputs']['drvs']) != {runtime}:
-            raise SystemExit(f'{name}: unexpected builder compilation inputs')
+        if inputs[program]['builder'] != root + '/bin/materialize' or set(inputs[program]['inputs']['drvs']) != {runtime}:
+            raise SystemExit(f'{name}: unexpected builder image inputs')
         expected = inputs[program]['env']['out']
         if drv['env']['PATH'] != root + '/tools' or drv['env']['SOURCE_DATE_EPOCH'] != '315532800':
             raise SystemExit(f'{name}: unexpected native build environment')
@@ -200,6 +200,20 @@ int main(void) {
 def smoke(drvs, results, cmake_drv):
     paths = {r['drvPath']: Path(r['outputs']['out']) for r in results}
     packages = {name: paths[drv] for name, drv in drvs.items()}
+    # The compiler itself emits static PIE images. No C++ compiler, dynamic
+    # loader or executable stack is needed to run a package builder.
+    records = json.loads(run(['nix', 'derivation', 'show', *drvs.values()]))['derivations']
+    builders = [record['builder'] for record in records.values() if record['builder'].endswith('-builder')]
+    if len(builders) != 10:
+        raise SystemExit('missing native builder')
+    # A cached package may outlive its build-time inputs after garbage collection.
+    images = {dep for record in records.values() for dep in record['inputs']['drvs'] if dep.endswith('-builder.drv')}
+    run(BUILD + ['/nix/store/' + drv + '^out' for drv in sorted(images)])
+    for builder in builders:
+        header = run(['readelf', '-W', '-h', '-l', builder])
+        if ('DYN' not in header or 'INTERP' in header or 'DYNAMIC' in header or
+                'GNU_STACK' not in header or 'RWE' in header):
+            raise SystemExit(f'unexpected native ELF layout: {builder}')
     binaries = {
         'hello': 'hello', 'ed': 'ed', 'gnused': 'sed', 'gnum4': 'm4', 'tree': 'tree',
         'which': 'which', 'lzip': 'lzip', 'xxhash': 'xxhsum', 'libdeflate': 'libdeflate-gzip',

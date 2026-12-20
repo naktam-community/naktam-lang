@@ -1,0 +1,19 @@
+!{ A = "Std/Action.nk", I = "Std/IO.nk", P = "Std/Path.nk" }
+
+-- A buffer must survive nested serial scopes, forked workers and rewrites.
+main = {
+  src = P.file P.work "input";
+  dest = P.file P.output;
+  bin = P.bin P.output "tool";
+  copies = bytes => I.serial I.build [
+    I.parallel I.build (I.write I.build (dest "first") bytes) [
+      I.parallel I.build (I.write I.build (dest "second") bytes) [A.Write (dest "third") ""],
+    ],
+    I.bind (I.replace I.build bytes "xx" "") (I.write I.build (dest "shorter")),
+    I.write I.build (dest "original") bytes,
+    A.InstallScript src bin, A.Alias bin (P.bin P.output "alias"),
+    A.Symlink (dest "original") (P.file (P.dir P.output "links") "relative"),
+    A.Directory (P.dir P.work "docs") (P.dir P.output "docs") "*[0-9]?.tmp",
+  ];
+  I.compile (I.bind (I.read I.build src) copies)
+}

@@ -16,5 +16,6 @@ naktam-core = { path = "crates/core" }
 naktam-elab = { path = "crates/elab" }
 naktam-verify = { path = "crates/verify" }
 naktam-eval = { path = "crates/eval" }
+naktam-native = { path = "crates/native" }
 naktam-nix = { path = "crates/nix" }
 naktam-db = { path = "crates/db" }

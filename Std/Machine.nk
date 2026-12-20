@@ -1,0 +1,82 @@
+!{ L = "Std/List.nk" }
+
+-- A staged 64-bit word language. Word expressions leave one value; statements
+-- consume their operands. Only this module builds the backend's flat IR.
+Token : Type
+Token = { op : Text, name : Text, value : Nat }
+Word ::= { Expr : List Token -> Word; }
+Statement ::= { Stmt : List Token -> Statement; }
+Function ::= { Routine : Text -> List Text -> List Token -> Function; }
+
+op = (name : Text) => { op = name, name = "", value = 0 }
+words : Word -> List Token
+words = \{ Expr xs => xs; }
+operands : List Word -> List Token
+operands = xs => L.concat (L.map words xs)
+body : List Statement -> List Token
+body = xs => L.concat (L.map (\{ Stmt code => code; }) xs)
+
+constant = (n : Nat) => Expr [{ op = "const", name = "", value = n }]
+string = (s : Text) => Expr [{ op = "data", name = s, value = 0 }]
+get = (name : Text) => Expr [{ op = "get", name = name, value = 0 }]
+set = (name : Text) => value => Stmt (L.append (words value) [{ op = "set", name = name, value = 0 }])
+call = (name : Text) => args => Expr (L.append (operands args) [{ op = "call", name = name, value = L.length args }])
+sys = n => args => Expr (L.concat [words (constant n), operands args, [{ op = "syscall", name = "", value = L.length args }]])
+
+unary = name => x => Expr (L.append (words x) [op name])
+binary = name => x => y => Expr (L.concat [words x, words y, [op name]])
+statement = name => args => Stmt (L.append (operands args) [op name])
+block = steps => Stmt (body steps)
+add = binary "add"
+sub = binary "sub"
+mul = binary "mul"
+eq = binary "eq"
+lt = binary "lt"
+not = unary "not"
+ne = a => b => not (eq a b)
+load = unary "load64"
+byte = unary "load8"
+store = dest => value => statement "store64" [dest, value]
+put = dest => value => statement "store8" [dest, value]
+copy = dest => src => n => statement "copy" [dest, src, n]
+equal = a => b => n => Expr (L.append (operands [a, b, n]) [op "equal"])
+run = expr => statement "drop" [expr]
+ret = expr => statement "return" [expr]
+branch = test => yes => no => Stmt (L.concat [words test, [op "if"], body yes, [op "else"], body no, [op "end"]])
+when = test => yes => Stmt (L.concat [words test, [op "if"], body yes, [op "end"]])
+loop = test => steps => Stmt (L.concat [[op "loop"], words test, [op "while"], body steps, [op "end"]])
+function : Text -> List Text -> List Statement -> Function
+function = name => params => steps => Routine name params (body steps)
+
+lower : Function -> { name : Text, params : List Text, body : List Token }
+lower = \{ Routine name params code => { name = name, params = params, body = code }; }
+
+-- Reserve consecutive argv slots at compile time. Their positions do not
+-- depend on the order in which branches or children execute at runtime.
+args = (n : Nat) => Expr [{ op = "args", name = "", value = n }]
+arg = load (args 1)
+env = Expr [op "env"]
+argc = Expr [op "argc"]
+exit = status => run (sys 60 [status])
+
+Program : Type
+Program = { image : NativeImage, args : List Text }
+compile : List Function -> List Text -> List Statement -> Program
+compile = functions => inputs => steps => {
+  count = L.length inputs;
+  error = "naktam-io: wrong number of arguments\n";
+  guard = when (ne argc (constant (count + 1))) [
+    run (sys 1 [constant 2, string error, constant 37]), exit (constant 1),
+  ];
+  entry = function "main" [] (listCons guard steps);
+  { image = linuxX86_64 count (L.map lower (listCons entry functions)), args = inputs }
+}
+
+{
+  Word = Word, Statement = Statement, Function = Function, Program = Program,
+  constant = constant, string = string, get = get, set = set, call = call, sys = sys,
+  add = add, sub = sub, mul = mul, eq = eq, ne = ne, lt = lt, not = not,
+  and = binary "and", or = binary "or", byte = byte, load = load, put = put, store = store,
+  block = block, copy = copy, equal = equal, run = run, ret = ret, when = when, branch = branch, loop = loop,
+  function = function, arg = arg, args = args, env = env, exit = exit, compile = compile,
+}

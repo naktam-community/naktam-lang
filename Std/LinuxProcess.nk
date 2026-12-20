@@ -1,0 +1,121 @@
+!{
+  _ = "Std/Machine.nk", _ = "Std/Memory.nk", B = "Std/Bytes.nk",
+  L = "Std/List.nk",
+}
+
+-- The environment is an array of pointers, terminated by a null pointer.
+-- Only the forked child builds a new array, so overrides cannot leak.
+lookup = vars => key => call "lookup" [vars, key]
+getenv = key => lookup env (string key)
+advance = p => set p (plus (v p) 8)
+fork = sys 57 []
+reap = call "reap" []
+
+routines = [
+  function "lookup" ["vars", "key"] [
+    set "len" (strlen (v "key")),
+    loop (load (v "vars")) [
+      set "s" (load (v "vars")),
+      when (eq (sub (B.find (v "s") 61) (v "s")) (v "len")) [
+        when (equal (v "s") (v "key") (v "len")) [
+          when (byte (add (v "s") (v "len"))) [ret (plus (add (v "s") (v "len")) 1)],
+        ],
+      ], advance "vars",
+    ], ret (string ""),
+  ],
+  function "environment" ["pairs", "count"] [
+    when (not (v "count")) [ret env],
+    set "end" env, loop (load (v "end")) [advance "end"],
+    set "bytes" (sub (v "end") env),
+    set "vars" (alloc (plus (addr (v "bytes") (v "count")) 8)),
+    copy (v "vars") env (v "bytes"), set "end" (add (v "vars") (v "bytes")), store (v "end") zero,
+    loop (v "count") [
+      set "key" (load (v "pairs")), set "val" (load (plus (v "pairs") 8)),
+      require (byte (v "key")) "empty environment key",
+      require (not (byte (B.find (v "key") 61))) "invalid environment key",
+      set "entry" (B.join (v "key") (B.join (string "=") (v "val"))),
+      set "len" (plus (strlen (v "key")) 1), set "pos" (v "vars"), set "slot" (v "end"),
+      loop (load (v "pos")) [
+        set "old" (load (v "pos")),
+        when (not (lt (strlen (v "old")) (v "len"))) [
+          when (equal (v "entry") (v "old") (v "len")) [set "slot" (v "pos")],
+        ], advance "pos",
+      ],
+      store (v "slot") (v "entry"),
+      when (eq (v "slot") (v "end")) [advance "end", store (v "end") zero],
+      set "pairs" (plus (v "pairs") 16), set "count" (sub (v "count") one),
+    ], ret (v "vars"),
+  ],
+  -- No shell fallback. Only a bare executable name is searched on PATH.
+  function "exec" ["argv", "count", "bindings"] [
+    set "pairs" (addr (v "argv") (v "count")),
+    set "vars" (call "environment" [v "pairs", v "bindings"]),
+    store (v "pairs") zero,
+    set "exe" (load (v "argv")), require (byte (v "exe")) "empty executable",
+    when (byte (B.find (v "exe") 47)) [
+      run (sys 59 [v "exe", v "argv", v "vars"]), run (call "fail" [v "exe"]),
+    ],
+    set "dir" (lookup (v "vars") (string "PATH")),
+    loop (byte (v "dir")) [
+      set "end" (B.find (v "dir") 58),
+      when (ne (v "end") (v "dir")) [
+        set "prefix" (B.slice (v "dir") (sub (v "end") (v "dir"))),
+        set "path" (B.join (v "prefix") (B.join (string "/") (v "exe"))),
+        set "err" (sub zero (sys 59 [v "path", v "argv", v "vars"])),
+        require (or (eq (v "err") (n 2)) (or (eq (v "err") (n 13)) (eq (v "err") (n 20)))) "execve failed",
+      ],
+      set "dir" (v "end"), when (byte (v "dir")) [inc "dir"],
+    ], run (call "fail" [v "exe"]),
+  ],
+  function "cores" [] [
+    set "p" (getenv "NIX_BUILD_CORES"), set "limit" zero,
+    loop (byte (v "p")) [
+      set "digit" (sub (byte (v "p")) (n 48)),
+      when (or (lt (v "digit") zero) (lt (n 9) (v "digit"))) [ret one],
+      set "limit" (add (mul (v "limit") (n 10)) (v "digit")),
+      when (lt (n 4294967295) (v "limit")) [ret one], inc "p",
+    ], when (not (v "limit")) [ret one], ret (v "limit"),
+  ],
+  function "reap" [] [
+    set "saved" mark, set "status" (alloc (n 8)), store (v "status") zero,
+    set "r" (sub zero (n 4)),
+    loop (eq (v "r") (sub zero (n 4))) [set "r" (sys 61 [sub zero one, v "status", zero, zero])],
+    require (lt zero (v "r")) "wait4 failed",
+    set "signal" (and (load (v "status")) (n 127)), set "code" (byte (plus (v "status") 1)),
+    reset (v "saved"), when (v "signal") [ret (plus (v "signal") 128)], ret (v "code"),
+  ],
+  function "run" ["argv", "count", "bindings"] [
+    set "pid" (check fork "fork failed"),
+    when (not (v "pid")) [run (call "exec" [v "argv", v "count", v "bindings"]), exit one],
+    set "code" reap, when (v "code") [exit (v "code")],
+  ],
+]
+
+-- Reserve all arguments before branching. The child terminates its argv
+-- slice in its own address space; the parent's vector stays unchanged.
+execute = (count : Nat) => (bindings : Nat) => run (call "run"
+  [args (count + bindings * 2), n count, n bindings])
+
+-- Each compiled pool owns its children. Nested pools in a worker are
+-- serialized. Stop launching on failure, then drain outstanding workers.
+parallel : Text -> List Statement -> Statement
+parallel = prefix => jobs => {
+  active = "${prefix}.active";
+  failure = "${prefix}.failure";
+  code = "${prefix}.code";
+  pid = "${prefix}.pid";
+  wait = [set code reap, set active (sub (v active) one), when (not (v failure)) [set failure (v code)]];
+  launch = job => block [
+    when (eq (v active) (v "limit")) wait,
+    when (not (v failure)) [
+      set pid fork,
+      branch (lt (v pid) zero) [set failure one] [
+        when (not (v pid)) [set "limit" one, job, exit zero], inc active,
+      ],
+    ],
+  ];
+  block (L.concat [[set active zero, set failure zero], L.map launch jobs,
+    [loop (v active) wait, when (v failure) [exit (v failure)]]])
+}
+
+{ routines = routines, getenv = getenv, execute = execute, parallel = parallel }

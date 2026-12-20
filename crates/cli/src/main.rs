@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, io::Write, path::Path};
 const HELP: &str = "Usage: naktam COMMAND ...
   build [FILE] [KEY=DRV ...] [--output NAME]
                                         Build an export (default: default) and link result
+  native [FILE] --output PATH          Write a Linux x86-64 ELF and print its argument list as JSON
   lock KEY=DRV ...                      Validate and replace naktam.lock in this directory
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   graph [FILE] [KEY ...]                Print the derivation graph as JSON
@@ -49,7 +50,7 @@ fn main() -> Result<()> {
     let mut args = args.peekable();
     let file = match cmd.as_str() {
         "lock" => None,
-        "build" | "check" | "eval" | "types" | "graph" | "emit" | "add" => {
+        "native" | "build" | "check" | "eval" | "types" | "graph" | "emit" | "add" => {
             args.next_if(|a| a != "--output" && !a.contains('='))
         }
         _ => bail!("unknown command `{cmd}`\n{HELP}"),
@@ -57,7 +58,7 @@ fn main() -> Result<()> {
     let mut inputs = BTreeMap::new();
     let mut output = None;
     while let Some(input) = args.next() {
-        if cmd == "build" && input == "--output" {
+        if matches!(cmd.as_str(), "build" | "native") && input == "--output" {
             ensure!(output.is_none(), "duplicate --output");
             output = Some(args.next().context("expected --output NAME")?);
             continue;
@@ -102,6 +103,19 @@ fn main() -> Result<()> {
             for (name, ty) in &verified.types {
                 println!("{name} : {ty}")
             }
+        }
+        "native" => {
+            #[cfg(unix)]
+            use std::os::unix::fs::PermissionsExt;
+            let dest = Path::new(output.as_deref().context("native requires --output PATH")?);
+            let (image, args) = naktam_eval::executable(&verified)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(Path::new(".")))?;
+            tmp.write_all(&image)?;
+            #[cfg(unix)]
+            tmp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+            tmp.persist(dest)?;
+            println!("{}", serde_json::to_string(&args)?);
         }
         "eval" => println!("{}", naktam_eval::evaluate(&verified)?),
         "emit" => print!("{}", naktam_nix::emit(&verified)?),

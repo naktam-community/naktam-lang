@@ -10,3 +10,4 @@ naktam-core.workspace = true
 naktam-verify.workspace = true
 num-bigint.workspace = true
 serde.workspace = true
+naktam-native.workspace = true

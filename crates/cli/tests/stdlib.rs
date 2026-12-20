@@ -636,8 +636,8 @@ main = {expr}"#
         )
     };
     for product in ["exe", "ar", "so"] {
-        let code = eval(&src(&format!("(I.compile (E.install {product})).source")));
-        assert_eq!(code.contains("0755"), product != "ar");
+        let code = eval(&src(&format!("(I.compile (E.install {product})).image")));
+        assert!(code.starts_with("<ELF x86_64:"));
         check(&src(&format!("E.strip kit {product}"))).unwrap();
         if product != "ar" {
             check(&src(&format!("E.shrink kit {product}"))).unwrap();
@@ -727,4 +727,47 @@ main = {expr}"#
         ),
         "AArch64",
     );
+}
+
+#[test]
+fn native_lowering_rejects_invalid_locations_and_argument_contexts() {
+    let src = |expr: &str| {
+        format!(
+            r#"!{{ M = "Std/Machine.nk", F = "Std/LinuxFile.nk" }}
+main = {expr}"#
+        )
+    };
+    for expr in [
+        "M.run (M.ret M.arg)",
+        "M.compile [] [] [M.arg]",
+        "F.readInto F.stdout M.arg M.arg",
+    ] {
+        reject(&src(expr), "Type mismatch");
+    }
+    for (expr, error) in [
+        ("M.compile [] [] [M.run M.arg]", "argv layout mismatch"),
+        (
+            "M.compile [] [] [M.run (M.constant 18446744073709551616)]",
+            "exceeds 64 bits",
+        ),
+        (
+            r#"{ image = (M.compile [] [] []).image, args = ["extra"] }"#,
+            "argument count mismatch",
+        ),
+    ] {
+        let invalid = check(&src(expr)).unwrap();
+        let failure = naktam_eval::executable(&invalid).unwrap_err();
+        assert!(format!("{failure:#}").contains(error), "{failure:#}");
+    }
+    for expr in [
+        "inputs => M.compile [] [inputs.tool.out] [M.run M.arg]",
+        "inputs => M.compile [] [] [M.run (M.string inputs.tool.out)]",
+    ] {
+        let program = verify(naktam_db::compile(src(expr), vec!["tool".into()]).unwrap()).unwrap();
+        let failure = naktam_eval::executable(&program).unwrap_err();
+        assert!(
+            format!("{failure:#}").contains("context-free text"),
+            "{failure:#}"
+        );
+    }
 }

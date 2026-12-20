@@ -20,6 +20,18 @@ The demo shell provides the CLI and makes the two pinned input derivations avail
 
 For the CLI alone, use `nix shell .` or `nix run . -- --help`. With Rust and no Nix, try `cargo run --locked -p naktam-cli -- eval tests/tree.nk`. Only `lock`, `add` and `build` invoke Nix.
 
+### Compile a standalone executable
+
+On Linux x86-64, [examples/native.nk](examples/native.nk) prints a greeting using a native write to stdout. It needs no Nix store, external assembler, linker, system headers or C/C++ compiler:
+
+```sh
+cargo build --locked --release -p naktam-cli
+target/release/naktam native examples/native.nk --output ./hello-native
+./hello-native   # Hello, Naktam!
+```
+
+`native` writes the ELF atomically and prints its argument list as JSON (`[]` here). It does **not** run the result. `main` must return a compiled `Std.Machine.Program`, for example from `Std.IO.compile`. Programs with store references in their arguments need a Nix derivation instead. Only execute trusted programs: standalone binaries run with your permissions, outside the Nix sandbox.
+
 ### Pin a project's inputs
 
 Place `main.nk` in a directory and run `naktam lock` there with the **complete** set of inputs. For example, starting from the repository root inside the demo shell:
@@ -61,7 +73,7 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, ten compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, ten native builder images and one shared tool environment**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
 [inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
@@ -188,17 +200,31 @@ main = {
 }
 ```
 
-This prints generated C++17 source and two arguments. It never opens `notes`, creates `copy` or starts a process. Remove `writeOutput` and verification fails. The continuation receives an opaque `Bytes` value representing a local in the generated program, not the contents of a file on the evaluator's machine. It can use that same read more than once. This is staged IO, not a general runtime evaluator for arbitrary Naktam functions. Only a computation returning `Unit` can become a builder.
+This prints an opaque `NativeImage` summary and the two arguments. `naktam native copy.nk --output ./copy-builder` writes the image; `out="$PWD/output" ./copy-builder ./notes ./copy` runs it on an existing `notes` file. Evaluation alone does not perform these effects. Remove `writeOutput` and verification fails. The continuation receives an opaque `Bytes` value representing a local in the generated program, not the contents of a file on the evaluator's machine. It can use that same read more than once. This is staged IO, not a general runtime evaluator for arbitrary Naktam functions. Only a computation returning `Unit` can become a builder.
 
 When the steps have different budgets, `I.bindWith (I.read r src) (I.write w dest)` has budget `I.join r w`, the field-wise union. `I.weaken I.build job` embeds the result in a larger budget without emitting any instructions. It requires evidence that joining the old budget into the new one leaves the new one unchanged. Weakening a copy to a read-only budget fails.
 
 [Std.Action](Std/Action.nk) implements installation, publication, rewriting and other package operations as compositions of these effects. `A.Action` is `IO.IO IO.build IO.Unit`. `A.program` lowers a `Task.Plan A.Action` to a single computation. `IO.compile` generates direct calls and control flow, **not** an instruction stream for a separate interpreter. All paths, flags, substitutions, environment bindings and other input data stay in separate argv slots with their Nix references. The compiler assigns static argument indices and checks the argument count before execution. No input text is interpolated into code.
 
-[Runtime.nk](pkgs/Runtime.nk) bootstraps the [Linux primitives](Std/posix.cc) and the declared tools once from the two pins. A fixed Bash adapter passes only the generated source to g++ and links against the shared object file. Each native recipe has a separately cached builder derivation. The final package runs that executable directly, without a plan interpreter, shell launcher or `stdenv/setup`. Changing only argument values does not recompile the builder. The extra compilation and derivation registration are costs of this design; compiler wrappers themselves may still use Bash.
+### From staged operations to Linux machine code
+
+[Std.Machine](Std/Machine.nk) separates word expressions, statements and functions. During evaluation, `linuxX86_64` lowers the resulting program to an opaque `NativeImage`. The [native backend](crates/native/src/lib.rs) validates the operation stream, call arities, operand stack, structured branches and argv reservations. It emits [x86-64 instructions](crates/native/src/x86_64.rs) and a [position-independent ELF](crates/native/src/elf.rs) with a read/execute segment and non-executable stack. Only reachable functions are emitted. There is no code interpreter, runtime compiler, libc or dynamic loader in the generated builder.
+
+The operating-system routines are staged Naktam functions, not package-specific compiler primitives:
+
+- [Std.Memory](Std/Memory.nk) allocates from the process heap and rewinds temporary storage after closed serial steps. [Std.Bytes](Std/Bytes.nk) stores an address and length, preserving NULs in files and doing non-overlapping replacement without modifying the original.
+- [Std.LinuxFile](Std/LinuxFile.nk) handles rooted paths, short transfers, links and permissions. Its `Descriptor` index separates readers from writers. [Std.Directory](Std/Directory.nk) copies immediate regular files, excluding names with byte-oriented `*`, `?`, bracket ranges and escapes. It does not implement locale-specific glob classes.
+- [Std.LinuxProcess](Std/LinuxProcess.nk) implements environment overrides, executable lookup without shell fallback, fork/exec, waiting and bounded pools. The child receives the original argv boundaries and only its own environment changes.
+
+The low-level interface is **not memory safe**. Words are 64-bit values with wrapping arithmetic and signed comparisons. Explicit loads, stores and system calls have no bounds, lifetime or effect proofs. The backend validates IR structure, not arbitrary machine program behavior. `Std.IO` is the higher-level, capability-checked interface. This is native compilation of staged programs, not automatic lowering of arbitrary Naktam terms.
+
+### Delivering builders to Nix
+
+[Runtime.nk](pkgs/Runtime.nk) provisions the declared tools once from the two pins. `imageChunks` encodes the already compiled ELF as NUL-free byte escapes in bounded chunks. A fixed Bash step uses `printf` and `chmod` to materialize each executable in a separately cached derivation. This keeps `emit` self-contained and gives both backends the same derivation paths. The final package runs that executable directly. Changing only argument values leaves its image unchanged. This still costs one image derivation per native package; the compiler runs during Naktam evaluation, not in those derivations. Upstream C/C++ sources such as `lzip` still need their own compilers.
 
 [Linux.nk](pkgs/Linux.nk) declares the manifest, compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the single `PATH` directory are explicit in each native derivation; there is no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
 
-[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest; a `.tar.bz2` source would fail that check because only the generic builds use bzip2. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have just four nodes (runtime, compiled builder, archive and build).
+[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest; a `.tar.bz2` source would fail that check because only the generic builds use bzip2. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have just four nodes (tool environment, builder image, archive and build).
 
 The permissions apply to operations constructed through this library. They are **not** a security boundary: an external process can use all the access provided by its sandbox. The filesystem primitives reject `..` and existing symlink components, but checks can race. Nix still provides isolation. See [tests/actions.nk](tests/actions.nk) and [tests/io.py](tests/io.py) for data separation, failure and concurrency tests.
 
@@ -228,7 +254,7 @@ Example local measurements at `9f18225` (before the typed process adapter) on a 
 | Warm store by derivation path, all 13 | 26 ms | 27 ms |
 | Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
 
-`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (37 nodes). On an empty index the direct backend starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs the shared runtime and the two downloads, builders and builds for `lzip` and `ed`, but none of the other packages.
+`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the tool environment and builder images (37 nodes). On an empty index the direct backend starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs the shared tool environment and the two downloads, builders and builds for `lzip` and `ed`, but none of the other packages.
 
 The [registration index](crates/nix/src/hints.rs) stores only candidate `.drv` paths under `$XDG_CACHE_HOME/naktam` (default `~/.cache/naktam`). It is not a lockfile or a GC root. `add` and `build` still check and evaluate the graph, ask Nix for the candidate records in one batch, then compare every field with the newly rendered specifications in dependency order, accounting for output paths filled by Nix. Only exact matches skip registration. Even if a fixed-output download keeps its output path, a changed source URL changes its derivation and the downstream dependency edges. Missing, malformed or unavailable indexes fall back to normal registration. Removing the index is safe. `graph` and `emit` do not use it.
 
@@ -369,6 +395,12 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
+| [Std.Machine](Std/Machine.nk) | `Word`, `Statement`, `Function`, `Program`, `function`, `call`, `sys`, `when`, `branch`, `loop`, `compile` |
+| [Std.Memory](Std/Memory.nk) | `alloc`, `mark`, `reset`, `strlen`, `check`, `functions` |
+| [Std.Bytes](Std/Bytes.nk) | `buffer`, `data`, `size`, `text`, `slice`, `replace`, `routines` |
+| [Std.LinuxFile](Std/LinuxFile.nk) | `Descriptor`, `stdout`, `readInto`, `writeFrom`, `path`, `read`, `write`, `link`, `routines` |
+| [Std.Directory](Std/Directory.nk) | `install`, `routines` |
+| [Std.LinuxProcess](Std/LinuxProcess.nk) | `getenv`, `execute`, `parallel`, `routines` |
 | [Std.IO](Std/IO.nk) | `Effects`, `none`, `build`, `IO`, `Unit`, `Bytes`, `pure`, `bind`, `bindWith`, `join`, `weaken`, `read`, `write`, `writeWork`, `replace`, `execute`, `serial`, `parallel`, `schedule`, `compile` |
 | [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `InstallScript`, `Publish`, `Write`, `WriteWork`, `Directory`, `Symlink`, `Alias`, `program` |
 | [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `cxxCompiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |

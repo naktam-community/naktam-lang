@@ -14,15 +14,6 @@ macro_rules! modules {
                 uri: concat!("naktam-std:///Std/", $name, ".nk"),
                 source: include_str!(concat!("../../../Std/", $name, ".nk")),
             }),+,
-            // Ordinary source data for the bootstrap, not trusted builtins.
-            StandardModule {
-                name: "Std.PosixSource",
-                uri: "naktam-std:///Std/PosixSource.nk",
-                source: concat!(
-                    "{ header = \"\"\"\n", include_str!("../../../Std/posix.hh"),
-                    "\n\"\"\", source = \"\"\"\n", include_str!("../../../Std/posix.cc"), "\n\"\"\" }\n"
-                ),
-            },
         ];
     };
 }
@@ -32,14 +23,20 @@ modules!(
     "Archive",
     "Bool",
     "Build",
+    "Bytes",
     "C",
     "Config",
+    "Directory",
     "ELF",
     "Equality",
     "File",
     "IO",
     "Library",
+    "LinuxFile",
+    "LinuxProcess",
     "List",
+    "Machine",
+    "Memory",
     "Nat",
     "Option",
     "Path",

@@ -1,0 +1,77 @@
+!{
+  _ = "Std/Machine.nk", _ = "Std/Memory.nk", F = "Std/LinuxFile.nk",
+}
+
+-- Filename matching is byte-oriented, not locale-dependent. Remember the
+-- most recent star so a failed suffix can retry without recursive calls.
+at = name => byte (v name)
+is = name => c => eq (at name) (n c)
+
+routines = [
+  -- Return the address after a closing bracket on success, zero on mismatch,
+  -- and -1 for an unterminated class (a literal opening bracket).
+  function "class" ["p", "c"] [
+    set "neg" (or (is "p" 33) (is "p" 94)), when (v "neg") [inc "p"], set "hit" zero,
+    loop (at "p") [
+      when (is "p" 92) [when (byte (plus (v "p") 1)) [inc "p"]],
+      set "lo" (at "p"), inc "p", set "hi" (v "lo"),
+      when (is "p" 45) [
+        set "next" (byte (plus (v "p") 1)),
+        when (and (ne (v "next") zero) (ne (v "next") (n 93))) [
+          inc "p", when (is "p" 92) [when (byte (plus (v "p") 1)) [inc "p"]],
+          set "hi" (at "p"), inc "p",
+        ],
+      ],
+      when (not (or (lt (v "c") (v "lo")) (lt (v "hi") (v "c")))) [set "hit" one],
+      when (is "p" 93) [when (eq (v "hit") (v "neg")) [ret zero], ret (plus (v "p") 1)],
+    ], ret (sub zero one),
+  ],
+  function "matchOne" ["p", "c"] [
+    when (is "p" 63) [ret (plus (v "p") 1)],
+    when (is "p" 91) [
+      set "end" (call "class" [plus (v "p") 1, v "c"]),
+      when (not (lt (v "end") zero)) [ret (v "end")],
+    ],
+    when (is "p" 92) [inc "p"], when (eq (at "p") (v "c")) [ret (plus (v "p") 1)],
+  ],
+  function "matches" ["pattern", "s"] [
+    set "star" zero, set "retry" zero,
+    loop (at "s") [
+      branch (is "pattern" 42) [inc "pattern", set "star" (v "pattern"), set "retry" (v "s")] [
+        set "next" (call "matchOne" [v "pattern", at "s"]),
+        branch (v "next") [set "pattern" (v "next"), inc "s"] [
+          when (not (v "star")) [ret zero], inc "retry", set "s" (v "retry"), set "pattern" (v "star"),
+        ],
+      ],
+    ], loop (is "pattern" 42) [inc "pattern"], ret (not (at "pattern")),
+  ],
+  -- linux_dirent64: d_reclen is a 16-bit field at 16, d_name starts at 19.
+  -- lstat handles filesystems which do not populate d_type.
+  function "directory" ["from", "to", "pattern"] [
+    set "fd" (check (sys 2 [v "from", n 196608, zero]) "open directory failed"),
+    set "r" (sys 83 [v "to", n 493]),
+    require (or (eq (v "r") zero) (eq (v "r") (sub zero (n 17)))) "mkdir failed",
+    set "stat" (alloc (n 144)),
+    run (check (sys 6 [v "to", v "stat"]) "missing destination"),
+    require (eq (F.kind (v "stat")) (n 16384)) "not a directory",
+    set "buf" (alloc (n 32768)), set "saved" mark, set "count" one,
+    loop (v "count") [
+      set "count" (check (sys 217 [v "fd", v "buf", n 32768]) "getdents64 failed"),
+      set "p" (v "buf"),
+      loop (lt (v "p") (add (v "buf") (v "count"))) [
+        set "name" (plus (v "p") 19),
+        when (not (call "matches" [v "pattern", v "name"])) [
+          set "src" (F.child (v "from") (v "name")),
+          run (check (sys 6 [v "src", v "stat"]) "lstat directory entry failed"),
+          when (eq (F.kind (v "stat")) F.regular) [
+            F.write (F.child (v "to") (v "name")) (F.read (v "src")),
+          ], reset (v "saved"),
+        ],
+        set "p" (add (v "p") (and (load (plus (v "p") 16)) (n 65535))),
+      ],
+    ], F.close (v "fd"),
+  ],
+]
+
+install = run (call "directory" [F.work arg, F.path one arg one, arg])
+{ routines = routines, install = install }

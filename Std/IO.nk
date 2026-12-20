@@ -1,10 +1,12 @@
 !{
   P = "Std/Path.nk", Cmd = "Std/Process.nk", B = "Std/Build.nk",
+  M = "Std/Machine.nk", Mem = "Std/Memory.nk", BytesOps = "Std/Bytes.nk",
+  F = "Std/LinuxFile.nk", Dir = "Std/Directory.nk", Proc = "Std/LinuxProcess.nk",
   BoolOps = "Std/Bool.nk", L = "Std/List.nk", Task = "Std/Task.nk",
 }
 
--- A staged computation. Only this module introduces instructions or names
--- runtime values. No evaluation of an IO term accesses the host machine.
+-- A staged computation. Only this module introduces IO values and names
+-- byte buffers. Evaluation emits a program, never performing its effects.
 Effects : Type
 Effects = { readWork : Bool, writeWork : Bool, writeOutput : Bool, process : Bool, parallel : Bool }
 none : Effects
@@ -28,7 +30,7 @@ Bytes ::= { Local : Text -> Bytes; }
 Binding ::= { Set : Text -> Text -> Binding; }
 
 Fragment : Type -> Type
-Fragment = a => { next : Text, result : a, code : Text, args : List Text }
+Fragment = a => { next : Text, result : a, code : List M.Statement, args : List Text }
 IO : Effects -> Type -> Type
 IO caps a ::= { Stage : (Text -> Fragment a) -> IO caps a; }
 
@@ -36,14 +38,14 @@ emit : {caps : Effects} -> {a : Type} -> IO caps a -> Text -> Fragment a
 emit = \{ Stage f => f; }
 
 pure : (caps : Effects) -> {a : Type} -> a -> IO caps a
-pure = caps => x => Stage (v => { next = v, result = x, code = "", args = [] })
+pure = caps => x => Stage (v => { next = v, result = x, code = [], args = [] })
 
 compose : {left : Effects} -> {a : Type} -> {right : Effects} -> {b : Type}
         -> IO left a -> (a -> IO right b) -> Text -> Fragment b
 compose = first => k => v => {
   x = emit first v;
   y = emit (k x.result) x.next;
-  { next = y.next, result = y.result, code = "${x.code}${y.code}", args = L.append x.args y.args }
+  { next = y.next, result = y.result, code = L.append x.code y.code, args = L.append x.args y.args }
 }
 
 weaken : (into : Effects) -> {caps : Effects} -> {a : Type} -> IO caps a
@@ -62,61 +64,54 @@ bindWith = first => k => stage (join left right) (compose first k)
 bind : {caps : Effects} -> {a : Type} -> {b : Type} -> IO caps a -> (a -> IO caps b) -> IO caps b
 bind = first => k => Stage (compose first k)
 
--- All user text (including paths with store context) travels in argv, never
--- in generated source. ARG expands to a fixed slot, even in loops or children.
-statement : (caps : Effects) -> Text -> List Text -> IO caps Unit
-statement = caps => code => args => Stage (v => { next = v, result = Done, code = code, args = args })
+-- Keep arguments (including paths with store context) separate from code.
+-- Only the compiler assigns argv slots, including inside child branches.
+statement : (caps : Effects) -> M.Statement -> List Text -> IO caps Unit
+statement = caps => step => args => Stage (v => { next = v, result = Done, code = [step], args = args })
 
-value : (caps : Effects) -> Text -> List Text -> IO caps Bytes
+value : (caps : Effects) -> M.Word -> List Text -> IO caps Bytes
 value = caps => expr => args => Stage (v => {
-  next = "${v}v", result = Local v, code = "[[maybe_unused]] auto ${v} = ${expr};\n", args = args,
+  next = "${v}v", result = Local v, code = [M.set v expr], args = args,
 })
 
 read : (caps : Effects) -> ?{caps.readWork === True} -> P.Path P.Work P.File -> IO caps Bytes
-read = caps => file => value caps "read_bytes(work(ARG))" [P.render file]
+read = caps => file => value caps (F.read (F.work M.arg)) [P.render file]
 
 readExecutable : (caps : Effects) -> ?{caps.readWork === True} -> P.Path P.Work P.Executable -> IO caps Bytes
-readExecutable = caps => file => value caps "read_bytes(work(ARG))" [P.render file]
+readExecutable = caps => file => value caps (F.read (F.work M.arg)) [P.render file]
 
 replace : (caps : Effects) -> Bytes -> Text -> Text -> IO caps Bytes
-replace = caps => \{ Local v => before => after => value caps "replace_all(${v}, ARG, ARG)" [before, after]; }
+replace = caps => \{ Local v => before => after => value caps (BytesOps.replace (M.get v) M.arg M.arg) [before, after]; }
 
 writeWork : (caps : Effects) -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> Bytes -> IO caps Unit
-writeWork = caps => file => \{ Local v => statement caps "write_bytes(work(ARG), ${v});\n" [P.render file]; }
+writeWork = caps => file => \{ Local v => statement caps (F.write (F.path Mem.zero M.arg Mem.one) (M.get v)) [P.render file]; }
 
 write : (caps : Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> Bytes -> IO caps Unit
-write = caps => file => \{ Local v => statement caps "write_bytes(output(ARG), ${v});\n" [P.render file]; }
+write = caps => file => \{ Local v => statement caps (F.write (F.path Mem.one M.arg Mem.one) (M.get v)) [P.render file]; }
 
 text : (caps : Effects) -> Text -> IO caps Bytes
-text = caps => content => value caps "Bytes(ARG)" [content]
+text = caps => content => value caps (BytesOps.text M.arg) [content]
 
 writeExecutable : (caps : Effects) -> ?{caps.writeOutput === True}
                 -> P.Path P.Output P.Executable -> Bytes -> IO caps Unit
 writeExecutable = caps => file => \{ Local v => statement caps
-  "{ auto path = output(ARG); write_bytes(path, ${v}); permissions(path, 0755); }\n" [P.render file]; }
+  (M.block [M.set "dest" (F.path Mem.one M.arg Mem.one), F.write (M.get "dest") (M.get v), F.chmod (M.get "dest")]) [P.render file]; }
 
 makeExecutable : (caps : Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> IO caps Unit
-makeExecutable = caps => file => statement caps "permissions(output(ARG), 0755);\n" [P.render file]
+makeExecutable = caps => file => statement caps (F.chmod (F.output M.arg)) [P.render file]
 
 link : (caps : Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.File
      -> P.Path P.Output P.File -> IO caps Unit
-link = caps => src => dest => statement caps "relative_link(output(ARG), output(ARG));\n" [P.render src, P.render dest]
+link = caps => src => dest => statement caps (F.link False) [P.render src, P.render dest]
 
 alias : (caps : Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.Executable
       -> P.Path P.Output P.Executable -> IO caps Unit
-alias = caps => src => dest => statement caps "hard_link(output(ARG), output(ARG));\n" [P.render src, P.render dest]
+alias = caps => src => dest => statement caps (F.link True) [P.render src, P.render dest]
 
 -- Only regular files in the immediate directory, no traversal of links.
 directory : (caps : Effects) -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
           -> P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> IO caps Unit
-directory = caps => src => dest => exclude => statement caps """
-  {
-    auto from = work(ARG), to = output(ARG);
-    mkdirs(to);
-    for (const auto &name : files(from))
-      if (!matches(ARG, name)) write_bytes(child(to, name), read_bytes(from + "/" + name));
-  }
-""" [P.render src, P.render dest, exclude]
+directory = caps => src => dest => exclude => statement caps Dir.install [P.render src, P.render dest, exclude]
 
 binding : Binding -> List Text
 binding = \{ Set key val => [key, val]; }
@@ -126,45 +121,35 @@ execute : (caps : Effects) -> ?{caps.process === True} -> {root : P.Root}
 execute = caps => cmd => env => {
   exe = P.resolve (B.destination P.output) cmd.executable;
   args = listCons exe cmd.args;
-  slots = foldList (x => rest => "ARG,${rest}") "" args;
-  pairs = foldList (x => rest => "{ARG,ARG},${rest}") "" env;
-  statement caps "run({${slots}}, {${pairs}});\n" (L.append args (L.concat (L.map binding env)))
+  statement caps (Proc.execute (L.length args) (L.length env)) (L.append args (L.concat (L.map binding env)))
 }
 
 -- A closed unit computation cannot export local variables. Scope each
 -- independently so the compiler can reuse names and release buffers early.
 serial : (caps : Effects) -> List (IO caps Unit) -> IO caps Unit
 serial = caps => jobs => Stage (v => {
-  blocks = L.map (job => emit job v) jobs;
-  code = foldList (block => rest => "{${block.code}}\n${rest}") "" blocks;
-  { next = v, result = Done, code = code, args = L.concat (L.map (block => block.args) blocks) }
+  blocks = L.map (job => emit job "${v}s") jobs;
+  saved = "${v}.mark";
+  scoped = (part : Fragment Unit) => M.block (L.concat [[M.set saved Mem.mark], part.code, [Mem.reset (M.get saved)]]);
+  { next = v, result = Done, code = L.map scoped blocks, args = L.concat (L.map (part => part.args) blocks) }
 })
 
 parallel : (caps : Effects) -> ?{caps.parallel === True}
          -> IO caps Unit -> List (IO caps Unit) -> IO caps Unit
 parallel = caps => first => rest => Stage (v => {
-  blocks = L.map (job => emit job v) (listCons first rest);
-  jobs = foldList (block => tail => "if (pool.start()) {${block.code}finish();}\n${tail}") "" blocks;
-  { next = v, result = Done, code = "{ Pool pool;\n${jobs}pool.join(); }\n",
-    args = L.concat (L.map (block => block.args) blocks) }
+  blocks = L.map (job => emit job "${v}p") (listCons first rest);
+  jobs = L.map (part => M.block part.code) blocks;
+  { next = v, result = Done, code = [Proc.parallel v jobs], args = L.concat (L.map (part => part.args) blocks) }
 })
 
 schedule : (caps : Effects) -> ?{caps.parallel === True} -> Task.Plan (IO caps Unit) -> IO caps Unit
 schedule = caps => steps => serial caps (Task.interpret (job => [job]) (x => xs => [parallel caps x xs]) steps)
 
-compile : {caps : Effects} -> IO caps Unit -> { source : Text, args : List Text }
+routines = L.concat [Mem.functions, BytesOps.routines, Proc.routines, F.routines, Dir.routines]
+compile : {caps : Effects} -> IO caps Unit -> M.Program
 compile = program => {
-  block = emit program "v";
-  source = """
-    #include "posix.hh"
-    enum { base = __COUNTER__ };
-    #define ARG argv[__COUNTER__ - base]
-    void build([[maybe_unused]] char **argv) {
-    ${block.code}
-    }
-    int arity() { return __COUNTER__ - base; }
-  """;
-  { source = source, args = block.args }
+  plan = emit program "v";
+  M.compile routines plan.args (listCons (M.set "limit" (M.call "cores" [])) plan.code)
 }
 
 {

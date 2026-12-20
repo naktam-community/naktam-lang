@@ -1,0 +1,44 @@
+!{ _ = "Std/Machine.nk" }
+
+-- Linux x86-64, little-endian. Temporary allocations belong to the current
+-- process and form an arena. Closed IO blocks rewind it as a unit.
+v = get
+n = constant
+zero = n 0
+one = n 1
+plus = a => k => add a (n k)
+inc = name => set name (plus (v name) 1)
+addr = base => i => add base (mul i (n 8))
+item = base => i => load (addr base i)
+strlen = p => call "strlen" [p]
+mark = sys 12 [zero]
+reset = p => run (sys 12 [p])
+alloc = size => call "alloc" [size]
+fail = msg => run (call "fail" [string msg])
+require = condition => msg => when (not condition) [fail msg]
+check = result => msg => call "check" [result, string msg]
+
+functions = [
+  function "strlen" ["s"] [
+    set "p" (v "s"), loop (byte (v "p")) [inc "p"], ret (sub (v "p") (v "s")),
+  ],
+  function "fail" ["msg"] [
+    run (sys 1 [n 2, string "naktam-io: ", n 11]),
+    run (sys 1 [n 2, v "msg", strlen (v "msg")]),
+    run (sys 1 [n 2, string "\n", one]), exit one,
+  ],
+  function "check" ["result", "msg"] [
+    when (lt (v "result") zero) [run (call "fail" [v "msg"])], ret (v "result"),
+  ],
+  function "alloc" ["size"] [
+    set "p" mark,
+    set "end" (and (plus (add (v "p") (v "size")) 7) (sub zero (n 8))),
+    when (or (lt (v "size") zero) (lt (v "end") (v "p"))) [fail "allocation overflow"],
+    require (eq (sys 12 [v "end"]) (v "end")) "out of memory",
+    ret (v "p"),
+  ],
+]
+
+{ v = v, n = n, zero = zero, one = one, plus = plus, inc = inc, addr = addr, item = item,
+  strlen = strlen, mark = mark, reset = reset, alloc = alloc, fail = fail,
+  require = require, check = check, functions = functions }

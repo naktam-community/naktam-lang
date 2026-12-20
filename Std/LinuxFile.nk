@@ -1,0 +1,121 @@
+!{
+  _ = "Std/Machine.nk", _ = "Std/Memory.nk", B = "Std/Bytes.nk", Proc = "Std/LinuxProcess.nk",
+}
+
+-- Linux x86-64 stat: st_mode at 24, st_size at 48. Reject links, device
+-- files and parent traversal. Nix remains responsible for sandbox isolation.
+kind = stat => and (load (plus stat 24)) (n 61440)
+regular = n 32768
+directory = n 16384
+slash = n 47
+path = out => rel => create => call "path" [out, rel, create]
+work = relative => path zero relative zero
+output = relative => path one relative zero
+child = parent => name => B.join parent (B.join (string "/") name)
+close = fd => run (check (sys 3 [fd]) "close failed")
+read = p => call "read" [p]
+write = p => buf => run (call "write" [p, buf])
+mkdir = dir => run (check (sys 83 [dir, n 493]) "mkdir failed")
+chmod = p => run (check (sys 90 [p, n 493]) "chmod failed")
+
+-- Access is known while staging. Do not allow writes through a reader or
+-- reads through a writer.
+Access ::= { Reader : Access; Writer : Access; }
+Descriptor : Access -> Type
+Descriptor mode ::= { Handle : Word -> Descriptor mode; }
+
+-- Retry EINTR and short transfers. An unexpected EOF is an error.
+transfer : {mode : Access} -> Descriptor mode -> Word -> Word -> Statement
+transfer = \{ Handle fd => pointer => length => {
+  number = (\{ Reader => 0; Writer => 1; }) mode;
+  block [
+    set "p" pointer, set "left" length,
+    loop (v "left") [
+      set "done" (sys number [fd, v "p", v "left"]),
+      when (ne (v "done") (sub zero (n 4))) [
+        require (lt zero (v "done")) "file transfer failed",
+        set "left" (sub (v "left") (v "done")), set "p" (add (v "p") (v "done")),
+      ],
+    ],
+  ]
+}; }
+
+readInto : Descriptor Reader -> Word -> Word -> Statement
+readInto = fd => pointer => length => transfer fd pointer length
+writeFrom : Descriptor Writer -> Word -> Word -> Statement
+writeFrom = fd => pointer => length => transfer fd pointer length
+stdout : Descriptor Writer
+stdout = Handle one
+
+-- Check each prefix including the output root. `create` permits missing
+-- parent directories, not symlinks. Work paths are rooted at the cwd.
+inspect = last => block [
+  set "r" (sys 6 [v "path", v "stat"]),
+  branch (eq (v "r") (sub zero (n 2))) [
+    when (and (v "create") (not last)) [mkdir (v "path")],
+  ] [
+    require (eq (v "r") zero) "lstat failed",
+    set "mode" (kind (v "stat")),
+    require (or (eq (v "mode") directory) (and last (eq (v "mode") regular))) "unsafe path component",
+  ],
+]
+
+routines = [
+  function "path" ["out", "rel", "create"] [
+    require (byte (v "rel")) "empty path", require (ne (byte (v "rel")) slash) "absolute path",
+    set "base" (string "."),
+    when (v "out") [set "base" (Proc.getenv "out"), require (byte (v "base")) "missing output root"],
+    set "stat" (alloc (n 144)),
+    set "path" (alloc (plus (add (strlen (v "base")) (strlen (v "rel"))) 2)),
+    copy (v "path") (v "base") (plus (strlen (v "base")) 1),
+    set "end" (add (v "path") (strlen (v "base"))),
+    loop (byte (v "rel")) [
+      set "next" (B.find (v "rel") 47), set "len" (sub (v "next") (v "rel")),
+      when (eq (v "len") (n 2)) [require (not (equal (v "rel") (string "..") (n 2))) "parent path"],
+      when (and (ne (v "len") zero) (not (and (eq (v "len") one) (eq (byte (v "rel")) (n 46))))) [
+        inspect zero,
+        put (v "end") slash, inc "end", copy (v "end") (v "rel") (v "len"),
+        set "end" (add (v "end") (v "len")), put (v "end") zero,
+      ],
+      set "rel" (v "next"), when (byte (v "rel")) [inc "rel"],
+    ], inspect one, ret (v "path"),
+  ],
+  function "read" ["path"] [
+    set "stat" (alloc (n 144)),
+    set "fd" (check (sys 2 [v "path", n 133120, zero]) "open for reading failed"),
+    run (check (sys 5 [v "fd", v "stat"]) "fstat failed"),
+    require (eq (kind (v "stat")) regular) "not a regular file",
+    set "length" (load (plus (v "stat") 48)), set "bytes" (alloc (v "length")),
+    readInto (Handle (v "fd")) (v "bytes") (v "length"), close (v "fd"), ret (B.buffer (v "bytes") (v "length")),
+  ],
+  function "write" ["path", "buf"] [
+    -- O_NOFOLLOW | O_CREAT | O_TRUNC | O_WRONLY, 0644
+    set "fd" (check (sys 2 [v "path", n 131649, n 420]) "open for writing failed"),
+    writeFrom (Handle (v "fd")) (B.data (v "buf")) (B.size (v "buf")), close (v "fd"),
+  ],
+  -- Both paths are normalized. Remove the common directory prefix, then
+  -- ascend once per remaining slash in the destination.
+  function "relative" ["src", "dest"] [
+    set "a" (v "src"), set "b" (v "dest"), set "common" zero,
+    loop (and (ne (byte (v "a")) zero) (eq (byte (v "a")) (byte (v "b")))) [
+      when (eq (byte (v "a")) slash) [set "common" (plus (sub (v "a") (v "src")) 1)], inc "a", inc "b",
+    ],
+    set "result" (add (v "src") (v "common")), set "b" (add (v "dest") (v "common")),
+    loop (byte (v "b")) [
+      when (eq (byte (v "b")) slash) [set "result" (B.join (string "../") (v "result"))], inc "b",
+    ], ret (v "result"),
+  ],
+]
+
+-- The input and output arguments are evaluated exactly once.
+link = (hard : Bool) => block [
+  set "src" (output arg), set "dest" (path one arg one),
+  (\{
+    True => run (check (sys 86 [v "src", v "dest"]) "hard link failed");
+    False => run (check (sys 88 [call "relative" [v "src", v "dest"], v "dest"]) "symlink failed");
+  }) hard,
+]
+
+{ routines = routines, path = path, work = work, output = output, child = child,
+  Descriptor = Descriptor, Reader = Reader, Writer = Writer, stdout = stdout, readInto = readInto, writeFrom = writeFrom,
+  read = read, write = write, link = link, chmod = chmod, close = close, kind = kind, regular = regular }

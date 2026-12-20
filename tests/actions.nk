@@ -22,6 +22,5 @@ main = {
     A.run (Cmd.command (P.tool "python3") ["worker.py", "link"]),
     A.Write (P.file P.output "done") "done",
   ];
-  plan = I.compile (A.program (L.concat [setup, jobs, finish]));
-  listCons plan.source plan.args
+  I.compile (A.program (L.concat [setup, jobs, finish]))
 }

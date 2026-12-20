@@ -1,0 +1,7 @@
+!{ M = "Std/Machine.nk", Mem = "Std/Memory.nk", File = "Std/LinuxFile.nk" }
+
+-- A standalone program: no builder protocol, package inputs or host IO.
+main = {
+  message = M.string "Hello, Naktam!\n";
+  M.compile Mem.functions [] [File.writeFrom File.stdout message (Mem.strlen message)]
+}

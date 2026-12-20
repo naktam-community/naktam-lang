@@ -1,0 +1,58 @@
+!{ _ = "Std/Machine.nk", _ = "Std/Memory.nk" }
+
+-- A buffer is a pair (address, length); file data may include NUL bytes.
+-- Only paths, argv and literal replacement patterns are NUL-terminated.
+data = buf => load buf
+size = buf => load (plus buf 8)
+buffer = p => len => call "buffer" [p, len]
+text = p => call "text" [p]
+join = a => b => call "join" [a, b]
+slice = p => len => call "slice" [p, len]
+find = p => c => call "find" [p, n c]
+replace = bytes => before => after => call "replace" [bytes, before, after]
+
+-- First count matches, then allocate exactly once. The source is immutable
+-- and scanning never re-matches replacement text.
+scan = (writing : List Statement -> Statement) => {
+  hit = writing [copy (add (v "out") (v "used")) (v "after") (v "new")];
+  miss = writing [put (add (v "out") (v "used")) (byte (v "p"))];
+  [set "p" (data (v "buf")), set "used" zero,
+    loop (lt (v "p") (v "end")) [
+      set "match" zero,
+      when (not (lt (sub (v "end") (v "p")) (v "old"))) [
+        set "match" (equal (v "p") (v "before") (v "old")),
+      ],
+      branch (v "match") [hit, set "found" one, set "p" (add (v "p") (v "old")),
+        set "used" (add (v "used") (v "new"))] [miss, inc "p", inc "used"],
+    ]]
+}
+
+routines = [
+  function "buffer" ["p", "length"] [
+    set "b" (alloc (n 16)), store (v "b") (v "p"), store (plus (v "b") 8) (v "length"), ret (v "b"),
+  ],
+  function "text" ["s"] [ret (buffer (v "s") (strlen (v "s")))],
+  function "find" ["s", "c"] [
+    loop (byte (v "s")) [when (eq (byte (v "s")) (v "c")) [ret (v "s")], inc "s"], ret (v "s"),
+  ],
+  function "slice" ["p", "length"] [
+    set "s" (alloc (plus (v "length") 1)), copy (v "s") (v "p") (v "length"),
+    put (add (v "s") (v "length")) zero, ret (v "s"),
+  ],
+  function "join" ["a", "b"] [
+    set "na" (strlen (v "a")), set "nb" (plus (strlen (v "b")) 1),
+    set "s" (alloc (add (v "na") (v "nb"))), copy (v "s") (v "a") (v "na"),
+    copy (add (v "s") (v "na")) (v "b") (v "nb"), ret (v "s"),
+  ],
+  function "replace" ["buf", "before", "after"] [
+    set "old" (strlen (v "before")), require (v "old") "empty pattern",
+    set "new" (strlen (v "after")), set "found" zero,
+    set "end" (add (data (v "buf")) (size (v "buf"))),
+    block (scan (steps => block [])), require (v "found") "missing pattern",
+    set "out" (alloc (v "used")), block (scan block),
+    ret (buffer (v "out") (v "used")),
+  ],
+]
+
+{ data = data, size = size, buffer = buffer, text = text, join = join, slice = slice,
+  find = find, replace = replace, routines = routines }

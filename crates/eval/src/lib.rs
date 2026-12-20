@@ -1,3 +1,6 @@
+mod native;
+pub use native::executable;
+
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
     ItemKind, Pattern,
@@ -43,6 +46,7 @@ type Env = BTreeMap<String, Rc<Value>>;
 enum Value {
     Nat(BigUint),
     Str(ContextText),
+    Image(Rc<Vec<u8>>, u32),
     Seq(Rc<VecDeque<Value>>),
     Rec(Env),
     Closure(Rc<Locals>, T),
@@ -86,6 +90,7 @@ impl Value {
     fn show(&self) -> String {
         match self {
             Nat(n) => n.to_string(),
+            Image(image, _) => format!("<ELF x86_64: {} bytes>", image.len()),
             Str(_) => self
                 .plain()
                 .map_or_else(|_| "<contextual text>".into(), |s| format!("{s:?}")),
@@ -229,6 +234,8 @@ impl Machine {
                     return self.eliminate(&rec, &args[rec.implicit..end], value);
                 }
                 match (n.as_str(), args.as_slice()) {
+                    ("linuxX86_64", [arity, functions]) => native::compile(arity, functions),
+                    ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
                     ("drv" | "package", [r]) => {
                         let Seq(vs) = r.field("args")? else {
                             bail!("expected args list")
@@ -347,6 +354,8 @@ impl Machine {
                             | "merge"
                             | "overlay"
                             | "override"
+                            | "linuxX86_64"
+                            | "imageChunks"
                             | "listCons"
                             | "divide"
                             | "foldList"

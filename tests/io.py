@@ -35,12 +35,9 @@ def worker(name, *args):
 
 def test(cli, root):
     builder = root / 'builder'
-    source, *args = json.loads(subprocess.check_output([cli, 'eval', 'tests/actions.nk']))
-    assert '$(literal)' not in source and '@key@' not in source
-    cpp = root / 'build.cc'
-    cpp.write_text(source)
-    subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-IStd',
-                    'Std/posix.cc', cpp, '-o', builder], check=True)
+    args = json.loads(subprocess.check_output([cli, 'native', 'tests/actions.nk', '--output', builder]))
+    image = builder.read_bytes()
+    assert image.startswith(b'\x7fELF') and b'$(literal)' not in image and b'@key@' not in image
     for cores, fail in [(2, 'no'), (1, 'no'), (2, 'yes')]:
         work = root / f'{cores}-{fail}'
         work.mkdir()
@@ -77,9 +74,55 @@ def test(cli, root):
         assert (work / 'source').read_text() == '@key@'
 
 
+def check_files(cli, root):
+    work = root / 'files'
+    docs = work / 'docs'
+    docs.mkdir(parents=True)
+    payload = bytes(range(256)) * 257 + b'\0xxxxzxx'
+    (work / 'input').write_bytes(payload)
+    (docs / 'keep me').write_bytes(payload)
+    (docs / 'empty').touch()
+    (docs / 'discard9a.tmp').touch()
+    (docs / 'nested').mkdir()
+    (docs / 'escape').symlink_to(work / 'input')
+    builder = root / 'copy'
+    command = [cli, 'native', 'tests/native-files.nk', '--output', builder]
+    args = json.loads(subprocess.check_output(command, env={'PATH': ''}))
+    image = builder.read_bytes()
+    assert args == json.loads(subprocess.check_output(command, env={'PATH': ''}))
+    assert image == builder.read_bytes()
+    for cores in ['2', '0', 'invalid']:
+        out = work / cores
+        subprocess.run([builder, *args], cwd=work, env={'out': str(out), 'NIX_BUILD_CORES': cores},
+                       check=True, timeout=10)
+        for path in ['first', 'second', 'original', 'bin/tool', 'docs/keep me', 'links/relative']:
+            assert (out / path).read_bytes() == payload
+        assert (out / 'shorter').read_bytes() == payload.replace(b'xx', b'')
+        assert (out / 'third').read_bytes() == b''
+        assert (out / 'links/relative').readlink() == Path('../original')
+        assert (out / 'bin/tool').samefile(out / 'bin/alias')
+        assert (out / 'bin/tool').stat().st_mode & 0o777 == 0o755
+        assert not (out / 'original').stat().st_mode & 0o111
+        assert sorted(f.name for f in (out / 'docs').iterdir()) == ['empty', 'keep me']
+
+
+def check_standalone(cli, root):
+    program = root / 'standalone'
+    command = [cli, 'native', 'examples/native.nk', '--output', program]
+    assert json.loads(subprocess.check_output(command, env={'PATH': ''})) == []
+    assert subprocess.check_output([program], env={}) == b'Hello, Naktam!\n'
+    # Failed compilation must not overwrite an existing program.
+    bad = root / 'bad.nk'
+    bad.write_text('main = True')
+    assert subprocess.run([cli, 'native', bad, '--output', program], capture_output=True).returncode != 0
+    assert subprocess.check_output([program], env={}) == b'Hello, Naktam!\n'
+
+
 if __name__ == '__main__':
     if Path(sys.argv[0]).name == 'worker.py':
         worker(*sys.argv[1:])
     else:
         with TemporaryDirectory() as tmp:
             test(sys.argv[1], Path(tmp))
+            check_standalone(sys.argv[1], Path(tmp))
+            check_files(sys.argv[1], Path(tmp))

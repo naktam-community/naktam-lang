@@ -291,6 +291,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "naktam-core",
+ "naktam-native",
  "naktam-verify",
  "num-bigint",
  "serde",
@@ -307,6 +308,13 @@ dependencies = [
  "naktam-syntax",
  "naktam-verify",
  "serde_json",
+]
+
+[[package]]
+name = "naktam-native"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

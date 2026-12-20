@@ -27,3 +27,6 @@ inductList : {a : Type} -> (p : List a -> Prop) -> p [] -> ((x : a) -> (xs : Lis
 transport : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Type) -> (x === y) -> p x -> p y
 rewrite : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Prop) -> (x === y) -> p x -> p y
 cast : {a : Type} -> {b : Type} -> (a === b) -> a -> b
+NativeImage : Type
+linuxX86_64 : Nat -> List { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } } -> NativeImage
+imageChunks : NativeImage -> List Text

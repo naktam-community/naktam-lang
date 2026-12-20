@@ -210,6 +210,22 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         if native {
             let program = &nodes[builder[0]["Output"]["Node"].as_u64().unwrap() as usize];
             assert_eq!(program["name"], format!("{name}-builder"));
+            let chunks = program["args"].as_array().unwrap();
+            let mut image = Vec::new();
+            for chunk in chunks {
+                let encoded = chunk[0]["Literal"].as_str().unwrap();
+                assert!(encoded.len() <= 65536 && encoded.len() % 4 == 0);
+                for b in encoded.as_bytes().as_chunks::<4>().0 {
+                    assert_eq!(&b[..2], br"\x");
+                    image.push(
+                        u8::from_str_radix(std::str::from_utf8(&b[2..]).unwrap(), 16).unwrap(),
+                    );
+                }
+            }
+            assert!(image.starts_with(b"\x7fELF\x02\x01"));
+            for needle in ["/nix/store/", ".tar.", "g++", "#include", "genericBuild"] {
+                assert!(!image.windows(needle.len()).any(|w| w == needle.as_bytes()));
+            }
             assert!(
                 program["builder"]
                     .as_array()
@@ -225,15 +241,6 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         assert_eq!(node(name)["env"]["stdenv"].is_null(), native);
     }
     // Native builds should not fall back to configure, Make or genericBuild.
-    let code = |name: &str| {
-        let program = &nodes[node(name)["builder"][0]["Output"]["Node"].as_u64().unwrap() as usize];
-        program["args"][0]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|part| part["Literal"].as_str().unwrap())
-            .collect::<String>()
-    };
     let native_args = |name: &str| {
         let args: Vec<String> = node(name)["args"]
             .as_array()
@@ -266,9 +273,6 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                     .collect()
             })
             .collect();
-        let source = code(name);
-        assert_eq!(source.matches("ARG").count(), args.len() + 1); // one macro definition
-        assert!(!source.contains("/nix/store/") && !source.contains(".tar."));
         assert!(args.iter().any(|a| a == "<source>"));
         assert!(!args.iter().any(|a| matches!(
             a.as_str(),
@@ -306,28 +310,19 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert!(!deflate.iter().any(|a| a == "./lib/arm/cpu_features.c"));
     // The installed gzip program uses its own archive. Only test helpers and
     // the eight test cases can see the comparison library from zlib.
-    let mut tests = Vec::new();
-    let source = code("libdeflate");
-    let mut data = deflate.as_slice();
-    // In the generated function every ARG occurrence has exactly one data slot.
-    for line in source.split_once("char **argv) {").unwrap().1.lines() {
-        let (values, rest) = data.split_at(line.matches("ARG").count());
-        data = rest;
-        if !line.contains("run({") {
-            continue;
-        }
-        if values[0] == "gcc" && values[1] == "-o" {
-            assert!(values.iter().any(|a| a.ends_with("/lib/libdeflate.a")));
-            assert_eq!(
-                values.iter().any(|a| a == "<zlib>/lib/libz.a"),
-                values[2] != "./libdeflate-gzip"
-            );
-        }
-        if values[0].starts_with("./test_") {
-            tests.push(values[0].as_str());
-        }
+    let links: Vec<_> = deflate
+        .split(|a| a == "gcc")
+        .filter(|args| args.first().is_some_and(|s| s == "-o"))
+        .collect();
+    assert_eq!(links.len(), 11);
+    for values in links {
+        assert!(values.iter().any(|a| a.ends_with("/lib/libdeflate.a")));
+        assert_eq!(
+            values.iter().any(|a| a == "<zlib>/lib/libz.a"),
+            values[1] != "./libdeflate-gzip"
+        );
     }
-    assert!(data.is_empty());
+    let tests = &deflate[deflate.len() - 8..];
     assert_eq!(
         tests,
         [
@@ -342,10 +337,8 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         ]
     );
     let tree = native_args("tree");
-    assert_eq!(code("tree").matches("Pool pool").count(), 1);
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
-    assert_eq!(code("tree").matches("write_bytes(output").count(), 1);
     let which = native_args("which");
     assert_eq!(which.iter().filter(|a| *a == "-std=gnu23").count(), 3);
     assert!(which.iter().any(|a| a == r#"-DVERSION="2.25""#));
@@ -396,8 +389,6 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert_eq!(ogg.iter().filter(|a| *a == "-shared").count(), 1);
     assert!(!ogg.iter().any(|a| a == "ar" || a == "cmake"));
     let zlib = native_args("zlib");
-    assert_eq!(code("zlib").matches("Pool pool").count(), 1);
-    assert_eq!(code("zlib").matches("pool.join()").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-fPIC").count(), 15);
     assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-shared").count(), 1);

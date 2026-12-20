@@ -136,7 +136,7 @@ args = json.load(sys.stdin)["nodes"][0]["args"]
 subprocess.run(["bash", *("".join(p["Literal"] for p in arg) for arg in args)], check=True)'
 )
 
-# Compile and run a staged program against the same POSIX primitives as Nix.
+# Compile and run a staged program with the same Linux ELF backend as Nix.
 python3 tests/io.py "$cli"
 
 # A single store input and no shell: Nix must rewrite the output placeholder
