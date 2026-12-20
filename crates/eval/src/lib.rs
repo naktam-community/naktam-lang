@@ -414,7 +414,11 @@ impl<'p> Machine<'p> {
                         value.plain_str()?.starts_with(prefix.plain_str()?.as_ref()),
                     )),
                     (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
-                        let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
+                        let body = match compare {
+                            Closure(_, body) => Some(*body),
+                            _ => None,
+                        };
+                        let same = compact::compare_pairs(xs.iter(), ys.iter(), body, |x, y| {
                             let partial = self.apply(compare.clone(), x.clone())?;
                             match self.apply(partial, y.clone())? {
                                 Ctor(n, 0, _) if n == "True" => Ok(true),

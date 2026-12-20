@@ -204,6 +204,10 @@ fn compact_list_comparison_agrees_with_ordinary_recursion() {
         r#"{definitions}
 eq : Nat -> Nat -> Bool
 eq = x => y => x == y
+short : (x : Nat) -> list eq [x] [0, 1] === False
+short = x => Refl
+long : (x : Nat) -> ([0, 1] == [x]) === False
+long = x => Refl
 same : (xs : List Nat) -> (ys : List Nat) -> Bool
 same = xs => ys => list eq xs ys == (xs == ys)
 cases = [same [] [], same [1] [], same [] [1], same [1, 2] [1, 2], same [1, 2] [1, 3]]
@@ -212,7 +216,7 @@ ok = Refl
 main = cases"#
     );
     assert_eq!(eval(&src), "[True, True, True, True, True]");
-    let xs = (0..512)
+    let xs = (0..4100)
         .map(|i| i.to_string())
         .collect::<Vec<_>>()
         .join(",");
@@ -227,6 +231,25 @@ main = cases"#
         "True"
     );
     reject("main = { x = 1 } == { x = 1 }", "computational equality");
+}
+
+#[test]
+fn unequal_lengths_skip_contextual_text_in_both_list_implementations() {
+    let defs = include_str!("../../verify/src/compare.nk");
+    for test in ["xs == ys", "list (x => y => x == y) xs ys"] {
+        let src = format!(
+            r#"{defs}
+recipe = drv {{ name = "p", system = "os", builder = "x", args = [] }}
+xs = [recipe.out]
+ys = ["a", "b"]
+main = {test}"#
+        );
+        assert_eq!(eval(&src), "False");
+        let equal_length = src.replace(r#"["a", "b"]"#, r#"["a"]"#);
+        let v = verify(naktam_db::compile(equal_length, vec![]).unwrap()).unwrap();
+        let err = naktam_eval::evaluate(&v).unwrap_err();
+        assert!(format!("{err:#}").contains("context-free text"), "{err:#}");
+    }
 }
 
 #[test]

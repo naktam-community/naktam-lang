@@ -86,6 +86,11 @@ impl Checker {
     }
     // Compute only on canonical inputs. A stuck eliminator is neutral, never a proof.
     fn reduce(&self, t: &Term, depth: usize, fuel: &mut Fuel) -> Term {
+        // Atomic literals cannot reduce or contain metas. Traversing a flat
+        // literal list should not consume the budget for its enclosing call.
+        if matches!(t, Nat(_) | Text(_)) {
+            return t.clone();
+        }
         if depth >= 96 || fuel.steps == 0 {
             return self.zonk(t);
         }
@@ -164,14 +169,19 @@ impl Checker {
                         && let [_, compare, List(left), List(right)] = xs.as_slice()
                         && self.defs.get(n).is_some_and(compact::list_comparison)
                     {
-                        let result = compact::compare_pairs(left.iter(), right.iter(), |x, y| {
-                            let test = compare.clone().app(x.clone()).app(y.clone());
-                            match fuel.element(|f| self.reduce(&test, depth + 1, f)).named() {
-                                ("True", []) => Ok(true),
-                                ("False", []) => Ok(false),
-                                _ => Err(()),
-                            }
-                        });
+                        let result = compact::compare_pairs(
+                            left.iter(),
+                            right.iter(),
+                            Some(compare),
+                            |x, y| {
+                                let test = compare.clone().app(x.clone()).app(y.clone());
+                                match fuel.element(|f| self.reduce(&test, depth + 1, f)).named() {
+                                    ("True", []) => Ok(true),
+                                    ("False", []) => Ok(false),
+                                    _ => Err(()),
+                                }
+                            },
+                        );
                         return match result {
                             Ok(true) => c("True"),
                             Ok(false) => c("False"),

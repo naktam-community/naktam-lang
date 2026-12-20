@@ -125,6 +125,15 @@ fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
         n.clone(),
     );
     assert_eq!(env.nf(&stuck), stuck);
+    // Only the library wrapper gets to skip a neutral comparator on a
+    // length mismatch. The worker must still inspect the common prefix.
+    let mut unequal = stuck.clone();
+    let App(_, args) = &mut unequal else { panic!() };
+    let List(rhs) = &mut args[3] else { panic!() };
+    rhs.push(n.clone());
+    let guarded = call("#cmp.list", args.clone());
+    assert_eq!(env.nf(&unequal), unequal);
+    assert_eq!(env.nf(&guarded), c("False"));
     let never = Lam(
         env.id(),
         "x".into(),
@@ -145,6 +154,12 @@ fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
     right[0].1 = c("False");
     assert!(!list_comparison(body));
     assert_eq!(env.nf(&compare(c("#cmp.nat"), n.clone(), n)), c("False"));
+    // The guard also calls the worker, so its changed base case matters.
+    let empty = call(
+        "#cmp.list",
+        [c("Nat"), c("#cmp.nat"), List(vec![]), List(vec![])],
+    );
+    assert_eq!(env.nf(&empty), c("False"));
 }
 
 #[test]

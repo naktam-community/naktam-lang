@@ -19,11 +19,18 @@ option = eq => \{
   Some x => \{ None => False; Some y => eq x y; };
 }
 
-list : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
-list = eq => \{
+pairs : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+pairs = eq => \{
   ListNil => \{ ListNil => True; ListCons y ys => False; };
   ListCons x xs => \{
     ListNil => False;
-    ListCons y ys => \{ True => list eq xs ys; False => False; } (eq x y);
+    ListCons y ys => \{ True => pairs eq xs ys; False => False; } (eq x y);
   };
 }
+
+-- Unequal lengths decide the result without inspecting any element.
+list : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+list = eq => xs => ys => \{
+  True => pairs eq xs ys;
+  False => False;
+} (pairs (x => y => True) xs ys)

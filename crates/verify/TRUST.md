@@ -328,16 +328,20 @@ The collection comparators take an ordinary function argument; replay checks
 that argument even for empty collections. Unsupported types have no default
 comparator. Neither `==` nor `!=` is a core proof or typing rule.
 
-For literal lists, conversion and evaluation recognize the checked recursive
-body and use a [shared loop](../core/src/compact.rs). It compares lengths
-first and applies the supplied comparator at each position, stopping on a
-mismatch. Conversion gives the outermost loop a small fixed allowance per
-position for ordinary computation. Nested comparisons cannot renew that
-allowance. A neutral element comparison stays stuck; unequal
-lengths suffice even for lists containing neutral elements. The recognizer
-and this shortcut are trusted. A changed body falls back to ordinary
-recursion. Tests compare the loop with an unoptimized copy, not just with
-the other consumer of the same loop.
+The checked `list` wrapper first calls `pairs` with `x => y => True` to
+test length alone. Only equal lengths need the actual element comparator.
+This ordering matters for neutral comparisons and contextual text. It is
+part of the library, not an extra conversion rule for unequal lengths.
+
+For literal lists, conversion and evaluation recognize the recursive `pairs`
+body and use a [shared loop](../core/src/compact.rs). The exact constant-true
+callback allows a direct length check. Otherwise the loop must visit the
+common prefix in order, propagating a mismatch, stuck test or error before
+deciding by length. A changed body falls back to ordinary recursion. Atomic
+`Nat` and `Text` literals need no reduction fuel. Conversion gives only the
+outermost loop a small fixed allowance per position for ordinary computation.
+The recognizer and shortcut are trusted. Tests compare the loop with an
+unoptimized copy, not just with the other consumer of the same loop.
 
 The remaining [scalar operations](src/scalars.nk) test a prefix and concatenate
 a `List Text`. The text comparator takes the prefix test as an argument and

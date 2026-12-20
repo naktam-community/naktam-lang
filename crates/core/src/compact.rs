@@ -68,7 +68,7 @@ pub fn quotient(x: &BigUint, n: &BigUint, left: &BigUint) -> Option<BigUint> {
     })
 }
 
-pub const LIST_COMPARE: &str = "#cmp.list";
+pub const LIST_COMPARE: &str = "#cmp.pairs";
 
 // Recognize the checked two-list recursion before substituting the compact
 // loop. Names alone do not justify a shortcut. A different implementation
@@ -113,20 +113,26 @@ pub fn list_comparison(body: &Term) -> bool {
     recognize(body) == Some(true)
 }
 
-// No recursion on the length of the input. The caller still applies the
-// actual comparator and propagates neutral results or execution errors.
+// For the exact constant callback in the length pass, no element can
+// affect the answer. Otherwise visit the common prefix before deciding
+// from the lengths: a neutral element or evaluation error must propagate.
 pub fn compare_pairs<T, E>(
     left: impl ExactSizeIterator<Item = T>,
     right: impl ExactSizeIterator<Item = T>,
+    comparator: Option<&Term>,
     mut compare: impl FnMut(T, T) -> Result<bool, E>,
 ) -> Result<bool, E> {
-    if left.len() != right.len() {
-        return Ok(false);
+    let equal_length = left.len() == right.len();
+    if let Some(Lam(_, _, rest)) = comparator
+        && let Lam(_, _, body) = &**rest
+        && matches!(&**body, Const(n) if n == "True")
+    {
+        return Ok(equal_length);
     }
     for (x, y) in left.zip(right) {
         if !compare(x, y)? {
             return Ok(false);
         }
     }
-    Ok(true)
+    Ok(equal_length)
 }
