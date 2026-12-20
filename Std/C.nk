@@ -5,6 +5,8 @@
 
 -- The driver is resolved in the build environment. Its declared target
 -- is preserved through compilation and checked again when linking.
+Language ::= { C : Language; Cxx : Language; }
+CxxStandard ::= { Cxx17 : CxxStandard; GnuCxx17 : CxxStandard; GnuCxx20 : CxxStandard; }
 Standard ::= { C99 : Standard; C11 : Standard; C17 : Standard; GNU11 : Standard; GNU17 : Standard; GNU23 : Standard; }
 Definition ::= { Define : Text -> Definition; DefineAs : Text -> Text -> Definition; }
 
@@ -14,17 +16,35 @@ standardFlag = \{ C99 => "-std=c99"; C11 => "-std=c11"; C17 => "-std=c17"; GNU11
 defineFlag : Definition -> Text
 defineFlag = \{ Define key => "-D${key}"; DefineAs key value => "-D${key}=${value}"; }
 
-Options : Type
-Options = { standard : Standard, definitions : List Definition, flags : List Text }
+Settings : Type -> Type
+Settings = s => { standard : s, definitions : List Definition, flags : List Text }
+Options = Settings Standard
+CxxOptions = Settings CxxStandard
 
 defaults : Options
 defaults = { standard = C11, definitions = [], flags = [] }
 
-Compiler : T.Platform -> Type
-Compiler target ::= { Driver : P.Path P.Search P.Executable -> Options -> Compiler target; }
+cxxDefaults : CxxOptions
+cxxDefaults = { standard = Cxx17, definitions = [], flags = [] }
+
+-- Preserve the language even after lowering the driver options. A C link
+-- must not silently omit the C++ runtime needed by a C++ translation unit.
+Frontend : T.Platform -> Language -> Type
+Frontend target lang ::= { Driver : Process.Command P.Search -> Frontend target lang; }
+Compiler = target => Frontend target C
+CxxCompiler = target => Frontend target Cxx
+
+options : {s : Type} -> (s -> Text) -> Settings s -> List Text
+options = flag => opts => L.concat [[flag opts.standard], opts.flags, L.map defineFlag opts.definitions]
 
 compiler : (target : T.Platform) -> P.Path P.Search P.Executable -> Options -> Compiler target
-compiler = target => tool => options => Driver tool options
+compiler = target => exe => opts => Driver (Process.command exe (options standardFlag opts))
+
+cxxFlag : CxxStandard -> Text
+cxxFlag = \{ Cxx17 => "-std=c++17"; GnuCxx17 => "-std=gnu++17"; GnuCxx20 => "-std=gnu++20"; }
+
+cxxCompiler : (target : T.Platform) -> P.Path P.Search P.Executable -> CxxOptions -> CxxCompiler target
+cxxCompiler = target => exe => opts => Driver (Process.command exe (options cxxFlag opts))
 
 -- Derive both paths from one translation unit. Keep the directory so that
 -- two source directories can contain the same basename.
@@ -33,30 +53,40 @@ Source ::= { Unit : P.Path P.Work P.Directory -> Text -> Source; }
 -- Ordinary code makes no promise about relocation. Only compilePIC can
 -- supply the stronger guarantee needed for a shared object.
 Relocation ::= { Ordinary : Relocation; PIC : Relocation; }
-Code : T.Platform -> Relocation -> Type
-Code target mode ::= { Compiled : Compiler target -> Source -> Code target mode; }
+Translation : T.Platform -> Language -> Relocation -> Type
+Translation target lang mode ::= { Compiled : Frontend target lang -> Source -> Translation target lang mode; }
 
-Object : T.Platform -> Type
+-- Keep the C-only aliases for libraries and program suites.
+Code = target => Translation target C
 Object = target => Code target Ordinary
+CxxObject = target => Translation target Cxx Ordinary
 
-compile : {target : T.Platform} -> Compiler target -> Source -> Object target
+compile : {target : T.Platform} -> {lang : Language}
+        -> Frontend target lang -> Source -> Translation target lang Ordinary
 compile = cc => src => Compiled cc src
 
-compilePIC : {target : T.Platform} -> Compiler target -> Source -> Code target PIC
+compilePIC : {target : T.Platform} -> {lang : Language}
+           -> Frontend target lang -> Source -> Translation target lang PIC
 compilePIC = cc => src => Compiled cc src
 
-sourcePath : {target : T.Platform} -> {mode : Relocation} -> Code target mode -> P.Path P.Work P.File
-sourcePath = \{ Compiled _ (Unit dir stem) => P.file dir "${stem}.c"; }
+suffix : Language -> Text
+suffix = \{ C => "c"; Cxx => "cc"; }
+
+sourcePath : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+           -> Translation target lang mode -> P.Path P.Work P.File
+sourcePath = \{ Compiled _ (Unit dir stem) => P.file dir "${stem}.${suffix lang}"; }
 
 -- PIC objects go in a separate directory but keep their original member
 -- names in ar archives. Relative source directories remain distinct.
-objectDir : {target : T.Platform} -> {mode : Relocation} -> Code target mode -> P.Path P.Work P.Directory
+objectDir : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+          -> Translation target lang mode -> P.Path P.Work P.Directory
 objectDir = \{ Compiled _ (Unit dir _) =>
   (\{ Ordinary => dir; PIC => P.dir dir ".pic"; }) mode; }
 
-objectPath : {target : T.Platform} -> {mode : Relocation} -> Code target mode -> P.Path P.Work P.File
+objectPath : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+           -> Translation target lang mode -> P.Path P.Work P.File
 objectPath = obj => {
-  basename : Code target mode -> Text = \{ Compiled _ (Unit _ stem) => "${stem}.o"; };
+  basename : Translation target lang mode -> Text = \{ Compiled _ (Unit _ stem) => "${stem}.o"; };
   P.file (objectDir obj) (basename obj)
 }
 
@@ -79,40 +109,47 @@ outputLibrary = target => file => Installed file
 outputShared : (target : T.Platform) -> P.Path P.Output P.Directory -> Text -> Library target
 outputShared = target => dir => name => Runtime dir name
 
-Executable : T.Platform -> Type
-Executable target ::= {
-  Linked : Compiler target -> P.Path P.Work P.Executable
-         -> Object target -> List (Object target) -> List (Library target) -> Executable target;
+Binary : T.Platform -> Language -> Type
+Binary target lang ::= {
+  Linked : Frontend target lang -> P.Path P.Work P.Executable
+         -> Translation target lang Ordinary -> List (Translation target lang Ordinary) -> List (Library target)
+         -> Binary target lang;
 }
 
--- A link needs at least one object. All inputs must agree on the target.
-link : {target : T.Platform} -> Compiler target -> P.Path P.Work P.Executable
-     -> Object target -> List (Object target) -> List (Library target) -> Executable target
+Executable = target => Binary target C
+
+-- A link needs at least one object. All objects must agree on target and language.
+link : {target : T.Platform} -> {lang : Language} -> Frontend target lang -> P.Path P.Work P.Executable
+     -> Translation target lang Ordinary -> List (Translation target lang Ordinary) -> List (Library target)
+     -> Binary target lang
 link = cc => output => first => rest => libs => Linked cc output first rest libs
 
-executable : {target : T.Platform} -> Executable target -> P.Path P.Work P.Executable
+executable : {target : T.Platform} -> {lang : Language} -> Binary target lang -> P.Path P.Work P.Executable
 executable = \{ Linked _ path _ _ _ => path; }
 
-objects : {target : T.Platform} -> Executable target -> List (Object target)
+objects : {target : T.Platform} -> {lang : Language}
+        -> Binary target lang -> List (Translation target lang Ordinary)
 objects = \{ Linked _ _ first rest _ => listCons first rest; }
 
--- Only this interpreter turns the typed plan into driver arguments.
-tool : {target : T.Platform} -> Compiler target -> P.Path P.Search P.Executable
-tool = \{ Driver exe _ => exe; }
+-- The link uses the same driver executable, not the compile-only options.
+tool : {target : T.Platform} -> {lang : Language} -> Frontend target lang -> P.Path P.Search P.Executable
+tool = \{ Driver cmd => cmd.executable; }
 
 relocationFlags : Relocation -> List Text
 relocationFlags = \{ Ordinary => []; PIC => ["-fPIC"]; }
 
-driver : {target : T.Platform} -> {mode : Relocation} -> Code target mode -> Process.Command P.Search
-driver = \{ Compiled (Driver tool opts) _ => Process.command tool
-  (L.concat [[standardFlag opts.standard], opts.flags, L.map defineFlag opts.definitions, relocationFlags mode]); }
+driver : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+       -> Translation target lang mode -> Process.Command P.Search
+driver = \{ Compiled (Driver cmd) _ => Process.append cmd (relocationFlags mode); }
 
-compileCommand : {target : T.Platform} -> {mode : Relocation} -> Code target mode -> Process.Command P.Search
+compileCommand : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+               -> Translation target lang mode -> Process.Command P.Search
 compileCommand = obj => Process.append (driver obj)
   ["-c", "-o", P.render (objectPath obj), P.render (sourcePath obj)]
 
-compilePlan : {target : T.Platform} -> {mode : Relocation}
-            -> Code target mode -> List (Code target mode) -> Task.Plan (Process.Command P.Search)
+compilePlan : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+            -> Translation target lang mode -> List (Translation target lang mode)
+            -> Task.Plan (Process.Command P.Search)
 compilePlan = first => rest => {
   jobs = Task.parallelBy (obj => P.render (objectPath obj)) first rest;
   prepare : Relocation -> List (Process.Command P.Search) = \{
@@ -123,8 +160,9 @@ compilePlan = first => rest => {
   L.append (Task.serial (prepare mode)) (Task.map compileCommand jobs)
 }
 
-compileCommands : {target : T.Platform} -> {mode : Relocation}
-                -> Code target mode -> List (Code target mode) -> List (Process.Command P.Search)
+compileCommands : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+                -> Translation target lang mode -> List (Translation target lang mode)
+                -> List (Process.Command P.Search)
 compileCommands = first => rest => Task.flatten (compilePlan first rest)
 
 libraryArgs : {target : T.Platform} -> Library target -> List Text
@@ -134,24 +172,28 @@ libraryArgs = \{
   Runtime dir name => ["-Xlinker", "-rpath", "-Xlinker", B.destination dir, B.destination (P.file dir name)];
 }
 
-linkCommand : {target : T.Platform} -> Executable target -> Process.Command P.Search
-linkCommand = \{ Linked (Driver tool _) output first rest libraries => {
+linkCommand : {target : T.Platform} -> {lang : Language} -> Binary target lang -> Process.Command P.Search
+linkCommand = \{ Linked cc output first rest libraries => {
   files = L.map (obj => P.render (objectPath obj)) (listCons first rest);
-  Process.command tool (L.concat [["-o", P.render output], files, L.concat (L.map libraryArgs libraries)])
+  Process.command (tool cc) (L.concat [["-o", P.render output], files, L.concat (L.map libraryArgs libraries)])
 }; }
 
-schedule : {target : T.Platform} -> Executable target -> Task.Plan (Process.Command P.Search)
+schedule : {target : T.Platform} -> {lang : Language} -> Binary target lang -> Task.Plan (Process.Command P.Search)
 schedule = exe => {
-  compileAll : Executable target -> Task.Plan (Process.Command P.Search) = \{
+  compileAll : Binary target lang -> Task.Plan (Process.Command P.Search) = \{
     Linked _ _ first rest _ => compilePlan first rest;
   };
   L.append (compileAll exe) (Task.serial [linkCommand exe])
 }
 
-commands : {target : T.Platform} -> Executable target -> List (Process.Command P.Search)
+commands : {target : T.Platform} -> {lang : Language} -> Binary target lang -> List (Process.Command P.Search)
 commands = exe => Task.flatten (schedule exe)
 
 {
+  Language = Language, C = C, Cxx = Cxx, Frontend = Frontend, Translation = Translation, Binary = Binary,
+  CxxStandard = CxxStandard, Cxx17 = Cxx17, GnuCxx17 = GnuCxx17, GnuCxx20 = GnuCxx20,
+  CxxOptions = CxxOptions, cxxDefaults = cxxDefaults, CxxCompiler = CxxCompiler,
+  cxxCompiler = cxxCompiler, CxxObject = CxxObject,
   Standard = Standard, C99 = C99, C11 = C11, C17 = C17, GNU11 = GNU11, GNU17 = GNU17, GNU23 = GNU23,
   Definition = Definition, Define = Define, DefineAs = DefineAs,
   Options = Options, defaults = defaults, Compiler = Compiler, compiler = compiler,

@@ -652,3 +652,42 @@ main = {expr}"#
         reject(&src(expr), "Type mismatch");
     }
 }
+
+#[test]
+fn cxx_requires_a_matching_driver_standard_and_object_language() {
+    let src = |expr: &str| {
+        format!(
+            r#"!{{ C = "Std/C.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk",
+  P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk" }}
+host = T.Linux T.X86_64
+kit = TC.kit host ["mkdir", "cc", "c++"]
+cc = TC.compiler kit TC.CC C.defaults
+cxx = TC.cxxCompiler kit TC.CXX C.cxxDefaults
+unit = C.Unit P.work "example"
+obj = C.compile cxx unit
+out = P.executable P.work "app"
+main = {expr}"#
+        )
+    };
+    assert_eq!(
+        eval(&src(
+            "L.map Cmd.argv (C.commands (C.link cxx out obj [] []))"
+        )),
+        r#"[["c++", "-std=c++17", "-c", "-o", "./example.o", "./example.cc"], ["c++", "-o", "./app", "./example.o"]]"#
+    );
+    reject(
+        &src(r#"TC.cxxCompiler (TC.kit host ["cc", "mkdir"]) TC.CXX C.cxxDefaults"#),
+        r#"Member "c++""#,
+    );
+    for expr in [
+        "TC.compiler kit TC.CXX C.defaults",
+        "TC.cxxCompiler kit TC.CC C.cxxDefaults",
+        "TC.cxxCompiler kit TC.CXX C.defaults",
+        "override C.cxxDefaults { standard = C.GNU23 }",
+        "C.link cc out obj [] []",
+        "C.link cxx out obj [C.compile cc unit] []",
+        "C.link cxx out (C.compilePIC cxx unit) [] []",
+    ] {
+        reject(&src(expr), "Type mismatch");
+    }
+}

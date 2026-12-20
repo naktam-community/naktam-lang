@@ -1,5 +1,5 @@
 !{
-  Linux = "Linux.nk", ELF = "Std/ELF.nk",
+  Linux = "Linux.nk", Runtime = "Runtime.nk", ELF = "Std/ELF.nk",
   A = "Std/Action.nk", Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk",
   L = "Std/List.nk", P = "Std/Path.nk", Task = "Std/Task.nk", Process = "Std/Process.nk",
 }
@@ -11,6 +11,8 @@ DataFile = { source : P.Path P.Work P.File, destination : P.Path P.Output P.File
 
 Resource ::= {
   Copy : DataFile -> Resource;
+  Script : P.Path P.Work P.File -> P.Path P.Output P.Executable -> Resource;
+  Symlink : P.Path P.Output P.File -> P.Path P.Output P.File -> Resource;
   Manual : DataFile -> Resource;
   Document : P.Path P.Output P.File -> Text -> Resource;
   Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Resource;
@@ -22,6 +24,8 @@ tool = exe => args => A.run (Process.command exe args)
 installResource : Resource -> List A.Action
 installResource = \{
   Copy file => [A.Install file.source file.destination];
+  Script src dest => [A.InstallScript src dest];
+  Symlink src dest => [A.Symlink src dest];
   Manual file => [A.Install file.source file.destination,
     tool Linux.gzip ["-n", "-f", "--", B.destination file.destination]];
   Document dest text => [A.Write dest text];
@@ -34,10 +38,26 @@ publish = name => src => {
   [ELF.install exe, ELF.shrink Linux.kit exe, ELF.strip Linux.kit exe]
 }
 
-schedule : Text -> C.Executable host -> List Resource -> Task.Plan A.Action
-schedule = name => exe => files => {
+-- A test script is source data, never a shell command string. Run it only
+-- after the link succeeds and before publishing anything to the output.
+Check ::= { SuiteScript : P.Path P.Work P.File -> List Text -> Check; }
+
+check : (helpers : List Text) -> ?{Requires (listCons "bash" helpers) Runtime.checkTools}
+      -> P.Path P.Work P.File -> List Text -> Check
+check = helpers => script => args => SuiteScript script args
+
+runCheck : Runtime.Runtime host Linux.tools -> Check -> A.Action
+runCheck = engine => \{ SuiteScript script args => {
+  dir = Runtime.checkPath engine;
+  cmd = Process.command (P.executable dir "bash") (listCons (P.render script) args);
+  A.Execute cmd [A.Set "PATH" (P.render dir)]
+}; }
+
+schedule : Runtime.Runtime host Linux.tools -> Text -> {lang : C.Language} -> C.Binary host lang
+         -> List Check -> List Resource -> Task.Plan A.Action
+schedule = engine => name => exe => checks => files => {
   install = L.append (publish name (C.executable exe)) (L.concat (L.map installResource files));
-  L.append (Task.map A.run (C.schedule exe)) (Task.serial install)
+  L.concat [Task.map A.run (C.schedule exe), Task.serial (L.map (runCheck engine) checks), Task.serial install]
 }
 
 -- Relative symlinks keep the installed directory relocatable. The same
@@ -105,6 +125,7 @@ programs = names => suite => {
 {
   Purpose = Purpose, Publish = Publish, Test = Test, BuildOnly = BuildOnly,
   Program = Program, Support = Support, noSupport = noSupport, Suite = Suite, programs = programs,
+  Check = Check, check = check, Script = Script, Symlink = Symlink,
   Resource = Resource, Copy = Copy, Manual = Manual, Document = Document, Directory = Directory,
   installResource = installResource,
   host = host, DataFile = DataFile, schedule = schedule,

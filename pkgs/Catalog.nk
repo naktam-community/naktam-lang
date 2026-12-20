@@ -65,13 +65,48 @@ gnum4 = (bash : Path.Path Path.Store Path.Executable) => override (S.plan Src.gn
   cflags = ["-Wno-error=format-security"],
 }
 
-lzip = override (S.plan Src.lzip) {
-  parallel = True, checks = S.Test,
-  backend = P.Configure ["CPPFLAGS=-DNDEBUG", "CFLAGS=-O3", "CXXFLAGS=-O3", "CXX=c++"] [],
+-- Both releases ship the same test harness interface and documentation layout.
+man1 = Path.dir (Path.dir (Path.dir Path.output "share") "man") "man1"
+docs = (name : Text) => {
+  doc = Path.dir Path.work "doc";
+  info = Path.dir (Path.dir Path.output "share") "info";
+  [Native.Manual { source = Path.file doc "${name}.1", destination = Path.file man1 "${name}.1" },
+   Native.Copy { source = Path.file doc "${name}.info", destination = Path.file info "${name}.info" }]
 }
 
-ed = (lzip : S.Artifact S.Program "lzip") => override (S.plan (Src.ed lzip)) {
-  backend = P.Configure ["CC=cc"] [], checks = S.Test,
+tests = Path.dir Path.work "testsuite"
+suite = Path.file tests "check.sh"
+versionFlag = version => C.DefineAs "PROGVERSION" "\"${version}\""
+
+lzip = {
+  src = S.nativeSource Src.lzip;
+  v = S.version src;
+  opts = override C.cxxDefaults { standard = C.GnuCxx20, flags = ["-O3"], definitions = [C.Define "NDEBUG"] };
+  cxx = Linux.cxx opts;
+  compile = stem => C.compile cxx (C.Unit Path.work stem);
+  mainDriver = Linux.cxx (override opts { definitions = listCons (versionFlag v) opts.definitions });
+  rest = L.map compile ["lzip_index", "list", "encoder_base", "encoder", "fast_encoder", "decoder"];
+  last = C.compile mainDriver (C.Unit Path.work "main");
+  exe = C.link cxx (Path.executable Path.work "lzip") (compile "arg_parser") (L.append rest [last]) [];
+  check = Native.check ["cat", "cmp", "cp", "dd", "mkdir", "mv", "rm", "touch", "wc"] suite [Path.render tests, v];
+  override (S.native src exe (docs "lzip")) { checks = [check] }
+}
+
+ed = (lzip : S.Artifact S.Program "lzip") => {
+  src = S.nativeSource (Src.ed lzip);
+  v = S.version src;
+  opts = override C.defaults { standard = C.GNU23, flags = ["-Wall", "-W", "-O2"] };
+  cc = Linux.cc opts;
+  compile = stem => C.compile cc (C.Unit Path.work stem);
+  mainDriver = Linux.cc (override opts { definitions = [versionFlag v] });
+  rest = [compile "carg_parser", compile "global", compile "io", C.compile mainDriver (C.Unit Path.work "main"),
+    compile "main_loop", compile "regex", compile "signal"];
+  exe = C.link cc (Path.executable Path.work "ed") (compile "buffer") rest [];
+  files = L.append (docs "ed") [Native.Script (Path.file Path.work "red.in") (Path.bin Path.output "red"),
+    Native.Symlink (Path.file man1 "ed.1.gz") (Path.file man1 "red.1.gz")];
+  check = Native.check ["cat", "cmp", "cp", "date", "grep", "mkdir", "mv", "rm", "sed", "sort", "touch", "wc"]
+    suite [Path.render tests, v];
+  override (S.native src exe files) { checks = [check] }
 }
 
 zlib = Zlib.plan
@@ -97,7 +132,7 @@ libvorbis = ogg => override (S.plan Src.libvorbis) {
 -- All recipes now use the same two bootstrap tools.
 build = (tools : S.NativeTools) => {
   runtime = S.runtime tools;
-  lzipPkg = S.build tools lzip;
+  lzipPkg = S.buildNative runtime lzip;
   zlibPkg = S.buildLibrary runtime zlib;
   ogg = S.buildLibrary runtime libogg;
   {
@@ -107,7 +142,7 @@ build = (tools : S.NativeTools) => {
     gnused = S.output (S.build tools gnused),
     gnum4 = S.output (S.build tools (gnum4 tools.bash)),
     lzip = S.output lzipPkg,
-    ed = S.output (S.build tools (ed lzipPkg)),
+    ed = S.output (S.buildNative runtime (ed lzipPkg)),
     zlib = S.output (S.artifact zlibPkg),
     libpng = S.output (S.build tools (libpng zlibPkg)),
     libogg = S.output (S.artifact ogg),

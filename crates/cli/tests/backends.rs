@@ -162,7 +162,20 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     let nodes = graph["nodes"].as_array().unwrap();
     let node = |name: &str| &nodes[exports[name]["Node"].as_u64().unwrap() as usize];
     assert_eq!(exports["default"], exports["hello"]);
-    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1 + 6);
+    let native_packages = [
+        "tree",
+        "which",
+        "lzip",
+        "ed",
+        "zlib",
+        "libogg",
+        "xxhash",
+        "libdeflate",
+    ];
+    assert_eq!(
+        nodes.len(),
+        2 * (exports.len() - 1) + 1 + native_packages.len()
+    );
     let runtime = nodes
         .iter()
         .position(|n| n["name"] == "naktam-runtime")
@@ -191,10 +204,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             .collect();
         assert!(url.starts_with("https://"));
         let builder = node(name)["builder"].as_array().unwrap();
-        let native = matches!(
-            name.as_str(),
-            "tree" | "which" | "zlib" | "libogg" | "xxhash" | "libdeflate"
-        );
+        let native = native_packages.contains(&name.as_str());
         if native {
             let program = &nodes[builder[0]["Output"]["Node"].as_u64().unwrap() as usize];
             assert_eq!(program["name"], format!("{name}-builder"));
@@ -236,6 +246,12 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                             text
                         } else if part["Output"] == node(name)["env"]["src"][0]["Output"] {
                             "<source>"
+                        } else if part["Output"]["Node"] == runtime {
+                            assert!(matches!(name, "ed" | "lzip"));
+                            "<runtime>"
+                        } else if name == "ed" {
+                            assert_eq!(part["Output"], exports["lzip"]);
+                            "<lzip>"
                         } else {
                             assert_eq!(name, "libdeflate");
                             assert_eq!(part["Output"], exports["zlib"]);
@@ -329,6 +345,46 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert_eq!(which.iter().filter(|a| *a == "-std=gnu23").count(), 3);
     assert!(which.iter().any(|a| a == r#"-DVERSION="2.25""#));
     assert!(!which.iter().any(|a| a.contains("getopt")));
+    for (name, driver, standard, version) in [
+        ("lzip", "c++", "-std=gnu++20", "1.26"),
+        ("ed", "cc", "-std=gnu23", "1.22.6"),
+    ] {
+        let args = native_args(name);
+        assert_eq!(args.iter().filter(|a| *a == driver).count(), 9);
+        assert_eq!(args.iter().filter(|a| *a == standard).count(), 8);
+        assert_eq!(
+            args.iter()
+                .filter(|a| a.starts_with("-DPROGVERSION="))
+                .count(),
+            1
+        );
+        let test = args
+            .iter()
+            .position(|s| s == "<runtime>/checks/bash")
+            .unwrap();
+        assert_eq!(
+            args[test..test + 6],
+            [
+                "<runtime>/checks/bash",
+                "./testsuite/check.sh",
+                "./testsuite",
+                version,
+                "PATH",
+                "<runtime>/checks"
+            ]
+        );
+        assert!(args[..test].windows(2).any(|a| a == [driver, "-o"]));
+        assert_eq!(args[test + 7], format!("./bin/{name}"));
+        if name == "ed" {
+            assert_eq!(args[1], "--use-compress-program=<lzip>/bin/lzip");
+            assert!(args.ends_with(&[
+                "./red.in".into(),
+                "./bin/red".into(),
+                "./share/man/man1/ed.1.gz".into(),
+                "./share/man/man1/red.1.gz".into()
+            ]));
+        }
+    }
     let ogg = native_args("libogg");
     assert_eq!(ogg.iter().filter(|a| *a == "-fPIC").count(), 2);
     assert_eq!(ogg.iter().filter(|a| *a == "-D_V_SELFTEST").count(), 2);
@@ -341,7 +397,6 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-shared").count(), 1);
     for (name, field, dep) in [
-        ("ed", "nativeBuildInputs", "lzip"),
         ("libpng", "propagatedBuildInputs", "zlib"),
         ("libvorbis", "propagatedBuildInputs", "libogg"),
     ] {
@@ -373,7 +428,7 @@ fn entire_catalog_needs_only_bash_and_stdenv() {
         String::from_utf8_lossy(&result.stderr)
     );
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(full["nodes"].as_array().unwrap().len(), 33);
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 35);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
     for entry in ["tree.nk", "zlib.nk"] {
         let selected = graph(entry, &["bash", "stdenv"]);
@@ -410,7 +465,7 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ R = "Runtime.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    let program = r#"!{ N = "Native.nk", R = "Runtime.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
   runtime = S.runtime tools;
@@ -440,6 +495,14 @@ main = inputs => {
         (
             "S.nativeSource (C.gnum4 tools.bash).src",
             r#"Requires ["bzip2"]"#,
+        ),
+        (
+            r#"N.check ["make"] (Path.file Path.work "tests") []"#,
+            r#"Requires ["bash", "make"]"#,
+        ),
+        (
+            "override C.lzip { executable = C.tree.executable }",
+            "Std.C.Cxx",
         ),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
         ("C.libpng ogg", r#"Installed "zlib" "z""#),
@@ -498,7 +561,7 @@ main = inputs => {
         ("S.Link (S.output (S.artifact ogg))", "found Drv"),
         (
             "override C.lzip { src = C.hello.src }",
-            r#"Source Stdenv.Program "lzip""#,
+            r#"NativeSource Stdenv.Program "lzip""#,
         ),
         (
             r#"override (C.libpng z) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,

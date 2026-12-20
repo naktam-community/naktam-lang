@@ -57,11 +57,17 @@ def compare_sources(direct, upstream, pins):
     if set(inputs[runtime]['inputs']['drvs']) != bootstrap:
         raise SystemExit('unexpected runtime bootstrap inputs')
     tools = inputs[runtime]['args'][6:]
-    expected_tools = {'cc', 'gcc', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz'}
+    split = tools.index('--checks')
+    tools, helpers = tools[:split], tools[split + 1:]
+    expected_helpers = {'bash', 'cat', 'cmp', 'cp', 'date', 'dd', 'grep', 'mkdir', 'mv', 'rm', 'sed',
+                        'sort', 'touch', 'wc'}
+    if len(helpers) != len(expected_helpers) or set(helpers) != expected_helpers:
+        raise SystemExit(f'unexpected upstream check helpers: {helpers}')
+    expected_tools = {'cc', 'gcc', 'c++', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz'}
     if len(tools) != len(expected_tools) or set(tools) != expected_tools:
         raise SystemExit(f'unexpected native tool manifest: {tools}')
     programs = set()
-    for name in ('tree', 'which', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
+    for name in ('tree', 'which', 'lzip', 'ed', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
         drv = data[Path(direct[name]).name]
         root = inputs[runtime]['env']['out']
         program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
@@ -76,6 +82,11 @@ def compare_sources(direct, upstream, pins):
                 raise SystemExit(f'{name}: missing host marker for {wrapper}')
         if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap:
             raise SystemExit(f'{name}: expected a compiled native builder and no direct pins')
+    ed = data[Path(direct['ed']).name]
+    lzip = data[Path(direct['lzip']).name]
+    if (Path(direct['lzip']).name not in ed['inputs']['drvs'] or
+            '--use-compress-program=' + lzip['env']['out'] + '/bin/lzip' not in ed['args']):
+        raise SystemExit('ed: missing native lzip extractor')
     external = {Path(dep).name for dep in deps} - set(data) - fetches - {runtime} - programs
     if external != bootstrap:
         raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
@@ -154,12 +165,24 @@ def smoke(drvs, results, cmake_drv):
     if run(['env', 'LC_ALL=C', packages['hello'] / 'bin/hello']).strip() != 'Hello, world!':
         raise SystemExit('unexpected greeting')
     # A missing compiler-wrapper target marker silently disables hardening.
-    for name, file in [('tree', 'bin/tree'), ('which', 'bin/which'), ('zlib', 'lib/libz.so'),
+    for name, file in [('tree', 'bin/tree'), ('which', 'bin/which'), ('lzip', 'bin/lzip'),
+                       ('ed', 'bin/ed'), ('zlib', 'lib/libz.so'),
                        ('libogg', 'lib/libogg.so'),
                        ('xxhash', 'bin/xxhsum'), ('libdeflate', 'bin/libdeflate-gzip')]:
         elf = run(['readelf', '-l', '-d', packages[name] / file])
         if 'GNU_RELRO' not in elf or 'BIND_NOW' not in elf:
             raise SystemExit(f'{name}: missing ELF hardening')
+    payload = b'naktam\x00lzip test\n'
+    lzip = packages['lzip'] / 'bin/lzip'
+    compressed = subprocess.check_output([lzip, '-c'], input=payload)
+    if subprocess.check_output([lzip, '-dc'], input=compressed) != payload:
+        raise SystemExit('lzip: failed compression round trip')
+    ed = packages['ed']
+    if subprocess.check_output([ed / 'bin/ed', '-s'], input=b'a\nhello\n.\n1p\nQ\n') != b'hello\n':
+        raise SystemExit('ed: unexpected editor output')
+    if (ed / 'share/man/man1/red.1.gz').readlink() != Path('ed.1.gz'):
+        raise SystemExit('ed: incorrect red manual link')
+    run([ed / 'bin/red', '--version'])
     which = packages['which'] / 'bin/which'
     with TemporaryDirectory() as tmp:
         # A space in PATH is part of the directory, not an argument separator.
@@ -174,9 +197,10 @@ def smoke(drvs, results, cmake_drv):
         found = run(['env', search, which, '--all', 'probe']).splitlines()
         if found != [str(dirs[i] / 'probe') for i in (0, 2)]:
             raise SystemExit(f'which: unexpected executable search results: {found}')
-    for doc in ('info/which.info', 'man/man1/which.1.gz'):
-        if not (packages['which'] / 'share' / doc).is_file():
-            raise SystemExit(f'which: missing {doc}')
+    for name in ('which', 'lzip', 'ed'):
+        for doc in (f'info/{name}.info', f'man/man1/{name}.1.gz'):
+            if not (packages[name] / 'share' / doc).is_file():
+                raise SystemExit(f'{name}: missing {doc}')
     tree_bin = packages['tree'] / 'bin'
     listing = json.loads(run([tree_bin / 'tree', '-J', '--noreport', tree_bin]))
     if listing[0]['contents'] != [{'type': 'file', 'name': 'tree'}]:

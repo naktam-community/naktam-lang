@@ -61,11 +61,11 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, six compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, eight compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
 [inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
-[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `NativePlan name` and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
+[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example:
 
 ```haskell
 libpng : {headers : List Text} -> ?{Requires ["zlib.h", "zconf.h"] headers}
@@ -77,14 +77,14 @@ libpng = zlib => override (S.plan Src.libpng) {
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z` and the declared headers must include both files, in any order. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Seven packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `which`, `zlib`, `libogg`, `xxhash` and `libdeflate` use the native C plans below. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. Five packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `which`, `lzip`, `ed`, `zlib`, `libogg`, `xxhash` and `libdeflate` use native C or C++ plans. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
 | `tree` | Typed C compilation, linking and installation without Make or `genericBuild` |
 | `which` | Native GNU C23 build with glibc’s `getopt_long`, three translation units and the release manual and Info file |
 | `hello`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
-| `lzip`, `ed` | A `.tar.lz` source requires `Artifact Program "lzip"`; unpacking adds the native tool dependency |
+| `lzip`, `ed` | GNU C++20 compressor, GNU C23 editor, typed `.tar.lz` extraction and upstream test suites |
 | `zlib`, `libpng`, `libdeflate` | One native static/shared build of `zlib`, propagated by `libpng` and used only by test code in `libdeflate` |
 | `libogg`, `libvorbis` | Native shared-only library, required Ogg headers and propagation of `libogg` |
 | `xxhash` | Shared library with a companion executable and installed manual |
@@ -104,7 +104,7 @@ result/bin/ed --version
 
 The port uses one `out` per recipe rather than splitting headers, manuals and libraries. It uses the final Linux stdenv even for bootstrap packages, enables strict dependencies throughout, and selects `libpng` without APNG on both sides. Cross compilation and other platforms are not covered.
 
-### A native C build without Make
+### Native C and C++ builds without Make
 
 [The `tree` recipe](pkgs/Catalog.nk) lists 13 C translation units in link order. [Std.C](Std/C.nk) models compilation and linking as pure operations. A `Unit` takes a working directory and a stem; `C.Unit P.work "main"` reads `./main.c` and produces `./main.o`. The plan stores the objects and libraries, not just a list of command lines. To inspect a small plan without a compiler or the Nix store, save this as `plan.nk` and run `naktam eval plan.nk`:
 
@@ -124,6 +124,8 @@ main = {
 
 [Std.Toolchain](Std/Toolchain.nk) checks both the tool role and the declared search path. In the example, `TC.Ar` is not a C driver and `TC.GCC` is not in the manifest. Either substitution fails before execution. The compiler requires `mkdir` because its PIC plans can create object directories. `TC.manifest kit` returns the very list used in membership proofs. The lower-level `C.compiler` is still available for custom drivers.
 
+For C++, use `TC.cxxCompiler kit TC.CXX C.cxxDefaults` with `"c++"` and `"mkdir"` in the manifest. `C.compile` then selects `.cc` rather than `.c` and `C.link` uses the C++ driver. `Frontend target lang`, `Translation target lang mode` and `Binary target lang` keep the language through linking. The C aliases still work. C and C++ standards are distinct, and a link cannot mix object languages. The library plans and companion suites are still C-only.
+
 [Native.nk](pkgs/Native.nk) produces a plan of typed actions. A generated native executable runs the plan in a single package sandbox. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
 
 ```sh
@@ -131,6 +133,8 @@ target/release/naktam graph pkgs/tree.nk bash stdenv
 target/release/naktam build pkgs/tree.nk
 result/bin/tree -J --noreport result/bin
 ```
+
+The native `lzip` → `ed` chain uses neither configure nor Make. `ed` supplies the built `lzip` executable to tar by store path, not through `PATH`. Both packages run the release’s `testsuite/check.sh` with Bash after linking and before installation. `Native.check` verifies that the declared helpers are available. Only these child processes get the runtime’s separate `checks` directory on `PATH`. The `red` script is installed executable without ELF processing, alongside its relative manual-page link.
 
 ### Static and shared libraries
 
@@ -191,7 +195,7 @@ The permissions apply to operations constructed through this library. They are *
 
 [Std.Task](Std/Task.nk) represents a `Plan a` as an ordered list of nonempty stages. `Task.serial` makes one stage per action; `Task.parallelBy key first rest` groups independent actions into one stage, falling back to serial order if two keys match. A stage must finish before the next can start. `Task.map` transforms actions without losing these boundaries. `Task.interpret` takes separate handlers for single actions and batches; `Task.flatten` gives a deterministic serial view.
 
-`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Code target mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The runtime limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
+`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Translation target lang mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The runtime limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
 
 ### Measuring build speed
 
@@ -213,7 +217,7 @@ Example local measurements at `9f18225` (before the typed process adapter) on a 
 | Warm store by derivation path, all 13 | 26 ms | 27 ms |
 | Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
 
-`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (33 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` does not build the native runtime.
+`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (35 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs the shared runtime and the two downloads, builders and builds for `lzip` and `ed`, but none of the other packages.
 
 ## Minimal grammar
 
@@ -346,14 +350,14 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Equality](Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
-| [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
+| [Std.C](Std/C.nk) | `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.ELF](Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
 | [Std.IO](Std/IO.nk) | `Effects`, `none`, `build`, `IO`, `Unit`, `Bytes`, `pure`, `bind`, `bindWith`, `join`, `weaken`, `read`, `write`, `writeWork`, `replace`, `execute`, `serial`, `parallel`, `schedule`, `compile` |
 | [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `InstallScript`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `program` |
-| [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
+| [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `cxxCompiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |
 | [Std.File](Std/File.nk) | `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |

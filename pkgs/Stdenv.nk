@@ -145,17 +145,22 @@ nativeBuild = runtime => \{ Prepared src extract => steps => {
   package (B.withEnv env recipe)
 }; }
 
-NativePlan : Text -> Type
-NativePlan = name => {
-  src : NativeSource Program name, executable : C.Executable Native.host, files : List Native.Resource,
+ProgramPlan : Text -> C.Language -> Type
+ProgramPlan = name => lang => {
+  src : NativeSource Program name, executable : C.Binary Native.host lang,
+  checks : List Native.Check, files : List Native.Resource,
 }
 
-native : {name : Text} -> NativeSource Program name -> C.Executable Native.host -> List Native.Resource -> NativePlan name
-native = src => exe => files => { src = src, executable = exe, files = files }
+NativePlan = name => ProgramPlan name C.C
 
-buildNative : Runtime.Runtime Native.host Linux.tools -> {name : Text} -> NativePlan name -> Artifact Program name
+native : {name : Text} -> {lang : C.Language} -> NativeSource Program name
+       -> C.Binary Native.host lang -> List Native.Resource -> ProgramPlan name lang
+native = src => exe => files => { src = src, executable = exe, checks = [], files = files }
+
+buildNative : Runtime.Runtime Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
+            -> ProgramPlan name lang -> Artifact Program name
 buildNative = engine => spec => Built (nativeBuild engine spec.src
-  (Native.schedule name spec.executable spec.files))
+  (Native.schedule engine name spec.executable spec.checks spec.files))
 
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
@@ -253,7 +258,7 @@ build = tools => spec => {
   LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
   NativeSource = NativeSource, nativeSource = nativeSource, version = version,
-  NativePlan = NativePlan, native = native, buildNative = buildNative,
+  NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native, buildNative = buildNative,
   runtime = runtime, NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,
 }
