@@ -7,8 +7,6 @@ extend : Text -> Type -> Schema -> Schema
 HasField : Schema -> Text -> Type -> Prop
 Missing : Schema -> Text -> Prop
 KnownMap : Type -> List Text -> Type
-Member : Text -> List Text -> Prop
-All : {a : Type} -> (a -> Prop) -> List a -> Prop
 NativeImage : Type
 linuxX86_64 : Nat -> List { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } } -> NativeImage
 imageChunks : NativeImage -> List Text

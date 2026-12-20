@@ -301,6 +301,8 @@ impl Checker {
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );
         self.assume(&host::BUILD.inspection);
+        self.list_proofs()
+            .unwrap_or_else(|e| panic!("invalid bundled list proofs: {e:#}"));
         *self = self
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
@@ -319,7 +321,7 @@ impl Checker {
                 .form(t)
                 .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
             kernel
-                .assume(n, &ty, self.fresh.get())
+                .opaque(n, &ty, self.fresh.get())
                 .unwrap_or_else(|e| panic!("invalid host signature {n}: {e:#}"));
             self.global(n, ty, None);
         }
@@ -379,18 +381,59 @@ impl Checker {
         // Keep only the replayed environment, never elaborator state or spans.
         Ok(kernel::Kernel::new(self).recheck_library(p, &lib)?)
     }
-    // Publish only opaque, erased theorems.
+    // Check the definitions while transparent, then seal them together with
+    // their theorems. This keeps symbolic goals and long manifests compact.
+    fn list_proofs(&mut self) -> anyhow::Result<()> {
+        use naktam_elab::resolve::{Resolver, declarations};
+        let mut file = naktam_syntax::parse(include_str!("list-proofs.nk"))?;
+        let mut names = declarations(&file, Some("#list"));
+        for name in ["All", "Member"] {
+            names.remove(name);
+        }
+        Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
+        self.seal(&naktam_elab::elaborate(&file, vec![])?)?;
+        // Inversion in proof replay uses these argument types.
+        let id = self.id();
+        let a = Local(id, "a".into());
+        let list = |a| call("List", [a]);
+        let all = Pi(
+            Mode::Implicit,
+            id,
+            "a".into(),
+            Box::new(c("Type")),
+            Box::new(arrow(
+                arrow(a.clone(), c("Prop")),
+                arrow(list(a), c("Prop")),
+            )),
+        );
+        let member = arrow(c("Text"), arrow(list(c("Text")), c("Prop")));
+        anyhow::ensure!(
+            self.defeq(&self.globals["All"].ty, &all),
+            "invalid All interface"
+        );
+        anyhow::ensure!(
+            self.defeq(&self.globals["Member"].ty, &member),
+            "invalid Member interface"
+        );
+        Ok(())
+    }
     fn lemmas(&mut self) -> anyhow::Result<()> {
-        let p = bundled(include_str!("lemmas.nk"))?;
-        let checked = self.checked_library(&p)?;
+        self.seal(&bundled(include_str!("lemmas.nk"))?)
+    }
+    fn seal(&mut self, p: &Program) -> anyhow::Result<()> {
+        let checked = self.checked_library(p)?;
+        let mut interface = kernel::Kernel::new(self);
         self.fresh.set(checked.fresh.get());
         for item in &p.items {
             let ItemKind::Def(name, _) = &item.kind else {
                 continue;
             };
             let ty = &checked.signatures[name];
-            let (_, result) = inductive::peel(ty.clone());
-            anyhow::ensure!(result.named().0 == "=", "{name} is not an equality lemma");
+            let sort = interface.opaque(name, ty, self.fresh.get())?;
+            anyhow::ensure!(
+                sort == c("Prop") || matches!(name.as_str(), "All" | "Member"),
+                "{name} is not a proof"
+            );
             self.global(name, ty.clone(), None);
         }
         Ok(())

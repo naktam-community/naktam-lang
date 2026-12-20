@@ -29,15 +29,18 @@ impl Kernel {
         }
     }
 
-    // A host implementation is an assumption; its signature must still be
-    // a closed type over previously admitted declarations.
-    pub(super) fn assume(&mut self, name: &str, ty: &Term, fresh: Id) -> Checked<()> {
-        ensure!(!self.env.globals.contains_key(name), "duplicate primitive");
+    // Both host assumptions and sealed definitions need a closed interface
+    // that is well formed without unfolding any opaque implementation.
+    pub(super) fn opaque(&mut self, name: &str, ty: &Term, fresh: Id) -> Checked<Term> {
+        ensure!(
+            !self.env.globals.contains_key(name),
+            "duplicate declaration"
+        );
         ensure!(!ty.metas() && ty.scoped(0), "open signature");
         self.env.fresh.set(fresh.max(self.env.fresh.get()));
-        self.form(ty)?;
+        let sort = self.form(ty)?;
         self.env.global(name, ty.clone(), None);
-        Ok(())
+        Ok(sort)
     }
 
     fn replay(&mut self, p: &Program, core: &Checker) -> Result<()> {

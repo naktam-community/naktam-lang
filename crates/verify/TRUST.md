@@ -15,9 +15,8 @@ expected proposition from the types and operands, then checks the proposed
 rule. For example:
 
 - For `p.cc`, where `p : KnownMap Drv ks`, the goal is `Member "cc" ks`.
-  A literal membership certificate supplies an index, not a copy of the list.
-  An `Element` certificate cites a local `All` premise and an element index;
-  the kernel applies that premise's predicate and compares the entire result.
+  A position selects a proof built from `here` and `there` using the **actual**
+  element. A wrong position cannot prove an unrelated key.
 - An equality chain cites local slots in order. The checker follows each edge
   from the current endpoint, checks its carrier, and checks the final endpoint.
   A local equation never becomes a conversion rule.
@@ -31,6 +30,23 @@ internal `#proof` can establish only reflexive equality by conversion.
 Conversion and evaluation ignore guard metadata; the proof table is discarded
 after replay. [Mutation tests](src/kernel/tests.rs) corrupt certificates even
 when a valid proof of the same goal exists.
+
+### List evidence
+
+[All and Member](src/list-proofs.nk) recurse on the checked `List` declaration.
+`All` uses propositions encoding truth and conjunction; `Member` uses falsity
+and disjunction with an equality at the head. During bootstrap the predicates
+are transparent while checking their introduction and projection proofs.
+After replay the checker verifies the exported types again with the bodies
+hidden. This keeps large manifests compact and prevents clients from depending
+on the encoding. `Requires` simply applies `All` to a membership predicate.
+
+The certificate checker builds `All` from `empty` and `prepend`, or extracts
+a fact from a local proof with `tail` and `head`. It instantiates the replayed
+theorem telescopes, checking each domain and the final conclusion by conversion.
+This compact application checker trusts inversion of the checked predicate
+interfaces for types of normalized arguments, not an asserted type from search.
+An erased proof can fill only a binder unused by the rest of the telescope.
 
 ## Inductive declarations
 
@@ -144,7 +160,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
-| [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |
+| [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `Missing`, `HasField` and compact theorem application as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

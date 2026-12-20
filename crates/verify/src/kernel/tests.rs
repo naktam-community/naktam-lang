@@ -228,6 +228,68 @@ p = evidence"#,
     );
 }
 
+// The same successful elaboration must stop replaying when a theorem it
+// needs is unavailable, even though every list position is still correct.
+fn requires_lemmas(src: &str, names: &[&str]) {
+    let p = bundled(src).unwrap();
+    let mut core = Checker::default();
+    core.prelude();
+    let prelude = core.prelude_context();
+    core.elaborate(&p);
+    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
+    Kernel::new(&prelude).recheck(&p, &core).unwrap();
+    for &name in names {
+        let mut kernel = Kernel::new(&prelude);
+        assert!(!kernel.env.defs.contains_key(name));
+        kernel.env.globals.remove(name).unwrap();
+        let d = kernel.recheck(&p, &core).expect_err(name);
+        assert!(
+            d.message.contains("cannot establish evidence"),
+            "{name}: {d:?}"
+        );
+    }
+}
+
+#[test]
+fn list_certificates_apply_the_sealed_introduction_and_projection_lemmas() {
+    requires_lemmas(
+        r#"needed : Requires ["ld", "cc"] ["cc", "as", "ld"]
+needed = evidence
+pick : (p : Nat -> Prop) -> All p [1, 2, 3] -> p 3
+pick = p => all => evidence"#,
+        &[
+            "#list.here",
+            "#list.there",
+            "#list.empty",
+            "#list.prepend",
+            "#list.head",
+            "#list.tail",
+        ],
+    );
+}
+
+#[test]
+fn list_replay_checks_each_theorem_domain_and_conclusion() {
+    use proof::Proof;
+    let mut env = Checker::default();
+    env.prelude();
+    let k = Text("cc".into());
+    let goal = call("Member", [k.clone(), List(vec![k])]);
+    let proof = Proof::Member(0);
+    assert!(proof.checks(&env, &goal));
+    let original = env.globals["#list.here"].ty.clone();
+    for pos in [0, 1, 2] {
+        let mut ty = original.clone();
+        match pos {
+            0 => *binder(&mut ty, 0).0 = c("Nat"),
+            1 => *binder(&mut ty, 1).0 = call("List", [c("Nat")]),
+            _ => *binder(&mut ty, 1).1 = call("Member", [Text("as".into()), List(vec![])]),
+        }
+        env.globals.get_mut("#list.here").unwrap().ty = ty;
+        assert!(!proof.checks(&env, &goal));
+    }
+}
+
 // The goal stays provable in each example. Replay must validate the particular
 // derivation supplied, never repair a corrupt one by searching again.
 #[test]

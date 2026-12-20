@@ -1,0 +1,36 @@
+-- Every element must satisfy p. The empty case is truth; a nonempty
+-- proof supplies the head fact and a proof about the tail to a consumer.
+All : {a : Type} -> (a -> Prop) -> List a -> Prop
+All = p => \{
+  ListNil => (r : Prop) -> r -> r;
+  ListCons x xs => (r : Prop) -> (p x -> All p xs -> r) -> r;
+}
+
+empty : {a : Type} -> (p : a -> Prop) -> All p []
+empty = p => r => unit => unit
+
+prepend : {a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
+       -> p x -> All p xs -> All p (ListCons x xs)
+prepend = p => x => xs => px => ps => r => both => both px ps
+
+head : {a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
+    -> All p (ListCons x xs) -> p x
+head = p => x => xs => all => all (p x) (px => ps => px)
+
+tail : {a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
+    -> All p (ListCons x xs) -> All p xs
+tail = p => x => xs => all => all (All p xs) (px => ps => ps)
+
+-- Membership is impossible in [], or a choice of a matching head or a
+-- witness in the tail. It does not depend on runtime comparison of Text.
+Member : Text -> List Text -> Prop
+Member = k => \{
+  ListNil => (r : Prop) -> r;
+  ListCons x xs => (r : Prop) -> ((k === x) -> r) -> (Member k xs -> r) -> r;
+}
+
+here : (k : Text) -> (xs : List Text) -> Member k (ListCons k xs)
+here = k => xs => r => yes => no => yes Refl
+
+there : (k : Text) -> (x : Text) -> (xs : List Text) -> Member k xs -> Member k (ListCons x xs)
+there = k => x => xs => h => r => yes => no => no h

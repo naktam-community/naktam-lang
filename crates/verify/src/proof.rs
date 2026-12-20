@@ -35,6 +35,124 @@ pub(super) fn computes(env: &Checker, goal: &Term) -> bool {
     }
 }
 
+// Apply a checked theorem to components of a well-typed goal or hypothesis.
+// These judgments come from inversion, never from the certificate. In
+// particular a normalized predicate need not synthesize a type on its own.
+// An erased subderivation supplies only its conclusion, so the rest of the
+// telescope must not depend on its proof term.
+enum Arg<'a> {
+    Value(&'a Term, Term),
+    Fact(Term),
+}
+use Arg::*;
+
+fn apply(env: &Checker, name: &str, args: &[Arg<'_>]) -> Option<Term> {
+    let mut ty = env.globals.get(name)?.ty.clone();
+    for arg in args {
+        let Pi(_, i, _, domain, body) = ty else {
+            return None;
+        };
+        ty = match arg {
+            Value(x, a) if env.defeq(a, &domain) => body.subst(i, x),
+            Fact(p)
+                if env.defeq(p, &domain) && !body.any(&|t| matches!(t, Local(j, _) if *j == i)) =>
+            {
+                *body
+            }
+            _ => return None,
+        };
+    }
+    Some(ty)
+}
+
+fn member(env: &Checker, xs: &[Term], index: usize) -> Option<Term> {
+    let k = xs.get(index)?;
+    let text = || c("Text");
+    let texts = || call("List", [text()]);
+    let suffix = |i| List(xs[i..].to_vec());
+    let mut fact = apply(
+        env,
+        "#list.here",
+        &[Value(k, text()), Value(&suffix(index + 1), texts())],
+    )?;
+    for i in (0..index).rev() {
+        fact = apply(
+            env,
+            "#list.there",
+            &[
+                Value(k, text()),
+                Value(&xs[i], text()),
+                Value(&suffix(i + 1), texts()),
+                Fact(fact),
+            ],
+        )?;
+    }
+    Some(fact)
+}
+
+struct All<'a> {
+    a: &'a Term,
+    p: &'a Term,
+    xs: &'a [Term],
+}
+
+impl<'a> All<'a> {
+    fn view(ty: &'a Term) -> Option<Self> {
+        let ("All", [a, p, List(xs)]) = ty.named() else {
+            return None;
+        };
+        Some(Self { a, p, xs })
+    }
+
+    fn parameters(&self) -> [Arg<'_>; 2] {
+        [
+            Value(self.a, c("Type")),
+            Value(self.p, arrow(self.a.clone(), c("Prop"))),
+        ]
+    }
+
+    fn step(
+        &self,
+        env: &Checker,
+        name: &str,
+        i: usize,
+        head: Option<Term>,
+        fact: Term,
+    ) -> Option<Term> {
+        let tail = List(self.xs[i + 1..].to_vec());
+        let mut args = Vec::from(self.parameters());
+        args.push(Value(&self.xs[i], self.a.clone()));
+        args.push(Value(&tail, call("List", [self.a.clone()])));
+        args.extend(head.map(Fact));
+        args.push(Fact(fact));
+        apply(env, name, &args)
+    }
+
+    fn introduce(&self, env: &Checker, proofs: &[Proof]) -> Option<Term> {
+        if self.xs.len() != proofs.len() {
+            return None;
+        }
+        let mut fact = apply(env, "#list.empty", &self.parameters())?;
+        for (i, proof) in proofs.iter().enumerate().rev() {
+            let head = self.p.clone().app(self.xs[i].clone());
+            if !proof.checks(env, &head) {
+                return None;
+            }
+            fact = self.step(env, "#list.prepend", i, Some(head), fact)?;
+        }
+        Some(fact)
+    }
+
+    fn project(&self, env: &Checker, source: &Term, index: usize) -> Option<Term> {
+        self.xs.get(index)?;
+        let mut fact = source.clone();
+        for i in 0..index {
+            fact = self.step(env, "#list.tail", i, None, fact)?;
+        }
+        self.step(env, "#list.head", index, None, fact)
+    }
+}
+
 impl Proof {
     pub(super) fn checks(&self, env: &Checker, goal: &Term) -> bool {
         let goal = env.nf(goal);
@@ -71,21 +189,15 @@ impl Proof {
                 }
                 env.defeq(&here, y)
             }
-            (Self::Element { local, index }, _) => premise(*local).is_some_and(|fact| {
-                let ("All", [_, p, List(xs)]) = fact.named() else {
-                    return false;
-                };
-                xs.get(*index)
-                    .is_some_and(|x| env.defeq(&p.clone().app(x.clone()), &goal))
-            }),
-            (Self::All(ps), ("All", [_, p, List(xs)])) => {
-                ps.len() == xs.len()
-                    && ps
-                        .iter()
-                        .zip(xs)
-                        .all(|(proof, x)| proof.checks(env, &p.clone().app(x.clone())))
+            (Self::Element { local, index }, _) => premise(*local)
+                .and_then(|fact| All::view(&fact)?.project(env, &fact, *index))
+                .is_some_and(|p| env.defeq(&p, &goal)),
+            (Self::All(ps), _) => All::view(&goal)
+                .and_then(|all| all.introduce(env, ps))
+                .is_some_and(|p| env.defeq(&p, &goal)),
+            (Self::Member(i), ("Member", [_, List(xs)])) => {
+                member(env, xs, *i).is_some_and(|p| env.defeq(&p, &goal))
             }
-            (Self::Member(i), ("Member", [key, List(keys)])) => keys.get(*i) == Some(key),
             (_, (">", [x, Nat(n)])) if *n == Default::default() => {
                 let positive = |proof: &Proof, v: &Term| {
                     proof.checks(env, &call(">", [v.clone(), Nat(n.clone())]))
