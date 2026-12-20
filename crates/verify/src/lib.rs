@@ -149,6 +149,7 @@ impl Verified {
             .items
             .iter()
             .chain(&LIBRARY.items)
+            .chain(&host::BUILD.adapters.items)
             .chain(&self.program.items)
             .filter_map(|item| {
                 if let ItemKind::Def(name, _) = &item.kind {
@@ -175,6 +176,12 @@ struct Binding {
     span: Option<Span>,
     evidence: bool,
 }
+#[derive(Clone, Default)]
+struct Hints {
+    equality_steps: BTreeMap<String, Term>,
+    introductions: BTreeMap<String, Vec<proof::Rule>>,
+    adapters: BTreeMap<BTreeSet<String>, String>,
+}
 #[derive(Default)]
 struct Checker {
     fresh: Cell<Id>,
@@ -189,7 +196,7 @@ struct Checker {
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     certificates: BTreeMap<Id, proof::Proof>,
-    hints: evidence::Hints,
+    hints: Hints,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     constructors: BTreeMap<String, Vec<inductive::Slot>>,
@@ -315,8 +322,8 @@ impl Checker {
     fn error(&self, e: &Expr, message: impl Into<String>) -> Diagnostic {
         Diagnostic::new(e.span.clone(), message)
     }
-    // Only elaboration needs proof-search hints. Do not pass templates or
-    // a theorem index to the kernel, even while bootstrapping a library.
+    // Only elaboration needs search hints. Do not pass templates or indexes
+    // to the kernel, even while bootstrapping a library.
     fn prelude_context(&self) -> Self {
         Self {
             hints: self.hints.clone(),
@@ -367,6 +374,8 @@ impl Checker {
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
         self.assume(&host::BUILD.operations);
+        self.build_adapters(&host::BUILD.adapters)
+            .unwrap_or_else(|e| panic!("invalid build adapters: {e:#}"));
         self.assume(&records::ROWS.maps);
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));

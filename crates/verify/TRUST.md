@@ -384,16 +384,21 @@ not general implicit parameters, which can be used at runtime.
 
 ## Build boundary
 
-The [elaborator](src/host.rs) selects one of four [checked adapters](src/build.nk)
-according to the presence of `env` and `sha256`. Each consumes the original
-specification once. `Request s` has an environment of type `Record s` and a
-hash of type `Option Text`. The `allowed` predicate rejects reserved names and
-the `__` prefix. There is no Rust list of reserved attributes in the kernel.
+The [elaborator](src/host.rs) indexes [checked adapters](src/build.nk) by
+the exact field names of their input records. Only this private library
+contributes entries. Ambiguous shapes fail bootstrap. Replay sees neither
+the index nor a rule for selecting optional fields. Each adapter consumes
+the original specification once, projects the fields, supplies defaults
+and calls the host. The [environment policy](src/build-policy.nk) rejects
+reserved names and the `__` prefix. There is no Rust list of reserved
+attributes in the kernel.
 
 The private [node operation](src/host.nk) requires two `All` proofs over keys
 computed from `s`: each field must contain `Text`, and each key must satisfy
 `allowed`. The caller cannot supply a different key list. Replay checks the
-schema, both certificates and the request as an ordinary application. Private
+schema and both proofs even for a direct call that bypasses the adapter.
+The host accepts the name, system, builder, argument list, `Record s` and
+`Option Text` hash as typed operands, not a recipe record to decode. Private
 operations compute [schema keys](src/rows.nk) and [text prefixes](src/scalars.nk)
 during conversion; neither is a public function. `.out` on a
 derivation elaborates to the private output operation.
@@ -420,7 +425,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, selection and field copying, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the two host operations described above. The host supplies only `KnownMap Drv` at entry. |
-| Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
+| Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 
 The [evaluator](../eval/src/lib.rs), [native compiler](../native/src/lib.rs) and

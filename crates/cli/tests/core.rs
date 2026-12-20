@@ -599,9 +599,24 @@ vars = { FROM = plain.out, EXTRA = "ok" }
 withEnv = package (merge base { env = vars })
 both = drv (merge base { env = vars, sha256 = "digest" })
 main = { a = plain, b = fixed, c = withEnv, d = both }"#;
-    let graph = naktam_eval::graph(&checked(src).unwrap()).unwrap();
+    let v = checked(src).unwrap();
+    for (name, adapter) in [
+        ("plain", "#nix.plain"),
+        ("fixed", "#nix.fixed"),
+        ("withEnv", "#nix.environment"),
+        ("both", "#nix.fixedEnvironment"),
+    ] {
+        assert!(v.definitions()[name].references_global(adapter));
+        assert!(!v.definitions()[name].references_global("#nix.node"));
+        assert!(v.definitions()[adapter].references_global("#nix.node"));
+    }
+    let graph = naktam_eval::graph(&v).unwrap();
     assert_eq!(graph.nodes.len(), 4);
     for (i, d) in graph.nodes.iter().enumerate() {
+        assert_eq!(d.name, "base");
+        assert_eq!(d.system, "os");
+        assert_eq!(d.builder, [naktam_eval::Part::Literal("cmd".into())]);
+        assert_eq!(d.args, [vec![naktam_eval::Part::Literal("run".into())]]);
         assert_eq!(d.sha256.as_deref(), (i % 2 == 1).then_some("digest"));
         assert_eq!(d.env.is_empty(), i < 2);
         if i >= 2 {
@@ -631,6 +646,19 @@ main = { a = plain, b = fixed, c = withEnv, d = both }"#;
     // names must match exactly, in both directions.
     for key in ["_internal", "more__", "nameSuffix", "nam"] {
         checked(&src.replace("EXTRA", key)).unwrap();
+    }
+    for (input, detail) in [
+        (
+            src.replace(", builder = \"cmd\"", ""),
+            "missing derivation field `builder`",
+        ),
+        (
+            src.replace("args =", "oops = 0, args ="),
+            "unexpected derivation field `oops`",
+        ),
+    ] {
+        let err = checked(&input).unwrap_err().to_string();
+        assert!(err.contains(detail), "{err}");
     }
     for bad in [
         src.replace("EXTRA = \"ok\"", "EXTRA = 1"),

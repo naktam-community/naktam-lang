@@ -1,0 +1,17 @@
+-- Store metadata must never be set through environment variables.
+reserved = ["name", "system", "builder", "args", "out", "outputs", "outputHash",
+            "outputHashMode", "outputHashAlgo", "allowedReferences", "disallowedReferences",
+            "allowedRequisites", "disallowedRequisites", "exportReferencesGraph",
+            "preferLocalBuild", "allowSubstitutes", "passAsFile", "structuredAttrs"]
+
+allowed : Text -> Prop
+allowed = key => {
+  banned = foldList (name => rest => foldBool True rest (name == key)) (hasPrefix "__" key) reserved;
+  banned === False
+}
+
+TextFields : Schema -> Prop
+TextFields = s => All (k => HasField s k Text) (schemaKeys s)
+
+AllowedKeys : Schema -> Prop
+AllowedKeys = s => All allowed (schemaKeys s)

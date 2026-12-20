@@ -1464,47 +1464,100 @@ read = r => r.x"#
 }
 
 #[test]
+fn only_checked_adapter_signatures_select_recipe_shapes() {
+    let mut env = Checker::default();
+    env.prelude();
+    let extra = bundled("pass : (r : { original : Drv }) -> Drv\npass = r => r.original").unwrap();
+    let use_it = bundled("f : Drv -> Drv\nf = d => package { original = d }").unwrap();
+    let mut before = env.prelude_context();
+    before.elaborate(&extra);
+    assert!(
+        before.report.errors.is_empty(),
+        "{:?}",
+        before.report.errors
+    );
+    before.elaborate(&use_it);
+    assert!(!before.report.errors.is_empty());
+
+    // Install the very same definition as a private adapter. Its input
+    // shape is new; neither the elaborator nor replay knows its name.
+    env.build_adapters(&extra).unwrap();
+    let duplicate =
+        bundled("other : (r : { original : Drv }) -> Drv\nother = r => r.original").unwrap();
+    let err = env.build_adapters(&duplicate).unwrap_err();
+    assert!(err.to_string().contains("duplicate build adapter shape"));
+    assert!(!env.globals.contains_key("other"));
+    let kernel = Kernel::new(&env);
+    assert!(kernel.env.hints.adapters.is_empty());
+    env.elaborate(&use_it);
+    assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
+    assert!(env.defs["f"].references_global("pass"));
+    kernel.recheck(&use_it, &env).unwrap();
+}
+
+#[test]
 fn node_demands_policy_evidence_for_its_actual_schema() {
     let src = r#"main = drv { name = "base", system = "os", builder = "cmd", args = [], env = { OK = "ok" } }"#;
-    // Leave the original, valid certificates in place. Replay must derive
-    // both All goals from the changed schema, before consuming the request.
-    for (key, ty) in [
-        ("out", c("Text")),
-        ("__private", c("Text")),
-        ("OK", c("Nat")),
-    ] {
+    // Try both the checked adapter and a direct host application with the
+    // same certificates. Bypassing the adapter must not bypass the policy.
+    let inputs = |core: &mut Checker, raw: bool| {
+        let main = core.defs.get_mut("main").unwrap();
+        let ("#nix.environment", [s, text, keys, Record(r)]) = main.named() else {
+            panic!()
+        };
+        if raw {
+            *main = call(
+                "#nix.node",
+                [
+                    s.clone(),
+                    text.clone(),
+                    keys.clone(),
+                    r["name"].clone(),
+                    r["system"].clone(),
+                    r["builder"].clone(),
+                    r["args"].clone(),
+                    r["env"].clone(),
+                    c("None").app(c("Text")),
+                ],
+            );
+        }
+    };
+    for raw in [false, true] {
+        for (key, ty) in [
+            ("out", c("Text")),
+            ("__private", c("Text")),
+            ("OK", c("Nat")),
+        ] {
+            reject(
+                src,
+                |core| {
+                    inputs(core, raw);
+                    let App(_, xs) = core.defs.get_mut("main").unwrap() else {
+                        panic!()
+                    };
+                    xs[0] = Row(Fields::from([(key.into(), ty)]));
+                },
+                "cannot establish evidence",
+            );
+        }
         reject(
             src,
             |core| {
-                let App(node, xs) = core.defs.get_mut("main").unwrap() else {
-                    unreachable!()
+                inputs(core, raw);
+                let App(_, xs) = core.defs.get_mut("main").unwrap() else {
+                    panic!()
                 };
-                assert_eq!(**node, c("#nix.node"));
-                xs[0] = Row(Fields::from([(key.into(), ty)]));
+                let wrong = Record(Fields::from([("out".into(), Text("wrong".into()))]));
+                if raw {
+                    xs[7] = wrong;
+                } else {
+                    let Record(r) = &mut xs[3] else { panic!() };
+                    r.insert("env".into(), wrong);
+                }
             },
-            "cannot establish evidence",
+            "record fields differ",
         );
     }
-    // A valid environment schema cannot be reused for a different request.
-    reject(
-        src,
-        |core| {
-            let App(_, xs) = core.defs.get_mut("main").unwrap() else {
-                unreachable!()
-            };
-            let App(_, args) = &mut xs[3] else {
-                unreachable!()
-            };
-            let Record(fields) = &mut args[1] else {
-                unreachable!()
-            };
-            fields.insert(
-                "env".into(),
-                Record(Fields::from([("out".into(), Text("wrong".into()))])),
-            );
-        },
-        "record fields differ",
-    );
 }
 
 #[test]

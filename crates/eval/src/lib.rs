@@ -376,18 +376,18 @@ impl<'p> Machine<'p> {
                     ("linuxX86_64", [arity, functions]) => native::compile(self, arity, functions),
                     ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
                     ("#nix.output", [Drv(d)]) => Ok(Str(Rc::new(vec![Part::Output(d.clone())]))),
-                    ("#nix.node", [_, _, _, r]) => {
-                        let Seq(vs) = self.field(r, "args")? else {
+                    ("#nix.node", [_, _, _, name, system, builder, args, vars, hash]) => {
+                        let Seq(vs) = args else {
                             bail!("expected args list")
                         };
-                        let Rec(vars) = self.field(r, "env")? else {
+                        let Rec(vars) = vars else {
                             bail!("expected environment record")
                         };
                         let env = vars
                             .iter()
                             .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
                             .collect::<Result<_>>()?;
-                        let sha256 = match self.field(r, "sha256")? {
+                        let sha256 = match hash {
                             Ctor(n, 0, _) if n == "None" => None,
                             Ctor(n, 0, fields) if n == "Some" => Some(fields[1].plain()?),
                             _ => bail!("expected optional hash"),
@@ -395,9 +395,9 @@ impl<'p> Machine<'p> {
                         let d = Derivation {
                             sha256,
                             env,
-                            name: self.field(r, "name")?.plain()?,
-                            system: self.field(r, "system")?.plain()?,
-                            builder: self.field(r, "builder")?.text()?.clone(),
+                            name: name.plain()?,
+                            system: system.plain()?,
+                            builder: builder.text()?.clone(),
                             args: vs
                                 .iter()
                                 .map(|v| v.text().cloned())

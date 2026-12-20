@@ -1,12 +1,6 @@
 use super::*;
 use proof::{Input::*, Proof, Run, Side};
 
-#[derive(Clone, Default)]
-pub(super) struct Hints {
-    pub equality_steps: BTreeMap<String, Term>,
-    pub introductions: BTreeMap<String, Vec<proof::Rule>>,
-}
-
 pub(super) fn member(i: usize) -> Proof {
     Proof::Chain(
         None,
