@@ -6,6 +6,7 @@ edition = "2024"
 
 [dependencies]
 anyhow.workspace = true
+naktam-core.workspace = true
 naktam-eval.workspace = true
 naktam-verify.workspace = true
 serde_json.workspace = true

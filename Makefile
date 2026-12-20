@@ -4,6 +4,7 @@ all:
 test: all
 	cargo test --locked --workspace
 	bash tests/integration.sh
+	bash tests/objects.sh
 
 # Optional verification tools; neither the compiler nor make test needs Lean.
 .PHONY: formal crosscheck verify

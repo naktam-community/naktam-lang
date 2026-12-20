@@ -11,22 +11,26 @@ pub fn shift(s: &mut Span, by: usize) {
 }
 pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
     let mut result = Exports::new();
-    let mut add = |n: &str| {
-        let qualified = namespace.map_or_else(|| n.to_owned(), |ns| format!("{ns}.{n}"));
+    let mut add = |n: &str, owner: &str| {
+        // The object prelude must not reserve previously legal root bindings
+        // (e.g. Std.Path's Store constructor and output value). Keep local
+        // declarations and their generated eliminators in the same scope.
+        let scope = namespace.or_else(|| matches!(owner, "Store" | "output").then_some("#local"));
+        let qualified = scope.map_or_else(|| n.to_owned(), |ns| format!("{ns}.{n}"));
         result.insert(n.to_owned(), qualified);
     };
     for item in &file.items {
         match &item.kind {
             ItemKind::Signature(n, _) | ItemKind::Def(n, _) => {
-                add(n);
+                add(n, n);
             }
             ItemKind::Data(n, _, cs) => {
-                add(n);
+                add(n, n);
                 for (k, _) in cs {
-                    add(k);
+                    add(k, k);
                 }
                 for prefix in ["fold", "rec", "induct"] {
-                    add(&format!("{prefix}{n}"));
+                    add(&format!("{prefix}{n}"), n);
                 }
             }
         }

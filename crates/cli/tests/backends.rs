@@ -128,7 +128,7 @@ fn project_defaults_and_overrides_work_without_store_access() {
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), pins);
     }
     for bad in [
-        "# naktam.lock v2\n".to_owned(),
+        "# naktam.lock v3\n".to_owned(),
         format!("{pins}{}\n", pins.lines().nth(1).unwrap()),
         format!("{pins}oops=./file.drv\n"),
     ] {
@@ -829,4 +829,108 @@ fn selected_catalog_build_compiles_only_its_own_builder_images() {
         );
         assert_eq!(std::fs::read_dir(&images).unwrap().count(), count);
     }
+}
+
+#[test]
+fn symbolic_object_graphs_are_typed_shared_and_store_independent() {
+    let pins = &[
+        "shell",
+        "file=store:/nix/store/data.txt",
+        "tool=drv:/nix/store/tool.drv^bin",
+    ];
+    let graph = |src| {
+        let out = run("graph", src, pins);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let identity = graph("main = p => p");
+    assert_eq!(identity["inputs"], identity["outputs"]);
+    assert_eq!(identity["nodes"], serde_json::json!([]));
+    let src = r#"!{ P = "Std/Path.nk" }
+main = p => {
+  lib = drv { name = "library", system = "x", builder = "${p.shell.out}/bin/sh", args = [], outputs = ["dev", "out"], env = { data = p.file.path } };
+  dev = output lib "dev";
+  app = drv { name = "app", system = "x", builder = P.render (P.bin (P.artifact p.tool) "cc"),
+              args = ["-I${dev}/include", p.file, dev, lib.out] };
+  { headers = dev, app = app, lib = lib }
+}"#;
+    let g = graph(src);
+    assert_eq!(g["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        g["outputs"]["headers"]["Selected"]["drv"],
+        g["outputs"]["lib"]
+    );
+    let app = &g["nodes"][1];
+    assert_eq!(
+        app["args"][0][1]["Named"],
+        g["outputs"]["headers"]["Selected"]
+    );
+    assert_eq!(app["args"][1][0]["Store"], "file");
+    let report = String::from_utf8(run("inspect", src, pins).stdout).unwrap();
+    for fact in [
+        "main.nk:2",
+        "headers: Store #0 library^dev",
+        "source: file",
+        "input tool (bin)",
+        "#0 library (dev, out)",
+    ] {
+        assert!(report.contains(fact), "{report}");
+    }
+    reject(
+        "graph",
+        &src.replace("output lib \"dev\"", "output lib \"absent\""),
+        pins,
+        "missing output `absent`",
+    );
+    reject(
+        "graph",
+        &src.replace("\"dev\", \"out\"", "\"dev\", \"dev\""),
+        pins,
+        "duplicate output `dev`",
+    );
+    reject(
+        "graph",
+        &src.replace("data =", "dev ="),
+        pins,
+        "environment shadows output",
+    );
+    reject(
+        "emit",
+        "main = p => { default = output p.lib \"dev\" }",
+        &["lib"],
+        "cannot export Store",
+    );
+    reject(
+        "check",
+        "forged : Store\nforged = \"/nix/store/data\"",
+        pins,
+        "expected Store",
+    );
+    reject(
+        "check",
+        "main = p => output p.file \"out\"",
+        pins,
+        "expected Drv",
+    );
+    reject(
+        "graph",
+        "main = p => { fake = p.file.path }",
+        pins,
+        "expected Drv or Store",
+    );
+    assert!(
+        run("eval", "main = p => { text = p.file.path }", pins)
+            .status
+            .success()
+    );
+    reject(
+        "build",
+        "main = p => { default = p.shell, ignored = output p.shell p.file.path }",
+        pins,
+        "expected shell=/nix/store/",
+    );
 }

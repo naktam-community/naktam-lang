@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Consumer suite: only the binary, Nix CLI and provisioned example pins are needed.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cli=${1:-$root/target/debug/naktam}
+cli=$(realpath "$cli")
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+unset IN_NIX_SHELL bashDrv helloDrv NIX_PATH
+export NIX_CONFIG='allow-import-from-derivation = false
+substituters ='
+# No flakes, expression evaluator, generated Nix or attribute resolution.
+export REAL_NIX=$(command -v nix)
+mkdir bin a b
+cat >bin/nix <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  'derivation add'|'derivation show'|'path-info /nix/store/'*|'build --print-out-paths'|'store add') ;;
+  *) echo "unexpected Nix call: $*" >&2; exit 1 ;;
+esac
+exec "$REAL_NIX" "$@"
+EOF
+chmod +x bin/nix
+export PATH="$tmp/bin:$PATH"
+"$cli" check "$root/examples/main.nk"
+"$cli" graph "$root/examples/main.nk" > example.json
+[[ $(cat "$("$cli" build "$root/examples/main.nk")") == 'Hello, world!' ]]
+shell=$(sed -n 's/^bash=drv://p' "$root/examples/naktam.lock")
+echo payload > source.txt
+src=$(nix store add source.txt)
+cat >a/main.nk <<'NK'
+!{ B = "Std/Build.nk" }
+main = p => {
+  spec = B.bash p.shell "x86_64-linux" "naktam-split" "echo body > $out; echo header > $dev";
+  split = drv (B.withOutputs ["out", "dev"] (B.withEnv { LABEL = "split" } spec));
+  { split = split, header = output split "dev", source = p.source, shell = p.shell, data = p.data }
+}
+NK
+"$cli" add a/main.nk shell="$shell" source="store:$src" data="store:$shell" --manifest objects.lock >a.json
+rm -r a
+cat >b/main.nk <<'NK'
+main = p => p
+NK
+"$cli" add b/main.nk --inputs objects.lock --manifest again.lock >b.json
+cmp a.json b.json
+cmp objects.lock again.lock
+[[ $("$cli" build b/main.nk --inputs objects.lock --output source) == "$src" && $(readlink result) == "$src" ]]
+[[ $("$cli" build b/main.nk --inputs objects.lock --output data) == "$shell" ]]
+[[ $(cat "$("$cli" build b/main.nk --inputs objects.lock --output header)") == header && -L result-dev ]]
+cat >b/main.nk <<'NK'
+main = p => {
+  app = drv {
+    name = "naktam-objects", system = "x86_64-linux", builder = "${p.shell.out}/bin/bash",
+    args = ["-ec", "echo $(<${p.header}) $(<${p.source}) > $out", p.header, output p.split "dev"],
+    env = { source = p.source.path, file = p.data.path },
+  };
+  { default = app, source = p.source }
+}
+NK
+"$cli" add b/main.nk --inputs objects.lock --manifest final.lock >final.json
+app=$(sed -n 's/^default=drv://p' final.lock)
+split=$(sed -n 's/^split=drv://p' objects.lock)
+nix derivation show "$app" > record.json
+python3 - "$shell" "$src" "$split" <<'PY'
+import json, sys
+from pathlib import Path
+shell, src, split = (Path(s).name for s in sys.argv[1:])
+inputs = next(iter(json.load(open('record.json'))['derivations'].values()))['inputs']
+assert set(inputs['srcs']) == {shell, src}, inputs
+assert {k: v['outputs'] for k, v in inputs['drvs'].items()} == {shell:['out'], split:['dev']}, inputs
+PY
+[[ $(cat "$("$cli" build b/main.nk --inputs objects.lock)") == 'header payload' ]]
+cp objects.lock naktam.lock
+if "$cli" lock missing="drv:$split^foo" 2>error; then exit 1; fi
+grep -q 'missing output `foo`' error
+if "$cli" lock missing=store:/nix/store/00000000000000000000000000000000-missing 2>error; then exit 1; fi
+grep -q 'cannot access store inputs' error
+cmp objects.lock naktam.lock
+echo 'mixed object interchange passed'

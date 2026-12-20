@@ -16,10 +16,10 @@ Artifact role name ::= { Built : Drv -> Artifact role name; }
 output : {role : Role} -> {name : Text} -> Artifact role name -> Drv
 output = \{ Built d => d; }
 
-LibraryInput ::= { Link : {name : Text} -> Artifact Library name -> LibraryInput; }
+LibraryInput ::= { Link : {name : Text} -> Artifact Library name -> LibraryInput; External : Store -> LibraryInput; }
 
 libPath : LibraryInput -> Text
-libPath = \{ Link lib => (output lib).out; }
+libPath = \{ Link lib => (output lib).out; External root => root.path; }
 
 Archive : Type
 Archive = Tar.Tar (Artifact Program "lzip")
@@ -302,7 +302,7 @@ build = tools => spec => {
 }
 
 {
-  Program = Program, Library = Library, Artifact = Artifact, Link = Link, output = output,
+  Program = Program, Library = Library, Artifact = Artifact, Link = Link, External = External, output = output,
   TarGz = tarGz, TarXz = tarXz, TarBz2 = tarBz2, TarLz = tarLz,
   Source = Source, release = release, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,

@@ -48,6 +48,40 @@ fn versioned_diagnostics_and_goal_hover() {
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":example}}}));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
 
+    // A change of kind with identical names invalidates the checked shape.
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("naktam.lock");
+    let mixed = format!("file://{}/main.nk", dir.path().display());
+    std::fs::write(&lock, "# naktam.lock v2\nsrc=store:/nix/store/file\n").unwrap();
+    let text = "main = p => p.src.path";
+    send(
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":mixed,"version":1,"text":text}}}),
+    );
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    send(
+        json!({"id":100,"method":"textDocument/hover","params":{"textDocument":{"uri":mixed},"position":{"line":0,"character":15}}}),
+    );
+    assert_eq!(recv()["result"]["contents"]["value"], "p.src : Store");
+    std::fs::write(&lock, "# naktam.lock v1\nsrc=/nix/store/file.drv\n").unwrap();
+    send(json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}));
+    assert!(
+        recv()["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Drv")
+    );
+    std::fs::write(&lock, "# naktam.lock v2\nsrc=drv:/nix/store/file.drv^dev\n").unwrap();
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":2},"contentChanges":[{"text":"main = p => p.src."}]}}),
+    );
+    assert_eq!(recv()["params"]["version"], 2);
+    send(
+        json!({"id":101,"method":"textDocument/completion","params":{"textDocument":{"uri":mixed},"position":{"line":0,"character":18}}}),
+    );
+    assert_eq!(recv()["result"], json!([{"label":"path"}]));
+    send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":mixed}}}));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+
     let uri = "file:///test.nk";
     let prefix = "proof = n => { label = \"🍵\"; ";
     let col = prefix.encode_utf16().count();

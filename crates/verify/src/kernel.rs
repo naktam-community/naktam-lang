@@ -21,6 +21,12 @@ fn declarations(core: &Submission<'_>) -> Result<()> {
             ));
         }
     }
+    if let Some(k) = core.stores.keys().find(|k| !keys.contains(k)) {
+        return Err(Diagnostic::new(
+            None,
+            format!("core check failed: undeclared store input `{k}`"),
+        ));
+    }
     let mut pending = BTreeMap::new();
     let mut defined = BTreeSet::new();
     for item in &core.headers {
@@ -139,6 +145,7 @@ pub(super) struct Executable {
     pub(super) erased_prefixes: BTreeMap<String, usize>,
     pub(super) order: Vec<String>,
     pub(super) keys: Vec<String>,
+    pub(super) stores: Stores,
     pub(super) definitions: BTreeMap<String, Code>,
     pub(super) entry: Option<Code>,
     pub(super) entry_type: Option<Code>,
@@ -259,6 +266,7 @@ impl Kernel {
             erased_prefixes: self.env.state.erased_prefixes,
             order: self.env.state.order,
             keys: core.keys.to_vec(),
+            stores: core.stores.clone(),
             definitions: self
                 .env
                 .state
@@ -301,7 +309,7 @@ impl Kernel {
                 self.env.defs.insert(n.clone(), body.clone());
                 self.env.order.push(n.clone());
                 if n == "main" {
-                    self.entry_type = Some(self.entry(ty, core.entry, core.keys)?);
+                    self.entry_type = Some(self.entry(ty, core.entry, core.keys, core.stores)?);
                     self.env.entry = core.entry.cloned();
                 }
             }
@@ -309,7 +317,13 @@ impl Kernel {
         Ok(())
     }
 
-    fn entry(&mut self, ty: &Term, entry: Option<&Term>, keys: &[String]) -> Checked<Term> {
+    fn entry(
+        &mut self,
+        ty: &Term,
+        entry: Option<&Term>,
+        keys: &[String],
+        stores: &Stores,
+    ) -> Checked<Term> {
         let mut ty = self.env.nf(ty);
         if !matches!(ty, Pi(..)) {
             ensure!(entry.is_none(), "unexpected entry application");
@@ -320,7 +334,7 @@ impl Kernel {
         let (head, args) = entry.named();
         ensure!(head == "main", "wrong entry function");
         // Check the actual host input representation, not the prelude alias.
-        let packages = host::inputs(keys);
+        let packages = host::inputs(keys, stores);
         let mut supplied = false;
         for arg in args {
             let Pi(mode, i, _, a, b) = ty else {

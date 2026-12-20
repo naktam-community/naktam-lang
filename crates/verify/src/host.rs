@@ -38,8 +38,20 @@ fn build_files() -> anyhow::Result<Interface> {
 pub(super) static BUILD: LazyLock<Interface> =
     LazyLock::new(|| build_files().expect("bundled build interface"));
 
-// Input values injected by the evaluator are a map of derivation handles.
-pub(super) fn inputs(keys: &[String]) -> Term {
+// Preserve indexed map membership for derivation-only collections.
+pub(super) fn inputs(keys: &[String], stores: &Stores) -> Term {
+    if !stores.is_empty() {
+        let fields = keys
+            .iter()
+            .map(|key| {
+                (
+                    key.clone(),
+                    c(naktam_core::objects::field_type(stores, key)),
+                )
+            })
+            .collect();
+        return call("Record", [Row(fields)]);
+    }
     call(
         "KnownMap",
         [c("Drv"), List(keys.iter().cloned().map(Text).collect())],

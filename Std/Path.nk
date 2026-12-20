@@ -1,3 +1,5 @@
+!{ Object = "Std/Object.nk" }
+
 -- The root describes where a path may be resolved. Only store paths
 -- are already absolute; Work and Output need a build phase to resolve them.
 Root ::= { Store : Root; Work : Root; Output : Root; Search : Root; }
@@ -26,14 +28,18 @@ resolveOutput = base => path => at base path
 tool : Text -> Path Search Executable
 tool = name => At (base => name)
 
+-- The caller declares the artifact kind; identity alone cannot prove it.
+artifact : {kind : Kind} -> Object.Store -> Path Store kind
+artifact = ref => At (base => ref.path)
+
 store : Drv -> Path Store Directory
-store = drvInput => At (base => drvInput.out)
+store = drvInput => artifact (Object.output drvInput "out")
 
 storeFile : Drv -> Path Store File
-storeFile = drvInput => At (base => drvInput.out)
+storeFile = drvInput => artifact (Object.output drvInput "out")
 
 storeExecutable : Drv -> Path Store Executable
-storeExecutable = drvInput => At (base => drvInput.out)
+storeExecutable = drvInput => artifact (Object.output drvInput "out")
 
 work : Path Work Directory
 work = At (base => base)
@@ -62,7 +68,7 @@ bin = parent => name => executable (dir parent "bin") name
 {
   Root = Root, Store = Store, Work = Work, Output = Output, Search = Search, tool = tool,
   Kind = Kind, Directory = Directory, File = File, Executable = Executable,
-  Path = Path, store = store, storeFile = storeFile, storeExecutable = storeExecutable, work = work, output = output,
+  Path = Path, artifact = artifact, store = store, storeFile = storeFile, storeExecutable = storeExecutable, work = work, output = output,
   outputFile = outputFile, resolveOutput = resolveOutput, resolve = resolve,
   dir = dir, file = file, executable = executable, bin = bin, render = render,
 }

@@ -66,6 +66,9 @@ fn fields(t: &Expr, out: &mut BTreeSet<String>) {
             }
         }
         Record(_, fs) => out.extend(fs.iter().map(|(k, _)| k.clone())),
+        Var(n) if n == "Store" => {
+            out.insert("path".into());
+        }
         Var(n) if n == "Drv" => {
             out.insert("out".into());
         }
@@ -154,6 +157,8 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                     Var("Text".into())
                 } else if rhs.parse::<u64>().is_ok() {
                     Var("Nat".into())
+                } else if rhs == "output" {
+                    Var("Store".into())
                 } else if rhs == "drv" {
                     Var("Drv".into())
                 } else {
@@ -326,7 +331,10 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
             _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 8,
             _ if matches!(ty, "Type" | "Prop" | "#Kind")
-                || matches!(t, "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv") =>
+                || matches!(
+                    t,
+                    "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv" | "Store"
+                ) =>
             {
                 1
             }
@@ -378,11 +386,9 @@ impl Server {
                 && let Some(path) = uri.strip_prefix("file://")
             {
                 match naktam_db::lock::read(path.as_ref()) {
-                    Ok(inputs) => doc
-                        .src
-                        .update_keys(&mut self.db, inputs.into_keys().collect()),
+                    Ok(inputs) => doc.src.update_inputs(&mut self.db, &inputs),
                     Err(err) => {
-                        doc.src.update_keys(&mut self.db, vec![]);
+                        doc.src.update_inputs(&mut self.db, &Default::default());
                         lock_error = Some(Diagnostic::new(None, format!("{err:#}")));
                     }
                 }
@@ -552,8 +558,12 @@ impl Server {
                                 ws.put(&mut db, path.clone(), src.text(&self.db).clone(), vec![]);
                             }
                         }
-                        let root =
-                            ws.put(&mut db, uri.into(), scratch, doc.src.keys(&self.db).clone());
+                        let root = ws.put(&mut db, uri.into(), scratch, vec![]);
+                        root.update_shape(
+                            &mut db,
+                            doc.src.keys(&self.db).clone(),
+                            doc.src.stores(&self.db).clone(),
+                        );
                         let open = self.docs.keys().cloned().collect();
                         ws.load(&mut db, uri, &open);
                         let b = link(&db, ws, root);

@@ -20,16 +20,23 @@ Tools = {
 required = ["bash", "compiler", "linker", "libc", "filesystem",
   "archive", "gzip", "xz", "diffutils", "gawk", "checkGrep"]
 
-fromInputs : {keys : List Text} -> ?{Requires required keys}
-  -> Packages keys -> Tools
-fromInputs = inputs => {
+fromDrvs : { bash : Drv, compiler : Drv, linker : Drv, libc : Drv, filesystem : Drv,
+             archive : Drv, gzip : Drv, xz : Drv, diffutils : Drv, gawk : Drv, checkGrep : Drv } -> Tools
+fromDrvs = inputs => {
   bash = P.bin (P.store inputs.bash) "bash",
   compiler = From (P.store inputs.compiler), linker = From (P.store inputs.linker),
   libc = From (P.store inputs.libc), filesystem = From (P.store inputs.filesystem),
   archive = From (P.store inputs.archive), gzip = From (P.store inputs.gzip),
-  xz = From (P.store inputs.xz),
+  xz = From (P.artifact (output inputs.xz "bin")),
   diffutils = From (P.store inputs.diffutils),
   gawk = From (P.store inputs.gawk), checkGrep = From (P.store inputs.checkGrep),
+}
+
+fromInputs : {keys : List Text} -> ?{Requires required keys}
+  -> Packages keys -> Tools
+fromInputs = p => fromDrvs {
+  bash = p.bash, compiler = p.compiler, linker = p.linker, libc = p.libc, filesystem = p.filesystem,
+  archive = p.archive, gzip = p.gzip, xz = p.xz, diffutils = p.diffutils, gawk = p.gawk, checkGrep = p.checkGrep,
 }
 
 -- Derive the two search manifests and the actual links from the same groups.
@@ -57,6 +64,6 @@ manifest = groups => L.concat (L.map (g => g.names) groups)
 paths : Tools -> List Group -> List Text
 paths = t => groups => L.concat (L.map (g => L.map (n => P.render (P.bin (g.directory t) n)) g.names) groups)
 
-{ Tools = Tools, required = required, fromInputs = fromInputs, root = root,
+{ Tools = Tools, required = required, fromInputs = fromInputs, fromDrvs = fromDrvs, root = root,
   tools = manifest build, checkTools = listCons "bash" (manifest checks),
   links = (t : Tools) => L.concat [paths t build, ["--checks", P.render t.bash], paths t checks] }

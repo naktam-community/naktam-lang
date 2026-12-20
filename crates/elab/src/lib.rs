@@ -4,6 +4,29 @@ use naktam_core::{ExprKind::*, *};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Program, Diagnostic> {
+    elaborate_objects(file, keys, Stores::new())
+}
+fn input_type(keys: &[String], stores: &Stores) -> Expr {
+    if stores.is_empty() {
+        let names = keys.iter().cloned().map(|k| Text(k).into()).collect();
+        Expr::from(Var("Packages".into())).app(List(names).into())
+    } else {
+        let fields = keys
+            .iter()
+            .map(|key| {
+                let ty = objects::field_type(stores, key);
+                (key.clone(), Var(ty.into()).into())
+            })
+            .collect();
+        Record(true, fields).into()
+    }
+}
+
+pub fn elaborate_objects(
+    file: &naktam_syntax::File,
+    keys: Vec<String>,
+    stores: Stores,
+) -> Result<Program, Diagnostic> {
     if let Some(import) = file.imports.first() {
         return Err(Diagnostic::new(
             import.span.clone(),
@@ -62,14 +85,7 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
                             Pi(
                                 Mode::Explicit,
                                 String::new(),
-                                Box::new(
-                                    Expr::from(Var("Packages".into())).app(
-                                        List(
-                                            keys.iter().cloned().map(|k| Text(k).into()).collect(),
-                                        )
-                                        .into(),
-                                    ),
-                                ),
+                                Box::new(input_type(&keys, &stores)),
                                 Box::new(Hole.into()),
                             )
                             .into(),
@@ -99,6 +115,7 @@ pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Progra
         types,
         constructors,
         keys,
+        stores,
     })
 }
 fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {

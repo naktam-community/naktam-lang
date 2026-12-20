@@ -1,24 +1,39 @@
 # Naktam
 
-Naktam is an experimental dependently typed build language. **Naktam evaluates the program; Nix builds the derivations.** The Rust CLI checks `.nk` files, resolves imports and computes a graph of build recipes. It can register that graph directly in the Nix store or write a small Nix function for other people to import.
+Naktam is a pure, dependently typed language for constructing immutable software.
+**Naktam describes computations; the Nix store realizes them.** Construction
+entry points transform named collections of `Store` and `Drv` references.
+Ordinary modules can compute arbitrary checked values. Recipes and policy are
+ordinary Naktam data; opaque references preserve identity and dependencies.
+
+Evaluation computes values, graphs and programs without consulting the store.
+`Std.IO` describes staged operations, not host IO. Generating a native ELF
+computes an artifact; only explicit realization executes a builder. Neither
+checking nor building requires a Nix-language evaluator.
 
 ## Quick start
 
-From the repository root on `x86_64-linux` with flake-enabled Nix:
+With `naktam`, a Nix CLI supporting derivation JSON v4 and the two
+[example pins](examples/naktam.lock) provisioned on `x86_64-linux`:
 
 ```sh
-nix develop .#demo
 cd examples
 naktam check              # silent on success
+naktam graph              # symbolic JSON, no store access
+naktam inspect            # readable dependencies from the same graph
 naktam build
 cat result                # Hello, world!
 naktam build --output greeting
 cd ..
 ```
 
-The demo shell provides the CLI and makes the two pinned input derivations available in the store. `naktam build` reads [main.nk](examples/main.nk) and [naktam.lock](examples/naktam.lock) in the current directory. Edit the source and rebuild; no generated Nix file is involved.
-
-For the CLI alone, use `nix shell .` or `nix run . -- --help`. With Rust and no Nix, try `cargo run --locked -p naktam-cli -- eval tests/tree.nk`. Only `lock`, `add` and `build` invoke Nix.
+No shell activation, flake evaluation or generated wrapper is required.
+`naktam build` reads [main.nk](examples/main.nk) and the sibling lock.
+Acquisition is separate: use an existing store, copy closures from another
+store or use `nix develop .#demo` as an optional development provider. For the
+CLI alone use `nix shell .` or `nix run . -- --help`. With Rust and no Nix,
+try `cargo run --locked -p naktam-cli -- eval tests/tree.nk`. Only `lock`,
+`add` and `build` invoke Nix.
 
 ### Compile a standalone executable
 
@@ -34,34 +49,82 @@ target/release/naktam native examples/native.nk --output ./hello-native
 
 ### Pin a project's inputs
 
-Place `main.nk` in a directory and run `naktam lock` there with the **complete** set of inputs. For example, starting from the repository root inside the demo shell:
+`main = inputs => inputs` forwards the exact objects it receives, with no
+new graph nodes. `Drv` describes a construction; `Store` refers to an immutable
+artifact, either a direct store object or a producer's selected output.
+Derivation-only inputs retain `Packages keys`. Mixed inputs use a record
+with the actual field types. Text cannot create either kind of reference.
 
-```sh
-mkdir my-project
-cp examples/main.nk my-project/
-cd my-project
-naktam lock bash="$bashDrv" hello="$helloDrv"
-naktam check
-naktam build
-cd ..
+Use `naktam lock` with the **complete** set of bindings. Local acquisition must
+be explicit, for example `nix store add ./source.txt`. These are the v2 forms
+(paths abbreviated):
+
+```text
+# naktam.lock v2
+compiler=drv:/nix/store/…-gcc.drv
+headers=drv:/nix/store/…-zlib.drv^dev
+source=store:/nix/store/…-source.txt
 ```
 
-`bashDrv` and `helloDrv` are supplied by the demo shell, not read automatically by Naktam. You can supply any existing `/nix/store/*.drv` paths with static `out` outputs. `lock` validates all of them before atomically replacing `naktam.lock`. Run it again with the full list to update the pins.
+The `drv:` form without a selection denotes a `Drv`; the other two bindings
+are `Store`. Even a `.drv` **file used as data** is `store:`, not `drv:`.
+`naktam lock` validates availability and selections, then atomically replaces
+`naktam.lock`. Bare `KEY=/nix/store/….drv` arguments and v1 locks remain
+valid derivation inputs. Pure commands use names and kinds, not store contents.
 
-- With no filename, commands use `main.nk`. With a filename, they look for `naktam.lock` **beside that file**, not in parent directories. A missing lock means no inputs.
-- Supplying explicit inputs after the filename bypasses the entire lock for that invocation. It does not merge inputs or edit the file. For example, `naktam check examples/main.nk bash hello` only needs names.
-- Commit the lock to share exact derivation identities. **The lock does not download or retain store objects.** On a fresh machine or after garbage collection, provision those derivations again using the original provider (for the examples, `nix develop .#demo`). Checking and emitting only need the names and work without the store.
+- With no filename the entry is `main.nk`. The lock is **beside the entry**, not in parent directories. A missing sibling lock means no inputs.
+- Explicit inputs replace the entire sibling lock for one invocation. For example, `naktam check examples/main.nk bash hello` only needs names for `Drv` fields. `--inputs FILE` instead loads a required manifest; it does not merge bindings.
+- **Manifests identify objects, not their availability.** They are not GC roots. Another machine needs the store objects, derivation closures or appropriate substitutes.
 
 ### From a program to a build
 
-A derivation (`.drv`) describes one build: its system, builder, arguments, environment and dependencies. It is **not** a Nix-language program. The CLI has two ways to deliver the same graph:
+Here is a project with a provisioned Bash derivation and an immutable file.
+The first project need not build its outputs before sharing them:
 
-- **Direct build:** `naktam build` takes existing absolute `.drv` paths with static `out` outputs. It uses `nix derivation show` and `nix derivation add`, then `nix build /nix/store/….drv^out` for the selected export. It prints the output path and creates `result`. The CLI never evaluates a Nix expression to resolve a package name. The demo shell uses Nixpkgs to supply the input paths **before** the CLI runs.
-- **Distribution:** `naktam emit` takes input names, not paths. It prints an ordinary Nix function that connects the supplied packages to `builtins.derivation` calls. A consumer can run `nix build ./examples` from this repository without installing Naktam. Nix evaluates the wrapper, not the `.nk` sources. See [publishing a wrapper](#publishing-a-wrapper).
+```haskell
+-- project-a/main.nk
+!{ B = "Std/Build.nk" }
+main = inputs => {
+  spec = B.bash inputs.bash "x86_64-linux" "example" "echo body > $out; echo header > $dev";
+  lib = drv (B.withOutputs ["out", "dev"] spec);
+  { library = lib, headers = output lib "dev", source = inputs.source }
+}
+```
 
-`build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is a derivation, the evaluator checks its value too. `graph`, `emit` and `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.
+```haskell
+-- project-b/main.nk
+main = inputs => { default = inputs.headers, source = inputs.source }
+```
 
-Useful commands inside the demo shell:
+```sh
+naktam add project-a/main.nk --manifest objects.lock
+naktam inspect project-b/main.nk --inputs objects.lock
+naktam build project-b/main.nk --inputs objects.lock
+naktam build project-b/main.nk --inputs objects.lock --output source
+```
+
+`add` registers reachable derivations without realizing them. It prints JSON
+(bare paths for `Drv`, tagged strings for `Store`) and optionally writes a
+sorted, atomically replaced manifest. Project B needs neither A's code nor
+its evaluator. `--output` chooses an **export**. A derivation export builds
+`out`; a selected artifact builds its named output; a direct artifact is
+linked unchanged. The CLI prints the concrete path. Nix names the link
+`result` for `out` and direct artifacts, or e.g. `result-dev` for `dev`.
+
+`output : Drv -> Text -> Store` preserves producer identity without guessing
+paths. Use `d.out` for the original contextual **text** convenience, or
+`output d "out"` to export the artifact itself. `s.path` renders a `Store`
+as contextual text; interpolation and arguments expecting `Text` also render
+it. `Path.artifact s` constructs a typed store path. Direct references become
+source dependencies, while selected outputs become deduplicated requirements
+on their producer. Literal path strings carry no dependency. `graph` checks
+local selections; validating an external selection requires an explicit store
+command. The legacy `emit` command is restricted to default-output derivation
+graphs; use manifests for interchange.
+
+`build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is an object, the evaluator checks its value too. `graph`, `emit` and `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.
+
+Useful commands from the repository root:
 
 ```sh
 naktam std                                # list bundled modules
@@ -77,7 +140,7 @@ naktam build examples/modular.nk --output modular
 
 [Catalog.nk](pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **15 package builds, 15 fixed-output downloads, 15 native builder images and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
 
-[inputs.nix](pkgs/inputs.nix) supplies 11 explicit bootstrap providers in place of the previous `bash` and opaque `stdenv` pair. This exposes more direct inputs, not a bootstrap from scratch: the pinned compiler and linker are still nixpkgs wrappers with transitive dependencies. [base.nk](pkgs/base.nk) remains a compatibility entry for [main.nk](pkgs/main.nk). Use the sibling lock for either entry; passing just `bash stdenv` no longer works. `bench.py --verify` audits the actual provider paths, builder images and direct package edges in Nix.
+[pkgs/naktam.lock](pkgs/naktam.lock) pins 11 explicit bootstrap providers in place of the previous `bash` and opaque `stdenv` pair. This exposes more direct inputs, not a bootstrap from scratch: the pinned compiler and linker are still nixpkgs wrappers with transitive dependencies. [base.nk](pkgs/base.nk) remains a compatibility entry for [main.nk](pkgs/main.nk). Use the sibling lock for either entry; passing just `bash stdenv` no longer works. `bench.py --verify` audits the actual provider paths, builder images and direct package edges in Nix.
 
 [Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.buildNative` or `S.buildLibrary`. For example, with `Png` bound to [PngRecipe.nk](pkgs/PngRecipe.nk):
 
@@ -90,6 +153,16 @@ libpng = zlib => Png.plan zlib
 ```
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z`, the declared headers must include both files in any order, and the provider must supply a shared library. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
+
+The same libpng recipe takes the native checked interface, a split external
+provider ([png-split.nk](pkgs/png-split.nk)) or two artifact roots
+([png-stores.nk](pkgs/png-stores.nk)). The latter two adapters **assert**
+that `dev/include` supplies `zlib.h` and `zconf.h` and `out/lib` supplies a
+compatible shared `libz`; store identity cannot prove this. With provisioned
+bootstrap and external zlib pins, `python3 tests/libraries.py` checks actual
+files, inspects dependency edges and builds libpng in all three configurations,
+including a native manifest round trip. Successful compilation and executed
+recipe tests are evidence for these combinations, not a universal ABI proof.
 
 [Phases.nk](pkgs/Phases.nk) remains available for generic configure/make, make-only and CMake experiments outside the catalog. Its `S.build` adapter takes a separate record with `bash` and `stdenv` paths, not the native runtime.
 
@@ -104,18 +177,18 @@ Passing `libogg` instead of `zlib` fails even though both are libraries. The lin
 | `libogg`, `libvorbis` | Native shared-only library, required Ogg headers and propagation of `libogg` |
 | `xxhash` | Shared library with a companion executable and installed manual |
 
-From the repository root:
+With the catalog pins provisioned:
 
 ```sh
-nix develop
-cargo build --release --locked -p naktam-cli
-target/release/naktam graph pkgs/main.nk  # works without the Nix store
-python3 pkgs/bench.py --verify           # provision and check pins; register, don't build
-target/release/naktam build pkgs/main.nk --output ed
+naktam graph pkgs/main.nk  # works without the Nix store
+naktam build pkgs/main.nk --output ed
 result/bin/ed --version
 ```
 
-`--verify` checks [naktam.lock](pkgs/naktam.lock), cached/uncached and direct/wrapper parity, upstream versions and the twelve matching flat source paths without building the packages. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark compares all 16 selected builds (including `default`) with the outputs of the full graph. It also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `python3 pkgs/bench.py --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](pkgs/COPYING).
+For optional upstream provisioning and comparison, build the release CLI
+and run `python3 pkgs/bench.py --verify` with flake-enabled Nix. This uses
+[inputs.nix](pkgs/inputs.nix) outside the ordinary Naktam workflow.
+`--verify` checks [naktam.lock](pkgs/naktam.lock), cached/uncached parity and exact bootstrap output selection, upstream versions and the twelve matching flat source paths without building the packages. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark compares all 16 selected builds (including `default`) with the outputs of the full graph. It also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `python3 pkgs/bench.py --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](pkgs/COPYING).
 
 The port uses one `out` per recipe rather than splitting headers, manuals and libraries. It selects `libpng` without APNG on both sides. Cross compilation and other platforms are not covered.
 
@@ -238,9 +311,9 @@ The low-level interface is **not memory safe**. Words are 64-bit values with wra
 
 ### Delivering builders to Nix
 
-[Bootstrap.nk](pkgs/Bootstrap.nk) assigns distinct provider types to the compiler, linker, libc, filesystem utilities, tar, decoders and helpers. The same groups determine both the names used in membership proofs and the absolute paths symlinked into `tools` and `checks`. Bash is available to upstream scripts, not on the compiler search path. Because locks select `out`, `inputs.nix` exposes the split `bin` output of xz via a plain `ln -s` derivation.
+[Bootstrap.nk](pkgs/Bootstrap.nk) assigns distinct provider types to the compiler, linker, libc, filesystem utilities, tar, decoders and helpers. The same groups determine both the names used in membership proofs and the absolute paths symlinked into `tools` and `checks`. Bash is available to upstream scripts, not on the compiler search path. The decoder uses `output inputs.xz "bin"` directly, without a wrapper derivation.
 
-[Runtime.nk](pkgs/Runtime.nk) assembles these tools once without sourcing `stdenv/setup` or discovering commands on an inherited `PATH`. It checks that the compiler uses the selected linker and that both wrappers report the pinned libc before installing links. `imageChunks` encodes the already compiled ELF as NUL-free byte escapes in bounded chunks. A fixed Bash step uses `printf` and `chmod` to materialize each executable in a separately cached derivation. This keeps `emit` self-contained and gives both backends the same derivation paths. The final package runs that executable directly. Changing only argument values leaves its image unchanged. This still costs one image derivation per native package; the compiler cache avoids repeated code generation, not Nix image materialization. Upstream C/C++ sources such as `lzip` still need their own compilers.
+[Runtime.nk](pkgs/Runtime.nk) assembles these tools once without sourcing `stdenv/setup` or discovering commands on an inherited `PATH`. It checks that the compiler uses the selected linker and that both wrappers report the pinned libc before installing links. `imageChunks` encodes the already compiled ELF as NUL-free byte escapes in bounded chunks. A fixed Bash step uses `printf` and `chmod` to materialize each executable in a separately cached derivation. The final package runs that executable directly. Changing only argument values leaves its image unchanged. This still costs one image derivation per native package; the compiler cache avoids repeated code generation, not Nix image materialization. Upstream C/C++ sources such as `lzip` still need their own compilers.
 
 [Seed.nk](pkgs/Seed.nk) extends the build path in two steps. `S.initial` supplies only the pinned tools. `S.buildTool` checks the archive decoder against the current stage and returns both a named program artifact and a new stage with that executable’s directory prepended to `PATH`. The materializer and upstream check directory remain unchanged.
 
@@ -327,7 +400,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | --- | --- |
 | Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality, conversion and structural recursion checks. Local bindings elaborate to lambda applications and dependent pairs to library data. |
 | Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
-| Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
+| Host interface | Supply a typed record or `KnownMap Drv keys`, preserve artifact and output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
 The [trust inventory](crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [private build interface](crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
 
@@ -592,9 +665,9 @@ main = pkgs => {
 }
 ```
 
-`main` may be a value or a function of package inputs. The checker verifies a function entry against the **actual input names**, even for unused requirements. `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](crates/verify/src/row-policy.nk) defines `merge`, `override` and `insert` in terms of `overlay`, which prefers the right record. `merge` requires disjoint records. `insert` copies a single field under the requested label, requiring evidence that the label is absent.
+`main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](crates/verify/src/row-policy.nk) defines `merge`, `override` and `insert` in terms of `overlay`, which prefers the right record. `merge` requires disjoint records. `insert` copies a single field under the requested label, requiring evidence that the label is absent.
 
-`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. A build returns a record of derivations.
+`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands expect a record of `Drv` or `Store` exports. For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 
 For a fixed-output file, add `sha256 : Text` to the specification (not `env`). `graph`, `emit`, `add` and `build` require a context-free, canonical SHA-256 SRI string. Nix checks the actual file contents. `Build.fetchurl name url sha256` uses `builtin:fetchurl` without any locked inputs; it hashes the downloaded bytes, not an unpacked directory. For example, a standalone `main.nk` with no lock:
 
@@ -654,7 +727,7 @@ n : Nat
 
 Replace `?` with `Refl`. Holes always block verification. The CLI reports the originating file and range, including imported files.
 
-Run `naktam-lsp` over stdio with full-document sync. The server reads input names from the sibling `naktam.lock` of each local document. Set `initializationOptions.inputs` to an array of package names to override lock discovery. It provides versioned UTF-16 diagnostics, expression types and hole goals on hover, completion, definition and references, full semantic tokens and quick fixes for holes. Suggestions include matching locals, `Refl` and `evidence` when applicable. Open buffers take precedence over disk. Editing a dependency invalidates importing roots through Salsa; the editor can also send `workspace/didChangeWatchedFiles` for external edits. The server never registers derivations.
+Run `naktam-lsp` over stdio with full-document sync. The server reads input names, types and selections from the sibling `naktam.lock` of each local document. Set `initializationOptions.inputs` to an array of package names to override lock discovery. It provides versioned UTF-16 diagnostics, expression types and hole goals on hover, completion, definition and references, full semantic tokens and quick fixes for holes. Suggestions include matching locals, `Refl` and `evidence` when applicable. Open buffers take precedence over disk. Editing a dependency invalidates importing roots through Salsa; the editor can also send `workspace/didChangeWatchedFiles` for external edits. The server never registers derivations.
 
 Complete bundled filenames after `"Std/` in the import map and exported members after an alias such as `L.`. Definitions in the standard library use virtual URIs such as `naktam-std:///Std/List.nk`. Clients can fetch the read-only source string with the `naktam/stdlibSource` request and parameters `{"textDocument":{"uri":"naktam-std:///Std/List.nk"}}`.
 
@@ -662,13 +735,15 @@ Complete bundled filenames after `"Std/` in the import map and exported members 
 
 Run `nix develop` then `make test` for the Rust suite and [integration tests](tests/integration.sh). These compare the CLI and generated `.drv` paths and build all three example outputs in pure mode with import-from-derivation disabled. For just the Rust workspace use `cargo build --locked --workspace` and `cargo test --locked --workspace`. For the release package run `nix build .` and use `result/bin`.
 
+`bash tests/objects.sh` is a separate consumer suite using the debug CLI (or a binary passed as its first argument), Bash, standard shell utilities, Python 3 and provisioned example objects. It restricts Nix calls to direct store operations. `python3 tests/dynamic.py` is an opt-in backend experiment, not a language feature. On Nix 2.35.6 an isolated local store with `ca-derivations` and `dynamic-derivations` enabled realized a text-addressed derivation and its `^out^out` result. Nix still warned about missing-path queries; enabling client flags alone did not enable the system daemon. The public backend rejects dynamic and floating references instead of realizing them during evaluation.
+
 For the optional [Lean reference checker and proofs](formal/README.md), run `nix develop .#formal -c make formal`. Use `make crosscheck` in that shell to compare selected Rust and Lean judgments, or `make verify` for all gates. Lean is not needed to build, check or execute Naktam programs.
 
 The packaged CLI includes a compatible `nix` on its search path. A Cargo-built CLI needs `nix` on `PATH` with `nix-command` enabled and support for version 4 derivation JSON to use `lock`, `add` or `build`.
 
 ## Trust boundary and limits
 
-Both backends lower the same verified core; `build` can request a single export. **No external proof assistant, generated verifier source or subprocess is used for checking.** `check`, `types`, `eval`, `graph` and `emit` do not call Nix. `add` registers derivations without building them.
+Both backends lower the same verified core; `build` can request a single export. **No external proof assistant, generated verifier source or subprocess is used for checking.** `check`, `types`, `eval`, `graph`, `inspect` and `emit` do not call Nix. `add` registers derivations without building them.
 
 [Verification](crates/verify/src/lib.rs) has two passes. The elaborator resolves names, infers arguments and discharges obligations. The [core rechecker](crates/verify/src/kernel.rs) starts again from the prelude and checks declarations in order, without the elaborator's inference solutions or local facts. It checks the actual [core terms](crates/core/src/term.rs), not the source expressions. Replay also records executable definition order and the input manifest. Neither backend needs source expressions to reconstruct those. Only replay exports `Code`, whose phase excludes unresolved metas, matches and evidence slots. Type annotations retained for lambdas and lists are checked, then ignored by the [evaluator](crates/eval/src/lib.rs).
 
@@ -676,7 +751,7 @@ Reduced replay checks the bundled prelude, including the proofs behind opaque si
 
 A replay failure can mean the elaborator could not construct the required term. For instance, arithmetic indices can use checked `transport` or `rewrite` applications in either direction, but this search is bounded and does not cross binders. The former `compat` feature, `--compat` option and `verify_compat` API have been removed.
 
-The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs recursor layouts, and validates the entry application against the supplied package names. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
+The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs recursor layouts, and validates the entry application against the supplied names and object kinds. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
 
 The elaborator's [evidence search](crates/verify/src/evidence.rs) proposes derivations. [Proof lowering](crates/verify/src/lower/proofs.rs) expands them before moving branch binders. Replay checks explicit proofs in signatures, constructors, bodies and entry arguments. It does not rerun search. [`All`, `Member` and their proofs](crates/verify/src/list-proofs.nk) are recursive Naktam definitions checked before their implementations are hidden. Long proofs use groups of up to 16 blocks of 16 elements so that one theorem application can cover 256 positions. Adjacent groups share tails through ordinary let bindings rather than copying each remaining suffix. The kernel checks ordinary applications against the actual list and requested key, without a membership-specific rule. Proof expansion is still bounded.
 
@@ -695,4 +770,4 @@ The [soundness regression suite](crates/cli/tests/soundness.rs) pairs invalid pr
 - There is no general tactic engine, unbounded conversion or complete inference. Explicit signatures or motive annotations may be needed. Equality and evidence are deliberately distinct from runtime comparison.
 - Inductives support direct, strictly positive recursive fields with uniform parameters. Mutual recursion, higher-order recursive fields, and general well-founded recursion are not supported. Index refinement is conservative. A match that binds a large field (such as an existential `Type`) must have a small result; a type index already determined by the scrutinee introduces no such binding. Naturals and lists retain `foldNat`, `foldList`, `inductNat` and `inductList`.
 - Outside the bundled `Std.*` namespace, modules are sibling files, not a package registry. Incremental checks are cached per importing root, not per expression. References cover open projects and their imported files. Incomplete documents use best-effort completion.
-- Interpolation does not support nested braces. The Nix backend targets single-output derivations on `/nix/store`: input-addressed builds or flat SHA-256 fixed outputs. Treat fixed-output builders as trusted code: they can have network access.
+- Interpolation does not support nested braces. The Nix backend targets `/nix/store` with static output paths: input-addressed builds or single flat SHA-256 fixed outputs. Treat fixed-output builders as trusted code: they can have network access.

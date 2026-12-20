@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use naktam_eval::{ContextText, Derivation, Graph, Part, Ref};
+use naktam_core::objects::{Object, Objects, StoreInput, output_name, store_name};
+use naktam_eval::{ContextText, Derivation, Export, Graph, Part, Ref};
 use naktam_verify::Verified;
 use serde_json::{Value, json};
 use std::{
@@ -10,7 +11,9 @@ use std::{
 
 mod emit;
 mod hints;
+mod inspect;
 pub use emit::emit;
+pub use inspect::inspect;
 
 fn parts(d: &Derivation) -> impl Iterator<Item = &Part> {
     std::iter::once(&d.builder)
@@ -37,8 +40,70 @@ pub fn lower(program: &Verified) -> Result<Graph> {
     validate(program, naktam_eval::graph(program)?)
 }
 
+// Both exports and contextual values carry the same dependency edges.
+#[derive(Clone, Copy)]
+enum Edge<'a> {
+    Source(&'a str),
+    Producer(&'a Ref, Option<&'a str>),
+}
+impl<'a> From<&'a Export> for Edge<'a> {
+    fn from(export: &'a Export) -> Self {
+        match export {
+            Export::Store(k) => Self::Source(k),
+            Export::Drv(r) => Self::Producer(r, None),
+            Export::Selected { drv, name } => Self::Producer(drv, Some(name)),
+        }
+    }
+}
+fn edge(part: &Part) -> Option<Edge<'_>> {
+    match part {
+        Part::Store(k) => Some(Edge::Source(k)),
+        Part::Output(r) => Some(Edge::Producer(r, Some("out"))),
+        Part::Named { drv, name } => Some(Edge::Producer(drv, Some(name))),
+        Part::Literal(_) => None,
+    }
+}
 fn validate(program: &Verified, g: Graph) -> Result<Graph> {
-    ensure!(!g.outputs.is_empty(), "empty package collection");
+    let check = |edge: Edge, limit: usize| -> Result<()> {
+        match edge {
+            Edge::Source(k) => ensure!(
+                program.stores().get(k) == Some(&StoreInput::Direct),
+                "unknown store input `{k}`"
+            ),
+            Edge::Producer(r, name) => {
+                if let Some(name) = name {
+                    ensure!(output_name(name), "invalid output name {name:?}");
+                }
+                match r {
+                    Ref::Node(i) => {
+                        ensure!(*i < limit, "not in dependency order");
+                        if let Some(name) = name {
+                            let d = &g.nodes[*i];
+                            ensure!(
+                                d.outputs.iter().any(|o| o == name),
+                                "{}: missing output `{name}`; available: {}",
+                                d.name,
+                                d.outputs.join(", ")
+                            );
+                        }
+                    }
+                    Ref::Input(k) => {
+                        ensure!(program.input_keys().contains(k), "unknown input {k}");
+                        if let Some(selection) = program.stores().get(k) {
+                            ensure!(
+                                matches!(selection,StoreInput::Selected(output) if Some(output.as_str())==name),
+                                "invalid producer selection for `{k}`"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    for export in g.outputs.values() {
+        check(export.into(), g.nodes.len())?;
+    }
     for (i, d) in g.nodes.iter().enumerate() {
         ensure!(
             !d.name.is_empty()
@@ -63,47 +128,112 @@ fn validate(program: &Verified, g: Graph) -> Result<Graph> {
         );
         if let Some(hash) = &d.sha256 {
             ensure!(
+                d.outputs == ["out"],
+                "{}: fixed outputs require a single out",
+                d.name
+            );
+            ensure!(
                 valid_sha256(hash),
                 "{}: expected a canonical SHA-256 SRI hash",
                 d.name
             );
         }
+        ensure!(!d.outputs.is_empty(), "{}: empty outputs list", d.name);
+        let mut seen = BTreeSet::new();
+        for name in &d.outputs {
+            ensure!(
+                output_name(name)
+                    && !matches!(
+                        name.as_str(),
+                        "name" | "system" | "builder" | "args" | "outputs"
+                    )
+                    && !name.starts_with("__"),
+                "{}: invalid output name {name:?}",
+                d.name
+            );
+            ensure!(seen.insert(name), "{}: duplicate output `{name}`", d.name);
+            ensure!(
+                !d.env.contains_key(name),
+                "{}: environment shadows output `{name}`",
+                d.name
+            );
+        }
         for part in parts(d) {
-            match part {
-                Part::Literal(s) => ensure!(!s.contains('\0'), "NUL in argument"),
-                Part::Output(Ref::Node(n)) => ensure!(*n < i, "not in dependency order"),
-                Part::Output(Ref::Input(k)) => {
-                    ensure!(program.input_keys().contains(k), "unknown input {k}")
-                }
+            if let Part::Literal(s) = part {
+                ensure!(!s.contains('\0'), "NUL in argument");
+            }
+            if let Some(dep) = edge(part) {
+                check(dep, i)?;
             }
         }
     }
     Ok(g)
 }
+// Never pass a relative path, flake reference or arbitrary installable to Nix.
+fn concrete_name(path: &str) -> Option<&str> {
+    let base = store_name(path)?;
+    let (hash, name) = base.split_once('-')?;
+    (hash.len() == 32
+        && !name.is_empty()
+        && hash
+            .bytes()
+            .all(|c| b"0123456789abcdfghijklmnpqrsvwxyz".contains(&c)))
+    .then_some(base)
+}
 struct Path {
     drv: String,
-    out: String,
+    outputs: BTreeMap<String, String>,
+}
+impl Path {
+    fn read(drv: &str, d: &Value) -> Result<Self> {
+        ensure!(
+            !d["inputs"]["drvs"]
+                .as_object()
+                .is_some_and(|drvs| drvs.values().any(|dep| dep["dynamicOutputs"]
+                    .as_object()
+                    .is_some_and(|outputs| !outputs.is_empty()))),
+            "{drv}: unsupported dynamic derivation dependencies"
+        );
+        let mut outputs = BTreeMap::new();
+        for name in d["outputs"]
+            .as_object()
+            .with_context(|| format!("missing derivation {drv}"))?
+            .keys()
+        {
+            let path = static_output(d, name).with_context(|| {
+                format!("{drv}^{name}: unsupported floating or dynamic output (no static path)")
+            })?;
+            outputs.insert(name.clone(), path);
+        }
+        ensure!(!outputs.is_empty(), "no outputs in {drv}");
+        Ok(Self {
+            drv: drv.to_owned(),
+            outputs,
+        })
+    }
+    fn get(&self, name: &str) -> Result<&str> {
+        self.outputs.get(name).map(String::as_str).with_context(|| {
+            format!(
+                "{}: missing output `{name}`; available: {}",
+                self.drv,
+                self.outputs.keys().cloned().collect::<Vec<_>>().join(", ")
+            )
+        })
+    }
 }
 
-fn store_name(path: &str) -> Option<&str> {
-    path.strip_prefix("/nix/store/").filter(|name| {
-        !name.is_empty()
-            && name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"+-._?=".contains(&c))
-    })
-}
-
-fn static_out(d: &Value) -> Option<String> {
-    let out = &d["outputs"]["out"];
+fn static_output(d: &Value, name: &str) -> Option<String> {
+    let out = &d["outputs"][name];
     if let Some(path) = out["path"].as_str() {
-        return Some(format!("/nix/store/{path}"));
+        let full = format!("/nix/store/{path}");
+        concrete_name(&full)?;
+        return Some(full);
     }
     // JSON v4 encodes fixed outputs (fetchurl, fetchFromGitHub, ...) by
     // hash and method instead of path. Never accept a floating CA output.
     out["hash"].as_str()?;
-    let path = d["env"]["out"].as_str()?;
-    store_name(path)?;
+    let path = d["env"][name].as_str()?;
+    concrete_name(path)?;
     Some(path.into())
 }
 
@@ -122,7 +252,7 @@ fn show<'a>(paths: impl Iterator<Item = &'a String>) -> Result<Value> {
 }
 
 // One Nix startup per batch, not per pinned source archive.
-fn inspect<K: Ord + Clone + std::fmt::Display>(
+fn inspect_drvs<K: Ord + Clone + std::fmt::Display>(
     paths: &BTreeMap<K, String>,
 ) -> Result<BTreeMap<K, Path>> {
     if paths.is_empty() {
@@ -130,8 +260,8 @@ fn inspect<K: Ord + Clone + std::fmt::Display>(
     }
     for (key, path) in paths {
         ensure!(
-            store_name(path).is_some_and(|s| s.ends_with(".drv")),
-            "input `{key}`: expected {key}=/nix/store/….drv with a static out output"
+            concrete_name(path).is_some_and(|s| s.ends_with(".drv")),
+            "input `{key}`: expected {key}=/nix/store/….drv with static outputs"
         );
     }
     let data = show(paths.values())?;
@@ -139,42 +269,74 @@ fn inspect<K: Ord + Clone + std::fmt::Display>(
         .iter()
         .map(|(key, path)| {
             let drv = path.trim_start_matches("/nix/store/").to_owned();
-            let out = static_out(&data["derivations"][&drv])
-                .with_context(|| format!("input `{key}`: missing static out path for {path}"))?;
-            Ok((key.clone(), Path { drv, out }))
+            let path = Path::read(&drv, &data["derivations"][&drv])
+                .with_context(|| format!("input `{key}`"))?;
+            Ok((key.clone(), path))
         })
         .collect()
 }
 
-/// Validate a single pin without realizing it.
-pub fn validate_input(drv: &str) -> Result<()> {
-    inspect(&BTreeMap::from([("input", drv.to_owned())])).map(|_| ())
+fn inspect_inputs(objects: &Objects) -> Result<BTreeMap<String, Path>> {
+    let mut drvs = BTreeMap::new();
+    let mut sources = BTreeSet::new();
+    for (key, obj) in objects {
+        match obj {
+            Object::Drv(drv) | Object::Output { drv, .. } => {
+                drvs.insert(key.clone(), drv.clone());
+            }
+            Object::Store(path) => {
+                ensure!(
+                    concrete_name(path).is_some(),
+                    "expected {key}=store:/nix/store/…"
+                );
+                sources.insert(path);
+            }
+        }
+    }
+    if !sources.is_empty() {
+        let check = Command::new("nix")
+            .arg("path-info")
+            .args(sources)
+            .output()
+            .context("failed to run nix path-info")?;
+        ensure!(
+            check.status.success(),
+            "cannot access store inputs; provision missing objects: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
+    let paths = inspect_drvs(&drvs)?;
+    for (key, obj) in objects {
+        if let Object::Output { name, .. } = obj {
+            paths[key]
+                .get(name)
+                .with_context(|| format!("input `{key}`"))?;
+        }
+    }
+    Ok(paths)
 }
 
-pub fn validate_inputs(paths: &BTreeMap<String, String>) -> Result<()> {
-    inspect(paths).map(|_| ())
+pub fn validate_inputs(objects: &Objects) -> Result<()> {
+    inspect_inputs(objects).map(|_| ())
 }
 
-pub fn register(
-    program: &Verified,
-    paths: BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>> {
-    register_graph(lower(program)?, program.input_keys(), paths)
+pub fn register(program: &Verified, paths: Objects) -> Result<Objects> {
+    register_graph(lower(program)?, program, paths, false)
 }
 
-/// Realize one exported derivation by store path, without evaluating Nix code.
-pub fn build(program: &Verified, paths: BTreeMap<String, String>, output: &str) -> Result<()> {
+pub fn build(program: &Verified, paths: Objects, output: &str) -> Result<()> {
     let graph = validate(program, naktam_eval::selected_graph(program, output)?)?;
-    let drvs = register_graph(graph, program.input_keys(), paths)?;
+    let objects = register_graph(graph, program, paths, true)?;
+    let target = match &objects[output] {
+        Object::Drv(drv) => format!("{drv}^out"),
+        Object::Output { drv, name } => format!("{drv}^{name}"),
+        Object::Store(path) => path.clone(),
+    };
     let status = Command::new("nix")
-        .args([
-            "build",
-            "--print-out-paths",
-            &format!("{}^out", drvs[output]),
-        ])
+        .args(["build", "--print-out-paths", &target])
         .status()
         .context("failed to run nix build")?;
-    ensure!(status.success(), "nix build failed");
+    ensure!(status.success(), "nix build failed for {target}");
     Ok(())
 }
 
@@ -189,25 +351,30 @@ struct Schedule<'a> {
 fn schedule(g: &Graph) -> Schedule<'_> {
     let mut plan = Schedule::default();
     let mut depth = vec![None; g.nodes.len()];
-    for r in g.outputs.values() {
-        match r {
-            Ref::Node(i) => depth[*i] = Some(0),
-            Ref::Input(k) => {
+    fn visit<'a>(
+        edge: Edge<'a>,
+        level: usize,
+        plan: &mut Schedule<'a>,
+        depth: &mut [Option<usize>],
+    ) {
+        match edge {
+            Edge::Producer(Ref::Node(i), _) => depth[*i] = depth[*i].max(Some(level)),
+            Edge::Source(k) => {
+                plan.inputs.insert(k);
+            }
+            Edge::Producer(Ref::Input(k), _) => {
                 plan.inputs.insert(k);
             }
         }
     }
+    for r in g.outputs.values() {
+        visit(r.into(), 0, &mut plan, &mut depth);
+    }
     for (i, d) in g.nodes.iter().enumerate().rev() {
         let Some(level) = depth[i] else { continue };
         plan.layers.entry(level).or_default().push(i);
-        for part in parts(d) {
-            match part {
-                Part::Output(Ref::Node(n)) => depth[*n] = depth[*n].max(Some(level + 1)),
-                Part::Output(Ref::Input(k)) => {
-                    plan.inputs.insert(k);
-                }
-                Part::Literal(_) => (),
-            }
+        for dep in parts(d).filter_map(edge) {
+            visit(dep, level + 1, &mut plan, &mut depth);
         }
     }
     plan
@@ -217,34 +384,57 @@ fn specification(
     d: &Derivation,
     inputs: &BTreeMap<String, Path>,
     nodes: &BTreeMap<usize, Path>,
-) -> Value {
-    let mut drvs = BTreeMap::new();
-    let mut render = |parts: &ContextText| {
+    objects: &Objects,
+) -> Result<Value> {
+    let mut requirements: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    let mut srcs = BTreeSet::new();
+    let mut render = |parts: &ContextText| -> Result<String> {
         let mut text = String::new();
         for p in parts {
             match p {
                 Part::Literal(s) => text += s,
-                Part::Output(r) => {
+                Part::Store(k) => {
+                    let Object::Store(path) = &objects[k] else {
+                        anyhow::bail!("expected store input `{k}`")
+                    };
+                    srcs.insert(store_name(path).context("invalid source path")?);
+                    text += path;
+                }
+                Part::Output(r) | Part::Named { drv: r, .. } => {
+                    let name = match p {
+                        Part::Named { name, .. } => name.as_str(),
+                        _ => "out",
+                    };
                     let path = match r {
                         Ref::Input(k) => &inputs[k],
                         Ref::Node(i) => &nodes[i],
                     };
-                    drvs.insert(
-                        path.drv.clone(),
-                        json!({"outputs":["out"],"dynamicOutputs":{}}),
-                    );
-                    text += &path.out
+                    requirements
+                        .entry(&path.drv)
+                        .or_default()
+                        .insert(name.to_owned());
+                    text += path.get(name)?;
                 }
             }
         }
-        text
+        Ok(text)
     };
-    let builder = render(&d.builder);
-    let args = d.args.iter().map(&mut render).collect::<Vec<_>>();
-    let mut env = json!({"name":d.name,"system":d.system,"builder":builder,"out":""});
+    let builder = render(&d.builder)?;
+    let args = d.args.iter().map(&mut render).collect::<Result<Vec<_>>>()?;
+    let mut env = json!({"name":d.name,"system":d.system,"builder":builder});
     for (k, v) in &d.env {
-        env[k] = json!(render(v));
+        env[k] = json!(render(v)?);
     }
+    for name in &d.outputs {
+        env[name] = json!("");
+    }
+    if d.outputs != ["out"] {
+        env["outputs"] = json!(d.outputs.join(" "));
+    }
+    let drvs: BTreeMap<_, _> = requirements
+        .into_iter()
+        .map(|(drv, outputs)| (drv, json!({"outputs":outputs,"dynamicOutputs":{}})))
+        .collect();
     let output = if let Some(hash) = &d.sha256 {
         env["outputHash"] = json!(hash);
         env["outputHashAlgo"] = json!("sha256");
@@ -253,7 +443,10 @@ fn specification(
     } else {
         json!({})
     };
-    json!({"version":4,"name":d.name,"system":d.system,"args":args,"builder":builder,"env":env,"inputs":{"drvs":drvs,"srcs":[]},"outputs":{"out":output}})
+    let outputs: BTreeMap<_, _> = d.outputs.iter().map(|name| (name, &output)).collect();
+    Ok(
+        json!({"version":4,"name":d.name,"system":d.system,"args":args,"builder":builder,"env":env,"inputs":{"drvs":drvs,"srcs":srcs},"outputs":outputs}),
+    )
 }
 
 fn add_node(spec: &Value) -> Result<String> {
@@ -270,27 +463,45 @@ fn add_node(spec: &Value) -> Result<String> {
     ensure!(res.status.success(), "nix derivation add failed");
     let drv = std::str::from_utf8(&res.stdout)?.trim().to_owned();
     ensure!(
-        store_name(&drv).is_some_and(|s| s.ends_with(".drv")),
+        concrete_name(&drv).is_some_and(|s| s.ends_with(".drv")),
         "invalid result from nix derivation add"
     );
     Ok(drv)
 }
 
-fn register_graph(
-    g: Graph,
-    keys: &[String],
-    paths: BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>> {
-    ensure!(
-        keys.iter().all(|k| paths.contains_key(k)),
-        "missing input path"
-    );
+fn register_graph(g: Graph, program: &Verified, paths: Objects, realize: bool) -> Result<Objects> {
+    for key in program.input_keys() {
+        let obj = paths
+            .get(key)
+            .with_context(|| format!("missing input path for `{key}`"))?;
+        ensure!(
+            program.stores().get(key) == obj.store_input().as_ref(),
+            "input `{key}` does not match checked kind"
+        );
+    }
     // Keep the checked input names, but unrelated pins need not be in the
     // local store (e.g. CMake when building only ed).
     let plan = schedule(&g);
     let mut paths = paths;
     paths.retain(|key, _| plan.inputs.contains(key.as_str()));
-    let inputs = inspect(&paths)?;
+    let inputs = inspect_inputs(&paths)?;
+    for (key, export) in &g.outputs {
+        if let Edge::Producer(r, selected) = export.into()
+            && let Some(name) = selected.or(realize.then_some("out"))
+        {
+            match r {
+                Ref::Input(k) => {
+                    inputs[k]
+                        .get(name)
+                        .with_context(|| format!("export `{key}` from `{k}`"))?;
+                }
+                Ref::Node(i) => ensure!(
+                    g.nodes[*i].outputs.iter().any(|o| o == name),
+                    "export `{key}`: missing output `{name}`; select a named output explicitly"
+                ),
+            }
+        }
+    }
     let mut nodes = BTreeMap::new();
     let mut registered = BTreeMap::new();
     let index = hints::Index::open(&g, &plan);
@@ -300,7 +511,8 @@ fn register_graph(
         let mut batch = BTreeMap::new();
         let mut pending = Vec::new();
         for i in ids {
-            let spec = specification(&g.nodes[i], &inputs, &nodes);
+            let spec = specification(&g.nodes[i], &inputs, &nodes, &paths)
+                .with_context(|| format!("constructing {}", g.nodes[i].name))?;
             if let Some(path) = index.as_ref().and_then(|idx| idx.lookup(i, &spec)) {
                 registered.insert(i, format!("/nix/store/{}", path.drv));
                 nodes.insert(i, path);
@@ -321,7 +533,7 @@ fn register_graph(
             })?;
         }
         if depth > 0 {
-            nodes.extend(inspect(&batch)?);
+            nodes.extend(inspect_drvs(&batch)?);
         }
         registered.extend(batch);
     }
@@ -331,11 +543,19 @@ fn register_graph(
     Ok(g.outputs
         .into_iter()
         .map(|(name, r)| {
-            let drv = match r {
-                Ref::Input(k) => paths[&k].clone(),
+            let producer = |r: Ref| match r {
+                Ref::Input(k) => format!("/nix/store/{}", inputs[&k].drv),
                 Ref::Node(i) => registered[&i].clone(),
             };
-            (name, drv)
+            let object = match r {
+                Export::Drv(d) => Object::Drv(producer(d)),
+                Export::Store(k) => paths[&k].clone(),
+                Export::Selected { drv, name } => Object::Output {
+                    drv: producer(drv),
+                    name,
+                },
+            };
+            (name, object)
         })
         .collect())
 }
@@ -349,20 +569,21 @@ mod tests {
         let path = "/nix/store/wj7phsmi7ncidl8k00p489krqss7n9sd-hello-2.12.3.tar.gz";
         let mut d =
             json!({"outputs":{"out":{"method":"flat","hash":"sha256-test"}},"env":{"out":path}});
-        assert_eq!(static_out(&d).as_deref(), Some(path));
+        assert_eq!(static_output(&d, "out").as_deref(), Some(path));
         d["env"]["out"] = json!("/tmp/source");
-        assert_eq!(static_out(&d), None);
+        assert_eq!(static_output(&d, "out"), None);
         d["env"]["out"] = json!(path);
         d["outputs"]["out"] = json!({"method":"nar","hashAlgo":"sha256"});
-        assert_eq!(static_out(&d), None);
+        assert_eq!(static_output(&d, "out"), None);
         d["outputs"]["out"] = json!({"path":path.strip_prefix("/nix/store/").unwrap()});
-        assert_eq!(static_out(&d).as_deref(), Some(path));
+        assert_eq!(static_output(&d, "out").as_deref(), Some(path));
     }
 
     #[test]
     fn registration_takes_the_longest_path_and_skips_unused_nodes() {
         let node = |refs: &[usize]| Derivation {
             sha256: None,
+            outputs: vec!["out".into()],
             name: "test".into(),
             system: "x".into(),
             builder: vec![],
@@ -373,6 +594,7 @@ mod tests {
             )]),
         };
         let mut g = Graph {
+            inputs: BTreeMap::new(),
             nodes: vec![
                 node(&[]),
                 node(&[0]),
@@ -380,7 +602,10 @@ mod tests {
                 node(&[0, 1, 2]),
                 node(&[3]),
             ],
-            outputs: BTreeMap::from([("lib".into(), Ref::Node(0)), ("app".into(), Ref::Node(3))]),
+            outputs: BTreeMap::from([
+                ("lib".into(), Export::Drv(Ref::Node(0))),
+                ("app".into(), Export::Drv(Ref::Node(3))),
+            ]),
         };
         g.nodes[2]
             .builder
@@ -394,7 +619,7 @@ mod tests {
         assert!(schedule(&g).inputs.is_empty());
         assert_eq!(schedule(&g).layers, BTreeMap::from([(0, vec![0])]));
         g.outputs
-            .insert("lib".into(), Ref::Input("external".into()));
+            .insert("lib".into(), Export::Drv(Ref::Input("external".into())));
         assert!(schedule(&g).layers.is_empty());
         assert_eq!(schedule(&g).inputs, BTreeSet::from(["external"]));
     }

@@ -119,7 +119,17 @@ impl Checker {
         let (v, t) = self.judge(r, None)?;
         let ty = self.nf(&t);
         match ty.named() {
-            ("Drv", []) if k == "out" => Ok((call("#nix.output", [v]), c("Text"))),
+            ("Drv", []) if k == "out" => Ok((
+                call("#nix.render", [call("output", [v, Text("out".into())])]),
+                c("Text"),
+            )),
+            ("Drv", []) => Err(self.error(
+                e,
+                format!(
+                    "cannot project `{k}` from Drv; select a named output with `output d \"{k}\"`"
+                ),
+            )),
+            ("Store", []) if k == "path" => Ok((call("#nix.render", [v]), c("Text"))),
             ("Record", [s]) => {
                 let (field, witness) = self
                     .infer_field(s, k)

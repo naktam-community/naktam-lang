@@ -18,14 +18,30 @@ pub struct Source {
     pub text: String,
     #[returns(ref)]
     pub keys: Vec<String>,
+    #[default]
+    #[returns(ref)]
+    pub stores: naktam_core::Stores,
 }
 impl Source {
     pub fn edit(self, db: &mut Database, text: String) {
         self.set_text(db).to(text);
     }
+    pub fn update_inputs(self, db: &mut Database, inputs: &lock::Objects) {
+        let stores = inputs
+            .iter()
+            .filter_map(|(key, obj)| Some((key.clone(), obj.store_input()?)))
+            .collect();
+        self.update_shape(db, inputs.keys().cloned().collect(), stores);
+    }
     pub fn update_keys(self, db: &mut Database, keys: Vec<String>) {
+        self.update_shape(db, keys, Default::default());
+    }
+    pub fn update_shape(self, db: &mut Database, keys: Vec<String>, stores: naktam_core::Stores) {
         if self.keys(db) != &keys {
             self.set_keys(db).to(keys);
+        }
+        if self.stores(db) != &stores {
+            self.set_stores(db).to(stores);
         }
     }
 }
@@ -35,12 +51,7 @@ pub fn parse(db: &dyn salsa::Database, src: Source) -> Result<naktam_syntax::Fil
 }
 #[salsa::tracked(returns(ref))]
 pub fn analyze(db: &dyn salsa::Database, src: Source) -> Result<Program, Diagnostic> {
-    let file = parse(db, src).as_ref().map_err(Clone::clone)?;
-    if file.imports.is_empty() && file.exports.is_empty() {
-        naktam_elab::elaborate(file, src.keys(db).clone())
-    } else {
-        project::bundle(db, &Default::default(), "<input>", src).program
-    }
+    project::bundle(db, &Default::default(), "<input>", src).program
 }
 pub fn compile(text: String, keys: Vec<String>) -> anyhow::Result<Program> {
     let db = Database::default();

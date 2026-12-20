@@ -1,6 +1,8 @@
 -- Trusted signatures only. Put checked definitions in prelude.nk.
 Text : Type
 Drv : Type
+Store : Type
+output : Drv -> Text -> Store
 Schema : Type
 Record : Schema -> Type
 KnownMap : Type -> List Text -> Type

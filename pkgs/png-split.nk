@@ -1,0 +1,8 @@
+!{ Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk" }
+
+-- The extra derivation is an external zlib with separate dev/out outputs.
+main = inputs => {
+  stage = (Seed.build (S.nativeTools inputs)).stage;
+  pkg = S.buildLibrary stage (Png.recipe (Png.split inputs.zlib));
+  { default = S.output (S.artifact pkg) }
+}

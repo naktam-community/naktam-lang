@@ -9,6 +9,15 @@ enum Argument<'a> {
     Later(&'a Expr, Term),
 }
 
+// Rendering is one-way. Leave a real application for replay rather than
+// making Store definitionally equal to Text during conversion.
+fn renders_store(actual: &Term, expected: &Term) -> bool {
+    matches!(
+        (actual.named(), expected.named()),
+        (("Store", []), ("Text", []))
+    )
+}
+
 impl Checker {
     // Only abstract unknown domains of leading unannotated parameters. A
     // missing index, proof, or element type in the result is not a parameter.
@@ -105,7 +114,14 @@ impl Checker {
         });
         let result = self.infer(e, expected.as_ref());
         self.locals.truncate(mark);
-        let (mut v, ty) = result?;
+        let (mut v, mut ty) = result?;
+        if expected
+            .as_ref()
+            .is_some_and(|want| renders_store(&ty, want))
+        {
+            v = call("#nix.render", [v]);
+            ty = c("Text");
+        }
         // Use the original goal, before compatibility simplification has
         // removed the operation that a checked arithmetic theorem proves.
         let mut witnessed = false;
@@ -609,6 +625,7 @@ impl Checker {
         }
         let value = self.finish_arguments(head, &mut plan)?;
         if let Some(want) = expected
+            && !renders_store(&ty, want)
             && !self.unify(&ty, want)
         {
             return Err(self.mismatch(e, want, &ty));

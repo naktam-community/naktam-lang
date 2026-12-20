@@ -1336,6 +1336,7 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
                     r["args"].clone(),
                     r["env"].clone(),
                     c("None").app(c("Text")),
+                    List(vec![Text("out".into())]),
                 ],
             );
         }
@@ -1883,6 +1884,35 @@ fn manifest_proofs_share_suffixes_instead_of_repeating_them() {
         count
     }
     assert!(texts(body) <= 4 * n);
+}
+
+#[test]
+fn replay_rejects_forged_store_handles_and_changed_input_kinds() {
+    use naktam_core::StoreInput;
+    replace(
+        "main = 1",
+        call("#nix.render", [Text("/nix/store/data".into())]),
+        "expected Store",
+    );
+    replace(
+        "main = 1",
+        call("output", [Text("fake".into()), Text("out".into())]),
+        "expected Drv",
+    );
+    let mut base = Checker::default();
+    base.prelude();
+    let mut p = bundled("main = inputs => inputs").unwrap();
+    p.keys = vec!["data".into(), "tool".into()];
+    p.stores.insert("data".into(), StoreInput::Direct);
+    let mut core = base.prelude_context();
+    core.elaborate(&p);
+    base.kernel().recheck(&core.submission(&p)).unwrap();
+    p.stores.insert("tool".into(), StoreInput::Direct);
+    let error = base.kernel().recheck(&core.submission(&p)).unwrap_err();
+    assert!(
+        error.message.contains("Drv") && error.message.contains("Store"),
+        "{error:?}"
+    );
 }
 
 #[test]

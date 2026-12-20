@@ -22,7 +22,7 @@ use arithmetic::Integers;
 pub use diagnostics::diagnostics;
 use inductive::Eliminate;
 use naktam_core::{
-    Diagnostic, Expr, ExprKind as E, Item, ItemKind, Mode, Pattern, Program, Span, spine,
+    Diagnostic, Expr, ExprKind as E, Item, ItemKind, Mode, Pattern, Program, Span, Stores, spine,
     term::{Code, Id, Term, arrow, c, call},
 };
 use normalize::Normalize;
@@ -194,6 +194,9 @@ impl Verified {
     pub fn input_keys(&self) -> &[String] {
         &self.core.keys
     }
+    pub fn stores(&self) -> &Stores {
+        &self.core.stores
+    }
     /// Bind checked bodies in replay order, including the admitted libraries.
     pub fn ordered_definitions(&self) -> impl Iterator<Item = (&str, &Code)> {
         self.core
@@ -340,7 +343,9 @@ impl Checker {
     }
     fn install(&mut self, n: &str, ty: Term, span: Option<Span>, role: Role) {
         if !self.builtin && !n.starts_with("#family.") && !n.starts_with("#familyTable.") {
-            self.report.types.insert(n.into(), ty.to_string());
+            self.report
+                .types
+                .insert(naktam_core::surface_name(n).into(), ty.to_string());
             if let Some(s) = &span {
                 self.record(s.clone(), &ty, span.clone());
             }
@@ -424,6 +429,7 @@ impl Checker {
                 })
                 .collect(),
             ("Drv", []) => vec!["out".into()],
+            ("Store", []) => vec!["path".into()],
             _ => vec![],
         };
         self.report.info.push(Info {
@@ -669,7 +675,14 @@ impl Checker {
     }
     fn elaborate(&mut self, p: &Program) {
         let mut failed = BTreeSet::new();
-        let keys = List(p.keys.iter().cloned().map(Text).collect());
+        let inputs = if p.stores.is_empty() {
+            call(
+                "Packages",
+                [List(p.keys.iter().cloned().map(Text).collect())],
+            )
+        } else {
+            host::inputs(&p.keys, &p.stores)
+        };
         for item in &p.items {
             if let ItemKind::Def(n, _) = &item.kind
                 && failed.contains(n)
@@ -677,7 +690,7 @@ impl Checker {
                 continue;
             }
             let before = self.report.errors.len();
-            let result = self.item(item, &keys);
+            let result = self.item(item, &inputs);
             if result.is_ok() {
                 self.finish_proofs();
                 self.expand_item(&item.kind);
@@ -724,7 +737,7 @@ impl Checker {
             }
         }
     }
-    fn item(&mut self, item: &Item, keys: &Term) -> Result<()> {
+    fn item(&mut self, item: &Item, inputs: &Term) -> Result<()> {
         let span = Some(item.name_span.clone());
         let bad = |msg: String| Diagnostic::new(span.clone(), msg);
         match &item.kind {
@@ -756,7 +769,7 @@ impl Checker {
                     && sig.is_none()
                     && matches!(e.kind, E::Lambda(_, None, _) | E::Match(_))
                 {
-                    sig = Some(arrow(call("Packages", [keys.clone()]), self.meta()));
+                    sig = Some(arrow(inputs.clone(), self.meta()));
                 }
                 let info_start = self.deferred_info.len();
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
@@ -794,7 +807,7 @@ impl Checker {
                     let Pi(Mode::Explicit, i, _, a, b) = fun else {
                         return Err(bad("main must accept a package collection".into()));
                     };
-                    let actual = call("Packages", [keys.clone()]);
+                    let actual = inputs.clone();
                     if !self.unify(&a, &actual) {
                         return Err(bad(format!("main expects {a}, provided {actual}")));
                     }

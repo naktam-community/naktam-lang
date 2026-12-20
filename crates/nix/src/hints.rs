@@ -1,7 +1,7 @@
 //! A local index of candidate store paths, never a source of derivation data.
 //! Reconstruct every spec from the checked graph and compare it against Nix's
 //! own record, including dependency edges. A miss only costs a normal add.
-use super::{Graph, Path, Schedule, show, static_out, store_name};
+use super::{Graph, Path, Schedule, concrete_name, show, store_name};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -60,13 +60,8 @@ impl Index {
             return None;
         }
         for (&id, path) in &paths {
-            let (hash, name) = store_name(path)?.split_once('-')?;
-            if hash.len() != 32
-                || !hash
-                    .bytes()
-                    .all(|c| b"0123456789abcdfghijklmnpqrsvwxyz".contains(&c))
-                || name.strip_suffix(".drv")? != graph.nodes[id].name
-            {
+            let (_, name) = concrete_name(path)?.split_once('-')?;
+            if name.strip_suffix(".drv")? != graph.nodes[id].name {
                 return None;
             }
         }
@@ -78,18 +73,15 @@ impl Index {
     pub fn lookup(&self, id: usize, spec: &Value) -> Option<Path> {
         let drv = store_name(self.candidates.get(&id)?)?;
         let actual = &self.records["derivations"][drv];
-        let out = static_out(actual)?;
-        // The only fields added by Nix are the output paths. Fixed-output
-        // derivations retain their original method and hash in outputs.out.
+        let path = Path::read(drv, actual).ok()?;
         let mut expected = spec.clone();
-        expected["env"]["out"] = json!(out);
-        if expected["outputs"]["out"] == json!({}) {
-            expected["outputs"]["out"] = json!({"path":store_name(&out)?});
+        for (name, out) in &path.outputs {
+            expected["env"][name] = json!(out);
+            if expected["outputs"][name] == json!({}) {
+                expected["outputs"][name] = json!({"path":store_name(out)?});
+            }
         }
-        (expected == *actual).then(|| Path {
-            drv: drv.into(),
-            out,
-        })
+        (expected == *actual).then_some(path)
     }
 
     pub fn save(&self, paths: &BTreeMap<usize, String>) -> Option<()> {

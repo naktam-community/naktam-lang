@@ -96,6 +96,22 @@ impl Bundle {
             .unwrap();
         (file, span.start - file.base..span.end - file.base)
     }
+    pub fn entry_location(&self) -> Option<String> {
+        let entry = self
+            .program
+            .as_ref()
+            .ok()?
+            .items
+            .iter()
+            .find(|item| matches!(&item.kind,ItemKind::Def(n,_) if n=="main"))?;
+        let (file, span) = self.locate(&entry.name_span);
+        let line = file.text[..span.start]
+            .bytes()
+            .filter(|c| *c == b'\n')
+            .count()
+            + 1;
+        Some(format!("{}:{line}", file.path))
+    }
     pub fn render(&self, d: &Diagnostic) -> String {
         let mut local = d.clone();
         let file = if let Some(span) = &d.span {
@@ -171,7 +187,11 @@ pub(super) fn bundle(
             file.items = linker.items;
             file.imports.clear();
             file.exports.clear();
-            let mut program = naktam_elab::elaborate(&file, src.keys(db).clone())?;
+            let mut program = naktam_elab::elaborate_objects(
+                &file,
+                src.keys(db).clone(),
+                src.stores(db).clone(),
+            )?;
             program.export_refs = linker.export_refs;
             Ok(program)
         });
@@ -364,7 +384,7 @@ answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }
         );
         let bundle = link(&db, ws, root);
         bundle.verify().unwrap();
-        assert_eq!(bundle.files.len(), 7); // root, List, Bool, Nat, Build, Process, Path
+        assert_eq!(bundle.files.len(), 8); // root, List, Bool, Nat, Build, Process, Path, Object
         assert_eq!(
             bundle
                 .files

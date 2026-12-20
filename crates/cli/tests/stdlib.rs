@@ -13,6 +13,13 @@ fn reject(src: &str, message: &str) {
 }
 
 #[test]
+fn object_prelude_does_not_capture_existing_declarations() {
+    assert_eq!(eval("output = x => x\nmain = output 1"), "1");
+    assert_eq!(eval("Root ::= { Store : Root; }\nmain = Store"), "Store");
+    check(include_str!("../../../Std/Path.nk")).unwrap();
+}
+
+#[test]
 fn standard_modules_work_together_without_a_workspace() {
     assert_eq!(
         eval(include_str!("../../../tests/stdlib.nk")),

@@ -1,30 +1,29 @@
 use anyhow::{Context, Result, bail, ensure};
-use naktam_db::lock;
+use naktam_db::lock::{self, Object, Objects};
 use std::{collections::BTreeMap, io::Write, path::Path};
 
 const HELP: &str = "Usage: naktam COMMAND ...
-  build [FILE] [KEY=DRV ...] [--output NAME]
-                                        Build an export (default: default) and link result
+  build [FILE] [KEY=OBJECT ...] [--output NAME]
+                                        Build an export (default: default) and link its result
   native [FILE] --output PATH          Write a Linux x86-64 ELF and print its argument list as JSON
-  lock KEY=DRV ...                      Validate and replace naktam.lock in this directory
+  lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
-  graph [FILE] [KEY ...]                Print the derivation graph as JSON
+  graph|inspect [FILE] [KEY ...]       Print JSON graph or readable dependencies
   emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
-  add [FILE] [KEY=DRV ...]              Register derivations and print their paths as JSON
+  add [FILE] [KEY=OBJECT ...]          Register and print objects as JSON
   std [Std.MODULE]                      List or print bundled modules
 
 FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
-DRV is an existing /nix/store/*.drv with a static out output.";
+--inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
+OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
+Bare .drv paths are also accepted. Names alone denote symbolic Drv inputs.";
 
-fn write_lock(inputs: &BTreeMap<String, String>) -> Result<()> {
-    ensure!(!inputs.is_empty(), "usage: naktam lock KEY=DRV ...");
-    let text = lock::encode(inputs)?;
-    naktam_nix::validate_inputs(inputs).context("cannot pin inputs")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(".")?;
+fn write_manifest(path: &Path, text: &str) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     tmp.write_all(text.as_bytes())?;
-    tmp.persist(lock::FILE)
-        .context("cannot replace naktam.lock")?;
+    tmp.persist(path)
+        .with_context(|| format!("cannot replace {}", path.display()))?;
     Ok(())
 }
 
@@ -54,17 +53,29 @@ fn main() -> Result<()> {
     }
     let file = match cmd.as_str() {
         "lock" => None,
-        "native" | "build" | "check" | "eval" | "types" | "graph" | "emit" | "add" => {
+        "native" | "build" | "check" | "eval" | "types" | "graph" | "inspect" | "emit" | "add" => {
             args.next_if(|a| !a.starts_with("--") && !a.contains('='))
         }
         _ => bail!("unknown command `{cmd}`\n{HELP}"),
     };
-    let mut inputs = BTreeMap::new();
+    let mut inputs = Objects::new();
     let mut output = None;
+    let mut manifest = None;
+    let mut source = None;
     while let Some(input) = args.next() {
         if matches!(cmd.as_str(), "build" | "native") && input == "--output" {
             ensure!(output.is_none(), "duplicate --output");
             output = Some(args.next().context("expected --output NAME")?);
+            continue;
+        }
+        if input == "--inputs" {
+            ensure!(source.is_none(), "duplicate --inputs");
+            source = Some(args.next().context("expected --inputs FILE")?);
+            continue;
+        }
+        if cmd == "add" && input == "--manifest" {
+            ensure!(manifest.is_none(), "duplicate --manifest");
+            manifest = Some(args.next().context("expected --manifest FILE")?);
             continue;
         }
         let (k, path) = input.split_once('=').unwrap_or((&input, ""));
@@ -78,27 +89,35 @@ fn main() -> Result<()> {
                 "emit takes input names, not paths: use `{k}`"
             );
         }
+        let object = if path.contains(':') {
+            lock::binding(path)?
+        } else {
+            Object::Drv(path.into())
+        };
         ensure!(
-            inputs.insert(k.to_owned(), path.to_owned()).is_none(),
+            inputs.insert(k.to_owned(), object).is_none(),
             "duplicate input {k}"
         )
     }
+    if let Some(path) = &source {
+        ensure!(inputs.is_empty(), "--inputs replaces all explicit bindings");
+        inputs = lock::manifest(Path::new(path))?;
+    }
     if cmd == "lock" {
-        return write_lock(&inputs);
+        ensure!(!inputs.is_empty(), "usage: naktam lock KEY=OBJECT ...");
+        let text = lock::encode(&inputs)?;
+        naktam_nix::validate_inputs(&inputs).context("cannot pin inputs")?;
+        return write_manifest(Path::new(lock::FILE), &text);
     }
     let file = file.unwrap_or_else(|| "main.nk".into());
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
-    if inputs.is_empty() {
+    if inputs.is_empty() && source.is_none() {
         inputs = lock::read(Path::new(&file))?;
     }
     let mut db = naktam_db::Database::default();
     let ws = naktam_db::Workspace::new(&db, BTreeMap::new());
-    let root = ws.put(
-        &mut db,
-        file.clone(),
-        text,
-        inputs.keys().cloned().collect(),
-    );
+    let root = ws.put(&mut db, file.clone(), text, vec![]);
+    root.update_inputs(&mut db, &inputs);
     ws.load(&mut db, &file, &Default::default());
     let bundle = naktam_db::link(&db, ws, root);
     let verified = bundle.verify()?;
@@ -125,14 +144,37 @@ fn main() -> Result<()> {
         "eval" => println!("{}", naktam_eval::evaluate(&verified)?),
         "emit" => print!("{}", naktam_nix::emit(&verified)?),
         "build" => naktam_nix::build(&verified, inputs, output.as_deref().unwrap_or("default"))?,
+        "inspect" => {
+            let report = naktam_nix::inspect(&verified)?;
+            if let Some(location) = bundle.entry_location() {
+                println!("main ({location})");
+            }
+            print!("{report}");
+        }
         "graph" => println!(
             "{}",
             serde_json::to_string_pretty(&naktam_nix::lower(&verified)?)?
         ),
-        "add" => println!(
-            "{}",
-            serde_json::to_string(&naktam_nix::register(&verified, inputs)?)?
-        ),
+        "add" => {
+            let objects = naktam_nix::register(&verified, inputs)?;
+            if let Some(path) = manifest {
+                write_manifest(Path::new(&path), &lock::encode(&objects)?)?;
+            }
+            // Preserve bare derivation paths in the original JSON interface.
+            let json: BTreeMap<_, _> = objects
+                .iter()
+                .map(|(key, object)| {
+                    (
+                        key,
+                        match object {
+                            Object::Drv(path) => path.clone(),
+                            other => lock::format_object(other),
+                        },
+                    )
+                })
+                .collect();
+            println!("{}", serde_json::to_string(&json)?);
+        }
         _ => unreachable!(),
     };
     Ok(())

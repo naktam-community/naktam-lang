@@ -16,6 +16,10 @@ appendArgs = args => r => override r { args = List.append r.args args }
 withEnv : {s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
 withEnv = env => r => merge r { env = env }
 
+withOutputs : {s : Schema} -> ?{Missing s "outputs"} -> List Text -> Record s
+            -> Record (extend "outputs" (List Text) s)
+withOutputs = names => r => insert "outputs" names r
+
 -- Nix substitutes builtins.placeholder "out" in argv before execution.
 -- Unlike the literal "$out", this also works when no shell is involved.
 destination : {kind : Path.Kind} -> Path.Path Path.Output kind -> Text
@@ -46,7 +50,7 @@ runCommand : {keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Tex
 runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
 
 {
-  Recipe = Recipe, recipe = recipe, rename = rename,
+  Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
   destination = destination, process = process, capture = capture,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,
   runCommand = runCommand, fetchurl = fetchurl,

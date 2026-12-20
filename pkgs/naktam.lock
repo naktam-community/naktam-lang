@@ -1,12 +1,12 @@
-# naktam.lock v1
-archive=/nix/store/mmn11j2acfiqxkn50widnbr4wdvzagzf-gnutar-1.35.drv
-bash=/nix/store/jhrzjjj77iys0dk34qds20w8zqp02vnv-bash-5.3p20.drv
-checkGrep=/nix/store/jsqxpzjfgql4gyq1myj854qdkrcmkcs4-gnugrep-3.12.drv
-compiler=/nix/store/nb0rr1kxdhjsjmalnj5sabzqkwk6fiq9-gcc-wrapper-16.2.0.drv
-diffutils=/nix/store/clvm17m4p2canqslq1n64pdd22nm8xz6-diffutils-3.12.drv
-filesystem=/nix/store/gq7sj5339rcwaaqcaqhpfsygipyv4jbn-coreutils-9.12.drv
-gawk=/nix/store/c0xlz5aqzlfqra4m8z7x4r5r7lvnc9md-gawk-5.4.1.drv
-gzip=/nix/store/s54y0fnjhwg9jsryd37r4yxhiasz1gs8-gzip-1.15.drv
-libc=/nix/store/cdmb7ba2vi4w76rf0icdikw9mkcd66ih-glibc-2.44-79.drv
-linker=/nix/store/yp7dmhzdiqmg6gf3xjifd85zjhg0nvms-binutils-wrapper-2.46.drv
-xz=/nix/store/piy8r2afrwvd6qhq4nncsddkj4972y3h-xz-decoder.drv
+# naktam.lock v2
+archive=drv:/nix/store/mmn11j2acfiqxkn50widnbr4wdvzagzf-gnutar-1.35.drv
+bash=drv:/nix/store/jhrzjjj77iys0dk34qds20w8zqp02vnv-bash-5.3p20.drv
+checkGrep=drv:/nix/store/jsqxpzjfgql4gyq1myj854qdkrcmkcs4-gnugrep-3.12.drv
+compiler=drv:/nix/store/nb0rr1kxdhjsjmalnj5sabzqkwk6fiq9-gcc-wrapper-16.2.0.drv
+diffutils=drv:/nix/store/clvm17m4p2canqslq1n64pdd22nm8xz6-diffutils-3.12.drv
+filesystem=drv:/nix/store/gq7sj5339rcwaaqcaqhpfsygipyv4jbn-coreutils-9.12.drv
+gawk=drv:/nix/store/c0xlz5aqzlfqra4m8z7x4r5r7lvnc9md-gawk-5.4.1.drv
+gzip=drv:/nix/store/s54y0fnjhwg9jsryd37r4yxhiasz1gs8-gzip-1.15.drv
+libc=drv:/nix/store/cdmb7ba2vi4w76rf0icdikw9mkcd66ih-glibc-2.44-79.drv
+linker=drv:/nix/store/yp7dmhzdiqmg6gf3xjifd85zjhg0nvms-binutils-wrapper-2.46.drv
+xz=drv:/nix/store/z22ych5mmw7w3dmyag0sc10xpd848a72-xz-5.8.4.drv

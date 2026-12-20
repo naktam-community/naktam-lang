@@ -1,60 +1,138 @@
-//! Project input pins. Reading the lock never consults Nix or the store.
-use anyhow::{Context, Result, ensure};
-use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
+//! Object manifests describe identities, not availability. Parsing never calls Nix.
+use anyhow::{Context, Result, bail, ensure};
+pub use naktam_core::objects::{Object, Objects};
+use std::{fs, io::ErrorKind, path::Path};
 
 pub const FILE: &str = "naktam.lock";
-const HEADER: &str = "# naktam.lock v1";
+const HEADER: &str = "# naktam.lock v2";
 
-fn validate(key: &str, drv: &str) -> Result<()> {
+fn validate(key: &str, object: &Object) -> Result<()> {
     ensure!(
-        !key.is_empty() && !key.starts_with('-') && !key.contains(['=', '\r', '\n']),
+        !key.is_empty() && !key.starts_with('-') && !key.contains(['=', '\r', '\n', '\0']),
         "invalid input name {key:?}"
     );
-    ensure!(
-        drv.strip_prefix("/nix/store/").is_some_and(|name| {
-            name.ends_with(".drv")
-                && name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"+-._?=".contains(&c))
-        }),
-        "expected {key}=/nix/store/….drv"
-    );
+    match object {
+        Object::Store(path) => ensure!(
+            naktam_core::objects::store_name(path).is_some(),
+            "expected {key}=store:/nix/store/…"
+        ),
+        Object::Drv(path) | Object::Output { drv: path, .. } => {
+            ensure!(
+                naktam_core::objects::store_name(path).is_some_and(|s| s.ends_with(".drv")),
+                "expected {key}=/nix/store/….drv"
+            );
+            if let Object::Output { name, .. } = object {
+                ensure!(
+                    naktam_core::objects::output_name(name),
+                    "{key}: invalid output name {name:?}"
+                );
+            }
+        }
+    }
     Ok(())
 }
 
-pub fn encode(inputs: &BTreeMap<String, String>) -> Result<String> {
+pub fn binding(value: &str) -> Result<Object> {
+    if let Some(path) = value.strip_prefix("store:") {
+        return Ok(Object::Store(path.into()));
+    }
+    let value = value
+        .strip_prefix("drv:")
+        .context("expected drv: or store: object kind")?;
+    Ok(match value.split_once('^') {
+        Some((drv, name)) => Object::Output {
+            drv: drv.into(),
+            name: name.into(),
+        },
+        None => Object::Drv(value.into()),
+    })
+}
+
+pub fn format_object(object: &Object) -> String {
+    match object {
+        Object::Drv(path) => format!("drv:{path}"),
+        Object::Store(path) => format!("store:{path}"),
+        Object::Output { drv, name } => format!("drv:{drv}^{name}"),
+    }
+}
+
+pub fn encode(inputs: &Objects) -> Result<String> {
     let mut text = format!("{HEADER}\n");
-    for (key, drv) in inputs {
-        validate(key, drv)?;
-        text.push_str(&format!("{key}={drv}\n"));
+    for (key, object) in inputs {
+        validate(key, object)?;
+        text.push_str(&format!("{key}={}\n", format_object(object)));
     }
     Ok(text)
 }
 
-fn parse(text: &str) -> Result<BTreeMap<String, String>> {
+fn parse(text: &str) -> Result<Objects> {
     let mut lines = text.lines();
-    ensure!(lines.next() == Some(HEADER), "expected {HEADER}");
-    let mut inputs = BTreeMap::new();
+    let v1 = match lines.next() {
+        Some("# naktam.lock v1") => true,
+        Some(HEADER) => false,
+        _ => bail!("expected {HEADER} or v1"),
+    };
+    let mut inputs = Objects::new();
     for (i, line) in lines.enumerate() {
-        let (key, drv) = line
+        let (key, value) = line
             .split_once('=')
-            .with_context(|| format!("line {}: expected KEY=DRV", i + 2))?;
-        validate(key, drv)?;
+            .with_context(|| format!("line {}: expected KEY=OBJECT", i + 2))?;
+        let object = if v1 {
+            Object::Drv(value.into())
+        } else {
+            binding(value).with_context(|| format!("input `{key}`"))?
+        };
+        validate(key, &object)?;
         ensure!(
-            inputs.insert(key.into(), drv.into()).is_none(),
+            inputs.insert(key.into(), object).is_none(),
             "duplicate input {key}"
         );
     }
     Ok(inputs)
 }
 
-/// Only the entry file's directory supplies inputs. Never search parents or
-/// accidentally use a lock from the caller's working directory.
-pub fn read(entry: &Path) -> Result<BTreeMap<String, String>> {
-    let path = entry.with_file_name(FILE);
-    match fs::read_to_string(&path) {
-        Ok(text) => parse(&text).with_context(|| format!("invalid {}", path.display())),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(err) => Err(err).with_context(|| format!("cannot read {}", path.display())),
+pub fn manifest(path: &Path) -> Result<Objects> {
+    let text =
+        fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    parse(&text).with_context(|| format!("invalid {}", path.display()))
+}
+
+/// Only a missing implicit sibling manifest means no inputs.
+pub fn read(entry: &Path) -> Result<Objects> {
+    match manifest(&entry.with_file_name(FILE)) {
+        Err(err)
+            if err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == ErrorKind::NotFound) =>
+        {
+            Ok(Objects::new())
+        }
+        result => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versions_kinds_and_selection_round_trip_without_store_access() {
+        let old = parse("# naktam.lock v1\na=/nix/store/tool.drv\n").unwrap();
+        assert_eq!(old["a"], Object::Drv("/nix/store/tool.drv".into()));
+        let text = "# naktam.lock v2\na=drv:/nix/store/tool.drv\nb=store:/nix/store/tool.drv\nc=drv:/nix/store/tool.drv^bin\n";
+        let pins = parse(text).unwrap();
+        assert_ne!(pins["a"], pins["b"]);
+        assert_eq!(encode(&pins).unwrap(), text);
+        for bad in [
+            "a=drv:/nix/store/a.drv",
+            "x=/nix/store/a.drv",
+            "d=store:/nix/store/..",
+            "d=store:/nix/store/dir/file",
+            "d=drv:/nix/store/tool.drv^dev,out",
+            "d=drv:/nix/store/tool.drv^out^bin",
+            "d=drv:/nix/store/tool.drv^",
+            "d=store:/tmp/tool",
+        ] {
+            assert!(parse(&format!("{text}{bad}\n")).is_err(), "{bad}");
+        }
     }
 }

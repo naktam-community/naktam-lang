@@ -684,10 +684,11 @@ computed from `s`: each field must contain `Text`, and each key must satisfy
 `allowed`. The caller cannot supply a different key list. Replay checks the
 schema and both proofs even for a direct call that bypasses the adapter.
 The host accepts the name, system, builder, argument list, `Record s` and
-`Option Text` hash as typed operands, not a recipe record to decode. Private
+`Option Text` hash and `List Text` output names as typed operands, not a recipe record to decode. Private
 operations compute [schema keys](src/rows.nk) and [text prefixes](src/scalars.nk)
 during conversion; neither is a public function. `.out` on a
-derivation elaborates to the private output operation.
+derivation renders `output d "out"` as contextual text. Rendering a `Store`
+is one-way. Neither text nor a record can create a reference.
 
 The kernel checks that primitive and host signatures are closed, well-formed
 types. It assumes that the host implements them faithfully. It does not prove
@@ -728,8 +729,10 @@ calls. The signatures live in [primitives](src/primitives.nk),
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
 | `#map.replace` | `IIIPPEE` | Update opaque map bindings from a typed record while retaining the manifest. |
 | `Drv` | `-` | Opaque handle for a host input or a registered graph node. |
-| `#nix.node` | `IPPEEEEEE` | Register a graph node after checking the environment obligations. |
-| `#nix.output` | `E` | Introduce a contextual output reference, not a guessed store path. |
+| `#nix.node` | `IPPEEEEEEE` | Register a graph node after checking the environment obligations. |
+| `Store` | `-` | Opaque direct artifact or symbolic producer output. |
+| `output` | `EE` | Select a named output of a Drv, never a guessed concrete path. |
+| `#nix.render` | `E` | Render a Store as contextual text without dropping its dependencies. |
 | `NativeImage` | `-` | Opaque representation of a compiled image. |
 | `linuxX86_64` | `EE` | Pass the staged program and arity to the machine-code backend. |
 | `imageChunks` | `E` | Expose the backend's image representation as transportable text chunks. |
@@ -754,7 +757,7 @@ separate obligations are described above and below.
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
 | [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, selection and field copying, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
-| Known maps | `KnownMap` and the two host operations described above. The host supplies only `KnownMap Drv` at entry. |
+| Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use exact record schemas checked again at replay. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 

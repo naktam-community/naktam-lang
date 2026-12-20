@@ -60,7 +60,12 @@ def compare_sources(direct, upstream, pins):
     if set(rt['inputs']['drvs']) != bootstrap or 'stdenv' in rt['env']:
         raise SystemExit('unexpected runtime bootstrap inputs')
     providers = json.loads(run(['nix', 'derivation', 'show', *pins.values()]))['derivations']
-    roots = {k: providers[Path(d).name]['env']['out'] for k, d in pins.items()}
+    roots = {}
+    for key, drv in pins.items():
+        output = 'bin' if key == 'xz' else 'out'
+        if rt['inputs']['drvs'][Path(drv).name]['outputs'] != [output]:
+            raise SystemExit(f'{key}: expected only {output}')
+        roots[key] = providers[Path(drv).name]['env'][output]
     if (rt['builder'] != roots['bash'] + '/bin/bash' or rt['env']['PATH'] != roots['filesystem'] + '/bin'
             or any(rt['env'][k] != roots[k] for k in ('compiler', 'linker', 'libc'))):
         raise SystemExit('unexpected runtime toolchain')
@@ -392,7 +397,7 @@ def main():
     parser.add_argument('--cli', type=Path, default=HERE.parent / 'target/release/naktam')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--lock', action='store_true', help='regenerate the bootstrap lock only')
-    mode.add_argument('--verify', action='store_true', help='check pins and wrapper parity without building')
+    mode.add_argument('--verify', action='store_true', help='check pins and direct derivations without building')
     mode.add_argument('--rebuild', action='store_true', help='also force both sets to build from source')
     args = parser.parse_args()
     cli = args.cli.resolve()
@@ -407,7 +412,7 @@ def main():
         run([cli, 'lock', *(f'{k}={v}' for k, v in pins.items())])
         return
     lock = (HERE / 'naktam.lock').read_text().splitlines()
-    if lock != ['# naktam.lock v1', *(f'{k}={v}' for k, v in sorted(pins.items()))]:
+    if lock != ['# naktam.lock v2', *(f'{k}=drv:{v}' for k, v in sorted(pins.items()))]:
         raise SystemExit('stale naktam.lock: review the recipes and run with --lock')
 
     add = [cli, 'add']
@@ -421,11 +426,8 @@ def main():
         standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
         if standalone != {'default': direct[name]}:
             raise SystemExit(f'standalone {name} differs from the catalog')
-    # The emitted catalog exceeds Linux's per-argument size limit.
-    wrapper = prefix + '((' + run([cli, 'emit']) + ') inputs)'
-    wrapped = [*EVAL[:-1], '--file', '-']
-    if json.loads(run(wrapped, stdin=wrapper)) != direct:
-        raise SystemExit('direct and emitted derivations differ')
+    # The legacy emitter intentionally cannot represent xz.bin. Wrapper
+    # equivalence for default-output graphs is covered by integration.sh.
     if direct.pop('default') != direct['hello']:
         raise SystemExit('default should alias hello')
     names = ' '.join(map(json.dumps, direct))
@@ -441,7 +443,7 @@ def main():
             raise SystemExit(f'{name}: expected an independent build of the same version')
     print(f'{len(direct)} packages, {len(pins)} bootstrap inputs: '
           'lock, versions, '
-          f'{len(direct) - len(trees)} flat sources and emitted derivations agree', flush=True)
+          f'{len(direct) - len(trees)} flat sources and native inputs agree', flush=True)
     if args.verify:
         return
 
@@ -475,7 +477,6 @@ def main():
         measure('Naktam graph, warm images', [*fresh, *graph], 5)
         measure('Naktam add, empty index', [*fresh, *add], 1)
     measure('Naktam add, warm index', add, 5)
-    measure('Nix eval emitted wrapper + inputs', wrapped, 5, stdin=wrapper)
     measure('Nix eval upstream drvPaths', upstream, 5)
     for label, targets in [('Naktam', port), ('upstream', original)]:
         measure(label + ' warm store, by drv', BUILD + ['--offline', *targets], 5)

@@ -4,6 +4,9 @@ pub mod term;
 use ExprKind::*;
 pub use naktam_syntax::{Diagnostic, Expr, ExprKind, Fields, Item, ItemKind, Mode, Pattern, Span};
 use std::collections::BTreeMap;
+pub mod objects;
+pub use objects::{StoreInput, Stores};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     pub items: Vec<Item>,
@@ -12,6 +15,7 @@ pub struct Program {
     pub types: BTreeMap<String, Expr>,
     pub constructors: BTreeMap<String, (String, usize)>,
     pub keys: Vec<String>,
+    pub stores: Stores,
 }
 
 /// Implicit lambdas have no source node. Expose their binders to scope
@@ -75,9 +79,9 @@ pub fn simple_type(e: &Expr) -> Option<Expr> {
     )
 }
 
-/// Private prelude instances have unspellable prefixes, not new source names.
+/// Hide internal prefixes on prelude instances and shadowing root bindings.
 pub fn surface_name(name: &str) -> &str {
-    if name.starts_with("#sort.") {
+    if name.starts_with("#sort.") || name.starts_with("#local.") {
         name.rsplit('.').next().unwrap_or(name)
     } else {
         name

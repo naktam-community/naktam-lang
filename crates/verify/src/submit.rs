@@ -14,6 +14,7 @@ pub(super) struct Header<'a> {
 pub(super) struct Submission<'a> {
     pub headers: Vec<Header<'a>>,
     pub keys: &'a [String],
+    pub stores: &'a Stores,
     pub types: BTreeMap<&'a str, &'a Term>,
     pub signatures: &'a BTreeMap<String, Term>,
     pub defs: &'a BTreeMap<String, Term>,
@@ -40,6 +41,7 @@ impl Checker {
         Submission {
             headers,
             keys: &program.keys,
+            stores: &program.stores,
             types: self
                 .globals
                 .iter()

@@ -1,0 +1,2 @@
+-- Keep Store (an object) distinct from Path.Store (a path root).
+{ Store = Store, output = output }

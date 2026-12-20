@@ -3,7 +3,7 @@ pub use native::executable;
 
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
-    compact,
+    StoreInput, compact,
     term::{Binder, Code as T, Id},
 };
 use naktam_verify::{Elimination, Recursor, Verified};
@@ -24,14 +24,35 @@ pub enum Ref {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub enum Part {
     Literal(String),
+    // Keep the original default-output encoding for graph clients.
     Output(Ref),
+    Named { drv: Ref, name: String },
+    Store(String),
 }
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub enum Export {
+    Store(String),
+    Selected {
+        drv: Ref,
+        name: String,
+    },
+    #[serde(untagged)]
+    Drv(Ref),
+}
+
+impl PartialEq<Ref> for Export {
+    fn eq(&self, other: &Ref) -> bool {
+        matches!(self, Self::Drv(d) if d == other)
+    }
+}
+
 pub type ContextText = Vec<Part>;
 #[derive(Debug, Serialize)]
 pub struct Derivation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     pub name: String,
+    pub outputs: Vec<String>,
     pub system: String,
     pub builder: ContextText,
     pub args: Vec<ContextText>,
@@ -39,8 +60,9 @@ pub struct Derivation {
 }
 #[derive(Debug, Serialize)]
 pub struct Graph {
+    pub inputs: BTreeMap<String, Export>,
     pub nodes: Vec<Derivation>,
-    pub outputs: BTreeMap<String, Ref>,
+    pub outputs: BTreeMap<String, Export>,
 }
 type Locals<'p> = BTreeMap<Id, Rc<Value<'p>>>;
 type Env<'p> = BTreeMap<String, Rc<Value<'p>>>;
@@ -67,7 +89,7 @@ enum Value<'p> {
     Eliminator(&'p Recursor, Vec<Value<'p>>),
     // Number of erased arguments before the payload (supports partial use).
     Transport(usize),
-    Drv(Ref),
+    Object(Export),
     Erased,
 }
 use Value::*;
@@ -127,7 +149,8 @@ impl<'p> Value<'p> {
                     format!("{s} {}", x.show())
                 }),
             Erased => "<erased>".into(),
-            Drv(r) => format!("{r:?}"),
+            Object(Export::Drv(r)) => format!("{r:?}"),
+            Object(r) => format!("{r:?}"),
             _ => "<function>".into(),
         }
     }
@@ -331,8 +354,28 @@ impl<'p> Machine<'p> {
                 match (n.as_str(), args.as_slice()) {
                     ("linuxX86_64", [arity, functions]) => native::compile(self, arity, functions),
                     ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
-                    ("#nix.output", [Drv(d)]) => Ok(Str(Rc::new(vec![Part::Output(d.clone())]))),
-                    ("#nix.node", [_, _, _, name, system, builder, args, vars, hash]) => {
+                    ("output", [Object(Export::Drv(d)), name]) => {
+                        let name = name.plain().context("output name must be context-free")?;
+                        Ok(Object(Export::Selected {
+                            drv: d.clone(),
+                            name,
+                        }))
+                    }
+                    ("#nix.render", [Object(artifact)]) => {
+                        let part = match artifact {
+                            Export::Store(k) => Part::Store(k.clone()),
+                            Export::Selected { drv, name } if name == "out" => {
+                                Part::Output(drv.clone())
+                            }
+                            Export::Selected { drv, name } => Part::Named {
+                                drv: drv.clone(),
+                                name: name.clone(),
+                            },
+                            Export::Drv(_) => bail!("select an output before rendering a Drv"),
+                        };
+                        Ok(Str(Rc::new(vec![part])))
+                    }
+                    ("#nix.node", [_, _, _, name, system, builder, args, vars, hash, outputs]) => {
                         let Seq(vs) = args else {
                             bail!("expected args list")
                         };
@@ -348,7 +391,11 @@ impl<'p> Machine<'p> {
                             Ctor(n, 0, fields) if n == "Some" => Some(fields[1].plain()?),
                             _ => bail!("expected optional hash"),
                         };
+                        let Seq(outputs) = outputs else {
+                            bail!("expected outputs list")
+                        };
                         let d = Derivation {
+                            outputs: outputs.iter().map(Value::plain).collect::<Result<_>>()?,
                             sha256,
                             env,
                             name: name.plain()?,
@@ -361,7 +408,7 @@ impl<'p> Machine<'p> {
                         };
                         let index = self.nodes.len();
                         self.nodes.push(d);
-                        Ok(Drv(Ref::Node(index)))
+                        Ok(Object(Export::Drv(Ref::Node(index))))
                     }
                     (op, [Nat(a), Nat(b)]) if let Some(v) = compact::calculate(op, a, b) => {
                         Ok(Nat(v))
@@ -441,7 +488,8 @@ impl<'p> Machine<'p> {
                 } else if matches!(
                     n.as_str(),
                     "#nix.node"
-                        | "#nix.output"
+                        | "#nix.render"
+                        | "output"
                         | "#row.copy"
                         | "#row.overlay"
                         | "linuxX86_64"
@@ -536,10 +584,9 @@ impl<'p> Machine<'p> {
         }
         if let Some(entry) = verified.entry() {
             let inputs = Rec(Rc::new(
-                verified
-                    .input_keys()
-                    .iter()
-                    .map(|n| (n.clone(), Rc::new(Drv(Ref::Input(n.clone())))))
+                symbolic_inputs(verified)
+                    .into_iter()
+                    .map(|(k, input)| (k, Rc::new(Object(input))))
                     .collect(),
             ));
             self.globals.insert("#inputs".into(), Rc::new(inputs));
@@ -550,6 +597,24 @@ impl<'p> Machine<'p> {
         }
     }
 }
+fn symbolic_inputs(program: &Verified) -> BTreeMap<String, Export> {
+    program
+        .input_keys()
+        .iter()
+        .map(|n| {
+            let input = match program.stores().get(n) {
+                Some(StoreInput::Direct) => Export::Store(n.clone()),
+                Some(StoreInput::Selected(name)) => Export::Selected {
+                    drv: Ref::Input(n.clone()),
+                    name: name.clone(),
+                },
+                None => Export::Drv(Ref::Input(n.clone())),
+            };
+            (n.clone(), input)
+        })
+        .collect()
+}
+
 pub fn evaluate(program: &Verified) -> Result<String> {
     Ok(Machine::default().run(program)?.show())
 }
@@ -566,7 +631,7 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         ..Machine::default()
     };
     let Rec(r) = m.run(program)? else {
-        bail!("main must return a record of derivations")
+        bail!("main must return a record of derivations or store objects")
     };
     if let Some(name) = output {
         ensure!(!r.is_empty(), "empty package collection");
@@ -579,30 +644,31 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
     let mut outputs = BTreeMap::new();
     for (k, v) in r.iter() {
         let selected = output.is_none_or(|name| name == k);
-        // Still reject a mixed record of derivations and other values. If
+        // Still reject a record containing non-objects. If
         // normalization left a field type undecided, check it at runtime.
-        if !selected && known_derivation(program, k) {
+        if !selected && known_object(program, k) {
             continue;
         }
-        let Drv(d) = m.force(v)? else {
-            bail!("{k} is not a derivation")
+        let Object(d) = m.force(v)? else {
+            bail!("{k} is not a derivation or store object (expected Drv or Store)")
         };
         if selected {
             outputs.insert(k.clone(), d);
         }
     }
     Ok(Graph {
+        inputs: symbolic_inputs(program),
         nodes: m.nodes,
         outputs,
     })
 }
 
-fn known_derivation(program: &Verified, key: &str) -> bool {
+fn known_object(program: &Verified, key: &str) -> bool {
     match program.entry_type().map(T::named) {
-        Some(("KnownMap", [ty, _])) => ty.named() == ("Drv", &[]),
-        Some(("Record", [T::Row(fields)])) => {
-            fields.get(key).is_some_and(|ty| ty.named() == ("Drv", &[]))
-        }
+        Some(("KnownMap", [ty, _])) => matches!(ty.named(), ("Drv" | "Store", [])),
+        Some(("Record", [T::Row(fields)])) => fields
+            .get(key)
+            .is_some_and(|ty| matches!(ty.named(), ("Drv" | "Store", []))),
         _ => false,
     }
 }

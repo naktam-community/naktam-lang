@@ -533,6 +533,7 @@ dependencies = [
  "naktam-syntax",
  "naktam-verify",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -554,6 +555,7 @@ name = "naktam-nix"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "naktam-core",
  "naktam-eval",
  "naktam-verify",
  "serde_json",

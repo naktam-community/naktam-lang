@@ -38,6 +38,7 @@ modules!(
     "Machine",
     "Memory",
     "Nat",
+    "Object",
     "Option",
     "Path",
     "Platform",

@@ -90,13 +90,19 @@ itxt = cc => deps => {
   L.append (L.map A.run (C.commands exe)) (Native.publish name path)
 }
 
-plan : {provided : List Text} -> {kind : Lib.Linkage}
-     -> ?{Requires ["zlib.h", "zconf.h"] provided} -> ?{Lib.hasShared kind === True}
-     -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libpng" "png16" headers Lib.Shared
-plan = zlib => {
+-- The adapter is a provider assertion: dev/include carries zlib.h and
+-- zconf.h; runtime/lib carries a compatible shared libz for Native.host.
+-- Neither a store identity nor this declaration establishes ABI compatibility.
+Zlib ::= { Roots : Store -> Store -> Zlib; }
+split : Drv -> Zlib
+split = d => Roots (output d "dev") (output d "out")
+
+recipe : Zlib -> S.LibraryPlan "libpng" "png16" headers Lib.Shared
+recipe = \{ Roots dev runtime => {
   src = S.nativeSource Src.libpng;
-  include = P.render (S.includeDirectory zlib);
-  deps = [S.sharedLibrary zlib, C.math Native.host];
+  include = P.render (P.dir (P.artifact dev) "include");
+  lib = C.storeShared Native.host (P.dir (P.artifact runtime) "lib") (Lib.linkName "z");
+  deps = [lib, C.math Native.host];
   cc = Linux.gcc (override C.defaults {
     standard = C.GNU23, flags = ["-I.", "-I${include}", "-g", "-O2"], definitions = Config.definitions features,
   });
@@ -109,11 +115,20 @@ plan = zlib => {
     abi = api.abi, binaryVersion = version => LT.version api,
     products = Lib.Dependent cc opts (Lib.Inputs (compile "png") rest) deps,
     extra = override S.noExtras {
-      generate = generate (S.version src) cc, propagates = [S.Link (S.artifact zlib)],
+      generate = generate (S.version src) cc, propagates = [S.External runtime],
       includeSubdir = Some "libpng16", tests = tests,
     },
     suites = [suite cc deps], files = resources, exports = [], configure = configure, check = names => itxt cc deps,
   }
+}; }
+
+-- Preserve the native interface and its checked requirements.
+plan : {provided : List Text} -> {kind : Lib.Linkage}
+     -> ?{Requires ["zlib.h", "zconf.h"] provided} -> ?{Lib.hasShared kind === True}
+     -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libpng" "png16" headers Lib.Shared
+plan = zlib => {
+  root = output (S.output (S.artifact zlib)) "out";
+  recipe (Roots root root)
 }
 
-{ plan = plan }
+{ plan = plan, recipe = recipe, split = split, fromStores = Roots }

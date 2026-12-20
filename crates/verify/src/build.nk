@@ -1,16 +1,24 @@
 -- The input record shapes, defaults and order of arguments supplied to the
 -- host are checked here. Each specification is bound once, even if shared.
 plain : { name : Text, system : Text, builder : Text, args : List Text } -> Drv
-plain = r => node r.name r.system r.builder r.args {} None
+plain = r => node r.name r.system r.builder r.args {} None ["out"]
 
 fixed : { name : Text, system : Text, builder : Text, args : List Text, sha256 : Text } -> Drv
-fixed = r => node r.name r.system r.builder r.args {} (Some r.sha256)
+fixed = r => node r.name r.system r.builder r.args {} (Some r.sha256) ["out"]
 
 environment : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
            -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s } -> Drv
-environment = r => node r.name r.system r.builder r.args r.env None
+environment = r => node r.name r.system r.builder r.args r.env None ["out"]
 
 fixedEnvironment : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
                 -> { name : Text, system : Text, builder : Text, args : List Text,
                      env : Record s, sha256 : Text } -> Drv
-fixedEnvironment = r => node r.name r.system r.builder r.args r.env (Some r.sha256)
+fixedEnvironment = r => node r.name r.system r.builder r.args r.env (Some r.sha256) ["out"]
+
+multiple : { name : Text, system : Text, builder : Text, args : List Text, outputs : List Text } -> Drv
+multiple = r => node r.name r.system r.builder r.args {} None r.outputs
+
+multipleEnvironment : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+                   -> { name : Text, system : Text, builder : Text, args : List Text,
+                        env : Record s, outputs : List Text } -> Drv
+multipleEnvironment = r => node r.name r.system r.builder r.args r.env None r.outputs
