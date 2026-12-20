@@ -22,7 +22,9 @@ impl Checker {
                 }
                 types.insert(k.clone(), t);
             } else {
-                let t = schema.and_then(|r| self.field_type(r, k));
+                let t = schema
+                    .and_then(|r| self.infer_field(r, k))
+                    .map(|(ty, _)| ty);
                 let (v, t) = self.judge(x, t.as_ref())?;
                 if self.large(&t) {
                     return Err(self.error(x, "record fields must have small types"));
@@ -38,41 +40,74 @@ impl Checker {
             (Record(values), ty)
         })
     }
-    pub(super) fn field_type(&self, row: &Term, k: &str) -> Option<Term> {
-        let row = self.nf(row);
-        if let Row(fs) = &row {
-            return fs.get(k).cloned();
+    // A concrete prefix determines the field directly. Only an abstract tail
+    // needs a HasField witness; replay supplies exactly the cited local slot.
+    pub(super) fn field_type(
+        &self,
+        row: &Term,
+        k: &str,
+        abstract_field: impl FnOnce(&Term) -> Option<Term>,
+    ) -> Option<Term> {
+        let normalized = self.nf(row);
+        let mut row = &normalized;
+        while let ("extend", [Text(key), v, rest]) = row.named() {
+            if key == k {
+                return Some(v.clone());
+            }
+            row = rest;
         }
-        if let ("extend", [Text(key), v, rest]) = row.named() {
-            return if key == k {
-                Some(v.clone())
-            } else {
-                self.field_type(rest, k)
-            };
+        if let Row(fs) = row {
+            fs.get(k).cloned()
+        } else {
+            abstract_field(row)
         }
-        self.locals
-            .iter()
-            .filter(|b| b.evidence)
-            .find_map(|b| match self.nf(&b.ty).named() {
-                ("HasField", [s, Text(key), t]) if s == &row && key == k => Some(t.clone()),
-                _ => None,
+    }
+    pub(super) fn field_at(&self, slot: usize, row: &Term, k: &str) -> Option<Term> {
+        let b = self.locals.get(slot).filter(|b| b.evidence)?;
+        match self.nf(&b.ty).named() {
+            ("HasField", [s, Text(key), t]) if s == row && key == k => Some(t.clone()),
+            _ => None,
+        }
+    }
+    fn infer_field(&self, row: &Term, k: &str) -> Option<(Term, Option<usize>)> {
+        let mut slot = None;
+        let ty = self.field_type(row, k, |tail| {
+            (0..self.locals.len()).find_map(|i| {
+                let ty = self.field_at(i, tail, k)?;
+                slot = Some(i);
+                Some(ty)
             })
+        })?;
+        Some((ty, slot))
     }
     pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
         let (v, t) = self.judge(r, None)?;
         let ty = self.nf(&t);
+        let mut guards = vec![];
         let field = match ty.named() {
             ("Drv", []) if k == "out" => c("Text"),
-            ("Record", [s]) => self
-                .field_type(s, k)
-                .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))?,
+            ("Record", [s]) => {
+                let (field, slot) = self
+                    .infer_field(s, k)
+                    .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))?;
+                if let Some(i) = slot {
+                    let id = self.id();
+                    self.certificates.insert(id, proof::Proof::Local(i));
+                    guards.push(id);
+                }
+                field
+            }
             ("KnownMap", [item, keys]) => {
-                self.discharge(&[call("Member", [Text(k.into()), keys.clone()])], e)?;
+                guards.push(self.require(
+                    &call("Member", [Text(k.into()), keys.clone()]),
+                    false,
+                    e,
+                )?);
                 item.clone()
             }
             _ => return Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
         };
-        Ok((Proj(Box::new(v), k.into()), field))
+        Ok((Proj(Box::new(v), k.into()).guarded(guards), field))
     }
     pub(super) fn package_op(&mut self, e: &Expr, n: &str, args: &[&Expr]) -> Result<Judgment> {
         let err = |msg: &str| Diagnostic::new(e.span.clone(), msg);
@@ -88,9 +123,9 @@ impl Checker {
                 let ("Record", [s]) = t.named() else {
                     return Err(err("insert expects a record"));
                 };
-                self.discharge(&[call("Missing", [s.clone(), key.clone()])], e)?;
+                let id = self.require(&call("Missing", [s.clone(), key.clone()]), false, e)?;
                 (
-                    call(n, [key.clone(), v, record]),
+                    call(n, [key.clone(), v, record]).guarded(vec![id]),
                     call("Record", [self.nf(&call("extend", [key, a, s.clone()]))]),
                 )
             }
@@ -122,10 +157,15 @@ impl Checker {
                 let ("Record", [Row(right)]) = rt.named() else {
                     return Err(err("expected a concrete override record"));
                 };
+                let mut guards = vec![];
                 let result = match lt.named() {
                     ("KnownMap", [item, keys]) if n == "override" => {
                         for (k, v) in right {
-                            self.discharge(&[call("Member", [Text(k.clone()), keys.clone()])], y)?;
+                            guards.push(self.require(
+                                &call("Member", [Text(k.clone()), keys.clone()]),
+                                false,
+                                y,
+                            )?);
                             if !self.defeq(v, item) {
                                 return Err(self.error(
                                     y,
@@ -153,7 +193,7 @@ impl Checker {
                     }
                     _ => return Err(err("expected a concrete record or package collection")),
                 };
-                (call(n, [l, r]), result)
+                (call(n, [l, r]).guarded(guards), result)
             }
             ("drv" | "package", [x]) => {
                 let mut spec: Fields = spec_fields().into();

@@ -315,7 +315,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | Other compiler-supported operations | Compact naturals and lists, arithmetic and folds, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
-The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs).
+The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
 
 ## Minimal grammar
 
@@ -611,7 +611,9 @@ Both backends lower the same verified core; `build` can request a single export.
 
 The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs pattern bindings and recursor layouts, and validates the entry application against the supplied package names. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
 
-This is a separate typing pass, **not an independently audited proof kernel**. Both passes trust the primitive signatures and rules, conversion, evidence search, indexed-pattern rules, coverage, structural recursion and derivation policy. The inductive declaration checker and generated eliminator types are still trusted; checking that those types are well formed does not prove the eliminators correct. The checker and evaluator have not been formally proved equivalent.
+The elaborator's [evidence search](crates/verify/src/evidence.rs) produces proof certificates. The kernel [checks each certificate](crates/verify/src/proof.rs) against the goal it reconstructs at that use site. It does not rerun search. For instance, a membership proof must point to the right element, not merely to a list that happens to contain the key elsewhere.
+
+This is a separate typing pass, **not an independently audited proof kernel**. The primitive signatures and rules, conversion, certificate checker, indexed-pattern rules, coverage, structural recursion and derivation policy are trusted. The inductive declaration checker and generated eliminator types are still trusted; checking that those types are well formed does not prove the eliminators correct. The checker and evaluator have not been formally proved equivalent.
 
 The [core mutation tests](crates/verify/src/kernel/tests.rs) change terms, types or runtime layouts after successful elaboration and require replay to reject them. Run `cargo test --locked -p naktam-verify kernel::tests`.
 

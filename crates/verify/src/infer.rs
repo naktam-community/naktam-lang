@@ -158,8 +158,8 @@ impl Checker {
                 {
                     self.unify(x, y);
                 }
-                self.require(goal, n == "Refl", e)?;
-                (c("#proof"), goal.clone())
+                let id = self.require(goal, n == "Refl", e)?;
+                (c("#proof").guarded(vec![id]), goal.clone())
             }
             E::Var(_) | E::App(..) => return self.application(e, expected),
             E::Pi(mode, name, a, b) => {
@@ -297,9 +297,11 @@ impl Checker {
                 } else {
                     let (x, y) = (self.check(a, &c("Nat"))?, self.check(b, &c("Nat"))?);
                     if op == "/" {
-                        self.discharge(&[call(">", [y.clone(), Nat(0u8.into())])], b)?;
+                        let id =
+                            self.require(&call(">", [y.clone(), Nat(0u8.into())]), false, b)?;
+                        return Ok((call(op, [x, y]).guarded(vec![id]), c("Nat")));
                     }
-                    let ty = if matches!(op.as_str(), "+" | "-" | "*" | "/") {
+                    let ty = if matches!(op.as_str(), "+" | "-" | "*") {
                         "Nat"
                     } else {
                         "Prop"
@@ -334,7 +336,7 @@ impl Checker {
         &mut self,
         v: Term,
         ty: Term,
-        obligations: &mut Vec<Term>,
+        obligations: &mut Vec<(Id, Term)>,
     ) -> Judgment {
         let mut args = vec![];
         let ty = self.insert_arguments(ty, obligations, |x| args.push(x));
@@ -343,7 +345,7 @@ impl Checker {
     fn insert_arguments(
         &mut self,
         ty: Term,
-        obligations: &mut Vec<Term>,
+        obligations: &mut Vec<(Id, Term)>,
         mut emit: impl FnMut(Term),
     ) -> Term {
         let mut ty = self.expose_function(ty);
@@ -351,8 +353,9 @@ impl Checker {
             let arg = if mode == Mode::Implicit {
                 self.implicit(&a)
             } else {
-                obligations.push(*a);
-                c("#proof")
+                let id = self.id();
+                obligations.push((id, *a));
+                c("#proof").guarded(vec![id])
             };
             ty = self.expose_function(b.subst(i, &arg));
             emit(arg);
@@ -547,8 +550,8 @@ impl Checker {
                 let y = if n == "Pair" {
                     self.check(args[1], &target)?
                 } else {
-                    self.discharge(&[target], e)?;
-                    c("#proof")
+                    let id = self.require(&target, false, e)?;
+                    c("#proof").guarded(vec![id])
                 };
                 (call("Pair", [x, y]), expected.unwrap().clone())
             }

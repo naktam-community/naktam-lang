@@ -1,6 +1,8 @@
 use super::*;
+use proof::Proof;
 
 pub(super) struct Obligation {
+    id: Id,
     goal: Term,
     refl: bool,
     locals: Vec<Binding>,
@@ -44,25 +46,34 @@ impl Checker {
         }
         Ok((c("#hole"), ty))
     }
-    pub(super) fn discharge(&mut self, goals: &[Term], e: &Expr) -> Result<()> {
-        for goal in goals {
-            self.require(goal, false, e)?;
+    pub(super) fn discharge(&mut self, goals: &[(Id, Term)], e: &Expr) -> Result<()> {
+        for (id, goal) in goals {
+            self.resolve(*id, goal, false, e)?;
         }
         Ok(())
     }
-    pub(super) fn require(&mut self, goal: &Term, refl: bool, e: &Expr) -> Result<()> {
+    pub(super) fn require(&mut self, goal: &Term, refl: bool, e: &Expr) -> Result<Id> {
+        let id = self.id();
+        self.resolve(id, goal, refl, e)?;
+        Ok(id)
+    }
+    fn resolve(&mut self, id: Id, goal: &Term, refl: bool, e: &Expr) -> Result<()> {
         if self.nf(goal).metas() {
             // A later argument can determine the family parameter of a motive.
             // Retain the *original* local facts, never facts from later branches.
             self.pending.push(Obligation {
+                id,
                 goal: goal.clone(),
                 refl,
                 locals: self.locals.clone(),
                 values: self.let_values.clone(),
                 span: e.span.clone(),
             });
-        } else if !self.prove(goal, refl) {
-            return Err(self.error(e, self.evidence_error(goal)));
+        } else {
+            let proof = self
+                .derive(goal, refl)
+                .ok_or_else(|| self.error(e, self.evidence_error(goal)))?;
+            self.certificates.insert(id, proof);
         }
         Ok(())
     }
@@ -80,110 +91,130 @@ impl Checker {
         for o in std::mem::take(&mut self.pending) {
             self.locals = o.locals;
             self.let_values = o.values;
-            if !self.prove(&o.goal, o.refl) {
+            if let Some(proof) = self.derive(&o.goal, o.refl) {
+                self.certificates.insert(o.id, proof);
+            } else {
                 self.report
                     .errors
                     .push(Diagnostic::new(o.span, self.evidence_error(&o.goal)))
             }
         }
     }
-    pub(super) fn prove(&self, goal: &Term, refl: bool) -> bool {
+    fn prove(&self, goal: &Term, refl: bool) -> bool {
+        self.derive(goal, refl).is_some()
+    }
+    fn derive(&self, goal: &Term, refl: bool) -> Option<Proof> {
         self.search(goal, refl, 64)
     }
-    // Equality hypotheses form undirected edges, not rewrite rules for
-    // conversion. Consume each edge at most once, even in a cycle. No solving
-    // or cross-carrier steps are allowed during proof search.
-    fn equality_chain(&self, ty: &Term, start: &Term, end: &Term, limit: usize) -> bool {
+    // Equality hypotheses form undirected edges. Return only the path used,
+    // not a claim that the endpoints are convertible.
+    fn equality_chain(&self, ty: &Term, start: &Term, end: &Term, limit: usize) -> Option<Proof> {
         let mut edges: Vec<_> = self
             .locals
             .iter()
+            .enumerate()
             .rev()
-            .filter(|b| b.evidence)
-            .filter_map(|b| {
+            .filter(|(_, b)| b.evidence)
+            .filter_map(|(slot, b)| {
                 let fact = self.nf(&b.ty);
                 let ("=", [carrier, x, y]) = fact.named() else {
                     return None;
                 };
-                (!fact.metas() && self.defeq(ty, carrier)).then(|| (x.clone(), y.clone()))
+                (!fact.metas() && self.defeq(ty, carrier)).then(|| (slot, x.clone(), y.clone()))
             })
             .take(limit)
             .collect();
-        let mut frontier = vec![start.clone()];
-        while let Some(here) = frontier.pop() {
+        let mut frontier = vec![(start.clone(), vec![])];
+        while let Some((here, path)) = frontier.pop() {
             let mut i = 0;
             while i < edges.len() {
-                let (x, y) = &edges[i];
+                let (slot, x, y) = &edges[i];
+                let slot = *slot;
                 let next = if self.defeq(&here, x) {
-                    edges.swap_remove(i).1
+                    edges.swap_remove(i).2
                 } else if self.defeq(&here, y) {
-                    edges.swap_remove(i).0
+                    edges.swap_remove(i).1
                 } else {
                     i += 1;
                     continue;
                 };
+                let mut extended = path.clone();
+                extended.push(slot);
                 if self.defeq(&next, end) {
-                    return true;
+                    return Some(Proof::Chain(extended));
                 }
-                frontier.push(next);
+                frontier.push((next, extended));
             }
         }
-        false
+        None
     }
-    fn search(&self, goal: &Term, refl: bool, depth: usize) -> bool {
+    fn search(&self, goal: &Term, refl: bool, depth: usize) -> Option<Proof> {
         if depth == 0 {
-            return false;
+            return None;
         }
         let subgoal = |t: Term| self.search(&t, false, depth - 1);
         let goal = self.nf(goal);
         if goal.metas() {
-            return false;
+            return None;
         }
         if let ("=", [_, a, b]) = goal.named()
             && self.defeq(a, b)
         {
-            return true;
+            return Some(Proof::Refl);
         }
         if refl {
-            return false;
+            return None;
         }
-        for binding in self.locals.iter().filter(|b| b.evidence) {
+        if proof::computes(self, &goal) {
+            return Some(Proof::Compute);
+        }
+        if let ("Member", [key, List(keys)]) = goal.named()
+            && let Some(i) = keys.iter().position(|k| k == key)
+        {
+            return Some(Proof::Member(i));
+        }
+        for (local, binding) in self.locals.iter().enumerate().filter(|(_, b)| b.evidence) {
             let fact = self.nf(&binding.ty);
             if self.defeq(&fact, &goal) {
-                return true;
+                return Some(Proof::Local(local));
             }
-            // All p [x, ...] entails p x. Check the whole application, not
-            // just the element: both the predicate and its captures matter.
             if let ("All", [_, p, List(xs)]) = fact.named()
-                && xs
+                && let Some(index) = xs
                     .iter()
-                    .any(|x| self.defeq(&p.clone().app(x.clone()), &goal))
+                    .position(|x| self.defeq(&p.clone().app(x.clone()), &goal))
             {
-                return true;
+                return Some(Proof::Element { local, index });
             }
         }
         match goal.named() {
             ("=", [ty, a, b]) => self.equality_chain(ty, a, b, depth),
-            ("<", [Nat(a), Nat(b)]) => a < b,
-            ("<=", [Nat(a), Nat(b)]) => a <= b,
-            (">", [Nat(a), Nat(b)]) => a > b,
-            (">=", [Nat(a), Nat(b)]) => a >= b,
-            (">=" | "<=", [a, b]) if a == b => true,
-            (">=", [_, Nat(n)]) if *n == Default::default() => true,
             (">", [x, Nat(n)]) if *n == Default::default() => {
-                let positive = |v: &Term| subgoal(call(">", [v.clone(), Nat(0u8.into())]));
+                let positive =
+                    |v: &Term| subgoal(call(">", [v.clone(), Nat(0u8.into())])).map(Box::new);
                 match x.named() {
-                    ("+", [a, b]) => positive(a) || positive(b),
-                    ("*", [a, b]) => positive(a) && positive(b),
-                    _ => false,
+                    ("+", [a, b]) => positive(a)
+                        .map(Proof::AddLeft)
+                        .or_else(|| positive(b).map(Proof::AddRight)),
+                    ("*", [a, b]) => Some(Proof::Product(positive(a)?, positive(b)?)),
+                    _ => None,
                 }
             }
-            ("Member", [key, List(keys)]) => keys.contains(key),
-            ("All", [_, p, List(xs)]) => xs.iter().all(|x| subgoal(p.clone().app(x.clone()))),
-            ("Missing", [Row(fs), Text(k)]) => !fs.contains_key(k),
+            ("All", [_, p, List(xs)]) => xs
+                .iter()
+                .map(|x| subgoal(p.clone().app(x.clone())))
+                .collect::<Option<_>>()
+                .map(Proof::All),
             ("HasField", [row, Text(k), t]) => {
-                self.field_type(row, k).is_some_and(|a| self.defeq(&a, t))
+                let ("extend", [Text(key), _, rest]) = row.named() else {
+                    return None;
+                };
+                if key == k {
+                    return None;
+                }
+                let tail = call("HasField", [rest.clone(), Text(k.clone()), t.clone()]);
+                Some(Proof::Tail(Box::new(subgoal(tail)?)))
             }
-            _ => false,
+            _ => None,
         }
     }
 }

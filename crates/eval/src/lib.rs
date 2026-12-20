@@ -380,7 +380,7 @@ impl<'p> Machine<'p> {
                     .with_context(|| format!("unbound core local {n}"))?,
             )?,
             T::Meta(_) => bail!("unresolved metavariable in checked term"),
-            T::Ann(x, _) => self.eval(env, x)?,
+            T::Ann(x, _) | T::Guard(x, _) => self.eval(env, x)?,
             T::Const(n) => {
                 if let Some(value) = self.globals.get(n).cloned() {
                     self.force(&value)

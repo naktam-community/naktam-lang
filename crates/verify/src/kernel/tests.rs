@@ -227,3 +227,72 @@ p = evidence"#,
         "cannot establish evidence",
     );
 }
+
+// The goal stays provable in each example. Replay must validate the particular
+// derivation supplied, never repair a corrupt one by searching again.
+#[test]
+fn proof_replay_does_not_repeat_search() {
+    use proof::Proof;
+    let wrong = |src: &str, proof: Proof, error: &str| {
+        reject(
+            src,
+            |core| {
+                assert_eq!(core.certificates.len(), 1);
+                *core.certificates.values_mut().next().unwrap() = proof;
+            },
+            error,
+        );
+    };
+    let failure = "cannot establish evidence";
+    wrong("p : 3 === 3\np = Refl", Proof::Compute, failure);
+    wrong("main = 8 / 2", Proof::Local(0), failure);
+    wrong("main = divide 8 2", Proof::Refl, failure);
+    wrong(
+        r#"p : Member "cc" ["ld", "cc"]
+p = evidence"#,
+        Proof::Member(0),
+        failure,
+    );
+    wrong(
+        r#"p : Requires ["cc", "ld"] ["cc", "ld"]
+p = evidence"#,
+        Proof::All(vec![Proof::Member(0)]),
+        failure,
+    );
+    wrong(
+        r#"f : {ks : List Text} -> ?{Requires ["cc", "ld"] ks} -> Packages ks -> Drv
+f = p => p.cc"#,
+        Proof::Element { local: 1, index: 1 },
+        failure,
+    );
+    wrong(
+        r#"f : {s : Schema} -> ?{HasField s "x" Nat} -> ?{HasField s "y" Nat} -> Record s -> Nat
+f = r => r.x"#,
+        Proof::Local(2),
+        "invalid field certificate",
+    );
+    wrong(
+        "f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (y === z) -> x === z\nf = x => y => z => xy => yz => evidence",
+        Proof::Chain(vec![3]),
+        failure,
+    );
+}
+
+#[test]
+fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
+    reject(
+        "main = 8 / 2",
+        |core| core.certificates.clear(),
+        "cannot establish evidence",
+    );
+    replace(
+        "main = 8 / 2",
+        call("/", [Nat(8u8.into()), Nat(2u8.into())]),
+        "cannot establish evidence",
+    );
+    replace(
+        "main = 1",
+        Nat(1u8.into()).guarded(vec![999]),
+        "unused proof certificate",
+    );
+}

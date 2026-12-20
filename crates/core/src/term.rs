@@ -16,6 +16,9 @@ pub enum Term {
     App(Box<Term>, Vec<Term>),
     /// A checked type ascription at a synthesis boundary (value, type).
     Ann(Box<Term>, Box<Term>),
+    /// References to derivations for this node's side conditions. The kernel
+    /// reconstructs the goals; conversion and execution ignore the references.
+    Guard(Box<Term>, Vec<Id>),
     Case(Vec<(Pattern, Term)>),
     Nat(BigUint),
     Text(String),
@@ -42,6 +45,13 @@ pub fn arrow(domain: Term, range: Term) -> Term {
     )
 }
 impl Term {
+    pub fn guarded(self, ids: Vec<Id>) -> Term {
+        if ids.is_empty() {
+            self
+        } else {
+            Guard(Box::new(self), ids)
+        }
+    }
     pub fn annotated(self, ty: Term) -> Term {
         Ann(Box::new(self), Box::new(ty))
     }
@@ -73,6 +83,7 @@ impl Term {
             Pi(m, i, n, a, b) => Pi(m.clone(), *i, n.clone(), Box::new(f(a)), Box::new(f(b))),
             Lam(i, n, b) => Lam(*i, n.clone(), Box::new(f(b))),
             Ann(x, ty) => Ann(Box::new(f(x)), Box::new(f(ty))),
+            Guard(x, ids) => Guard(Box::new(f(x)), ids.clone()),
             App(g, xs) => {
                 let head = f(g);
                 xs.iter().map(f).fold(head, Term::app)
@@ -101,7 +112,7 @@ impl Term {
                 f(a);
                 f(b)
             }
-            Lam(_, _, b) | Proj(b, _) => f(b),
+            Lam(_, _, b) | Proj(b, _) | Guard(b, _) => f(b),
             App(g, xs) => {
                 f(g);
                 xs.iter().for_each(f)
@@ -172,7 +183,7 @@ impl fmt::Display for Term {
                 write!(f, " -> {b}")
             }
             Lam(_, n, b) => write!(f, "{n} => {b}"),
-            Ann(x, _) => x.fmt(f),
+            Ann(x, _) | Guard(x, _) => x.fmt(f),
             App(g, xs) => {
                 if let ("=", [_, a, b]) = self.named() {
                     return write!(f, "{a} = {b}");

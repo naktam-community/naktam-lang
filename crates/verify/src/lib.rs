@@ -6,6 +6,7 @@ mod inductive;
 mod infer;
 mod kernel;
 mod normalize;
+mod proof;
 mod records;
 
 use Term::*;
@@ -124,6 +125,7 @@ struct Checker {
     small: BTreeSet<Id>,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
+    certificates: BTreeMap<Id, proof::Proof>,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     arities: BTreeMap<String, usize>,

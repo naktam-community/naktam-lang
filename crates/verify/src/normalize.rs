@@ -25,7 +25,7 @@ impl Checker {
         *fuel -= 1;
         let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
         match t {
-            Ann(x, _) => return next(x),
+            Ann(x, _) | Guard(x, _) => return next(x),
             Local(i, _) => {
                 if let Some(v) = self.let_values.get(i) {
                     return next(v);

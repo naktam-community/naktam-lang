@@ -1,0 +1,56 @@
+# What a `Verified` program guarantees
+
+`verify` first elaborates the source, then [replays](src/kernel.rs) the resulting
+[terms](../core/src/term.rs) in declaration order. Replay, not elaboration,
+produces the definitions and runtime layouts used by the evaluator. This is a
+second typing judgment, **not a machine-checked proof of kernel soundness** or
+of equivalence between normalization, evaluation and the backends.
+
+## Evidence boundary
+
+[Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A `Guard` on
+an erased proof or primitive operation references its derivations by ID. The
+ID does not identify a proposition. For each use, replay reconstructs the
+expected proposition from the types and operands, then checks the proposed
+rule. For example:
+
+- For `p.cc`, where `p : KnownMap Drv ks`, the goal is `Member "cc" ks`.
+  A literal membership certificate supplies an index, not a copy of the list.
+  An `Element` certificate cites a local `All` premise and an element index;
+  the kernel applies that premise's predicate and compares the entire result.
+- An equality chain cites local slots in order. The checker follows each edge
+  from the current endpoint, checks its carrier, and checks the final endpoint.
+  A local equation never becomes a conversion rule.
+- For `x / y`, the goal is `y > 0`. A positive product needs two proofs; a
+  positive sum needs a proof for the indicated summand. For an abstract
+  record projection the cited `HasField` must name the actual schema and key.
+
+Slots index the local telescope, not names or elaborator-assigned binder IDs.
+There is no fallback to search for a damaged certificate. An unguarded
+internal `#proof` can establish only reflexive equality by conversion.
+Conversion and evaluation ignore guard metadata; the proof table is discarded
+after replay. [Mutation tests](src/kernel/tests.rs) corrupt certificates even
+when a valid proof of the same goal exists.
+
+## Remaining trust inventory
+
+This is an inventory of the prototype, not a claim that every row is
+fundamental. [Primitive signatures](src/primitives.nk) are assumptions;
+[prelude declarations](src/prelude.nk) and [lemmas](src/lemmas.nk) are checked.
+The latter are exposed only as opaque proofs. Some rules have no signature.
+
+| Area | What is trusted and why it remains |
+| --- | --- |
+| Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
+| [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
+| [Inductives](src/inductive.rs) | Uniform parameters, strict positivity, index inversion, pattern refinement, coverage, structural decrease and generated eliminator types. Replay checks types and reconstructs layouts, but does not yet independently derive the expected eliminator signatures or all formation conditions. |
+| Equality and pairs | Typed `===`, reflexivity, `transport`, `rewrite`, `cast`, `Sigma`, `Pair`, `fst` and `snd` have special typing or computation rules. `certify` elaborates to a pair with a proof. Sort restrictions distinguish type and proposition motives; a common eliminator would have to preserve them. |
+| Arithmetic, text and lists | Compact `Nat`, `List`, `Text`, literals, `+`, saturating `-`, `*`, `/`, comparison, concatenation, `listCons`, folds and induction. The representations and reduction rules currently stand in for checked inductive specifications. `==` and `!=` compute booleans, not propositions. |
+| [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |
+| [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
+| Build boundary | `Drv`, `drv` (also spelled `package`), `.out`, allowed attributes and environment keys. The host must preserve output references and reject unsafe attributes. The fixed recipe shape and policy are still coupled to the checker. |
+| Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
+
+The [evaluator](../eval/src/lib.rs), [native compiler](../native/src/lib.rs) and
+[Nix backend](../nix/src/lib.rs) are additional execution dependencies. A
+well-typed derivation is not a proof of what its external builder will do.

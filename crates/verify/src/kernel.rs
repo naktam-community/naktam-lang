@@ -28,6 +28,9 @@ impl Kernel {
     }
 
     fn replay(&mut self, p: &Program, core: &Checker) -> Result<()> {
+        // These are untrusted proof trees, not facts. Check every reference
+        // against its reconstructed goal in the scope in which it occurs.
+        self.env.certificates.clone_from(&core.certificates);
         // Fresh rigid variables must also be distinct from IDs in later terms.
         self.env.fresh.set(core.fresh.get());
         for item in &p.items {
@@ -38,6 +41,9 @@ impl Kernel {
                 ));
             }
         }
+        // Library bodies may be reused, but their proof slots are not
+        // premises or certificates for the next program.
+        self.env.certificates.clear();
         Ok(())
     }
 
@@ -253,9 +259,12 @@ impl Kernel {
         Ok(x)
     }
 
-    fn prove(&self, goal: &Term) -> Checked<()> {
+    fn prove(&self, goal: &Term, guards: &mut std::slice::Iter<'_, Id>) -> Checked<()> {
         ensure!(
-            self.env.prove(goal, false),
+            guards
+                .next()
+                .and_then(|id| self.env.certificates.get(id))
+                .is_some_and(|p| p.checks(&self.env, goal)),
             "cannot establish evidence: {goal}"
         );
         Ok(())
@@ -264,7 +273,17 @@ impl Kernel {
     fn check(&mut self, t: &Term, want: &Term) -> Checked<()> {
         let want = self.env.nf(want);
         match (t, &want) {
-            (Const(n), _) if n == "#proof" => self.prove(&want),
+            (Guard(inner, ids), _) if **inner == c("#proof") => {
+                ensure!(ids.len() == 1, "expected one proof certificate");
+                self.prove(&want, &mut ids.iter())
+            }
+            (Const(n), _) if n == "#proof" => {
+                ensure!(
+                    proof::Proof::Refl.checks(&self.env, &want),
+                    "cannot establish evidence: {want}"
+                );
+                Ok(())
+            }
             (Lam(i, name, body), Pi(mode, j, _, a, b)) => {
                 let x = self.bind(*i, name, a, *mode == Mode::Evidence)?;
                 self.check(body, &b.subst(*j, &x))?;
@@ -333,7 +352,18 @@ impl Kernel {
     }
 
     fn infer(&mut self, t: &Term) -> Checked<Term> {
+        let (node, mut guards) = match t {
+            Guard(node, ids) => (&**node, ids.iter()),
+            _ => (t, [].iter()),
+        };
+        let ty = self.infer_node(node, &mut guards)?;
+        ensure!(guards.len() == 0, "unused proof certificate");
+        Ok(ty)
+    }
+
+    fn infer_node(&mut self, t: &Term, guards: &mut std::slice::Iter<'_, Id>) -> Checked<Term> {
         Ok(match t {
+            Guard(..) => bail!("nested proof guards"),
             Nat(_) => c("Nat"),
             Text(_) => c("Text"),
             Local(i, _) => self.local(*i).context("unbound local")?.ty.clone(),
@@ -387,9 +417,19 @@ impl Kernel {
                 let ty = self.infer(v)?;
                 match self.env.nf(&ty).named() {
                     ("Drv", []) if k == "out" => c("Text"),
-                    ("Record", [row]) => self.env.field_type(row, k).context("missing field")?,
+                    ("Record", [row]) => self
+                        .env
+                        .field_type(row, k, |tail| {
+                            let proof::Proof::Local(slot) =
+                                self.env.certificates.get(guards.next()?)?
+                            else {
+                                return None;
+                            };
+                            self.env.field_at(*slot, tail, k)
+                        })
+                        .context("missing field or invalid field certificate")?,
                     ("KnownMap", [item, keys]) => {
-                        self.prove(&call("Member", [Text(k.clone()), keys.clone()]))?;
+                        self.prove(&call("Member", [Text(k.clone()), keys.clone()]), guards)?;
                         item.clone()
                     }
                     _ => bail!("invalid projection {t}"),
@@ -402,7 +442,7 @@ impl Kernel {
                         (self.let_body(*i, name, body, v, None)?, rest)
                     }
                     (Const(n), args) if !self.env.globals.contains_key(n) => {
-                        return self.primitive(n, args);
+                        return self.primitive(n, args, guards);
                     }
                     _ => (self.infer(f)?, xs.as_slice()),
                 };
@@ -434,7 +474,12 @@ impl Kernel {
         Ok(call("Record", [Row(types)]))
     }
 
-    fn primitive(&mut self, n: &str, args: &[Term]) -> Checked<Term> {
+    fn primitive(
+        &mut self,
+        n: &str,
+        args: &[Term],
+        guards: &mut std::slice::Iter<'_, Id>,
+    ) -> Checked<Term> {
         Ok(match (n, args) {
             ("=", [a, x, y]) => {
                 self.classifier(a)?;
@@ -452,7 +497,7 @@ impl Kernel {
                 self.check(x, &c("Nat"))?;
                 self.check(y, &c("Nat"))?;
                 if n == "/" {
-                    self.prove(&call(">", [y.clone(), Nat(0u8.into())]))?;
+                    self.prove(&call(">", [y.clone(), Nat(0u8.into())]), guards)?;
                 }
                 c(if matches!(n, "+" | "-" | "*" | "/") {
                     "Nat"
@@ -503,7 +548,7 @@ impl Kernel {
                 let ("Record", [s]) = ty.named() else {
                     bail!("expected a record")
                 };
-                self.prove(&call("Missing", [s.clone(), key.clone()]))?;
+                self.prove(&call("Missing", [s.clone(), key.clone()]), guards)?;
                 call("Record", [call("extend", [key.clone(), a, s.clone()])])
             }
             ("merge" | "overlay" | "override", [l, r]) => {
@@ -517,7 +562,7 @@ impl Kernel {
                     ("KnownMap", [item, keys]) if n == "override" => {
                         for (key, ty) in right {
                             self.convert(ty, item)?;
-                            self.prove(&call("Member", [Text(key.clone()), keys.clone()]))?;
+                            self.prove(&call("Member", [Text(key.clone()), keys.clone()]), guards)?;
                         }
                         lt
                     }
