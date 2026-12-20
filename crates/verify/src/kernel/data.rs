@@ -1,0 +1,268 @@
+//! Check an inductive declaration without calling the elaborator's generator.
+//! Open the family and constructors at rigid variables, then consume each
+//! proposed eliminator as if applying it to those same variables.
+use super::*;
+use Mode::{Explicit, Implicit};
+
+struct Binder {
+    mode: Mode,
+    domain: Term,
+    var: Term,
+}
+
+struct Constructor<'a> {
+    name: &'a str,
+    fields: Vec<Binder>,
+    result: Term,
+}
+
+struct Family<'a> {
+    name: &'a str,
+    params: Vec<Binder>,
+    indices: Vec<Binder>,
+    constructors: Vec<Constructor<'a>>,
+}
+
+impl Family<'_> {
+    // A direct occurrence must have exactly the declared parameter prefix.
+    // Neither a result nor a recursive child may hide a nested occurrence
+    // in one of its indices.
+    fn instance(&self, ty: &Term) -> bool {
+        let (name, args) = ty.named();
+        name == self.name
+            && args.len() == self.params.len() + self.indices.len()
+            && self.params.iter().zip(args).all(|(p, x)| p.var == *x)
+            && !args.iter().any(|x| x.references_global(self.name))
+    }
+
+    fn apply(&self, name: &str, args: &[Binder]) -> Term {
+        call(name, self.params.iter().chain(args).map(|p| p.var.clone()))
+    }
+}
+
+// Only the checked family and constructor types are normalized. Compare the
+// submitted eliminator literally after opening binders. Normalizing an
+// arbitrary proposal could discard an unchecked annotation or proof guard.
+fn exact(got: &Term, expected: &Term) -> Checked<()> {
+    ensure!(got == expected, "expected {expected}, found {got}");
+    Ok(())
+}
+
+impl Kernel {
+    fn declare(&mut self, name: &str, core: &Checker) -> Checked<Term> {
+        let ty = &core.globals.get(name).context("missing declaration")?.ty;
+        ensure!(ty.scoped(0) && !ty.metas(), "open declaration `{name}`");
+        self.form(ty)
+            .with_context(|| format!("in type of `{name}`"))?;
+        if let Some(previous) = self.env.globals.get(name) {
+            self.convert(ty, &previous.ty)?;
+        }
+        if let Some(sig) = self.env.signatures.get(name) {
+            self.convert(ty, sig)?;
+        }
+        self.env.global(name, ty.clone(), None);
+        Ok(self.env.nf(ty))
+    }
+
+    fn open(&self, mut ty: Term) -> (Vec<Binder>, Term) {
+        let mut args = Vec::new();
+        while let Pi(mode, id, name, domain, body) = ty {
+            let var = Local(self.env.id(), name);
+            ty = body.subst(id, &var);
+            args.push(Binder {
+                mode,
+                domain: *domain,
+                var,
+            });
+        }
+        (args, ty)
+    }
+
+    // Instantiate one proposed binder. A fresh argument is used even for a
+    // nondependent arrow: a forged dependency must not survive conversion.
+    fn take(&self, ty: &mut Term, mode: &Mode, arg: &Term) -> Checked<Term> {
+        let Pi(actual, id, _, domain, body) = ty else {
+            bail!("missing binder in {ty}")
+        };
+        ensure!(actual == mode, "wrong binder mode");
+        let domain = *domain.clone();
+        *ty = body.subst(*id, arg);
+        Ok(domain)
+    }
+
+    fn consume(&self, ty: &mut Term, mode: &Mode, binders: &[Binder]) -> Checked<()> {
+        for b in binders {
+            exact(&self.take(ty, mode, &b.var)?, &b.domain)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn data(
+        &mut self,
+        name: &str,
+        nparams: usize,
+        ctors: &naktam_core::Fields,
+        core: &Checker,
+    ) -> Checked<()> {
+        let repeated = self.env.families.get(name);
+        if let Some(previous) = repeated {
+            ensure!(
+                previous.iter().eq(ctors.iter().map(|(k, _)| k)),
+                "changed constructors for `{name}`"
+            );
+        } else {
+            ensure!(
+                !self.env.globals.contains_key(name),
+                "duplicate family `{name}`"
+            );
+        }
+        let repeated = repeated.is_some();
+        let signature = self.declare(name, core)?;
+        if !self.env.signatures.contains_key(name) {
+            let default = (0..nparams).fold(c("Type"), |rest, _| arrow(c("Type"), rest));
+            self.convert(&signature, &default)?;
+        }
+        let (mut params, sort) = self.open(signature);
+        ensure!(
+            sort == c("Type")
+                && params.len() >= nparams
+                && params.iter().all(|p| p.mode == Explicit),
+            "invalid family type"
+        );
+        let indices = params.split_off(nparams);
+        let mut family = Family {
+            name,
+            params,
+            indices,
+            constructors: vec![],
+        };
+        let mut branches = vec![];
+        for (ctor, _) in ctors {
+            ensure!(
+                repeated || !self.env.globals.contains_key(ctor),
+                "duplicate constructor `{ctor}`"
+            );
+            let mut ty = self.declare(ctor, core)?;
+            self.consume(&mut ty, &Implicit, &family.params)
+                .with_context(|| format!("invalid parameters of `{ctor}`"))?;
+            let (fields, result) = self.open(ty);
+            ensure!(
+                family.instance(&result),
+                "expected `{ctor}` to return {name} with uniform parameters"
+            );
+            let mut recursive = vec![];
+            let mut explicit = 0;
+            for field in &fields {
+                ensure!(
+                    field.mode != Mode::Evidence,
+                    "unexpected evidence field in `{ctor}`"
+                );
+                if field.domain.references_global(name) {
+                    ensure!(
+                        field.mode == Explicit && family.instance(&field.domain),
+                        "`{ctor}` requires strictly positive direct fields with uniform parameters"
+                    );
+                    recursive.push(explicit);
+                }
+                explicit += usize::from(field.mode == Explicit);
+            }
+            self.env.arities.insert(ctor.clone(), explicit);
+            branches.push((ctor.clone(), recursive));
+            family.constructors.push(Constructor {
+                name: ctor,
+                fields,
+                result,
+            });
+        }
+        self.env.families.insert(
+            name.into(),
+            branches.iter().map(|(k, _)| k.clone()).collect(),
+        );
+        for prefix in ["fold", "rec", "induct"] {
+            let elim = inductive::generated(prefix, name);
+            let ty = &core.globals.get(&elim).context("missing eliminator")?.ty;
+            ensure!(ty.scoped(0) && !ty.metas(), "open eliminator `{elim}`");
+            // The signature contains normalized constructor indices. Their
+            // evidence was checked in the original constructor telescope, not
+            // under the extra motive and handlers of this derived rule.
+            self.eliminator(&family, prefix, ty.clone())
+                .with_context(|| format!("invalid eliminator `{elim}`"))?;
+            let layout = Recursor {
+                branches: branches.clone(),
+                implicit: nparams + 1,
+                indices: family.indices.len(),
+                motive: prefix != "fold",
+            };
+            ensure!(
+                core.recursors.get(&elim) == Some(&layout),
+                "incorrect layout for `{elim}`"
+            );
+            if let Some(old) = self.env.globals.get(&elim) {
+                ensure!(repeated, "duplicate eliminator `{elim}`");
+                self.convert(ty, &old.ty)?;
+            }
+            self.env.global(&elim, ty.clone(), None);
+            self.env.recursors.insert(elim, layout);
+        }
+        Ok(())
+    }
+
+    fn eliminator(&self, family: &Family, prefix: &str, mut ty: Term) -> Checked<()> {
+        let fresh = || Local(self.env.id(), String::new());
+        let dependent = prefix != "fold";
+        let domain = family.apply(family.name, &family.indices);
+        self.consume(&mut ty, &Implicit, &family.params)?;
+        let motive = fresh();
+        if dependent {
+            let mut kind = self.take(&mut ty, &Explicit, &motive)?;
+            self.consume(&mut kind, &Explicit, &family.indices)?;
+            exact(&self.take(&mut kind, &Explicit, &fresh())?, &domain)?;
+            exact(&kind, &c(if prefix == "induct" { "Prop" } else { "Type" }))?;
+        } else {
+            exact(&self.take(&mut ty, &Implicit, &motive)?, &c("Type"))?;
+        }
+        // The indices come from the actual field/result, never from the
+        // proposed hypothesis. All instances were validated during formation.
+        let target = |instance: &Term, value: Term| {
+            if !dependent {
+                return motive.clone();
+            }
+            instance
+                .named()
+                .1
+                .iter()
+                .skip(family.params.len())
+                .cloned()
+                .fold(motive.clone(), Term::app)
+                .app(value)
+        };
+        for ctor in &family.constructors {
+            let mut handler = self.take(&mut ty, &Explicit, &fresh())?;
+            let mut hypotheses = vec![];
+            for field in &ctor.fields {
+                let child = field.domain.named().0 == family.name;
+                if child && !dependent {
+                    // A fold gets the result instead of the child itself.
+                    exact(&self.take(&mut handler, &Explicit, &fresh())?, &motive)?;
+                } else {
+                    exact(
+                        &self.take(&mut handler, &field.mode, &field.var)?,
+                        &field.domain,
+                    )?;
+                    if child {
+                        hypotheses.push(target(&field.domain, field.var.clone()));
+                    }
+                }
+            }
+            for ih in hypotheses {
+                exact(&self.take(&mut handler, &Explicit, &fresh())?, &ih)?;
+            }
+            let built = family.apply(ctor.name, &ctor.fields);
+            exact(&handler, &target(&ctor.result, built))?;
+        }
+        self.consume(&mut ty, &Implicit, &family.indices)?;
+        let value = fresh();
+        exact(&self.take(&mut ty, &Explicit, &value)?, &domain)?;
+        exact(&ty, &target(&domain, value))
+    }
+}

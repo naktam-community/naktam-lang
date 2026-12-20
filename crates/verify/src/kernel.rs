@@ -5,6 +5,8 @@ use super::*;
 use anyhow::{Context, Result as Checked, bail, ensure};
 use naktam_core::term::Fields;
 
+mod data;
+
 pub(super) struct Kernel {
     env: Checker,
     entry_type: Option<Term>,
@@ -31,8 +33,34 @@ impl Kernel {
         // These are untrusted proof trees, not facts. Check every reference
         // against its reconstructed goal in the scope in which it occurs.
         self.env.certificates.clone_from(&core.certificates);
-        // Fresh rigid variables must also be distinct from IDs in later terms.
-        self.env.fresh.set(core.fresh.get());
+        // Open binders above every ID in the submitted terms, not above an
+        // unchecked counter from the elaborator. Proof slots are a separate
+        // namespace and never participate in substitution.
+        fn highest(t: &Term) -> Id {
+            let mut id = match t {
+                Lam(i, ..) | Pi(_, i, ..) | Local(i, _) => *i,
+                _ => 0,
+            };
+            t.children(|child| id = id.max(highest(child)));
+            id
+        }
+        let largest = core
+            .globals
+            .values()
+            .map(|b| &b.ty)
+            .chain(core.signatures.values())
+            .chain(core.defs.values())
+            .chain(&core.entry)
+            .map(highest)
+            .max()
+            .unwrap_or_default();
+        if largest > Id::MAX / 2 {
+            return Err(Diagnostic::new(
+                None,
+                "core check failed: binder identity out of range",
+            ));
+        }
+        self.env.fresh.set(self.env.fresh.get().max(largest));
         for item in &p.items {
             if let Err(e) = self.declaration(item, core, &p.keys) {
                 return Err(Diagnostic::new(
@@ -81,52 +109,7 @@ impl Kernel {
                 self.form(ty)?;
                 self.env.signatures.insert(n.clone(), ty.clone());
             }
-            ItemKind::Data(n, params, ctors) => {
-                // Check the generated types and reconstruct the runtime branch
-                // layout from the constructor types, not from the source fields.
-                self.declare(n, core)?;
-                let (args, sort) = inductive::peel(self.env.nf(&self.env.globals[n].ty));
-                ensure!(
-                    sort == c("Type") && args.len() >= params.len(),
-                    "invalid family type"
-                );
-                let mut branches = vec![];
-                for (ctor, _) in ctors {
-                    self.declare(ctor, core)?;
-                    let (fields, result) = inductive::peel(self.env.nf(&self.env.globals[ctor].ty));
-                    ensure!(result.named().0 == n, "invalid result family for `{ctor}`");
-                    let mut recursive = vec![];
-                    let mut explicit = 0;
-                    for (mode, _, _, ty) in fields {
-                        if mode == Mode::Explicit {
-                            if ty.named().0 == n {
-                                recursive.push(explicit);
-                            }
-                            explicit += 1;
-                        }
-                    }
-                    self.env.arities.insert(ctor.clone(), explicit);
-                    branches.push((ctor.clone(), recursive));
-                }
-                self.env
-                    .families
-                    .insert(n.clone(), branches.iter().map(|(k, _)| k.clone()).collect());
-                for prefix in ["fold", "rec", "induct"] {
-                    let name = inductive::generated(prefix, n);
-                    self.declare(&name, core)?;
-                    let layout = Recursor {
-                        branches: branches.clone(),
-                        implicit: params.len() + 1,
-                        indices: args.len() - params.len(),
-                        motive: prefix != "fold",
-                    };
-                    ensure!(
-                        core.recursors.get(&name) == Some(&layout),
-                        "incorrect layout for `{name}`"
-                    );
-                    self.env.recursors.insert(name, layout);
-                }
-            }
+            ItemKind::Data(n, params, ctors) => self.data(n, params.len(), ctors, core)?,
             ItemKind::Def(n, _) => {
                 let ty = &core.globals.get(n).context("missing type")?.ty;
                 let body = core.defs.get(n).context("missing definition")?;
@@ -159,20 +142,6 @@ impl Kernel {
                 }
             }
         }
-        Ok(())
-    }
-
-    fn declare(&mut self, name: &str, core: &Checker) -> Checked<()> {
-        let ty = &core.globals.get(name).context("missing declaration")?.ty;
-        self.form(ty)
-            .with_context(|| format!("in type of `{name}`"))?;
-        if let Some(previous) = self.env.globals.get(name) {
-            self.convert(ty, &previous.ty)?;
-        }
-        if let Some(sig) = self.env.signatures.get(name) {
-            self.convert(ty, sig)?;
-        }
-        self.env.global(name, ty.clone(), None);
         Ok(())
     }
 

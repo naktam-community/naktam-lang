@@ -296,3 +296,93 @@ fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
         "unused proof certificate",
     );
 }
+
+fn binder(ty: &mut Term, position: usize) -> (&mut Term, &mut Term) {
+    let Pi(_, _, _, domain, rest) = ty else {
+        panic!("expected binder")
+    };
+    if position == 0 {
+        (domain, rest)
+    } else {
+        binder(rest, position - 1)
+    }
+}
+
+// These are well-formed types in isolation. None is the type of the
+// eliminator implemented by the corresponding reduction rule.
+#[test]
+fn generated_eliminators_must_realize_the_constructor_rules() {
+    let tree = "Tree ::= Leaf Nat | Node Tree Tree";
+    reject(
+        tree,
+        |core| {
+            core.globals.get_mut("foldTree").unwrap().ty =
+                call("=", [c("Nat"), Nat(0u8.into()), Nat(1u8.into())]);
+        },
+        "invalid eliminator `foldTree`",
+    );
+    reject(
+        tree,
+        |core| {
+            let ty = core.globals["recTree"].ty.clone();
+            core.globals.get_mut("inductTree").unwrap().ty = ty;
+        },
+        "invalid eliminator `inductTree`",
+    );
+    reject(
+        tree,
+        |core| {
+            // A node has two children. The second hypothesis must concern
+            // the right child even though both children have the same type.
+            core.fresh.set(Id::MAX);
+            let ty = &mut core.globals.get_mut("recTree").unwrap().ty;
+            let (node, _) = binder(ty, 2);
+            let (first, rest) = binder(node, 2);
+            *binder(rest, 0).0 = first.clone();
+        },
+        "invalid eliminator `recTree`",
+    );
+}
+
+#[test]
+fn kernel_rejects_negative_and_nonuniform_constructor_types() {
+    reject(
+        "Tree ::= Leaf Nat",
+        |core| {
+            core.globals.get_mut("Leaf").unwrap().ty = arrow(arrow(c("Tree"), c("Nat")), c("Tree"));
+        },
+        "strictly positive",
+    );
+    reject(
+        "Box a ::= Wrap a",
+        |core| {
+            let (_, result) = binder(&mut core.globals.get_mut("Wrap").unwrap().ty, 1);
+            *result = call("Box", [c("Nat")]);
+        },
+        "uniform parameters",
+    );
+}
+
+#[test]
+fn indexed_handlers_must_use_the_actual_constructor_and_checked_index() {
+    let src = "D : Nat -> Type\nD ::= { A : D 1; B : D 1; }";
+    reject(
+        src,
+        |core| {
+            let ty = &mut core.globals.get_mut("recD").unwrap().ty;
+            let (a, rest) = binder(ty, 1);
+            *binder(rest, 0).0 = a.clone();
+        },
+        "invalid eliminator `recD`",
+    );
+    reject(
+        src,
+        |core| {
+            // Even an invalid ascription would disappear under normalization.
+            let ty = &mut core.globals.get_mut("inductD").unwrap().ty;
+            let (handler, _) = binder(ty, 1);
+            *handler = handler.clone().annotated(c("Nat"));
+        },
+        "invalid eliminator `inductD`",
+    );
+}

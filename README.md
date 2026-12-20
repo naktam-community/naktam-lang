@@ -613,7 +613,9 @@ The second pass checks inserted arguments even when a function ignores them. For
 
 The elaborator's [evidence search](crates/verify/src/evidence.rs) produces proof certificates. The kernel [checks each certificate](crates/verify/src/proof.rs) against the goal it reconstructs at that use site. It does not rerun search. For instance, a membership proof must point to the right element, not merely to a list that happens to contain the key elsewhere.
 
-This is a separate typing pass, **not an independently audited proof kernel**. The primitive signatures and rules, conversion, certificate checker, indexed-pattern rules, coverage, structural recursion and derivation policy are trusted. The inductive declaration checker and generated eliminator types are still trusted; checking that those types are well formed does not prove the eliminators correct. The checker and evaluator have not been formally proved equivalent.
+The [inductive rechecker](crates/verify/src/kernel/data.rs) checks constructor positivity and uniform parameters, then checks the generated eliminator signatures against those constructors. For example, the second recursive hypothesis for `Node l r` must concern `r`. Using `l` twice would give a well-formed type but the wrong induction rule.
+
+This is a separate typing pass, **not an independently audited proof kernel**. The primitive signatures and rules, conversion, certificate checker, inductive formation and elimination rules, indexed-pattern rules, coverage, structural recursion and derivation policy are trusted. The checker and evaluator have not been formally proved equivalent.
 
 The [core mutation tests](crates/verify/src/kernel/tests.rs) change terms, types or runtime layouts after successful elaboration and require replay to reject them. Run `cargo test --locked -p naktam-verify kernel::tests`.
 

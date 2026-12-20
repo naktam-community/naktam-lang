@@ -262,3 +262,18 @@ main = {
     assert_eq!(other.nodes.len(), 1);
     assert_eq!(other.nodes[0].name, "other");
 }
+
+#[test]
+fn derived_motives_use_indices_checked_in_the_constructor_scope() {
+    let src = r#"
+Size : Nat -> Type
+Size ::= { Mk : (n : Nat) -> Size (n / 2); }
+size : {n : Nat} -> Size n -> Nat
+size = recSize (n => s => Nat) (x => x / 2)
+p : size (Mk 8) === 4
+p = Refl
+main = size (Mk 8)
+"#;
+    assert_eq!(eval(src), "4");
+    assert!(checked(&src.replace("n / 2", "n / 0")).is_err());
+}

@@ -32,6 +32,28 @@ Conversion and evaluation ignore guard metadata; the proof table is discarded
 after replay. [Mutation tests](src/kernel/tests.rs) corrupt certificates even
 when a valid proof of the same goal exists.
 
+## Inductive declarations
+
+The [elaborator](src/inductive.rs) generates eliminators. The
+[declaration rechecker](src/kernel/data.rs) does not call that generator.
+It checks the family and constructor types, opens them at fresh rigid variables,
+and verifies uniform parameters, direct strict positivity, result indices and
+the distinction between hidden and explicit fields. It reconstructs the
+runtime layout, counting recursive positions among **explicit** fields only.
+
+The kernel then consumes each proposed signature one binder at a time.
+`fold` replaces every child with a result. `rec` and `induct` keep the
+original fields and append a hypothesis at each child's own indices; their
+motives return `Type` and `Prop` respectively. The branch must conclude at
+the actual constructor applied to those fields. The final binder is the
+scrutinee, and the conclusion must use that same scrutinee.
+
+The checker compares the opened parts of the proposed signature directly
+against this rule. It does not normalize an unverified proposal (which could
+erase a bogus ascription) or run evidence search on normalized indices (whose
+original guards were checked in the constructor's scope). This validates the
+generated signatures, not the metatheory of the elimination rule itself.
+
 ## Remaining trust inventory
 
 This is an inventory of the prototype, not a claim that every row is
@@ -43,7 +65,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | --- | --- |
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
-| [Inductives](src/inductive.rs) | Uniform parameters, strict positivity, index inversion, pattern refinement, coverage, structural decrease and generated eliminator types. Replay checks types and reconstructs layouts, but does not yet independently derive the expected eliminator signatures or all formation conditions. |
+| Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, pattern refinement, coverage and structural decrease still use [shared rules](src/inductive.rs). |
 | Equality and pairs | Typed `===`, reflexivity, `transport`, `rewrite`, `cast`, `Sigma`, `Pair`, `fst` and `snd` have special typing or computation rules. `certify` elaborates to a pair with a proof. Sort restrictions distinguish type and proposition motives; a common eliminator would have to preserve them. |
 | Arithmetic, text and lists | Compact `Nat`, `List`, `Text`, literals, `+`, saturating `-`, `*`, `/`, comparison, concatenation, `listCons`, folds and induction. The representations and reduction rules currently stand in for checked inductive specifications. `==` and `!=` compute booleans, not propositions. |
 | [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |
