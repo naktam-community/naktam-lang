@@ -6,6 +6,18 @@ produces the definitions and runtime layouts used by the evaluator. This is a
 second typing judgment, **not a machine-checked proof of kernel soundness** or
 of equivalence between normalization, evaluation and the backends.
 
+## Declaration boundary
+
+Replay checks the item sequence, not the frontend's name tables. Each
+signature must precede exactly one declaration in that batch. Definitions
+cannot replace preceding globals, primitive operators or internal markers.
+A program can repeat a bundled data declaration (for example `Option`),
+but its family, constructors, handler order and eliminator layouts must
+agree with those already admitted. Opaque interfaces and programs reserve
+fresh binder identities from the terms themselves, not a supplied counter.
+These checks establish properties of the submitted core, not that parsing
+or linking preserved the programmer's intent.
+
 ## Evidence boundary
 
 [Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A `Guard` on

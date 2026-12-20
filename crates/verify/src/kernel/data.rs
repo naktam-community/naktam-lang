@@ -60,7 +60,9 @@ impl Kernel {
         if let Some(sig) = self.env.signatures.get(name) {
             self.convert(ty, sig)?;
         }
-        self.env.global(name, ty.clone(), None);
+        if !self.env.globals.contains_key(name) {
+            self.env.global(name, ty.clone(), None);
+        }
         Ok(self.env.nf(ty))
     }
 
@@ -198,8 +200,12 @@ impl Kernel {
                 "incorrect layout for `{elim}`"
             );
             if let Some(old) = self.env.globals.get(&elim) {
-                ensure!(repeated, "duplicate eliminator `{elim}`");
+                ensure!(
+                    repeated && self.env.recursors.get(&elim) == Some(&layout),
+                    "duplicate or changed eliminator `{elim}`"
+                );
                 self.convert(ty, &old.ty)?;
+                continue;
             }
             self.env.global(&elim, ty.clone(), None);
             self.env.recursors.insert(elim, layout);

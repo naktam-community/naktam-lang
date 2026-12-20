@@ -7,6 +7,62 @@ use naktam_core::term::Fields;
 
 mod data;
 
+// A signature is not an axiom. It must precede exactly one declaration in
+// this batch, even if a global by the same name already exists. Do not rely
+// on the frontend's definition, constructor or type tables for this check.
+fn declarations(p: &Program) -> Result<()> {
+    let mut pending = BTreeMap::new();
+    let mut defined = BTreeSet::new();
+    for item in &p.items {
+        let error = |msg: &str, n: &str| {
+            Diagnostic::new(
+                item.name_span.clone(),
+                format!("core check failed: {msg} `{n}`"),
+            )
+        };
+        let (name, fields) = match &item.kind {
+            ItemKind::Signature(n, _) => {
+                if defined.contains(n) || pending.insert(n, &item.name_span).is_some() {
+                    return Err(error("duplicate or late signature", n));
+                }
+                continue;
+            }
+            ItemKind::Data(n, _, ctors) => (n, ctors.as_slice()),
+            ItemKind::Def(n, _) => (n, &[][..]),
+        };
+        for n in std::iter::once(name).chain(fields.iter().map(|(k, _)| k)) {
+            // Qualified names are used by the linker and private libraries.
+            // Unqualified operators and internal markers are not globals.
+            if special(n)
+                || (!n.contains('.')
+                    && !n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
+            {
+                return Err(error("reserved core name", n));
+            }
+            if !defined.insert(n) {
+                return Err(error("duplicate definition", n));
+            }
+            pending.remove(n);
+        }
+    }
+    if let Some((n, span)) = pending.first_key_value() {
+        return Err(Diagnostic::new(
+            (*span).clone(),
+            format!("core check failed: missing definition for `{n}`"),
+        ));
+    }
+    Ok(())
+}
+
+fn highest(t: &Term) -> Id {
+    let mut id = match t {
+        Lam(i, ..) | Pi(_, i, ..) | Local(i, _) => *i,
+        _ => 0,
+    };
+    t.children(|child| id = id.max(highest(child)));
+    id
+}
+
 pub(super) struct Kernel {
     env: Checker,
     entry_type: Option<Term>,
@@ -51,33 +107,32 @@ impl Kernel {
 
     // Both host assumptions and sealed definitions need a closed interface
     // that is well formed without unfolding any opaque implementation.
-    pub(super) fn opaque(&mut self, name: &str, ty: &Term, fresh: Id) -> Checked<Term> {
+    pub(super) fn opaque(&mut self, name: &str, ty: &Term) -> Checked<Term> {
         ensure!(
             !self.env.globals.contains_key(name),
             "duplicate declaration"
         );
         ensure!(!ty.metas() && ty.scoped(0), "open signature");
-        self.env.fresh.set(fresh.max(self.env.fresh.get()));
+        self.reserve(highest(ty))?;
         let sort = self.form(ty)?;
         self.env.global(name, ty.clone(), None);
         Ok(sort)
     }
 
+    fn reserve(&self, largest: Id) -> Checked<()> {
+        ensure!(largest <= Id::MAX / 2, "binder identity out of range");
+        self.env.fresh.set(self.env.fresh.get().max(largest));
+        Ok(())
+    }
+
     fn replay(&mut self, p: &Program, core: &Checker) -> Result<()> {
+        declarations(p)?;
         // These are untrusted proof trees, not facts. Check every reference
         // against its reconstructed goal in the scope in which it occurs.
         self.env.certificates.clone_from(&core.certificates);
         // Open binders above every ID in the submitted terms, not above an
         // unchecked counter from the elaborator. Proof slots are a separate
         // namespace and never participate in substitution.
-        fn highest(t: &Term) -> Id {
-            let mut id = match t {
-                Lam(i, ..) | Pi(_, i, ..) | Local(i, _) => *i,
-                _ => 0,
-            };
-            t.children(|child| id = id.max(highest(child)));
-            id
-        }
         let largest = core
             .globals
             .values()
@@ -88,13 +143,8 @@ impl Kernel {
             .map(highest)
             .max()
             .unwrap_or_default();
-        if largest > Id::MAX / 2 {
-            return Err(Diagnostic::new(
-                None,
-                "core check failed: binder identity out of range",
-            ));
-        }
-        self.env.fresh.set(self.env.fresh.get().max(largest));
+        self.reserve(largest)
+            .map_err(|e| Diagnostic::new(None, format!("core check failed: {e}")))?;
         for item in &p.items {
             if let Err(e) = self.declaration(item, core, &p.keys) {
                 return Err(Diagnostic::new(
@@ -140,13 +190,16 @@ impl Kernel {
         match &item.kind {
             ItemKind::Signature(n, _) => {
                 let ty = core.signatures.get(n).context("missing signature")?;
+                ensure!(ty.scoped(0) && !ty.metas(), "open signature `{n}`");
                 self.form(ty)?;
                 self.env.signatures.insert(n.clone(), ty.clone());
             }
             ItemKind::Data(n, params, ctors) => self.data(n, params.len(), ctors, core)?,
             ItemKind::Def(n, _) => {
+                ensure!(!self.env.globals.contains_key(n), "cannot redefine `{n}`");
                 let ty = &core.globals.get(n).context("missing type")?.ty;
                 let body = core.defs.get(n).context("missing definition")?;
+                ensure!(ty.scoped(0) && !ty.metas(), "open type `{n}`");
                 ensure!(!body.metas() && body.scoped(0), "open definition `{n}`");
                 self.classifier(ty)?;
                 if let Some(sig) = self.env.signatures.get(n) {

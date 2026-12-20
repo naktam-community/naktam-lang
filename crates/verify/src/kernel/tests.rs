@@ -83,6 +83,77 @@ fn no_forward_definitions_or_elaborator_solutions() {
 }
 
 #[test]
+fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
+    let original = bundled("f : Nat\nf = 1\nD ::= C").unwrap();
+    let mut core = Checker::default();
+    core.prelude();
+    let prelude = core.prelude_context();
+    core.elaborate(&original);
+    Kernel::new(&prelude).recheck(&original, &core).unwrap();
+    for (indices, error) in [
+        (&[0, 0, 1][..], "duplicate or late signature"),
+        (&[1, 0], "duplicate or late signature"),
+        (&[0], "missing definition"),
+        (&[0, 1, 1], "duplicate definition"),
+        (&[2, 2], "duplicate definition"),
+    ] {
+        let mut p = original.clone();
+        p.items = indices.iter().map(|&i| original.items[i].clone()).collect();
+        let d = Kernel::new(&prelude).recheck(&p, &core).unwrap_err();
+        assert!(d.message.contains(error), "{d:?}");
+    }
+    for name in [
+        "Nat",
+        "Member",
+        "True",
+        "recNat",
+        "cast",
+        "#nix.node",
+        "#proof",
+        "#inputs",
+        "#subst",
+        "=",
+        "+",
+        "merge",
+    ] {
+        let mut p = original.clone();
+        p.items = vec![original.items[1].clone()];
+        let ItemKind::Def(n, _) = &mut p.items[0].kind else {
+            unreachable!()
+        };
+        *n = name.into();
+        core.global(name, c("Nat"), None);
+        core.defs.insert(name.into(), Nat(1u8.into()));
+        let d = Kernel::new(&prelude).recheck(&p, &core).expect_err(name);
+        assert!(
+            d.message.contains("cannot redefine") || d.message.contains("reserved core name"),
+            "{d:?}"
+        );
+    }
+}
+
+#[test]
+fn opaque_interfaces_reserve_their_own_binder_identities() {
+    let mut prelude = Checker::default();
+    prelude.prelude();
+    let mut k = Kernel::new(&prelude);
+    let sig = |i| {
+        Pi(
+            Mode::Explicit,
+            i,
+            "x".into(),
+            Box::new(c("Nat")),
+            Box::new(c("Nat")),
+        )
+    };
+    let id = k.env.fresh.get() + 100;
+    k.opaque("op", &sig(id)).unwrap();
+    assert!(k.env.id() > id);
+    assert!(k.opaque("bad", &sig(Id::MAX)).is_err());
+    assert!(!k.env.globals.contains_key("bad"));
+}
+
+#[test]
 fn checks_signatures_ascriptions_and_unused_lets() {
     reject(
         "main : Nat\nmain = 1",

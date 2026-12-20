@@ -323,7 +323,7 @@ impl Checker {
                 .form(t)
                 .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
             kernel
-                .opaque(n, &ty, self.fresh.get())
+                .opaque(n, &ty)
                 .unwrap_or_else(|e| panic!("invalid host signature {n}: {e:#}"));
             self.global(n, ty, None);
         }
@@ -441,7 +441,7 @@ impl Checker {
                 continue;
             };
             let ty = &checked.signatures[name];
-            let sort = interface.opaque(name, ty, self.fresh.get())?;
+            let sort = interface.opaque(name, ty)?;
             anyhow::ensure!(
                 sort == c("Prop") || matches!(name.as_str(), "All" | "Member"),
                 "{name} is not a proof"
