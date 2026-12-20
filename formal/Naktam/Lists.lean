@@ -57,24 +57,68 @@ def loop (cmp : α → α → Option Bool) (sameLength : Bool) : List (α × α)
   | (x, y) :: rest => do
     if ← cmp x y then loop cmp sameLength rest else return false
 
-theorem loop_correct (cmp : α → α → Option Bool) (xs ys : List α) :
-    loop cmp (xs.length == ys.length) (xs.zip ys) = pairs cmp xs ys := by
+/-- The four equations in pairs-steps.nk, independent of the implementation
+    of the worker. A neutral head test must block the recursive call. -/
+structure Contract (cmp : α → α → Option Bool) (worker : List α → List α → Option Bool) : Prop where
+  bothEmpty : worker [] [] = some true
+  leftEmpty : ∀ y ys, worker [] (y :: ys) = some false
+  rightEmpty : ∀ x xs, worker (x :: xs) [] = some false
+  bothCons : ∀ x xs y ys, worker (x :: xs) (y :: ys) = (do
+    if ← cmp x y then worker xs ys else return false)
+
+theorem loop_of_contract {cmp : α → α → Option Bool} {worker : List α → List α → Option Bool}
+    (h : Contract cmp worker) (xs ys : List α) :
+    loop cmp (xs.length == ys.length) (xs.zip ys) = worker xs ys := by
   induction xs generalizing ys with
-  | nil => cases ys <;> rfl
+  | nil =>
+    cases ys with
+    | nil => exact h.bothEmpty.symm
+    | cons y ys => exact (h.leftEmpty y ys).symm
   | cons x xs ih =>
     cases ys with
-    | nil => rfl
+    | nil => exact (h.rightEmpty x xs).symm
     | cons y ys =>
-      simp only [List.zip_cons_cons, loop, pairs, ← ih]
+      simp only [List.zip_cons_cons, loop, h.bothCons, ← ih]
       rfl
 
-theorem length_pass (xs ys : List α) :
-    pairs (fun _ _ => some true) xs ys = some (xs.length == ys.length) := by
+theorem pairs_contract (cmp : α → α → Option Bool) : Contract cmp (pairs cmp) :=
+  ⟨rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ _ => rfl⟩
+
+theorem loop_correct (cmp : α → α → Option Bool) (xs ys : List α) :
+    loop cmp (xs.length == ys.length) (xs.zip ys) = pairs cmp xs ys :=
+  loop_of_contract (pairs_contract cmp) xs ys
+
+/-- Only the result on arbitrary arguments matters, not the syntax of the
+    callback used to specialize the worker. -/
+theorem length_of_contract {cmp : α → α → Option Bool} {worker : List α → List α → Option Bool}
+    (h : Contract cmp worker) (yes : ∀ x y, cmp x y = some true) (xs ys : List α) :
+    worker xs ys = some (xs.length == ys.length) := by
   induction xs generalizing ys with
-  | nil => cases ys <;> rfl
+  | nil =>
+    cases ys with
+    | nil => exact h.bothEmpty
+    | cons y ys => exact h.leftEmpty y ys
   | cons x xs ih =>
     cases ys with
-    | nil => rfl
-    | cons y ys => exact ih ys
+    | nil => exact h.rightEmpty x xs
+    | cons y ys =>
+      rw [h.bothCons, yes]
+      exact ih ys
+
+def sameLength (xs ys : List α) := pairs (fun _ _ => some true) xs ys
+
+theorem length_pass (xs ys : List α) :
+    sameLength xs ys = some (xs.length == ys.length) :=
+  length_of_contract (pairs_contract (fun _ _ => some true)) (fun _ _ => rfl) xs ys
+
+/-- Only the wrapper can skip a stuck common prefix on unequal lengths. -/
+def guarded (cmp : α → α → Option Bool) (xs ys : List α) : Option Bool := do
+  if ← sameLength xs ys then pairs cmp xs ys else return false
+
+theorem guarded_correct (cmp : α → α → Option Bool) (xs ys : List α) :
+    guarded cmp xs ys = (if xs.length == ys.length then loop cmp true (xs.zip ys) else some false) := by
+  unfold guarded
+  rw [length_pass, ← loop_correct]
+  cases xs.length == ys.length <;> rfl
 
 end Naktam.Lists

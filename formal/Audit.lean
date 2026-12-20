@@ -14,14 +14,18 @@ open Naktam
 #print axioms small_product
 #print axioms Data.accepts_sound
 #print axioms Lists.fold_correct
+#print axioms Lists.loop_of_contract
 #print axioms Lists.loop_correct
+#print axioms Lists.length_of_contract
 #print axioms Lists.length_pass
+#print axioms Lists.guarded_correct
 #print axioms Evidence.sound
 #print axioms Evidence.subst_typed
 #print axioms Evidence.trace_iff
 #print axioms Evidence.Run.expand
 #print axioms Arithmetic.compact_correct
 #print axioms Arithmetic.Expr.simplify_sound
+#print axioms Arithmetic.Expr.step_sound
 #print axioms Data.eliminate
 #print axioms Arithmetic.Expr.transportIndex_roundtrip
 #print axioms Data.familySignature_kind
@@ -40,6 +44,8 @@ open Naktam
 #print axioms Data.Indexed.select_payload
 #print axioms Rows.Fits.overlay
 #print axioms erase_observation
+#print axioms Payload.partial_apply
+#print axioms Payload.observation
 
 open Lean in
 run_cmd do

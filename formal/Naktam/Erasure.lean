@@ -89,4 +89,53 @@ theorem erase_observation : Eval (erase t) (.lit n) ↔ Eval t (.lit n) := by
     · cases Term.lit.inj e; exact hw
   · exact fun p => p.erase
 
+namespace Payload
+
+/-- A layout with k erased arguments, followed by the payload binder. -/
+def projection : Nat → Term
+  | 0 => .lam (.var 0)
+  | k+1 => .lam (projection k)
+
+private theorem stable (k : Nat) (σ : Sub) : (projection k).sub σ = projection k := by
+  induction k generalizing σ with
+  | zero => rfl
+  | succ k ih => simp only [projection, sub, ih]
+
+private theorem ready (k : Nat) : Eval (projection k) (projection k) := by
+  cases k <;> exact .lam
+
+private theorem consume (args : List Term) (remaining : Nat)
+    (h : Eval (erase f) (projection (remaining + args.length))) :
+    Eval (erase (args.foldl app f)) (projection remaining) := by
+  induction args generalizing f with
+  | nil => exact h
+  | cons x xs ih =>
+    simp only [List.length_cons, Nat.add_succ, projection] at h
+    apply ih
+    rw [erase]
+    apply Eval.app h
+    unfold instantiate
+    rw [stable]
+    exact ready _
+
+/-- Each partial application consumes one prefix slot, without any
+    evaluation premise for the supplied arguments. -/
+theorem partial_apply (args : List Term) (remaining : Nat)
+    (h : erase f = projection (remaining + args.length)) :
+    Eval (erase (args.foldl app f)) (projection remaining) :=
+  consume args remaining (by rw [h]; exact ready _)
+
+theorem observation (args : List Term) (h : erase f = projection args.length) :
+    Eval (.app (args.foldl app f) t) (.lit n) ↔ Eval t (.lit n) := by
+  have p := partial_apply (f := f) args 0 (by simpa using h)
+  change Eval _ (.lam (.var 0)) at p
+  rw [← erase_observation, erase, ← erase_observation (t := t)]
+  constructor
+  · intro e
+    cases e with
+    | app g q => cases p.deterministic g; exact q
+  · intro e; exact .app p e
+
+end Payload
+
 end Naktam

@@ -59,7 +59,6 @@ impl Checker {
                 .iter()
                 .map(|(name, b)| (name.clone(), b.ty.clone()))
                 .collect(),
-            compact: self.compact_enabled(),
         })
     }
 }

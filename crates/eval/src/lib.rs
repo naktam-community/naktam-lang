@@ -139,22 +139,6 @@ struct Machine<'p> {
 fn boolean<'p>(b: bool) -> Value<'p> {
     Ctor(if b { "True" } else { "False" }.into(), 0, vec![])
 }
-// A checked substitution wrapper returns its final argument unchanged.
-// Recognize the body, not the public function's name. Erase the prefix
-// before evaluating any indices (which may themselves mention builders).
-fn substitution_prefix(mut body: &T) -> Option<usize> {
-    let mut count = 0;
-    let mut last = None;
-    while let T::Lam(id, _, rest) = body {
-        count += 1;
-        last = Some(*id);
-        body = rest;
-    }
-    match body.named() {
-        ("#subst", [_, _, _, _, _, _, T::Local(id, _)]) if Some(*id) == last => Some(count - 1),
-        _ => None,
-    }
-}
 // A flat match on recursive data is a recursor whose handlers discard
 // their hypotheses. Recognize that property on the checked lambda, not
 // via elaborator metadata. Failure to recognize it still computes the fold.
@@ -395,12 +379,11 @@ impl<'p> Machine<'p> {
                     ("#cmp.hasPrefix", [prefix, value]) => Ok(boolean(
                         value.plain_str()?.starts_with(prefix.plain_str()?.as_ref()),
                     )),
+                    (compact::SAME_LENGTH, [_, Seq(xs), Seq(ys)]) => {
+                        Ok(boolean(xs.len() == ys.len()))
+                    }
                     (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
-                        let body = match compare {
-                            Closure(_, body) => Some(*body),
-                            _ => None,
-                        };
-                        let same = compact::compare_pairs(xs.iter(), ys.iter(), body, |x, y| {
+                        let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
                             let partial = self.apply(compare.clone(), x.clone())?;
                             match self.apply(partial, y.clone())? {
                                 Ctor(n, 0, _) if n == "True" => Ok(true),
@@ -460,8 +443,6 @@ impl<'p> Machine<'p> {
                     Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
                     Ctor(n.clone(), layout.len(), vec![])
-                } else if n == "#subst" {
-                    Transport(6)
                 } else if let Some(rec) = self.recursors.get(n.as_str()) {
                     Eliminator(
                         rec,
@@ -486,6 +467,10 @@ impl<'p> Machine<'p> {
                 }
             }
             T::Lam(..) => Closure(env.clone(), t),
+            // Unlike the ordinary wrappers, the private rule is always saturated.
+            T::App(..) if let Some(payload) = t.substitution_payload() => {
+                self.eval(env, payload)?
+            }
             T::App(f, xs) => {
                 let mut value = self.eval(env, f)?;
                 for x in xs {
@@ -548,10 +533,10 @@ impl<'p> Machine<'p> {
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
             let x = if matches!(name, "+" | "-" | "*" | compact::QUOTIENT)
-                || (name == compact::LIST_COMPARE && compact::list_comparison(body))
+                || (verified.compact_pairs() && compact::list_operation(name))
             {
                 Builtin(name.into(), vec![])
-            } else if let Some(erased) = substitution_prefix(body) {
+            } else if let Some(erased) = verified.erased_prefix(name) {
                 Transport(erased)
             } else {
                 self.bind(&env, body)

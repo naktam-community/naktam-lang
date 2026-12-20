@@ -114,6 +114,14 @@ fn comparison_and_interpolation_require_typed_applications() {
     );
     replace(
         "main = True",
+        call(
+            naktam_core::compact::SAME_LENGTH,
+            [c("Nat"), List(vec![]), List(vec![c("True")])],
+        ),
+        "expected Nat",
+    );
+    replace(
+        "main = True",
         call("#cmp.nat", [Text("a".into()), Text("a".into())]),
         "expected Nat",
     );
@@ -160,8 +168,28 @@ fn natural_comparison_computes_from_the_checked_definition() {
 }
 
 #[test]
-fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
-    use naktam_core::compact::{LIST_COMPARE, list_comparison};
+fn length_specialization_preserves_open_spines_and_partial_applications() {
+    use naktam_core::compact::{CONS, SAME_LENGTH};
+    let mut env = Checker::default();
+    env.prelude();
+    let mut ordinary = env.kernel().env;
+    ordinary.compact_pairs = false;
+    let xs = Local(env.id(), "xs".into());
+    let ys = Local(env.id(), "ys".into());
+    let cons = |tail| call(CONS, [c("Bool"), c("True"), tail]);
+    let length = |xs, ys| call(SAME_LENGTH, [c("Bool"), xs, ys]);
+    let open = length(xs.clone(), ys.clone());
+    assert!(env.defeq(&length(cons(xs.clone()), cons(ys.clone())), &open));
+    assert!(env.defeq(&open, &ordinary.nf(&open)));
+    assert!(!env.defeq(&open, &c("True")) && !env.defeq(&open, &c("False")));
+    let partial = env.nf(&call(SAME_LENGTH, [c("Bool"), List(vec![])]));
+    assert_eq!(env.nf(&partial.clone().app(List(vec![]))), c("True"));
+    assert_eq!(env.nf(&partial.app(cons(ys))), c("False"));
+}
+
+#[test]
+fn compact_comparison_propagates_stuck_elements() {
+    use naktam_core::compact::LIST_COMPARE;
     let mut env = Checker::default();
     env.prelude();
     let compare = |eq, x, y| call(LIST_COMPARE, [c("Nat"), eq, List(vec![x]), List(vec![y])]);
@@ -187,26 +215,6 @@ fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
         Box::new(Lam(env.id(), "y".into(), Box::new(c("False")))),
     );
     assert_eq!(env.nf(&compare(never, n.clone(), n.clone())), c("False"));
-    let body = env.defs.get_mut(LIST_COMPARE).unwrap();
-    assert!(list_comparison(body));
-    // A well-typed change to the nil/nil branch must disable the fast path.
-    let Lam(_, _, rest) = body else { panic!() };
-    let Lam(_, _, rest) = &mut **rest else {
-        panic!()
-    };
-    let App(_, args) = &mut **rest else { panic!() };
-    let App(_, right) = &mut args[2] else {
-        panic!()
-    };
-    right[2] = c("False");
-    assert!(!list_comparison(body));
-    assert_eq!(env.nf(&compare(c("#cmp.nat"), n.clone(), n)), c("False"));
-    // The guard also calls the worker, so its changed base case matters.
-    let empty = call(
-        "#cmp.list",
-        [c("Nat"), c("#cmp.nat"), List(vec![]), List(vec![])],
-    );
-    assert_eq!(env.nf(&empty), c("False"));
 }
 
 #[test]
@@ -1064,6 +1072,32 @@ fn pair_fields_and_projection_families_are_rechecked_as_applications() {
 }
 
 #[test]
+fn only_bootstrap_can_supply_payload_layouts() {
+    let mut base = Checker::default();
+    base.prelude();
+    let program = bundled("pick : Nat -> Nat -> Nat\npick = a => b => a\nmain = pick 1 2").unwrap();
+    let mut core = base.prelude_context();
+    core.elaborate(&program);
+    assert!(core.report.errors.is_empty());
+    core.erased_prefixes.clear();
+    core.erased_prefixes.insert("pick".into(), 1);
+    core.erased_prefixes.insert("cast".into(), 0);
+    let result = base.kernel().recheck(&core.submission(&program)).unwrap();
+    assert_eq!(result.erased_prefixes, base.erased_prefixes);
+    assert_eq!(result.erased_prefixes.len(), 5);
+    for (name, n) in [
+        ("transport", 5),
+        ("rewrite", 5),
+        ("cast", 3),
+        ("#index.pull", 5),
+        ("#index.pullProof", 5),
+    ] {
+        assert_eq!(result.erased_prefixes[name], n, "{name}");
+        assert!(!result.host_layouts.contains_key(name));
+    }
+}
+
+#[test]
 fn substitution_reconstructs_the_goal_before_it_can_reduce() {
     let original = [
         c("Nat"),
@@ -1090,6 +1124,16 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
         args[slot] = bad;
         replace("main = 7", call("#subst", args), msg);
     }
+    replace(
+        "main = 7",
+        call("#subst", original[..6].iter().cloned()),
+        "unknown or malformed primitive",
+    );
+    replace(
+        "main = 7",
+        call("#subst", original).app(c("True")),
+        "unknown or malformed primitive",
+    );
 }
 
 #[test]

@@ -1,0 +1,35 @@
+-- Conversion contracts, checked before enabling either compact computation
+-- or the propositional laws. Leave recursive calls named on the right.
+addZero : (x : Nat) -> x + 0 === x
+addZero = x => Refl
+
+addSucc : (x : Nat) -> (y : Nat) -> x + NatSucc y === NatSucc (x + y)
+addSucc = x => y => Refl
+
+multiplyZero : (x : Nat) -> x * 0 === 0
+multiplyZero = x => Refl
+
+multiplySucc : (x : Nat) -> (y : Nat) -> x * NatSucc y === x * y + x
+multiplySucc = x => y => Refl
+
+zeroSubtract : (y : Nat) -> 0 - y === 0
+zeroSubtract = y => Refl
+
+succSubtractZero : (x : Nat) -> NatSucc x - 0 === NatSucc x
+succSubtractZero = x => Refl
+
+succSubtractSucc : (x : Nat) -> (y : Nat) -> NatSucc x - NatSucc y === x - y
+succSubtractSucc = x => y => Refl
+
+-- These three check the compact countdown. Open quotients stay neutral.
+quotientZero : (n : Nat) -> (nz : (n === 0) -> (r : Prop) -> r) -> (left : Nat)
+            -> quotient 0 n nz left === 0
+quotientZero = n => nz => left => Refl
+
+quotientReset : (x : Nat) -> (n : Nat) -> (nz : (n === 0) -> (r : Prop) -> r)
+             -> quotient (NatSucc x) n nz 0 === NatSucc (quotient x n nz (n - 1))
+quotientReset = x => n => nz => Refl
+
+quotientNext : (x : Nat) -> (n : Nat) -> (nz : (n === 0) -> (r : Prop) -> r) -> (left : Nat)
+            -> quotient (NatSucc x) n nz (NatSucc left) === quotient x n nz left
+quotientNext = x => n => nz => left => Refl

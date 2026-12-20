@@ -1,0 +1,23 @@
+-- Compute with an arbitrary comparator, not just equality. In the last
+-- equation its result is neutral: neither branch may be assumed.
+bothEmpty : {a : Type} -> (eq : a -> a -> Bool) -> pairs eq ListNil ListNil === True
+bothEmpty = eq => Refl
+
+leftEmpty : {a : Type} -> (eq : a -> a -> Bool) -> (y : a) -> (ys : List a)
+         -> pairs eq ListNil (ListCons y ys) === False
+leftEmpty = eq => y => ys => Refl
+
+rightEmpty : {a : Type} -> (eq : a -> a -> Bool) -> (x : a) -> (xs : List a)
+          -> pairs eq (ListCons x xs) ListNil === False
+rightEmpty = eq => x => xs => Refl
+
+bothCons : {a : Type} -> (eq : a -> a -> Bool)
+        -> (x : a) -> (xs : List a) -> (y : a) -> (ys : List a)
+        -> pairs eq (ListCons x xs) (ListCons y ys)
+           === (\{ True => pairs eq xs ys; False => False; } (eq x y))
+bothCons = eq => x => xs => y => ys => Refl
+
+-- Specialization on arbitrary lists, not just examples with known lengths.
+lengthPass : {a : Type} -> (xs : List a) -> (ys : List a)
+          -> sameLength xs ys === pairs (x => y => True) xs ys
+lengthPass = xs => ys => Refl

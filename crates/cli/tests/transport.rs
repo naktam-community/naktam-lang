@@ -100,14 +100,57 @@ main = [cast eqFn inc 3, move inc 4, transport (i => Nat -> Nat) one inc 5, cast
 
 #[test]
 fn inferred_indices_do_not_create_derivations_at_runtime() {
-    let src = r#"build = (name : Text) => drv { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
+    let definitions = r#"build = (name : Text) => drv { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
 eq : build "index" === build "index"
-eq = Refl
-main = { default = transport (d => Drv) eq (build "payload") }"#;
-    let graph = naktam_eval::graph(&checked(src).unwrap()).unwrap();
-    assert_eq!(graph.nodes.len(), 1);
-    assert_eq!(graph.nodes[0].name, "payload");
-    assert_eq!(graph.outputs["default"], naktam_eval::Ref::Node(0));
+eq = Refl"#;
+    for body in [
+        r#"main = { default = transport (d => Drv) eq (build "payload") }"#,
+        r#"move = transport (d => Drv) eq
+main = { default = move (build "payload") }"#,
+    ] {
+        let v = checked(&format!("{definitions}\n{body}")).unwrap();
+        for graph in [
+            naktam_eval::graph(&v),
+            naktam_eval::selected_graph(&v, "default"),
+        ] {
+            let graph = graph.unwrap();
+            assert_eq!(graph.nodes.len(), 1);
+            assert_eq!(graph.nodes[0].name, "payload");
+            assert_eq!(graph.outputs["default"], naktam_eval::Ref::Node(0));
+        }
+    }
+}
+
+#[test]
+fn type_index_transport_runs_the_raw_payload_without_a_wrapper_layout() {
+    let v = checked(
+        r"Tagged : Type -> Nat -> Type
+Tagged ::= { Tag : {a : Type} -> Nat -> a -> Tagged a 1; }
+unpack : {a : Type} -> Tagged a 1 -> a
+unpack = \{ Tag _ x => x; }
+main = unpack (Tag 0 42)",
+    )
+    .unwrap();
+    assert!(v.definitions()["unpack"].references_global("#subst"));
+    assert_eq!(v.erased_prefix("unpack"), None);
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "42");
+}
+
+#[test]
+fn ordinary_forwarders_do_not_erase_eager_arguments() {
+    let v = checked(
+        r#"build = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+keep : Drv -> Drv -> Drv
+keep = ignored => payload => cast Refl payload
+main = { default = keep (build "ordinary") (build "payload") }"#,
+    )
+    .unwrap();
+    assert_eq!(v.erased_prefix("keep"), None);
+    let graph = naktam_eval::graph(&v).unwrap();
+    assert_eq!(graph.nodes.len(), 2);
+    assert_eq!(graph.nodes[0].name, "ordinary");
+    assert_eq!(graph.nodes[1].name, "payload");
+    assert_eq!(graph.outputs["default"], naktam_eval::Ref::Node(1));
 }
 
 #[test]

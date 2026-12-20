@@ -164,6 +164,14 @@ impl<P: Phase> Term<P> {
             ("", xs)
         }
     }
+    /// Runtime projection only. Replay admits the private substitution rule
+    /// fully saturated; conversion additionally requires matching endpoints.
+    pub fn substitution_payload(&self) -> Option<&Self> {
+        match self.named() {
+            ("#subst", [_, _, _, _, _, _, payload]) => Some(payload),
+            _ => None,
+        }
+    }
     /// A product binds only in its range, not in its domain.
     pub fn free(&self, id: Id) -> bool {
         match self {

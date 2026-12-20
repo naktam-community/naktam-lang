@@ -46,15 +46,6 @@ fn judgments(out: &mut String, base: &Checker) {
             &base.nf(&base.globals[name].ty)
         ));
     }
-    // Exercise actual elaborated definitions including the private #subst rule.
-    for name in ["cast", "transport", "rewrite"] {
-        assert!(judgment(
-            out,
-            base,
-            &base.defs[name],
-            &base.globals[name].ty
-        ));
-    }
     let p = bundled(
         r#"
 identity : {a : Type} -> a -> a
@@ -371,21 +362,36 @@ fn selectors(out: &mut String, base: &Checker) {
 // subtractSelf n as h : i = 0. Expand the checked transport and symmetry
 // bodies, never replace a law with definitional equality.
 fn dependent_transport(out: &mut String, base: &Checker) {
-    fn project(base: &Checker, t: &Term, i: Id, h: Id) -> Term {
+    fn project(base: &Checker, t: &Term, law: Option<(Id, Id)>) -> Term {
         match t.named() {
-            ("-", [x, y]) if x == y => Local(i, "i".into()),
-            ("#law.subtractSelf", [_]) => Local(h, "h".into()),
+            ("-", [x, y])
+                if x == y
+                    && let Some((i, _)) = law =>
+            {
+                Local(i, "i".into())
+            }
+            ("#law.subtractSelf", [_]) if let Some((_, h)) = law => Local(h, "h".into()),
             ("sym", args) => {
                 let body = args
                     .iter()
                     .cloned()
                     .fold(base.hints.equality_bodies["sym"].clone(), Term::app);
-                project(base, &base.expose_alias(&body), i, h)
+                project(base, &base.expose_alias(&body), law)
             }
-            ("transport" | "rewrite" | "#index.pull" | "#index.pullProof", _) => {
-                project(base, &base.expose_alias(t), i, h)
+            (name, _) if base.erased_prefixes.contains_key(name) => {
+                project(base, &base.expose_alias(t), law)
             }
-            _ => t.map_children(|x| project(base, x, i, h)),
+            _ => t.map_children(|x| project(base, x, law)),
+        }
+    }
+    // Lean checks the complete bodies, including symmetry in the inverse
+    // wrappers, then erases each one independently of the proposed layout.
+    for (name, &prefix) in &base.erased_prefixes {
+        let body = project(base, &base.defs[name], None);
+        assert!(judgment(out, base, &body, &base.globals[name].ty));
+        let term = encode(&body, &[]);
+        for count in prefix.saturating_sub(1)..=prefix + 1 {
+            writeln!(out, "payload\t{count}\t{}\t{term}", count == prefix).unwrap();
         }
     }
     for forward in [true, false] {
@@ -412,7 +418,7 @@ fn dependent_transport(out: &mut String, base: &Checker) {
             writeln!(
                 out,
                 "dependent\t{forward}\t{ok}\t{}",
-                encode(&project(base, &body, i, h), &[i, p, h, v])
+                encode(&project(base, &body, Some((i, h))), &[i, p, h, v])
             )
             .unwrap();
         }
@@ -551,11 +557,50 @@ fn symbolic(out: &mut String, base: &Checker) {
     }
 }
 
+// Compare exactly one step, before normalizing recursive calls. Encode a
+// successor and the equivalent compact offset with the same spelling.
+fn constructor_steps(out: &mut String, base: &Checker) {
+    fn render(t: &Term) -> String {
+        match t {
+            Local(i, _) => format!("v{i}"),
+            Nat(n) => n.to_string(),
+            _ => match t.named() {
+                (compact::SUCC, [x]) => format!("(+ {} 1)", render(x)),
+                (op @ ("+" | "-" | "*"), [x, y]) => format!("({op} {} {})", render(x), render(y)),
+                _ => panic!("not arithmetic: {t}"),
+            },
+        }
+    }
+    let env = base.kernel().env;
+    let x = Local(1, "x".into());
+    let y = Local(2, "y".into());
+    let product = call("*", [y.clone(), x.clone()]);
+    let inputs = [
+        Nat(0u8.into()),
+        x.clone(),
+        y.clone(),
+        product.clone(),
+        c(compact::SUCC).app(x.clone()),
+        call("+", [x, Nat(1u8.into())]),
+        c(compact::SUCC).app(y),
+        call("+", [product, Nat(1u8.into())]),
+    ];
+    for op in ["+", "-", "*"] {
+        for (i, a) in inputs.iter().enumerate() {
+            for (j, b) in inputs.iter().enumerate() {
+                let step = env.constructor_step(op, a, b);
+                let result = step.as_ref().map_or_else(|| "none".into(), render);
+                writeln!(out, "step\t{op}\t{i}\t{j}\t{result}").unwrap();
+            }
+        }
+    }
+}
+
 fn numbers(out: &mut String, base: &Checker) {
     // Also exercise the actual conversion dispatcher and, where unary
     // reduction fits the budget, the checked recursor bodies without it.
     let mut reference = base.kernel().env;
-    reference.compact = false;
+    reference.steps = None;
     let nz = Local(reference.id(), "nz".into());
     let big = (BigUint::from(1u8) << 257usize) + 19u8;
     for x in (0u32..=16).map(BigUint::from).chain([big.clone()]) {
@@ -677,6 +722,12 @@ stride = \{
     // false / true / stuck. Vary the shorter side and both empty cases.
     let lam = |id, body| Lam(id, String::new(), Box::new(body));
     let always = lam(1, lam(2, c("True")));
+    let first = lam(1, lam(2, Local(1, String::new())));
+    let unknown = Local(base.id(), "unknown".into());
+    let fast = base.kernel().env;
+    assert!(fast.compact_pairs);
+    let mut reference = base.kernel().env;
+    reference.compact_pairs = false;
     let step = lam(
         1,
         lam(
@@ -714,23 +765,44 @@ stride = \{
                 panic!("stuck fold: {fold}")
             };
             writeln!(out, "fold\t{input}\t{got}").unwrap();
+            let left = List(
+                digits
+                    .iter()
+                    .map(|d| match d {
+                        0 => c("False"),
+                        1 => c("True"),
+                        _ => unknown.clone(),
+                    })
+                    .collect(),
+            );
             for count in 0..=5 {
-                for mode in ["worker", "length"] {
-                    let comparator = (mode == "length").then_some(&always);
-                    let result = compact::compare_pairs(
-                        digits.iter().copied(),
-                        std::iter::repeat_n(0, count),
-                        comparator,
-                        |v, _| {
-                            assert_eq!(mode, "worker");
-                            match v {
-                                0 => Ok(false),
-                                1 => Ok(true),
-                                _ => Err(()),
-                            }
-                        },
-                    );
-                    let result = result.map_or("none".into(), |b| b.to_string());
+                // Test the named length shortcut separately from a direct
+                // worker application with the same constant callback.
+                for (mode, name, cmp) in [
+                    ("worker", compact::LIST_COMPARE, Some(&first)),
+                    ("constant", compact::LIST_COMPARE, Some(&always)),
+                    ("length", compact::SAME_LENGTH, None),
+                    ("guarded", "#cmp.list", Some(&first)),
+                ] {
+                    let mut args = vec![c("Bool")];
+                    args.extend(cmp.cloned());
+                    args.extend([left.clone(), List(vec![c("False"); count])]);
+                    let test = call(name, args.clone());
+                    let got = fast.nf(&test);
+                    let ordinary = reference.nf(&test);
+                    let result = match ordinary.named() {
+                        ("True", []) | ("False", []) => {
+                            assert_eq!(got, ordinary, "{test}");
+                            if got == c("True") { "true" } else { "false" }
+                        }
+                        // Ordinary elimination exposes the stuck head test;
+                        // the compact path retains the whole worker call.
+                        ("recBool", [_, _, _, test]) if test == &unknown => {
+                            assert_eq!(got, call(compact::LIST_COMPARE, args));
+                            "none"
+                        }
+                        _ => panic!("unexpected reduction: {test} => {ordinary}"),
+                    };
                     writeln!(out, "pairs\t{mode}\t{input}\t{count}\t{result}").unwrap();
                 }
             }
@@ -751,6 +823,7 @@ fn emit_formal_cases() {
     dependent_transport(&mut out, &base);
     equality_proofs(&mut out, &base);
     symbolic(&mut out, &base);
+    constructor_steps(&mut out, &base);
     numbers(&mut out, &base);
     lists(&mut out, &base);
     rows(&mut out);

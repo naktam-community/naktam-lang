@@ -1,0 +1,9 @@
+-- Expected representation of literal constructors, not host assumptions.
+NatZero : Nat
+NatSucc : Nat -> Nat
+ListNil : {a : Type} -> List a
+ListCons : {a : Type} -> a -> List a -> List a
+True : Bool
+False : Bool
+None : {a : Type} -> Option a
+Some : {a : Type} -> a -> Option a

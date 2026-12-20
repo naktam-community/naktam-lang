@@ -267,7 +267,7 @@ main = cases"#
 }
 
 #[test]
-fn unequal_lengths_skip_contextual_text_in_both_list_implementations() {
+fn both_list_implementations_short_circuit_before_contextual_text() {
     let defs = include_str!("../../verify/src/compare.nk");
     for test in ["xs == ys", "list (x => y => x == y) xs ys"] {
         let src = format!(
@@ -278,10 +278,19 @@ ys = ["a", "b"]
 main = {test}"#
         );
         assert_eq!(eval(&src), "False");
-        let equal_length = src.replace(r#"["a", "b"]"#, r#"["a"]"#);
-        let v = verify(naktam_db::compile(equal_length, vec![]).unwrap()).unwrap();
-        let err = naktam_eval::evaluate(&v).unwrap_err();
-        assert!(format!("{err:#}").contains("context-free text"), "{err:#}");
+        // Even with equal lengths, only a matching prefix reaches recipe.out.
+        assert_eq!(
+            eval(&src.replace("[recipe.out]", r#"["x", recipe.out]"#)),
+            "False"
+        );
+        for reaches_output in [
+            src.replace(r#"["a", "b"]"#, r#"["a"]"#),
+            src.replace("[recipe.out]", r#"["a", recipe.out]"#),
+        ] {
+            let v = verify(naktam_db::compile(reaches_output, vec![]).unwrap()).unwrap();
+            let err = naktam_eval::evaluate(&v).unwrap_err();
+            assert!(format!("{err:#}").contains("context-free text"), "{err:#}");
+        }
     }
 }
 

@@ -69,3 +69,43 @@ theorem transportIndex_roundtrip (P : Nat → Sort u) (ρ : Nat → Nat) (a b : 
   exact back (simplify_sound ρ a).symm x
 
 end Naktam.Arithmetic.Expr
+
+namespace Naktam.Arithmetic.Expr
+
+/-- Expose just one constructor. An open successor is represented by the
+    compact offset `x + 1`; a neutral operand need not be a variable. -/
+inductive View where
+  | zero
+  | succ (pred : Expr)
+  | neutral (term : Expr)
+
+def View.term : View → Expr
+  | .zero => .lit 0
+  | .succ x => .plus x (.lit 1)
+  | .neutral x => x
+
+inductive Op where
+  | add | multiply | subtract
+
+def Op.apply : Op → Expr → Expr → Expr
+  | .add => .plus
+  | .multiply => .times
+  | .subtract => .minus
+
+/-- One computational step, not a propositional simplification. Returning
+    none keeps the named application, including `n - 0` for neutral n. -/
+def step : Op → View → View → Option Expr
+  | .add, x, .zero => some x.term
+  | .add, x, .succ y => some (.plus (.plus x.term y) (.lit 1))
+  | .multiply, _, .zero => some (.lit 0)
+  | .multiply, x, .succ y => some (.plus (.times x.term y) x.term)
+  | .subtract, .zero, _ => some (.lit 0)
+  | .subtract, .succ x, .zero => some (.plus x (.lit 1))
+  | .subtract, .succ x, .succ y => some (.minus x y)
+  | _, _, _ => none
+
+theorem step_sound (ρ : Nat → Nat) (op : Op) (x y : View) (r : Expr)
+    (h : step op x y = some r) : eval ρ r = eval ρ (op.apply x.term y.term) := by
+  cases op <;> cases x <;> cases y <;> simp [step] at h <;> subst r <;> rfl
+
+end Naktam.Arithmetic.Expr

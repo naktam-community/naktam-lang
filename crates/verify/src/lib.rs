@@ -3,6 +3,7 @@
 mod arithmetic;
 #[cfg(test)]
 mod audit;
+mod contracts;
 mod diagnostics;
 mod evidence;
 mod host;
@@ -39,23 +40,25 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
-// Transparent dependencies of the sealed proofs. Keep these definitions
-// in evaluation order too: transport is used by the row library.
-fn foundation() -> anyhow::Result<Program> {
-    use naktam_elab::resolve::Resolver;
-    let mut file = naktam_syntax::parse(include_str!("equality.nk"))?;
-    file.items
-        .extend(naktam_syntax::parse(include_str!("list-prefix.nk"))?.items);
-    let names = BTreeMap::from([
-        ("subst".into(), "#subst".into()),
-        ("prefix".into(), "#list.prefix".into()),
-        ("blocks".into(), "#list.blocks".into()),
-    ]);
+// Forward wrappers precede the proof of symmetry. The private inverse
+// wrappers depend on that theorem, so they are checked in a later batch.
+fn foundation(source: &str, namespace: Option<&str>) -> anyhow::Result<Program> {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut file = naktam_syntax::parse(source)?;
+    let mut names = declarations(&file, namespace);
+    names.insert("subst".into(), "#subst".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
-static FOUNDATION: LazyLock<Program> =
-    LazyLock::new(|| foundation().expect("bundled proof dependencies"));
+static EQUALITY: LazyLock<Program> = LazyLock::new(|| {
+    foundation(include_str!("equality.nk"), None).expect("bundled equality wrappers")
+});
+static LIST_PREFIX: LazyLock<Program> = LazyLock::new(|| {
+    foundation(include_str!("list-prefix.nk"), Some("#list")).expect("bundled list prefixes")
+});
+static PULL: LazyLock<Program> = LazyLock::new(|| {
+    foundation(include_str!("pull.nk"), Some("#index")).expect("bundled inverse wrappers")
+});
 
 // Sorts are not first-class universe parameters. Link the same ordinary
 // declarations at each supported sort, then check every instance in full.
@@ -67,7 +70,6 @@ fn library() -> anyhow::Result<Program> {
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
     let mut index = naktam_syntax::parse(include_str!("index.nk"))?;
     let mut names = declarations(&index, Some("#index"));
-    names.insert("subst".into(), "#subst".into());
     names.insert(
         "successorPositive".into(),
         "#order.successorPositive".into(),
@@ -199,6 +201,14 @@ impl Verified {
             .iter()
             .map(|name| (name.as_str(), &self.core.definitions[name]))
     }
+    /// Replay authorized both the list worker and its length specialization.
+    pub fn compact_pairs(&self) -> bool {
+        self.core.compact_pairs
+    }
+    /// Number of erased arguments before a checked equality wrapper's payload.
+    pub fn erased_prefix(&self, name: &str) -> Option<usize> {
+        self.core.erased_prefixes.get(name).copied()
+    }
     pub fn layouts(&self) -> &BTreeMap<String, Vec<bool>> {
         &self.core.layouts
     }
@@ -250,12 +260,15 @@ struct Checker {
     proof_signatures: BTreeSet<String>,
     report: Analysis,
     builtin: bool,
-    arithmetic_laws: Option<Vec<arithmetic::Law>>,
+    arithmetic_laws: Vec<arithmetic::Law>,
 }
 // Computational declarations and per-pass local reductions. No binding
 // roles, unifier state, proof hints or theorem rewrites live here.
 #[derive(Default)]
 struct State {
+    steps: Option<std::sync::Arc<arithmetic::Steps>>,
+    compact_pairs: bool,
+    erased_prefixes: BTreeMap<String, usize>,
     fresh: Cell<Id>,
     defs: BTreeMap<String, Term>,
     // Only replay appends to this order. Generated fold adapters are
@@ -284,6 +297,9 @@ impl std::ops::DerefMut for Checker {
 impl State {
     fn snapshot(&self) -> Self {
         Self {
+            steps: self.steps.clone(),
+            compact_pairs: self.compact_pairs,
+            erased_prefixes: self.erased_prefixes.clone(),
             defs: self.defs.clone(),
             order: self.order.clone(),
             recursors: self.recursors.clone(),
@@ -460,15 +476,20 @@ impl Checker {
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
         *self = self
-            .checked_library(&FOUNDATION)
+            .equality_library(&EQUALITY)
+            .and_then(|checked| checked.checked_library(&LIST_PREFIX))
             .unwrap_or_else(|e| panic!("invalid proof dependencies: {e:#}"));
         self.list_proofs()
             .unwrap_or_else(|e| panic!("invalid bundled list proofs: {e:#}"));
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         *self = self
-            .checked_library(&LIBRARY)
+            .equality_library(&PULL)
+            .and_then(|checked| checked.checked_library(&LIBRARY))
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
+        // Optional optimization only: on a mismatch both consumers keep
+        // the admitted definition. No contract declarations are installed.
+        self.compact_pairs = self.check_pairs(contracts::PAIRS).is_ok();
         self.assume(&host::BUILD.operations)
             .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
@@ -504,20 +525,6 @@ impl Checker {
     // assume these constructors. Check this interface once at bootstrap.
     fn check_host_layouts(&self) -> anyhow::Result<()> {
         use naktam_core::compact::*;
-        let nat = c("Nat");
-        let id = self.id();
-        let a = Local(id, "a".into());
-        let list = call("List", [a.clone()]);
-        let option = call("Option", [a.clone()]);
-        let generic = |ty: Term| {
-            Pi(
-                Mode::Implicit,
-                id,
-                "a".into(),
-                Box::new(c("Type")),
-                Box::new(ty),
-            )
-        };
         for (family, ctors) in [
             ("Nat", [ZERO, SUCC]),
             ("List", [NIL, CONS]),
@@ -529,21 +536,32 @@ impl Checker {
                 "invalid {family} layout"
             );
         }
-        for (name, expected) in [
-            (ZERO, nat.clone()),
-            (SUCC, arrow(nat.clone(), nat)),
-            (NIL, generic(list.clone())),
-            (CONS, generic(arrow(a.clone(), arrow(list.clone(), list)))),
-            ("True", c("Bool")),
-            ("False", c("Bool")),
-            ("None", generic(option.clone())),
-            ("Some", generic(arrow(a, option))),
-        ] {
+        self.check_layouts(
+            &naktam_syntax::parse(include_str!("literal-layouts.nk"))?,
+            &[ZERO, SUCC, NIL, CONS, "True", "False", "None", "Some"],
+        )
+    }
+
+    // An ABI contract describes existing declarations. It cannot introduce
+    // a global, even temporarily, or silently skip an expected operation.
+    fn check_layouts(&self, file: &naktam_syntax::File, names: &[&str]) -> anyhow::Result<()> {
+        let mut context = self.prelude_context();
+        let mut remaining: BTreeSet<_> = names.iter().copied().collect();
+        for item in &file.items {
+            let ItemKind::Signature(name, expr) = &item.kind else {
+                anyhow::bail!("expected a layout signature");
+            };
+            let ty = context.form(expr)?;
             anyhow::ensure!(
-                self.defeq(&self.globals[name].ty, &expected),
+                remaining.remove(name.as_str())
+                    && self
+                        .globals
+                        .get(name)
+                        .is_some_and(|b| context.defeq(&b.ty, &ty)),
                 "invalid `{name}` layout"
             );
         }
+        anyhow::ensure!(remaining.is_empty(), "missing layouts: {remaining:?}");
         Ok(())
     }
     fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {

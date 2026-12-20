@@ -187,20 +187,30 @@ proofs, not properties assumed by the search algorithm.
 the [quotient worker](src/arithmetic.nk) are structurally recursive Naktam
 definitions. [Lowering](src/lower.rs) compiles all four to nonrecursive
 `recNat` applications. Subtraction and quotient have function-valued motives;
-the other operands are supplied to the induction hypothesis. To preserve
-neutral arithmetic heads after enabling compact operations, the symbolic
-constructor step uses the very equations validated on rigid variables.
-[Bootstrap](src/arithmetic.rs) checks
-them before using compact arithmetic, including before interpreting `x + 1`
-as a successor or cancelling offsets in index inversion. `NatZero` and
-`NatSucc` on concrete literals still use the literal representation.
+the other operands are supplied to the induction hypothesis.
 
-For each operator the checker verifies the numeric inputs and result and tests its
-defining reductions at rigid variables. For example, multiplying `x` by
-`NatSucc y` must reduce to `x * y + x` without a Rust multiplication rule.
-For subtraction it checks `0 - y`, `NatSucc x - 0` and the two-successor
-case independently of the symbolic laws. Dropping a proof can remove a
-rewrite but cannot weaken the checks that justify literal computation.
+[Bootstrap](src/arithmetic.rs) compares the admitted types with the
+[integer calling conventions](src/integer-layouts.nk), including the exact
+refutation required by quotient. It then replays [ten Naktam equations](src/natural-steps.nk)
+and independently requires each pair of endpoints to be convertible on
+rigid variables. For example `x * NatSucc y` must reduce to `x * y + x`
+without a Rust multiplication rule. Neither compact arithmetic nor theorem
+rewrites are enabled for these checks. `NatZero` and `NatSucc` on concrete
+literals still use the literal representation.
+
+Only the seven binary equations supply computational templates. Each input
+is a variable, zero or a successor of a variable. Each parameter occurs once
+on the left, so checking the four zero/successor pairs suffices to rule out
+gaps and overlaps. For quotient these pairs refer to dividend and countdown;
+its equations check the literal implementation's contract only. The right
+sides contain only arithmetic applications, literals and bound parameters.
+Replay and elaboration share the immutable templates, not the proofs. They
+substitute operands simultaneously, so a caller's local cannot be mistaken
+for another template variable. If no constructor is visible where a step
+needs one, the named application stays neutral. The fixed contracts, their
+interpretation and the compact operations remain trusted; a different
+contract need not specify the same machine operation.
+
 [Six checked proofs](src/natural-laws.nk) supply the other directions:
 `0 + x`, `0 * x`, `x - 0`, `x - x`, `1 * x` and `x * 1`. Bootstrap compiles
 their checked statements, not their names, into a private table. The left
@@ -213,7 +223,7 @@ bodies are not exported. Private `#law` signatures let the elaborator emit
 ordinary theorem applications for direct equalities such as `x - x === 0`,
 including a reversed conclusion using symmetry. For nested expressions
 such as `n + (n - n) === n` the elaborator can abstract one arithmetic
-application at a time from the goal and use [pullProof](src/index.nk) to reverse the law. It does not move the hole across binders. Each motive and proof is
+application at a time from the goal and use [pullProof](src/pull.nk) to reverse the law. It does not move the hole across binders. Each motive and proof is
 checked, with at most 16 proposed steps. For dependent types, the elaborator
 can transport the supplied value forward along laws in its inferred type,
 then backward along laws in the expected type. For example `D 0` can supply
@@ -227,10 +237,10 @@ whereas a rigid `0 + x` does not. `simplify` explicitly opts into checked laws;
 Product comparison, lambda opening and compact list callbacks preserve the
 selected mode. Manifest caches are separate. Only elaboration may use the
 law table; the kernel calls `nf` and `defeq` and never imports these rewrites.
-[Laws.lean](../../formal/Naktam/Laws.lean) proves the six rewrites preserve
-evaluation and that transporting through equal simplified indices and back
-preserves a dependent payload. This is a semantic model, not a proof that
-the Rust elaborator finds the right witnesses.
+[Laws.lean](../../formal/Naktam/Laws.lean) proves that a modeled constructor
+step and the six rewrites preserve evaluation, and that transporting through
+equal simplified indices and back preserves a dependent payload. This is a
+semantic model, not a proof of the Rust matcher or witness search.
 
 Afterwards conversion and evaluation share [compact operations](../core/src/compact.rs)
 on concrete inputs. Symbolic successor equations for `+`, `*` and `-` use the checked definitions;
@@ -499,14 +509,32 @@ There is no pair-specific rule for checking, reduction or evaluation.
 
 ### Equality elimination
 
-[The equality library](src/equality.nk) and the arithmetic and order proofs import `subst`. The core
+[The equality library](src/equality.nk), the [inverse wrappers](src/pull.nk)
+and the arithmetic and order proofs import `subst`. The core
 rule checks a carrier `A`, endpoints `x, y : A`, a
 sort `S` (`Type` or `Prop`), `P : A -> S`, a witness of `x === y` and a
 payload of type `P x`. The result has type `P y`. Conversion reduces this
 application only at definitionally equal endpoints, even for constant
-families. The evaluator recognizes a checked wrapper returning its last
-argument through substitution and skips the erased prefix, including when
-partially applied. The public function names have no operational rules.
+families. Execution instead takes the payload of the fully applied private
+rule without evaluating its other operands.
+
+[Bootstrap](src/contracts.rs) derives erasure layouts only from the replayed
+equality and inverse wrapper batches. The first provides `transport`,
+`rewrite` and `cast`; the second provides `pull` and `pullProof` after `sym`
+is available. Each body must return its last binder through one or more
+substitutions, allowing annotations but no intervening computation. Every
+earlier binder must occur in an erased position. The layout counts actual
+lambda binders before the payload, not arrows in its potentially functional
+type. A malformed batch fails bootstrap rather than silently forcing indices.
+
+`Verified` carries these counts separately from host masks. Neither ordinary
+definitions nor a submitted layout can extend the table. The evaluator
+consumes one erased slot per argument, including across partial applications,
+then returns the payload. This keeps a derivation used only as an index out
+of the build graph without changing eager evaluation of ordinary arguments.
+The [Lean model](../../formal/Naktam/Erasure.lean) proves the partial and
+saturated projection results for pure terms, not the Rust layout derivation
+or host effects. [Execution tests](../cli/tests/transport.rs) check the graphs.
 
 Automatic equality search finds a directed path through local hypotheses.
 For visibly small carriers, expansion applies the checked [symmetry and
@@ -525,8 +553,10 @@ same distinction.
 
 The [initial data declarations](src/data.nk) use only the two sorts. They
 pass through both checks before the primitive signatures are installed.
-`check_host_layouts` then verifies that the declared constructors, order and
-types agree with the assumptions of literal storage, comparison and optional hashes.
+`check_host_layouts` then verifies constructor order and compares the types
+with the [literal layout contracts](src/literal-layouts.nk) for storage,
+comparison and optional hashes. Layout signatures are expectations about
+existing declarations, never additional host assumptions.
 For example, a list with `Nat` heads at every element type is a valid
 declaration but would be an invalid representation for polymorphic literals.
 
@@ -549,25 +579,39 @@ The collection comparators take an ordinary function argument; replay checks
 that argument even for empty collections. Unsupported types have no default
 comparator. Neither `==` nor `!=` is a core proof or typing rule.
 
-The checked `list` wrapper first calls `pairs` with `x => y => True` to
-test length alone. Only equal lengths need the actual element comparator.
+The checked `list` wrapper first calls `sameLength`, a specialization of
+`pairs` with `x => y => True`. Only equal lengths need the actual element comparator.
 This ordering matters for neutral comparisons and contextual text. It is
 part of the library, not an extra conversion rule for unequal lengths.
 
-For literal lists, conversion and evaluation recognize the nested `recList`
-and `recBool` applications in the `pairs` body and use a [shared loop](../core/src/compact.rs). The exact constant-true
-callback allows a direct length check. Otherwise the loop must visit the
-common prefix in order, propagating a mismatch, stuck test or error before
-deciding by length. A changed body falls back to ordinary elimination. Atomic
-`Nat` and `Text` literals need no reduction fuel. Conversion gives only the
-outermost loop a small fixed allowance per position for ordinary computation.
-The recognizer and shortcut are trusted. Tests compare the loop with an
-unoptimized copy, not just with the other consumer of the same loop.
-[Lists.lean](../../formal/Naktam/Lists.lean) proves the modeled zipped loop
-and constant-callback shortcut agree with the two-list definition, including
-stuck comparisons. The cross-check runs the Rust loop, the derived list fold,
-and the optimized arithmetic dispatcher; for small inputs it also reduces
-the checked arithmetic definitions with the shortcuts disabled.
+[Bootstrap](src/contracts.rs) checks the [four constructor equations](src/pairs-steps.nk)
+against the admitted `pairs` definition with the shortcut disabled. Each case
+must compute by conversion on rigid arguments. In particular, the cons/cons
+case leaves the head test undecided and compares both branches, including the
+recursive call on the two tails. Checking only constant callbacks would miss
+an implementation that swaps the comparator arguments.
+
+The fifth equation relates `sameLength` to `pairs` on two independent,
+unknown lists. Bootstrap also applies the specialization's callback to two
+fresh, distinct elements and requires it to compute `True`. No Rust code
+matches a lambda shape to authorize skipping comparisons. Bootstrap checks
+coverage and discards the temporary declarations. Only the joint success flag
+passes through the replay snapshot to `Verified`; submissions cannot set it.
+If the check fails, conversion and execution both use ordinary elimination.
+
+For two compact lists, `sameLength` compares the stored lengths directly.
+The [shared `pairs` loop](../core/src/compact.rs) always visits the common
+prefix in order, propagating a mismatch, stuck test or error before deciding
+by length. Partial applications and open lists unfold the admitted definitions.
+Atomic `Nat` and `Text` literals need no reduction fuel.
+Conversion gives only the outermost loop a small fixed allowance per position.
+The fixed equations, their validation and both shortcuts remain trusted. Conversion
+alone does not establish the order of effects in an alternative implementation.
+[Lists.lean](../../formal/Naktam/Lists.lean) proves that the modeled loop agrees
+with any worker satisfying the four equations, and justifies the length pass
+and wrapper even with stuck comparisons. The cross-check compares Lean with
+both optimized and ordinary replay. [Execution tests](../cli/tests/soundness.rs)
+also compare an unoptimized copy, including errors from contextual text.
 
 The remaining [scalar operations](src/scalars.nk) test a prefix and concatenate
 a `List Text`. The text comparator takes the prefix test as an argument and

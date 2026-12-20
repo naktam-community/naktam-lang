@@ -28,9 +28,12 @@ pairs = eq => \{
   };
 }
 
--- Unequal lengths decide the result without inspecting any element.
+-- Compare only the spines. No element test is needed on a length mismatch.
+sameLength : {a : Type} -> List a -> List a -> Bool
+sameLength = xs => ys => pairs (x => y => True) xs ys
+
 list : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
 list = eq => xs => ys => \{
   True => pairs eq xs ys;
   False => False;
-} (pairs (x => y => True) xs ys)
+} (sameLength xs ys)

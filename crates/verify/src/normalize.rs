@@ -44,9 +44,6 @@ impl Normalize for Checker {
     fn global_type(&self, name: &str) -> Option<&Term> {
         self.globals.get(name).map(|b| &b.ty)
     }
-    fn compact_enabled(&self) -> bool {
-        self.arithmetic_laws.is_some()
-    }
     fn solution(&self, id: &Id) -> Option<&Term> {
         self.solutions.get(id)
     }
@@ -60,15 +57,15 @@ impl Normalize for Checker {
         &self.simplified_text_lists
     }
     fn has_rewrites(&self) -> bool {
-        self.arithmetic_laws
-            .as_ref()
-            .is_some_and(|rules| !rules.is_empty())
+        !self.arithmetic_laws.is_empty()
     }
 }
 // Only elaboration implements optional resolution, pattern and rewrite hooks.
 pub(super) trait Normalize: std::ops::Deref<Target = State> + Sized {
     fn global_type(&self, name: &str) -> Option<&Term>;
-    fn compact_enabled(&self) -> bool;
+    fn compact_enabled(&self) -> bool {
+        self.steps.is_some()
+    }
     fn solution(&self, _: &Id) -> Option<&Term> {
         None
     }
@@ -178,7 +175,7 @@ pub(super) trait Normalize: std::ops::Deref<Target = State> + Sized {
             }
             Const(n) if n == compact::ZERO => return Nat(0u8.into()),
             Const(n) => {
-                if n != compact::LIST_COMPARE
+                if !(self.compact_pairs && compact::list_operation(n))
                     && !self.compact_integer(n)
                     && let Some(v) = self.defs.get(n)
                 {
@@ -263,39 +260,41 @@ pub(super) trait Normalize: std::ops::Deref<Target = State> + Sized {
                     if let Some(value) = self.integer(n, &xs) {
                         return value;
                     }
-                    if n == compact::LIST_COMPARE
-                        && let [_, compare, List(left), List(right)] = xs.as_slice()
-                        && self.defs.get(n).is_some_and(compact::list_comparison)
-                    {
-                        let result = compact::compare_pairs(
-                            left.iter(),
-                            right.iter(),
-                            Some(compare),
-                            |x, y| {
-                                let test = compare.clone().app(x.clone()).app(y.clone());
-                                match fuel.element(|f| self.reduce(&test, depth + 1, f)).named() {
-                                    ("True", []) => Ok(true),
-                                    ("False", []) => Ok(false),
-                                    _ => Err(()),
-                                }
-                            },
-                        );
-                        return match result {
-                            Ok(true) => c("True"),
-                            Ok(false) => c("False"),
-                            Err(()) => App(Box::new(g), xs),
-                        };
-                    }
                     if self.compact_integer(n)
                         && let [x, y] = xs.as_slice()
                         && let Some(step) = self.constructor_step(n, x, y)
                     {
                         return self.reduce(&step, depth + 1, fuel);
                     }
-                    if n == compact::LIST_COMPARE
-                        && let Some(v) = self.defs.get(n)
+                    if self.compact_pairs
+                        && compact::list_operation(n)
+                        && let Some(body) = self.defs.get(n)
                     {
-                        g = v.clone()
+                        match (n.as_str(), xs.as_slice()) {
+                            (compact::SAME_LENGTH, [_, List(left), List(right)]) => {
+                                return boolean(left.len() == right.len());
+                            }
+                            (compact::LIST_COMPARE, [_, compare, List(left), List(right)]) => {
+                                let result =
+                                    compact::compare_pairs(left.iter(), right.iter(), |x, y| {
+                                        let test = compare.clone().app(x.clone()).app(y.clone());
+                                        match fuel
+                                            .element(|f| self.reduce(&test, depth + 1, f))
+                                            .named()
+                                        {
+                                            ("True", []) => Ok(true),
+                                            ("False", []) => Ok(false),
+                                            _ => Err(()),
+                                        }
+                                    });
+                                return match result {
+                                    Ok(same) => boolean(same),
+                                    Err(()) => App(Box::new(g), xs),
+                                };
+                            }
+                            // Partial applications and open lists still unfold normally.
+                            _ => g = body.clone(),
+                        }
                     } else if let Some(v) = self.primitive(n, &xs, depth + 1, fuel) {
                         return self.reduce(&v, depth + 1, fuel);
                     }
@@ -342,11 +341,7 @@ pub(super) trait Normalize: std::ops::Deref<Target = State> + Sized {
             ("#subst", [_, x, y, _, _, _, v, rest @ ..]) if self.same_nf(x, y, depth, fuel) => {
                 rest.iter().cloned().fold(v.clone(), Term::app)
             }
-            ("#cmp.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
-                "True"
-            } else {
-                "False"
-            }),
+            ("#cmp.hasPrefix", [Text(prefix), Text(value)]) => boolean(value.starts_with(prefix)),
             ("#cmp.concat", [List(xs)]) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
                 xs.iter()
                     .filter_map(|x| {
@@ -453,6 +448,10 @@ pub(super) trait Normalize: std::ops::Deref<Target = State> + Sized {
             _ => false,
         }
     }
+}
+
+fn boolean(b: bool) -> Term {
+    c(if b { "True" } else { "False" })
 }
 
 // A neutral schema or label is not evidence of absence. Skip only known

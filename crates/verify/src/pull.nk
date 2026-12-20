@@ -1,0 +1,7 @@
+-- A law rewrites its left endpoint to its right endpoint. To fill an
+-- expected index, pull the simplified payload back along the same law.
+pull : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Type) -> (x === y) -> p y -> p x
+pull = p => h => value => subst (sym h) p value
+
+pullProof : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Prop) -> (x === y) -> p y -> p x
+pullProof = p => h => value => subst (sym h) p value

@@ -59,10 +59,19 @@ private def alternating : Nat → Term
   | 1 => .var 1
   | n+2 => .app (.var 0) (alternating n)
 
+private def render : Arithmetic.Expr → String
+  | .lit n => toString n
+  | .var i => s!"v{i}"
+  | .plus a b => s!"(+ {render a} {render b})"
+  | .times a b => s!"(* {render a} {render b})"
+  | .minus a b => s!"(- {render a} {render b})"
+
 private def compareCase (fields : List String) : Option Bool := do
   match fields with
   | ["check", result, t, a] =>
     return toString (check 8 64 empty (← parseTerm t) (← parseTerm a)) == result
+  | ["payload", count, result, t] =>
+    return toString (erase (← parseTerm t) == Payload.projection (← count.toNat?)) == result
   | ["subst", body, arg, got] =>
     return instantiate (← parseTerm body) (← parseTerm arg) == (← parseTerm got)
   | ["family", table, ok, signature] =>
@@ -79,6 +88,20 @@ private def compareCase (fields : List String) : Option Bool := do
     let n ← depth.toNat?
     let entries := [alternating n, alternating (n-1)]
     return Data.selectType entries (← slot.toNat?) == (← parseTerm got)
+  | ["step", op, i, j, got] =>
+    let x := Arithmetic.Expr.var 1
+    let y := Arithmetic.Expr.var 2
+    let p := Arithmetic.Expr.times y x
+    let views : List Arithmetic.Expr.View := [.zero, .neutral x, .neutral y, .neutral p,
+      .succ x, .succ x, .succ y, .succ p]
+    let op : Arithmetic.Expr.Op ← match op with
+      | "+" => some .add
+      | "-" => some .subtract
+      | "*" => some .multiply
+      | _ => none
+    let a ← views[← i.toNat?]?
+    let b ← views[← j.toNat?]?
+    return ((Arithmetic.Expr.step op a b).map render).getD "none" == got
   | ["law", op, i, j, got] =>
     let atoms : List Arithmetic.Expr := [.lit 0, .lit 1, .lit 2, .var 0, .var 1]
     let x ← atoms[← i.toNat?]?
@@ -125,11 +148,15 @@ private def compareCase (fields : List String) : Option Bool := do
   | ["fold", input, got] =>
     return (← digits input).foldr (fun x acc => x + 10 * acc) 0 == (← got.toNat?)
   | ["pairs", mode, input, count, got] =>
-    let cmp : Nat → Nat → Option Bool ← match mode with
-      | "length" => some (fun _ _ => some true)
-      | "worker" => some (fun x _ => if x == 2 then none else some (x == 1))
+    let cmp : Nat → Nat → Option Bool := fun x _ => if x == 2 then none else some (x == 1)
+    let xs ← digits input
+    let ys := List.replicate (← count.toNat?) 0
+    let r ← match mode with
+      | "constant" => some (Lists.pairs (fun _ _ => some true) xs ys)
+      | "length" => some (Lists.sameLength xs ys)
+      | "worker" => some (Lists.pairs cmp xs ys)
+      | "guarded" => some (Lists.guarded cmp xs ys)
       | _ => none
-    let r := Lists.pairs cmp (← digits input) (List.replicate (← count.toNat?) 0)
     return (r.map toString).getD "none" == got
   | ["arith", op, a, b, got] =>
     let x ← a.toNat?

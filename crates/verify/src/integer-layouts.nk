@@ -1,0 +1,5 @@
+-- Expected calling convention for compact integer operations.
+add : Nat -> Nat -> Nat
+subtract : Nat -> Nat -> Nat
+multiply : Nat -> Nat -> Nat
+quotient : Nat -> (n : Nat) -> ((n === 0) -> (r : Prop) -> r) -> Nat -> Nat

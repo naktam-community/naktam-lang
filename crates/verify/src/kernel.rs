@@ -89,7 +89,6 @@ fn highest(t: &Term) -> Id {
 pub(super) struct Environment {
     pub(super) state: State,
     pub(super) globals: BTreeMap<String, Term>,
-    pub(super) compact: bool,
 }
 impl std::ops::Deref for Environment {
     type Target = State;
@@ -105,9 +104,6 @@ impl std::ops::DerefMut for Environment {
 impl Normalize for Environment {
     fn global_type(&self, name: &str) -> Option<&Term> {
         self.globals.get(name)
-    }
-    fn compact_enabled(&self) -> bool {
-        self.compact
     }
 }
 pub(super) struct Kernel {
@@ -139,6 +135,8 @@ pub(super) fn substitution(env: &State, a: &Term, x: &Term, y: &Term, sort: Term
 
 #[derive(Debug)]
 pub(super) struct Executable {
+    pub(super) compact_pairs: bool,
+    pub(super) erased_prefixes: BTreeMap<String, usize>,
     pub(super) order: Vec<String>,
     pub(super) keys: Vec<String>,
     pub(super) definitions: BTreeMap<String, Code>,
@@ -257,6 +255,8 @@ impl Kernel {
         }
         let export = |t: Term| t.into_code().map_err(|msg| Diagnostic::new(None, msg));
         Ok(Executable {
+            compact_pairs: self.env.state.compact_pairs,
+            erased_prefixes: self.env.state.erased_prefixes,
             order: self.env.state.order,
             keys: core.keys.to_vec(),
             definitions: self
