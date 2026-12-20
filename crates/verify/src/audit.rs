@@ -6,6 +6,18 @@ use super::*;
 fn bootstrap_matches_the_documented_primitive_boundary() {
     let mut env = Checker::default();
     env.prelude();
+    assert!(
+        env.recursive.is_empty(),
+        "recursive prelude globals: {:?}",
+        env.recursive
+    );
+    for (n, body) in &env.defs {
+        assert!(
+            !body.any(&|t| matches!(t, Case(_))),
+            "residual pattern in `{n}`"
+        );
+        assert!(!body.references_global(n), "self reference in `{n}`");
+    }
     let mut actual = BTreeMap::new();
     let mut masks = BTreeMap::new();
     for (name, binding) in &env.globals {

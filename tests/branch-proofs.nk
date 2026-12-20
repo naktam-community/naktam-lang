@@ -1,0 +1,14 @@
+flip : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (z === y) -> Nat -> x === z
+flip = x => y => z => xy => zy => \{
+  NatZero => evidence;
+  NatSucc NatZero => evidence;
+  NatSucc (NatSucc k) => flip x y z xy zy k;
+}
+positive : (x : Nat) -> (x > 0) -> Bool -> x + x > 0
+positive = x => h => \{ True => evidence; False => evidence; }
+memberProof : Bool -> Member "cc" ["ld", "cc"]
+memberProof = \{ True => evidence; False => evidence; }
+allProof : Bool -> Requires ["cc", "ld"] ["ld", "cc"]
+allProof = \{ True => evidence; False => evidence; }
+project : {ks : List Text} -> ?{Requires ["cc", "ld"] ks} -> Bool -> Member "ld" ks
+project = \{ True => evidence; False => evidence; }

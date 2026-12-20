@@ -1,0 +1,13 @@
+-- Helpers for eliminating a family at a successor index. Even a handler
+-- ruled out by source coverage must supply a checked result to the recursor.
+clash : (n : Nat) -> (0 === NatSucc n) -> (p : Prop) -> p
+clash = n => eq => nonzero (NatSucc n) (successorPositive n) (rewrite (i => i === 0) eq Refl)
+
+absurd : (n : Nat) -> (0 === NatSucc n) -> (a : Type) -> a
+absurd = n => eq => a => cast (clash n eq (Nat === a)) 0
+
+pred : Nat -> Nat
+pred = \{ NatZero => 0; NatSucc n => n; }
+
+cancel : (m : Nat) -> (n : Nat) -> (NatSucc m === NatSucc n) -> m === n
+cancel = m => n => eq => rewrite (i => m === pred i) eq Refl

@@ -2,16 +2,24 @@ use super::*;
 use Term::*;
 use naktam_core::compact;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reduction {
+    Compute,
+    WithLaws,
+}
+
 // A flat list loop can do bounded work per position without spending the
 // whole unfolding budget. Only the outermost loop gets this allowance:
 // invoking another comparison from a comparator cannot refill it recursively.
 struct Fuel {
+    mode: Reduction,
     steps: usize,
     in_loop: bool,
 }
 impl Fuel {
-    fn new() -> Self {
+    fn new(mode: Reduction) -> Self {
         Self {
+            mode,
             steps: 4096,
             in_loop: false,
         }
@@ -22,6 +30,7 @@ impl Fuel {
             return f(self);
         }
         let mut local = Self {
+            mode: self.mode,
             steps: self.steps + 32,
             in_loop: true,
         };
@@ -32,6 +41,10 @@ impl Fuel {
 }
 
 impl Checker {
+    fn compact_integer(&self, name: &str) -> bool {
+        self.arithmetic_laws.is_some() && matches!(name, "+" | "-" | "*" | compact::QUOTIENT)
+    }
+
     // Two unfoldings of even a single checked definition can put a free
     // local from one copy under a binder of the other. Rename that binder
     // before descending, using the same fresh supply as rigid comparison.
@@ -82,7 +95,16 @@ impl Checker {
         t.map_children(|x| self.zonk(x))
     }
     pub(super) fn nf(&self, t: &Term) -> Term {
-        self.reduce(t, 0, &mut Fuel::new())
+        self.reduce(t, 0, &mut Fuel::new(Reduction::Compute))
+    }
+
+    // Explicit compatibility operation. No checked equations enter ordinary
+    // reduction, including computations beneath binders or inside callbacks.
+    pub(super) fn simplify(&self, t: &Term) -> Term {
+        if !self.has_rewrites() {
+            return self.nf(t);
+        }
+        self.reduce(t, 0, &mut Fuel::new(Reduction::WithLaws))
     }
     // Compute only on canonical inputs. A stuck eliminator is neutral, never a proof.
     fn reduce(&self, t: &Term, depth: usize, fuel: &mut Fuel) -> Term {
@@ -95,6 +117,7 @@ impl Checker {
             return self.zonk(t);
         }
         fuel.steps -= 1;
+        let mode = fuel.mode;
         let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
         match t {
             Ann(x, _) => return next(x),
@@ -112,20 +135,26 @@ impl Checker {
             Const(n) if n == compact::ZERO => return Nat(0u8.into()),
             Const(n) => {
                 if !self.recursive.contains_key(n)
+                    && n != compact::LIST_COMPARE
+                    && !self.compact_integer(n)
                     && let Some(v) = self.defs.get(n)
                 {
                     // Manifests computed by folds recur in many dependent types.
                     // Only memoize closed globals reducing to literal text lists:
                     // no unsolved metas, local assumptions or stuck eliminators.
                     if matches!(v, App(..) | Const(_)) {
-                        if let Some(list) = self.text_lists.borrow().get(n) {
+                        // A result obtained using theorem rewrites may not
+                        // be reused by computational conversion.
+                        let cache = match mode {
+                            Reduction::Compute => &self.text_lists,
+                            Reduction::WithLaws => &self.simplified_text_lists,
+                        };
+                        if let Some(list) = cache.borrow().get(n) {
                             return list.clone();
                         }
                         let value = next(v);
                         if matches!(&value, List(xs) if xs.iter().all(|x| matches!(x, Text(_)))) {
-                            self.text_lists
-                                .borrow_mut()
-                                .insert(n.clone(), value.clone());
+                            cache.borrow_mut().insert(n.clone(), value.clone());
                         }
                         return value;
                     }
@@ -154,6 +183,27 @@ impl Checker {
                 return Proj(Box::new(r), k.clone());
             }
             App(f, args) => {
+                // A nullary branch is not a lambda. Select on the scrutinee
+                // before reducing the handlers, or a nested countdown forces
+                // both recursive alternatives at every step. The neutral case
+                // still needs a normalized spine for comparison.
+                if let Const(n) = &**f
+                    && let Some(rec) = self.recursors.get(n)
+                    && rec.kind != Elimination::Fold
+                {
+                    let pos = rec.implicit + rec.branches.len() + rec.indices;
+                    if let Some(scrutinee) = args.get(pos) {
+                        let value = next(scrutinee);
+                        if let Some(head) = self.reduce_recursor(n, rec, &args[..pos], &value) {
+                            let step = args[pos + 1..].iter().cloned().fold(head, Term::app);
+                            return self.reduce(&step, depth + 1, fuel);
+                        }
+                        let mut xs: Vec<_> = args[..pos].iter().map(&mut next).collect();
+                        xs.push(value);
+                        xs.extend(args[pos + 1..].iter().map(next));
+                        return App(f.clone(), xs);
+                    }
+                }
                 let mut xs: Vec<_> = args.iter().map(&mut next).collect();
                 let mut g = next(f);
                 if let App(h, mut prev) = g {
@@ -162,6 +212,11 @@ impl Checker {
                     g = *h;
                 }
                 if let Const(n) = &g {
+                    if mode == Reduction::WithLaws
+                        && let Some(value) = self.rewrite(n, &xs)
+                    {
+                        return value;
+                    }
                     if let Some(value) = self.integer(n, &xs) {
                         return value;
                     }
@@ -188,9 +243,18 @@ impl Checker {
                             Err(()) => App(Box::new(g), xs),
                         };
                     }
-                    if let Some(i) = self.recursive.get(n)
-                        && let Some(x) = xs.get(*i)
-                        && self.is_constructor(x)
+                    if self.compact_integer(n)
+                        && let [x, y] = xs.as_slice()
+                        && let Some(step) = self.constructor_step(n, x, y)
+                    {
+                        return self.reduce(&step, depth + 1, fuel);
+                    }
+                    if (n == compact::LIST_COMPARE
+                        || self
+                            .recursive
+                            .get(n)
+                            .and_then(|i| xs.get(*i))
+                            .is_some_and(|x| self.is_constructor(x)))
                         && let Some(v) = self.defs.get(n)
                     {
                         g = v.clone()
@@ -198,17 +262,22 @@ impl Checker {
                         return self.reduce(&v, depth + 1, fuel);
                     }
                 }
-                let mut iter = xs.into_iter();
-                if let Some(x) = iter.next() {
+                if let Some(x) = xs.first() {
                     let step = match &g {
-                        Lam(i, _, b) => Some(self.subst(b, *i, &x)),
-                        Case(arms) if self.is_constructor(&x) => self.select(arms, &x),
+                        Lam(i, _, b) => Some(self.subst(b, *i, x)),
+                        Case(arms) if self.is_constructor(x) => self.select(arms, x),
                         _ => None,
                     };
-                    return if let Some(v) = step {
-                        self.reduce(&iter.fold(v, Term::app), depth + 1, fuel)
+                    if let Some(v) = step {
+                        let applied = xs.into_iter().skip(1).fold(v, Term::app);
+                        return self.reduce(&applied, depth + 1, fuel);
+                    }
+                    // Unfolding a recursive constant can expose a partial
+                    // application. Otherwise the spine is already flat.
+                    return if matches!(g, App(..)) {
+                        xs.into_iter().fold(g, Term::app)
                     } else {
-                        iter.fold(g.app(x), Term::app)
+                        App(Box::new(g), xs)
                     };
                 }
                 return g;
@@ -222,21 +291,19 @@ impl Checker {
     fn primitive(&self, op: &str, args: &[Term], depth: usize, fuel: &mut Fuel) -> Option<Term> {
         // Spines are flat. A fold, recursor or projection can return a
         // function; reduce its saturated prefix before applying the rest.
-        let arity = match op {
-            "#subst" => 7,
-            _ => self.recursors.get(op).map_or(args.len(), |r| {
-                r.implicit + r.branches.len() + r.indices + 1
-            }),
-        };
-        if args.len() > arity {
-            let (prefix, rest) = args.split_at(arity);
-            let head = self.primitive(op, prefix, depth, fuel)?;
+        if let Some(rec) = self.recursors.get(op) {
+            let arity = rec.implicit + rec.branches.len() + rec.indices + 1;
+            let (prefix, rest) = args.split_at_checked(arity)?;
+            let (value, prefix) = prefix.split_last()?;
+            let head = self.reduce_recursor(op, rec, prefix, value)?;
             return Some(rest.iter().cloned().fold(head, Term::app));
         }
         Some(match (op, args) {
             // An erased witness can be evidence from local hypotheses. Only
             // matching endpoints justify computation during conversion.
-            ("#subst", [_, x, y, _, _, _, v]) if self.same_nf(x, y, depth, fuel) => v.clone(),
+            ("#subst", [_, x, y, _, _, _, v, rest @ ..]) if self.same_nf(x, y, depth, fuel) => {
+                rest.iter().cloned().fold(v.clone(), Term::app)
+            }
             ("#cmp.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
                 "True"
             } else {
@@ -268,7 +335,7 @@ impl Checker {
             (compact::CONS, [_, v, List(xs)]) => {
                 List(std::iter::once(v.clone()).chain(xs.clone()).collect())
             }
-            _ => return self.reduce_recursor(op, args),
+            _ => return None,
         })
     }
     // Neither binder's original ID is fresh at the comparison site. In
@@ -294,7 +361,30 @@ impl Checker {
     }
     /// Closed conversion never assigns an inference variable while proving a goal.
     pub(super) fn defeq(&self, a: &Term, b: &Term) -> bool {
-        a == b || self.same_nf(&self.nf(a), &self.nf(b), 0, &mut Fuel::new())
+        a == b
+            || self.same_nf(
+                &self.nf(a),
+                &self.nf(b),
+                0,
+                &mut Fuel::new(Reduction::Compute),
+            )
+    }
+
+    fn has_rewrites(&self) -> bool {
+        self.arithmetic_laws
+            .as_ref()
+            .is_some_and(|rules| !rules.is_empty())
+    }
+
+    pub(super) fn compatible(&self, a: &Term, b: &Term) -> bool {
+        self.defeq(a, b)
+            || (self.has_rewrites()
+                && self.same_nf(
+                    &self.simplify(a),
+                    &self.simplify(b),
+                    0,
+                    &mut Fuel::new(Reduction::WithLaws),
+                ))
     }
     // Transport invokes conversion *inside* normalization. Share the caller's
     // budget when opening binders rather than restarting reduction recursively.

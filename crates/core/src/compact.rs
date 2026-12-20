@@ -81,33 +81,45 @@ pub fn list_comparison(body: &Term) -> bool {
         };
         Some((Local(*i, x.clone()), Local(*j, xs.clone()), body))
     }
-    fn branches<'a>(body: &'a Term, first: &str, second: &str) -> Option<(&'a Term, &'a Term)> {
-        let Case(arms) = body else { return None };
-        let [(p, x), (q, y)] = arms.as_slice() else {
+    fn branches<'a>(body: &'a Term, a: &Term) -> Option<(&'a Term, Term, Term, &'a Term)> {
+        let ("recList", [element, Lam(_, _, result), nil, cons]) = body.named() else {
             return None;
         };
-        let simple = |p: &crate::Pattern| p.constructor && p.args.iter().all(|a| !a.constructor);
-        (simple(p) && simple(q) && p.name == first && q.name == second).then_some((x, y))
+        let (head, tail, step) = pair(cons)?;
+        let Lam(_, _, step) = step else { return None };
+        (element == a && **result == c("Bool")).then_some((nil, head, tail, step))
     }
     fn recognize(body: &Term) -> Option<bool> {
         let (a, eq, body) = pair(body)?;
-        let (nil, cons) = branches(body, NIL, CONS)?;
-        let (empty, nonempty) = branches(nil, NIL, CONS)?;
-        let (_, _, different) = pair(nonempty)?;
-        let (x, xs, rest) = pair(cons)?;
-        let (short, both) = branches(rest, NIL, CONS)?;
-        let (y, ys, step) = pair(both)?;
+        let ("recList", [element, Lam(_, _, motive), nil, cons]) = body.named() else {
+            return None;
+        };
+        let Pi(crate::Mode::Explicit, _, _, second, result) = &**motive else {
+            return None;
+        };
+        if element != &a || **second != call("List", [a.clone()]) || **result != c("Bool") {
+            return None;
+        }
+        let (empty, _, _, different) = branches(nil, &a)?;
+        let (x, _, step) = pair(cons)?;
+        let Lam(i, name, rest) = step else {
+            return None;
+        };
+        let (short, y, ys, step) = branches(rest, &a)?;
         let (Ann(test, _), [check]) = step.split() else {
             return None;
         };
-        let (again, stop) = branches(test, "True", "False")?;
+        let ("recBool", [Lam(_, _, result), again, stop]) = test.named() else {
+            return None;
+        };
         Some(
-            *empty == c("True")
+            **result == c("Bool")
+                && *empty == c("True")
                 && *different == c("False")
                 && *short == c("False")
                 && *stop == c("False")
                 && *check == eq.clone().app(x).app(y)
-                && *again == call(LIST_COMPARE, [a, eq, xs, ys]),
+                && *again == Local(*i, name.clone()).app(ys),
         )
     }
     recognize(body) == Some(true)

@@ -9,6 +9,19 @@ export NIX_CONFIG="allow-import-from-derivation = false
 pure-eval = true
 eval-cache = false"
 
+# Reduced checking is opt-in and never retries the compatibility path.
+for file in offsets proof-descent branch-proofs; do
+    "$cli" check --reduced "tests/$file.nk"
+done
+cat > "$tmp/residual.nk" <<'NK'
+Family : Nat -> Type
+Family = \{ NatZero => Nat; NatSucc n => Family n; }
+main = 0
+NK
+"$cli" check "$tmp/residual.nk"
+if "$cli" check --reduced "$tmp/residual.nk" 2> "$tmp/error"; then exit 1; fi
+grep -q 'residual recursion' "$tmp/error"
+
 # The example flake must work from the checked-in wrappers alone.
 for file in main modular; do
     "$cli" emit "examples/$file.nk" > "$tmp/$file.nix"

@@ -1,0 +1,120 @@
+import Naktam
+open Naktam Term
+
+-- A closed, data-only protocol shared with kernel/crosscheck.rs. Reject
+-- unknown opcodes, stack underflow, and trailing operands, even on negatives.
+private def token : String → Option Canonical.Op
+  | "Prop" => some (.sort .prop)
+  | "Type" => some (.sort .type)
+  | "#Kind" => some (.sort .kind)
+  | "Nat" => some .nat
+  | "#proof" => some .refl
+  | "lam" => some .lam
+  | "pi" => some (.pi .explicit)
+  | "implicit" => some (.pi .implicit)
+  | "evidence" => some (.pi .evidence)
+  | "ann" => some .ann
+  | "app" => some .app
+  | "eq" => some .eq
+  | "transport" => some .transport
+  | raw => if raw.startsWith "v" then Canonical.Op.var <$> (raw.drop 1).toString.toNat?
+           else Canonical.Op.lit <$> raw.toNat?
+
+private def parseTerm (raw : String) : Option Term := do
+  let ops ← (raw.splitOn " ").mapM token
+  let t ← Canonical.decode ops
+  guard (Canonical.encode t = ops)
+  return t
+
+private def row (raw : String) : Option Rows.Fields := do
+  if raw.isEmpty then return []
+  (raw.splitOn ",").mapM fun field => do
+    let [k, v] := field.splitOn ":" | none
+    return (k, .lit (← v.toNat?))
+
+private def agree (r s : Rows.Fields) :=
+  (r ++ s).all (fun p => Rows.lookup p.1 r == Rows.lookup p.1 s)
+
+private def digits (raw : String) : Option (List Nat) :=
+  raw.toList.mapM fun c => match c with
+    | '0' => some 0
+    | '1' => some 1
+    | '2' => some 2
+    | _ => none
+
+-- The source equations, independent of recursor lowering and history slots.
+private def stride : List Nat → Nat
+  | x :: _ :: _ :: rest => x + 10 * stride rest
+  | _ :: y :: _ => y
+  | x :: _ => x
+  | [] => 0
+
+private def swapPairs : List Nat → List Nat
+  | x :: y :: rest => y :: x :: swapPairs rest
+  | xs => xs
+
+private def compareCase (fields : List String) : Option Bool := do
+  match fields with
+  | ["check", result, t, a] =>
+    return toString (check 8 64 empty (← parseTerm t) (← parseTerm a)) == result
+  | ["subst", body, arg, got] =>
+    return instantiate (← parseTerm body) (← parseTerm arg) == (← parseTerm got)
+  | ["cert", result, name, goal] =>
+    let ctx := push (push empty .nat) (.eq .nat (.var 0) (.lit 0))
+    let p : Evidence ← match name with
+      | "refl" => some .refl
+      | "local" => some (.slot 0)
+      | "bad" => some (.slot 1)
+      | "left" => some (.subst true (.slot 0) .refl)
+      | "right" => some (.subst false (.slot 0) .refl)
+      | _ => none
+    return toString (Evidence.replay 8 64 ctx (← parseTerm goal) p).isSome == result
+  | ["copy", input, src, dst, got] =>
+    return agree (Rows.copy (← row input) src dst) (← row got)
+  | ["overlay", l, r, got] =>
+    return agree (Rows.overlay (← row l) (← row r)) (← row got)
+  | ["covered", result, tags] =>
+    let arms ← tags.toList.mapM fun c => match c with
+      | '0' => some (some 0)
+      | '1' => some (some 1)
+      | '_' => some none
+      | _ => none
+    return toString (Data.covered [[], [(.explicit, .var 0)]] arms) == result
+  | ["vector", input, got, tail] =>
+    let expected := swapPairs (← digits input)
+    return expected == (← digits got) && expected.drop 1 == (← digits tail)
+  | ["stride", input, got] => return stride (← digits input) == (← got.toNat?)
+  | ["fold", input, got] =>
+    return (← digits input).foldr (fun x acc => x + 10 * acc) 0 == (← got.toNat?)
+  | ["pairs", mode, input, count, got] =>
+    let cmp : Nat → Nat → Option Bool ← match mode with
+      | "length" => some (fun _ _ => some true)
+      | "worker" => some (fun x _ => if x == 2 then none else some (x == 1))
+      | _ => none
+    let r := Lists.pairs cmp (← digits input) (List.replicate (← count.toNat?) 0)
+    return (r.map toString).getD "none" == got
+  | ["arith", op, a, b, got] =>
+    let x ← a.toNat?
+    let y ← b.toNat?
+    let z ← match op with
+      | "+" => some (x+y)
+      | "-" => some (x-y)
+      | "*" => some (x*y)
+      | _ => none
+    return z == (← got.toNat?)
+  | ["quot", a, b, c, got] =>
+    let n := Arithmetic.compact (← a.toNat?) (← b.toNat?) (← c.toNat?)
+    return (n.map toString).getD "none" == got
+  | _ => none
+
+def main (args : List String) : IO Unit := do
+  let [file] := args | throw (IO.userError "expected one Rust fixture file")
+  let lines ← IO.FS.lines file
+  if lines.isEmpty then throw (IO.userError "no Rust cases")
+  for i in [:lines.size] do
+    let row := lines[i]!
+    match compareCase (row.splitOn "\t") with
+    | some true => pure ()
+    | some false => throw (IO.userError s!"Rust/Lean mismatch at {i+1}: {row}")
+    | none => throw (IO.userError s!"bad fixture at {i+1}: {row}")
+  IO.println s!"Rust/Lean: {lines.size} cases agree"

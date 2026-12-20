@@ -76,7 +76,7 @@ impl Checker {
         let mut context = String::new();
         let mut suggestions = vec![];
         for b in &self.locals {
-            let t = self.nf(&b.ty);
+            let t = self.simplify(&b.ty);
             if !b.name.is_empty() {
                 context += &format!("{} : {t}\n", b.name);
                 if t == ty && self.find(&b.name).is_some_and(|v| v.value == b.value) {
@@ -119,7 +119,7 @@ impl Checker {
         Ok(id)
     }
     fn resolve(&mut self, id: Id, goal: &Term, refl: bool, e: &Expr) -> Result<()> {
-        if self.nf(goal).metas() {
+        if self.simplify(goal).metas() {
             // A later argument can determine the family parameter of a motive.
             // Retain the *original* local facts, never facts from later branches.
             self.pending.push(Obligation {
@@ -134,6 +134,7 @@ impl Checker {
             let proof = self
                 .derive(goal, refl)
                 .ok_or_else(|| self.error(e, self.evidence_error(goal)))?;
+            self.propose_proof(id, &proof, goal);
             self.certificates.insert(id, proof);
         }
         Ok(())
@@ -142,9 +143,9 @@ impl Checker {
     fn evidence_error(&self, goal: &Term) -> String {
         let (name, args) = goal.named();
         let shown = if self.defs.contains_key(name) {
-            call(name, args.iter().map(|arg| self.nf(arg)))
+            call(name, args.iter().map(|arg| self.simplify(arg)))
         } else {
-            self.nf(goal)
+            self.simplify(goal)
         };
         format!("cannot establish evidence: {shown}")
     }
@@ -153,6 +154,7 @@ impl Checker {
             self.locals = o.locals;
             self.let_values = o.values;
             if let Some(proof) = self.derive(&o.goal, o.refl) {
+                self.propose_proof(o.id, &proof, &o.goal);
                 self.certificates.insert(o.id, proof);
             } else {
                 self.report
@@ -170,7 +172,7 @@ impl Checker {
     // Diagnostics only. Identify a failing key without copying the policy
     // into the reporter or exposing the prelude's private names.
     pub(super) fn failed_element(&self, goal: &Term) -> Option<String> {
-        let goal = self.nf(goal);
+        let goal = self.simplify(goal);
         let ("All", [_, p, List(xs)]) = goal.named() else {
             return None;
         };
@@ -180,14 +182,17 @@ impl Checker {
         })
     }
     pub(super) fn lemmas(&mut self) -> anyhow::Result<()> {
-        let checked = self.seal(&bundled(include_str!("lemmas.nk"))?)?;
+        let mut file = naktam_syntax::parse(include_str!("lemmas.nk"))?;
+        let names = BTreeMap::from([("retainProof".into(), "#evidence.retain".into())]);
+        naktam_elab::resolve::Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
+        let checked = self.seal(&naktam_elab::elaborate(&file, vec![])?)?;
         // Open the checked proofs on distinct markers so substitution stays
         // neutral. The resulting recipes are proposals, not new typing rules.
         for (name, params) in [
             ("sym", &["#a", "#x", "#y", "#p"][..]),
             ("trans", &["#a", "#x", "#y", "#z", "#p", "#q"][..]),
         ] {
-            let step = checked.nf(&call(name, params.iter().copied().map(c)));
+            let step = checked.simplify(&call(name, params.iter().copied().map(c)));
             self.hints.equality_steps.insert(name.into(), step);
         }
         Ok(())
@@ -242,11 +247,12 @@ impl Checker {
             .rev()
             .filter(|(_, b)| b.role == Role::Hypothesis)
             .filter_map(|(slot, b)| {
-                let fact = self.nf(&b.ty);
+                let fact = self.simplify(&b.ty);
                 let ("=", [carrier, x, y]) = fact.named() else {
                     return None;
                 };
-                (!fact.metas() && self.defeq(ty, carrier)).then(|| (slot, x.clone(), y.clone()))
+                (!fact.metas() && self.compatible(ty, carrier))
+                    .then(|| (slot, x.clone(), y.clone()))
             })
             .take(limit)
             .collect();
@@ -256,9 +262,9 @@ impl Checker {
             while i < edges.len() {
                 let (slot, x, y) = &edges[i];
                 let slot = *slot;
-                let (next, step) = if self.defeq(&here, x) {
+                let (next, step) = if self.compatible(&here, x) {
                     (edges.swap_remove(i).2, Proof::Local(slot))
-                } else if self.defeq(&here, y) {
+                } else if self.compatible(&here, y) {
                     (
                         edges.swap_remove(i).1,
                         self.rewrite_step(Proof::Local(slot), None)?,
@@ -271,7 +277,7 @@ impl Checker {
                     Some(prefix) => self.rewrite_step(step, Some(prefix.clone()))?,
                     None => step,
                 };
-                if self.defeq(&next, end) {
+                if self.compatible(&next, end) {
                     return Some(extended);
                 }
                 frontier.push((next, Some(extended)));
@@ -333,12 +339,12 @@ impl Checker {
             return None;
         }
         let subgoal = |t: Term| self.search(&t, false, depth - 1);
-        let goal = self.nf(goal);
+        let goal = self.simplify(goal);
         if goal.metas() {
             return None;
         }
         if let ("=", [_, a, b]) = goal.named()
-            && self.defeq(a, b)
+            && self.compatible(a, b)
         {
             return Some(Proof::Refl);
         }
@@ -356,14 +362,14 @@ impl Checker {
             .enumerate()
             .filter(|(_, b)| b.role == Role::Hypothesis)
         {
-            let fact = self.nf(&binding.ty);
-            if self.defeq(&fact, &goal) {
+            let fact = self.simplify(&binding.ty);
+            if self.compatible(&fact, &goal) {
                 return Some(Proof::Local(local));
             }
             if let ("All", [_, p, List(xs)]) = fact.named()
                 && let Some(index) = xs
                     .iter()
-                    .position(|x| self.defeq(&p.clone().app(x.clone()), &goal))
+                    .position(|x| self.compatible(&p.clone().app(x.clone()), &goal))
             {
                 return Some(element(local, index));
             }

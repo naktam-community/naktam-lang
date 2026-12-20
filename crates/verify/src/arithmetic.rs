@@ -57,13 +57,14 @@ impl Pattern {
 
 #[derive(Clone)]
 pub(super) struct Law {
+    theorem: String,
     op: String,
     pattern: Pattern,
     returns_zero: bool,
 }
 
 impl Law {
-    fn read(ty: &Term) -> Option<Self> {
+    fn read(name: &str, ty: &Term) -> Option<Self> {
         let Pi(Mode::Explicit, i, _, domain, body) = ty else {
             return None;
         };
@@ -84,6 +85,7 @@ impl Law {
             return None;
         }
         Some(Self {
+            theorem: format!("#law.{name}"),
             op: op.into(),
             pattern,
             returns_zero: rhs == &zero,
@@ -162,26 +164,95 @@ impl Checker {
             ),
             (count(&succ(&x), &succ(&left)), count(&x, &left)),
         ] {
+            if let (op, [a, b]) = lhs.named() {
+                ensure!(
+                    self.constructor_step(op, a, b).as_ref() == Some(&rhs),
+                    "wrong symbolic step for {lhs}"
+                );
+            }
             ensure!(self.defeq(&lhs, &rhs), "invalid equation: {lhs} = {rhs}");
         }
         let checked = self.checked_library(laws)?;
+        // Validate every alias before modifying the environment. Only
+        // the signatures of checked proofs, never their bodies, escape.
+        let mut interface = kernel::Kernel::new(self);
         let mut rules = vec![];
+        let mut aliases = vec![];
         for item in &laws.items {
             if let ItemKind::Def(name, _) = &item.kind {
                 let ty = &checked.globals[name].ty;
-                rules.push(
-                    Law::read(ty).ok_or_else(|| anyhow::anyhow!("invalid law `{name}`: {ty}"))?,
+                let rule = Law::read(name, ty)
+                    .ok_or_else(|| anyhow::anyhow!("invalid law `{name}`: {ty}"))?;
+                ensure!(
+                    interface.opaque(&rule.theorem, ty)? == c("Prop"),
+                    "not a theorem"
                 );
+                aliases.push((rule.theorem.clone(), ty.clone()));
+                rules.push(rule);
             }
+        }
+        self.fresh.set(checked.fresh.get());
+        for (name, ty) in aliases {
+            self.install(&name, ty, None, Role::Theorem);
         }
         self.arithmetic_laws = Some(rules);
         Ok(())
     }
 
-    // None delegates to the checked body. Keep a neutral application compact
-    // when unfolding would expand a literal offset, factor or dividend.
+    // Reify direct symbolic equalities as checked applications. A local
+    // operand can be synthesized again without unfolding a stuck family.
+    pub(super) fn law_witness(&self, goal: &Term) -> Option<Term> {
+        let ("=", [a, left, right]) = goal.named() else {
+            return None;
+        };
+        if *a != c("Nat") {
+            return None;
+        }
+        let laws = self.arithmetic_laws.as_ref()?;
+        let direct = |lhs: &Term, rhs: &Term| {
+            let (op, [x, y]) = lhs.named() else {
+                return None;
+            };
+            let law = laws
+                .iter()
+                .find(|l| l.reduce(op, x, y).as_ref() == Some(rhs))?;
+            let arg @ Local(..) = law.pattern.bind(x, y)? else {
+                return None;
+            };
+            Some(c(&law.theorem).app(arg.clone()))
+        };
+        direct(left, right).or_else(|| {
+            let proof = direct(right, left)?;
+            self.globals.get("sym")?;
+            Some(call("sym", [a.clone(), right.clone(), left.clone(), proof]))
+        })
+    }
+
+    // The same constructor equations checked above, keeping the recursive
+    // result named rather than exposing the entire recursor in an open index.
+    pub(super) fn constructor_step(&self, op: &str, x: &Term, y: &Term) -> Option<Term> {
+        let zero = |n: &Term| matches!(n, Nat(k) if *k == BigUint::default());
+        let pred = |n: &Term| match n {
+            Nat(k) if !zero(n) => Some(Nat(k - 1u8)),
+            _ if let (SUCC, [v]) = n.named() => Some(v.clone()),
+            _ => self.successor(n).cloned(),
+        };
+        Some(match op {
+            "+" if zero(y) => x.clone(),
+            "+" => c(SUCC).app(call("+", [x.clone(), pred(y)?])),
+            "*" if zero(y) => y.clone(),
+            "*" => call("+", [call("*", [x.clone(), pred(y)?]), x.clone()]),
+            "-" if zero(x) => x.clone(),
+            "-" if zero(y) && pred(x).is_some() => x.clone(),
+            "-" => call("-", [pred(x)?, pred(y)?]),
+            _ => return None,
+        })
+    }
+
+    // Keep a neutral application compact when unfolding would expand a
+    // literal offset, factor or dividend.
     pub(super) fn integer(&self, op: &str, args: &[Term]) -> Option<Term> {
-        let rules = self.arithmetic_laws.as_ref()?;
+        self.arithmetic_laws.as_ref()?;
         if op == QUOTIENT {
             if let [Nat(x), Nat(n), _, Nat(left)] = args
                 && let Some(result) = quotient(x, n, left)
@@ -197,9 +268,6 @@ impl Checker {
         if let (Nat(a), Nat(b)) = (x, y) {
             return Some(Nat(calculate(op, a, b)?));
         }
-        if let Some(value) = rules.iter().find_map(|law| law.reduce(op, x, y)) {
-            return Some(value);
-        }
         let zero = BigUint::default();
         let neutral = || call(op, [x.clone(), y.clone()]);
         Some(match (op, x, y) {
@@ -209,6 +277,16 @@ impl Checker {
             ("-", _, _) if !self.is_constructor(y) => neutral(),
             _ => return None,
         })
+    }
+
+    pub(super) fn rewrite(&self, op: &str, args: &[Term]) -> Option<Term> {
+        let [x, y] = args else {
+            return None;
+        };
+        self.arithmetic_laws
+            .as_ref()?
+            .iter()
+            .find_map(|law| law.reduce(op, x, y))
     }
 
     // Inversion, coverage and constructor views must not assume anything
@@ -322,7 +400,34 @@ mod tests {
         assert!(env.arithmetic_laws.is_none());
         env.enable_arithmetic(&program(LAWS).unwrap()).unwrap();
         assert!(env.offset(&plus_one).is_some());
-        assert_eq!(env.nf(&sub), Nat(0u8.into()));
+        assert_eq!(env.nf(&sub), sub);
+        assert_eq!(env.simplify(&sub), Nat(0u8.into()));
+    }
+
+    #[test]
+    fn conversion_distinguishes_computation_from_compatibility() {
+        let mut env = arithmetic(OPERATIONS);
+        env.enable_arithmetic(&program(LAWS).unwrap()).unwrap();
+        let x = Local(env.id(), "x".into());
+        let z = Nat(0u8.into());
+        assert!(env.defeq(&call("+", [x.clone(), z.clone()]), &x));
+        for (op, a, b, rhs) in [
+            ("+", &z, &x, &x),
+            ("*", &z, &x, &z),
+            ("-", &x, &z, &x),
+            ("-", &x, &x, &z),
+        ] {
+            let lhs = call(op, [a.clone(), b.clone()]);
+            assert!(!env.defeq(&lhs, rhs), "{lhs}");
+            assert!(env.compatible(&lhs, rhs), "{lhs}");
+        }
+        // Force comparison to open the lambda bodies under a rigid local.
+        let lam = |b| Lam(1, "n".into(), Box::new(b));
+        let n = Local(1, "n".into());
+        let a = lam(call("+", [z, n.clone()]));
+        let b = lam(n);
+        assert!(env.compatible(&a, &b));
+        assert!(!env.defeq(&a, &b));
     }
 
     #[test]
@@ -336,6 +441,6 @@ mod tests {
         env.enable_arithmetic(&program(&alternate).unwrap())
             .unwrap();
         assert_eq!(env.nf(&sub), sub);
-        assert_eq!(env.nf(&call("+", [Nat(0u8.into()), x.clone()])), x);
+        assert_eq!(env.simplify(&call("+", [Nat(0u8.into()), x.clone()])), x);
     }
 }

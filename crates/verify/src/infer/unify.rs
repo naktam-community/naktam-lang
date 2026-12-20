@@ -12,7 +12,7 @@ impl Checker {
         if let (("=", [t, x, y]), ("=", [u, l, r])) = (a.named(), b.named()) {
             return self.unify(t, u) && self.endpoint(x, l) && self.endpoint(y, r);
         }
-        let (a, b) = (self.nf(a), self.nf(b));
+        let (a, b) = (self.simplify(a), self.simplify(b));
         if a == b {
             return true;
         }
@@ -39,7 +39,7 @@ impl Checker {
                 if f == g && typed {
                     xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
                 } else {
-                    self.defeq(&a, &b)
+                    self.compatible(&a, &b)
                 }
             }
             (List(xs), List(ys)) if xs.len() == ys.len() => {
@@ -49,7 +49,7 @@ impl Checker {
                 .iter()
                 .all(|(k, v)| ys.get(k).is_some_and(|y| self.unify(v, y))),
             // Equal projections do not imply equal record types or values.
-            (Proj(x, k), Proj(y, l)) => k == l && self.defeq(x, y),
+            (Proj(x, k), Proj(y, l)) => k == l && self.compatible(x, y),
             (Nat(n), t) | (t, Nat(n)) => match self.offset(t) {
                 Some((x, k)) if n >= k => self.unify(x, &Nat(n - k)),
                 _ => false,

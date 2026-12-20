@@ -6,6 +6,19 @@ use anyhow::{Context, Result as Checked, bail, ensure};
 use naktam_core::term::Fields;
 
 mod data;
+mod derive;
+#[cfg(test)]
+mod legacy;
+
+// A shared argument is a judgment already obtained by inversion or by
+// checking an earlier node. Its term may be discarded only when the range
+// does not depend on it. The input language cannot construct these nodes.
+enum Argument<'a> {
+    Term(&'a Term),
+    Value(&'a Term, Term),
+    Fact(Term),
+    Derive(&'a proof::Proof),
+}
 
 // A signature is not an axiom. It must precede exactly one declaration in
 // this batch, even if a global by the same name already exists. Do not rely
@@ -65,7 +78,17 @@ fn highest(t: &Term) -> Id {
     id
 }
 
+// Residual recursion is a restricted application rule, never an assumption
+// in globals. Only the first match after the lambda prefix opens this guard.
+struct Guard {
+    name: String,
+    position: usize,
+    smaller: Option<BTreeSet<Id>>,
+}
+
 pub(super) struct Kernel {
+    guard: Option<Guard>,
+    reduced: bool,
     env: Checker,
     entry_type: Option<Term>,
 }
@@ -104,8 +127,33 @@ impl Kernel {
     pub(super) fn new(prelude: &Checker) -> Self {
         Self {
             env: prelude.replay_context(),
+            guard: None,
+            reduced: false,
             entry_type: None,
         }
+    }
+
+    // Retain compact computation (including successor offsets), but no
+    // theorem shortcuts or cached results obtained using them. Bootstrap
+    // also uses this conversion boundary, before we trust the prelude.
+    pub(super) fn computational(mut self) -> Self {
+        if let Some(rules) = &mut self.env.arithmetic_laws {
+            rules.clear();
+        }
+        self
+    }
+
+    pub(super) fn reduced(mut self) -> Self {
+        self.reduced = true;
+        self.computational()
+    }
+
+    // Elaboration probe only. This temporary context can contain proposed
+    // globals. No environment, facts or caches from it pass into replay.
+    pub(super) fn candidate(context: &Checker, body: &Term, ty: &Term) -> bool {
+        let mut probe = Self::new(context);
+        probe.env.certificates.clone_from(&context.certificates);
+        probe.check(body, ty).is_ok()
     }
 
     // Both host assumptions and sealed definitions need a closed interface
@@ -209,21 +257,33 @@ impl Kernel {
                 }
                 // Rediscover self-calls in the executable term, without
                 // trusting the elaborator's decreasing-argument table.
-                let recursive = body.references_global(n);
-                if recursive {
+                if body.references_global(n) {
+                    ensure!(!self.reduced, "residual recursion in `{n}`");
                     ensure!(
                         self.env.signatures.contains_key(n),
                         "missing signature for recursive definition `{n}`"
                     );
-                    self.env.global(n, ty.clone(), None);
+                    let mut position = 0;
+                    let mut root = body;
+                    while let Lam(_, _, next) = root {
+                        position += 1;
+                        root = next;
+                    }
+                    ensure!(
+                        matches!(root, Case(_)),
+                        "recursion requires a matching lambda on the decreasing parameter"
+                    );
+                    self.guard = Some(Guard {
+                        name: n.clone(),
+                        position,
+                        smaller: None,
+                    });
                 }
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
-                if recursive {
-                    let index = self.env.structural(n, None, body)?;
-                    self.env.recursive.insert(n.clone(), index);
-                } else {
-                    self.env.global(n, ty.clone(), None);
+                if let Some(guard) = self.guard.take() {
+                    self.env.recursive.insert(n.clone(), guard.position);
                 }
+                self.env.global(n, ty.clone(), None);
                 self.env.defs.insert(n.clone(), body.clone());
                 if n == "main" {
                     self.entry_type = Some(self.entry(ty, core.entry.as_ref(), keys)?);
@@ -269,7 +329,7 @@ impl Kernel {
 
     fn convert(&self, got: &Term, want: &Term) -> Checked<()> {
         ensure!(
-            self.env.defeq(got, want),
+            self.env.compatible(got, want),
             "expected {}, found {}",
             self.env.nf(want),
             self.env.nf(got)
@@ -337,25 +397,36 @@ impl Kernel {
             _ => false,
         };
         let want = if expose {
-            reduced = self.env.nf(want);
+            // A compatibility law can expose the head of a type family,
+            // e.g. Result (n - n) may reduce to a function type.
+            reduced = self.env.simplify(want);
             &reduced
         } else {
             want
         };
         match (t, want) {
             (Certificate(id), _) => {
-                ensure!(
-                    self.env
-                        .certificates
-                        .get(id)
-                        .is_some_and(|p| p.checks(&self.env, want)),
-                    "cannot establish evidence: {want}"
-                );
+                let Some(cert) = self.env.certificates.remove(id) else {
+                    bail!("cannot establish evidence: {want}")
+                };
+                let ok = if self.reduced {
+                    ensure!(
+                        matches!(cert, proof::Proof::Refl),
+                        "compressed evidence in reduced replay"
+                    );
+                    self.check(&c("#proof"), want).is_ok()
+                } else {
+                    self.proves(&cert, want)
+                };
+                self.env.certificates.insert(*id, cert);
+                ensure!(ok, "cannot establish evidence: {want}");
                 Ok(())
             }
             (Const(n), _) if n == "#proof" => {
+                let goal = self.env.simplify(want);
                 ensure!(
-                    proof::Proof::Refl.checks(&self.env, want),
+                    !goal.metas()
+                        && matches!(goal.named(), ("=", [_, x, y]) if self.env.compatible(x, y)),
                     "cannot establish evidence: {want}"
                 );
                 Ok(())
@@ -478,7 +549,7 @@ impl Kernel {
             }
             Proj(v, k) => {
                 let ty = self.infer(v)?;
-                match self.env.nf(&ty).named() {
+                match self.env.simplify(&ty).named() {
                     ("Record", [Row(fs)]) => fs.get(k).context("missing field")?.clone(),
                     _ => bail!("invalid projection {t}"),
                 }
@@ -488,6 +559,17 @@ impl Kernel {
                     (_, []) => bail!("empty application"),
                     (Lam(i, name, body), [v, rest @ ..]) => {
                         (self.let_body(*i, name, body, v, None)?, rest)
+                    }
+                    (Const(n), args)
+                        if let Some(g) = &self.guard
+                            && g.name == *n =>
+                    {
+                        ensure!(
+                            matches!(args.get(g.position), Some(Local(i, _))
+                            if g.smaller.as_ref().is_some_and(|ids| ids.contains(i))),
+                            "recursive call does not decrease structurally"
+                        );
+                        (self.env.signatures[n].clone(), args)
                     }
                     (Const(n), args) if !self.env.globals.contains_key(n) => {
                         return self.primitive(n, args);
@@ -500,19 +582,46 @@ impl Kernel {
         })
     }
 
-    fn application(&mut self, mut ty: Term, args: &[Term]) -> Checked<Term> {
+    fn application(&mut self, ty: Term, args: &[Term]) -> Checked<Term> {
+        self.spine(ty, args.iter().map(Argument::Term))
+    }
+
+    fn spine<'a>(
+        &mut self,
+        mut ty: Term,
+        args: impl IntoIterator<Item = Argument<'a>>,
+    ) -> Checked<Term> {
         for arg in args {
-            if !matches!(ty, Pi(..)) {
-                ty = self.env.nf(&ty);
+            // Shared derivations consume only the declared telescope. Do not
+            // unfold a theorem's conclusion to invent additional premises.
+            if !matches!(ty, Pi(..)) && matches!(arg, Argument::Term(_)) {
+                ty = self.env.simplify(&ty);
             }
             let Pi(_, i, _, a, b) = ty else {
                 bail!("not a function: {ty}")
             };
-            self.check(arg, &a)?;
-            ty = if i == 0 {
-                *b
-            } else {
-                self.env.subst(&b, i, arg)
+            let value = match arg {
+                Argument::Term(x) => {
+                    self.check(x, &a)?;
+                    Some(x)
+                }
+                Argument::Value(x, ty) => {
+                    self.convert(&ty, &a)?;
+                    Some(x)
+                }
+                Argument::Fact(ty) => {
+                    self.convert(&ty, &a)?;
+                    None
+                }
+                Argument::Derive(p) => {
+                    ensure!(self.proves(p, &a), "invalid premise");
+                    None
+                }
+            };
+            ty = match value {
+                Some(x) if i != 0 => self.env.subst(&b, i, x),
+                None if b.free(i) => bail!("dependent use of erased proof"),
+                _ => *b,
             };
         }
         Ok(ty)
@@ -558,13 +667,22 @@ impl Kernel {
     // Consume the submitted layout directly. Inversion may determine hidden
     // arguments, but all field domains and the final result are recovered
     // here from the admitted constructor, in runtime argument order.
-    fn pattern(&mut self, pat: &Pattern, domain: &Term) -> Checked<Term> {
+    fn pattern(
+        &mut self,
+        pat: &Pattern,
+        domain: &Term,
+        mut smaller: Option<&mut BTreeSet<Id>>,
+    ) -> Checked<Term> {
         if !pat.constructor {
             ensure!(
                 pat.args.is_empty() && pat.name != "_" && pat.name != "#index",
                 "incorrect pattern layout"
             );
-            let value = Local(self.env.id(), pat.name.clone());
+            let id = self.env.id();
+            if let Some(ids) = smaller {
+                ids.insert(id);
+            }
+            let value = Local(id, pat.name.clone());
             self.env
                 .bind(&pat.name, domain.clone(), value.clone(), None, false);
             return Ok(value);
@@ -589,7 +707,7 @@ impl Kernel {
             pat.args.len() == view.fields.len(),
             "incorrect pattern layout"
         );
-        for (child, (slot, _)) in pat.args.iter().zip(view.fields) {
+        for (j, (child, (slot, _))) in pat.args.iter().zip(view.fields).enumerate() {
             use indices::Argument::*;
             let Pi(mode, i, _, field, rest) = ty else {
                 bail!("extra pattern field")
@@ -598,7 +716,10 @@ impl Kernel {
                 |name: &str| !child.constructor && child.args.is_empty() && child.name == name;
             let arg = match (mode, slot) {
                 (Mode::Explicit, Explicit(id)) => {
-                    let arg = self.pattern(child, &field)?;
+                    let path = smaller.as_deref_mut().filter(|_| {
+                        self.env.constructors[&pat.name].get(j) == Some(&inductive::Slot::Child)
+                    });
+                    let arg = self.pattern(child, &field, path)?;
                     substitutions.push((id, arg.clone()));
                     arg
                 }
@@ -625,10 +746,19 @@ impl Kernel {
     }
 
     fn cases(&mut self, arms: &[(Pattern, Term)], i: Id, a: &Term, b: &Term) -> Checked<()> {
+        ensure!(!self.reduced, "residual pattern in reduced replay");
+        // The prefix has no other introduction form than lambda, so the
+        // first Case is exactly the decreasing argument. Nested matches
+        // retain the outer arm's rights and cannot add smaller variables.
+        let root = self.guard.as_ref().is_some_and(|g| g.smaller.is_none());
         for (pat, rhs) in arms {
             let mark = self.env.locals.len();
             let lets = self.env.let_values.clone();
-            let value = self.pattern(pat, a)?;
+            let mut ids = BTreeSet::new();
+            let value = self.pattern(pat, a, (root && pat.constructor).then_some(&mut ids))?;
+            if root {
+                self.guard.as_mut().unwrap().smaller = Some(ids);
+            }
             let mut body = rhs.clone();
             for binding in &self.env.locals[mark..] {
                 let Lam(id, _, tail) = body else {
@@ -659,5 +789,7 @@ impl Kernel {
     }
 }
 
+#[cfg(test)]
+mod crosscheck;
 #[cfg(test)]
 mod tests;

@@ -108,10 +108,19 @@ impl Bundle {
         local.render(&file.path, &file.text)
     }
     pub fn verify(&self) -> anyhow::Result<Verified> {
+        self.verify_with(naktam_verify::verify)
+    }
+    pub fn verify_reduced(&self) -> anyhow::Result<Verified> {
+        self.verify_with(naktam_verify::verify_reduced)
+    }
+    fn verify_with(
+        &self,
+        verify: fn(Program) -> anyhow::Result<Verified>,
+    ) -> anyhow::Result<Verified> {
         self.program
             .clone()
             .map_err(anyhow::Error::new)
-            .and_then(naktam_verify::verify)
+            .and_then(verify)
             .map_err(|e| {
                 anyhow::Error::msg(
                     naktam_verify::diagnostics(e)

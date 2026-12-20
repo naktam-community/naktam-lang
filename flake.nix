@@ -7,6 +7,10 @@
       pkgs = nixpkgs.legacyPackages.${system};
     in {
       devShells.${system} = {
+        formal = pkgs.mkShell {
+          inputsFrom = [ self.devShells.${system}.default ];
+          packages = [ pkgs.lean4 ];
+        };
         default = pkgs.mkShell {
           packages = with pkgs; [ cargo rustc rustfmt nix python3 ];
         };

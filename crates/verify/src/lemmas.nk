@@ -11,3 +11,8 @@ cong = f => xy => rewrite (z => f x === f z) xy Refl
 -- Type-valued functions need a separate signature: Type itself is not small.
 congType : {a : Type} -> {x : a} -> {y : a} -> (f : a -> Type) -> (x === y) -> f x === f y
 congType = f => xy => rewrite (z => f x === f z) xy Refl
+
+-- Keep a local hypothesis behind an erased theorem application. Expanding
+-- its old certificate must not force a proof argument at runtime.
+retainProof : (p : Prop) -> p -> p
+retainProof = p => h => h

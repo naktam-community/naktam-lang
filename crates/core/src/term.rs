@@ -28,6 +28,23 @@ pub enum Term {
 }
 use Term::*;
 
+/// Postfix view of the logical core (see formal/Naktam/Canonical.lean).
+/// Binder names and IDs disappear. Applications are binary. An extension
+/// is a boundary marker, never a logical opcode or an implicit erasure.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Op<'a> {
+    Global(&'a str),
+    Bound(usize),
+    Literal(&'a BigUint),
+    Lam,
+    Pi(&'a Mode),
+    App,
+    Ann,
+    Equality,
+    Transport,
+    Extension,
+}
+
 pub fn c(name: &str) -> Term {
     Const(name.into())
 }
@@ -77,7 +94,14 @@ impl Term {
             Ann(x, ty) => Ann(Box::new(f(x)), Box::new(f(ty))),
             App(g, xs) => {
                 let head = f(g);
-                xs.iter().map(f).fold(head, Term::app)
+                match head {
+                    App(h, mut args) => {
+                        args.extend(xs.iter().map(f));
+                        App(h, args)
+                    }
+                    _ if xs.is_empty() => head,
+                    _ => App(Box::new(head), xs.iter().map(f).collect()),
+                }
             }
             Case(arms) => Case(arms.iter().map(|(p, b)| (p.clone(), f(b))).collect()),
             List(xs) => List(xs.iter().map(f).collect()),
@@ -100,7 +124,7 @@ impl Term {
             }
         }
     }
-    pub fn children(&self, mut f: impl FnMut(&Term)) {
+    pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Term)) {
         match self {
             Pi(_, _, _, a, b) | Ann(a, b) => {
                 f(a);
@@ -128,39 +152,104 @@ impl Term {
     /// All free locals must have been introduced before `limit`. At a module
     /// boundary no free locals are allowed, so the limit is zero.
     pub fn scoped(&self, limit: Id) -> bool {
-        self.scope(limit, &mut vec![], false)
+        self.walk(&mut vec![], &[], Some(limit), &mut |_| ())
+            .is_some()
     }
-    /// Replay needs the original tree to be closed and canonical. Opening
-    /// a binder could otherwise hide a shadowed pattern ID from structural
-    /// descent, or flatten a malformed application before checking it.
+    /// Validate the original tree before opening binders or flattening spines.
+    /// No term allocation or serialization is required for replay.
     pub fn closed(&self) -> bool {
-        self.scope(0, &mut vec![], true)
+        self.walk(&mut vec![], &[], None, &mut |_| ()).is_some()
     }
-    fn scope(&self, limit: Id, bound: &mut Vec<Id>, replay: bool) -> bool {
+    /// Project onto the logical fragment, with external slots oldest first.
+    /// An external ID may be shadowed (e.g. during substitution); two actual
+    /// binders on one path must still have distinct nonzero identities.
+    pub fn canonical(&self, slots: &[Id]) -> Option<Vec<Op<'_>>> {
+        let mut ops = Vec::new();
+        self.walk(&mut vec![], slots, None, &mut |op| ops.push(op))?;
+        (!ops.contains(&Op::Extension)).then_some(ops)
+    }
+    // Some(limit) is the less restrictive elaboration scope check. Never
+    // export that stream: it can include free variables and metavariables.
+    fn walk<'a>(
+        &'a self,
+        bound: &mut Vec<Id>,
+        slots: &[Id],
+        limit: Option<Id>,
+        emit: &mut impl FnMut(Op<'a>),
+    ) -> Option<()> {
         match self {
-            Local(i, _) => *i != 0 && (*i < limit || bound.contains(i)),
-            Meta(_) | Lam(0, ..) if replay => false,
-            App(f, xs) if replay && (xs.is_empty() || matches!(**f, App(..))) => false,
-            Lam(i, _, b) | Pi(_, i, _, _, b) => {
-                if replay && *i != 0 && bound.contains(i) {
-                    return false;
+            Local(i, _) => {
+                if *i == 0 {
+                    return None;
                 }
-                if let Pi(_, _, _, a, _) = self
-                    && !a.scope(limit, bound, replay)
-                {
-                    return false;
+                if !limit.is_some_and(|l| *i < l) {
+                    emit(Op::Bound(
+                        bound
+                            .iter()
+                            .rev()
+                            .chain(slots.iter().rev())
+                            .position(|j| i == j)?,
+                    ));
+                }
+            }
+            Meta(_) | Lam(0, ..) if limit.is_none() => return None,
+            Lam(i, _, b) | Pi(_, i, _, _, b) => {
+                if limit.is_none() && *i != 0 && bound.contains(i) {
+                    return None;
+                }
+                if let Pi(_, _, _, a, _) = self {
+                    a.walk(bound, slots, limit, emit)?;
                 }
                 bound.push(*i);
-                let ok = b.scope(limit, bound, replay);
+                b.walk(bound, slots, limit, emit)?;
                 bound.pop();
-                ok
+                emit(if let Pi(m, ..) = self {
+                    Op::Pi(m)
+                } else {
+                    Op::Lam
+                });
             }
+            App(f, xs) => {
+                if limit.is_none() && (xs.is_empty() || matches!(**f, App(..))) {
+                    return None;
+                }
+                let primitive = match self.named() {
+                    ("=", [_, _, _]) => Some(Op::Equality),
+                    ("#subst", [_, _, _, _, _, _, _]) => Some(Op::Transport),
+                    _ => None,
+                };
+                if primitive.is_none() {
+                    f.walk(bound, slots, limit, emit)?;
+                }
+                for x in xs {
+                    x.walk(bound, slots, limit, emit)?;
+                    if primitive.is_none() {
+                        emit(Op::App);
+                    }
+                }
+                if let Some(op) = primitive {
+                    emit(op);
+                }
+            }
+            Ann(x, a) => {
+                x.walk(bound, slots, limit, emit)?;
+                a.walk(bound, slots, limit, emit)?;
+                emit(Op::Ann);
+            }
+            Const(n) => emit(Op::Global(n)),
+            Nat(n) => emit(Op::Literal(n)),
             _ => {
-                let mut ok = true;
-                self.children(|x| ok = ok && x.scope(limit, bound, replay));
-                ok
+                emit(Op::Extension);
+                let mut ok = Some(());
+                self.children(|x| {
+                    if ok.is_some() {
+                        ok = x.walk(bound, slots, limit, emit);
+                    }
+                });
+                ok?;
             }
         }
+        Some(())
     }
     pub fn metas(&self) -> bool {
         self.any(&|x| matches!(x, Meta(_)))
@@ -332,5 +421,58 @@ impl fmt::Display for Term {
             },
             Case(_) => write!(f, "<match>"),
         }
+    }
+}
+
+#[cfg(test)]
+mod canonical_tests {
+    use super::*;
+
+    #[test]
+    fn slots_ignore_names_but_count_anonymous_arrows() {
+        let family = |i, name: &str| {
+            let x = Local(i, name.into());
+            Lam(
+                i,
+                name.into(),
+                Box::new(arrow(x.clone(), arrow(x.clone(), x))),
+            )
+        };
+        let a = family(1, "a");
+        let b = family(81, "b");
+        assert_eq!(a.canonical(&[]), b.canonical(&[]));
+        assert_eq!(
+            a.canonical(&[]).unwrap(),
+            [
+                Op::Bound(0),
+                Op::Bound(1),
+                Op::Bound(2),
+                Op::Pi(&Mode::Explicit),
+                Op::Pi(&Mode::Explicit),
+                Op::Lam,
+            ]
+        );
+    }
+
+    #[test]
+    fn projection_never_repairs_malformed_core_or_erases_extensions() {
+        let lam = |i, t| Lam(i, String::new(), Box::new(t));
+        let x = Local(1, "x".into());
+        for bad in [
+            x.clone(),
+            Meta(1),
+            lam(0, c("Nat")),
+            lam(1, lam(1, x.clone())),
+            arrow(c("Nat"), Local(0, String::new())),
+            App(Box::new(c("Nat")), vec![]),
+            App(Box::new(c("f").app(c("x"))), vec![c("y")]),
+            List(vec![x]),
+        ] {
+            assert!(!bad.closed());
+            assert_eq!(bad.canonical(&[]), None);
+        }
+        let extended = lam(1, Certificate(1));
+        assert!(extended.closed());
+        assert_eq!(extended.canonical(&[]), None);
     }
 }

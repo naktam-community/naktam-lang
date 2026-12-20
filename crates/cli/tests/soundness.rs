@@ -587,3 +587,166 @@ main = read (Keep 3 same)";
     );
     reject(&src.replace("Keep 3", "Keep 0"), "Type mismatch");
 }
+
+#[test]
+fn lowered_matches_select_only_the_requested_handler() {
+    let src = r#"recipe = drv { name = "p", system = "os", builder = "x", args = [] }
+choose : Bool -> Bool
+choose = \{ False => recipe.out == "bad"; True => True; }
+main = choose True"#;
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    assert!(v.definitions()["choose"].references_global("recBool"));
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "True");
+    let v = verify(naktam_db::compile(src.replace("choose True", "choose False"), vec![]).unwrap())
+        .unwrap();
+    let err = naktam_eval::evaluate(&v).unwrap_err();
+    assert!(format!("{err:#}").contains("context-free text"));
+}
+
+#[test]
+fn unused_hypotheses_do_not_traverse_compact_inputs() {
+    let src = r"pred : Nat -> Nat
+pred = \{ NatSucc n => n; NatZero => 0; }
+first : List Nat -> Nat
+first = \{ ListNil => 0; ListCons x xs => x; }
+large = 1000000000000000000000000000000
+ok : pred large === 999999999999999999999999999999
+ok = Refl
+main = first [pred large, 0]";
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    assert!(v.definitions()["pred"].references_global("recNat"));
+    assert!(v.definitions()["first"].references_global("recList"));
+    assert_eq!(
+        naktam_eval::evaluate(&v).unwrap(),
+        "999999999999999999999999999999"
+    );
+}
+
+#[test]
+fn nested_descent_uses_checked_history_and_changing_arguments() {
+    let src = include_str!("../../../tests/descent.nk");
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    let route = &v.definitions()["route"];
+    assert!(route.references_global("recTree"));
+    assert!(!route.references_global("route"));
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[12, 14, 29]");
+}
+
+#[test]
+fn dependent_descendants_use_typed_history() {
+    let src = include_str!("../../../tests/dependent-descent.nk");
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    for (name, rec) in [("make", "recNat"), ("copy", "recD"), ("withProof", "recD")] {
+        let body = &v.definitions()[name];
+        assert!(body.references_global(rec), "{name}: {body}");
+        assert!(!body.references_global(name));
+    }
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[4, 3, 2]");
+}
+
+#[test]
+fn deep_proofs_stay_in_prop_and_erase_at_runtime() {
+    let src = include_str!("../../../tests/proof-descent.nk");
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    for (name, rec) in [("lengthProof", "inductD"), ("repeat", "inductNat")] {
+        let body = &v.definitions()[name];
+        assert!(body.references_global(rec), "{name}: {body}");
+        assert!(!body.references_global(name));
+    }
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "7");
+}
+
+#[test]
+fn simultaneous_index_offsets_use_checked_proofs() {
+    let src = include_str!("../../../tests/offsets.nk");
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    for name in ["copyEq", "copyGrid"] {
+        let body = &v.definitions()[name];
+        assert!(body.references_global("recGrid"), "{name}: {body}");
+        assert!(!body.references_global(name));
+    }
+    let back = &v.definitions()["back"];
+    for lemma in [
+        "recGrid",
+        "#index.cancel",
+        "#index.cancelOffset",
+        "transport",
+    ] {
+        assert!(back.references_global(lemma), "{lemma}: {back}");
+    }
+    assert!(v.definitions()["origin"].references_global("#index.absurd"));
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "42");
+}
+
+#[test]
+fn reduced_replay_uses_no_compatibility_judgments_for_lowered_programs() {
+    use naktam_verify::verify_reduced;
+    let check = |src: &str| verify_reduced(naktam_db::compile(src.into(), vec![]).unwrap());
+    for src in [
+        include_str!("../../../tests/descent.nk"),
+        include_str!("../../../tests/dependent-descent.nk"),
+        include_str!("../../../tests/offsets.nk"),
+        include_str!("../../../tests/proof-descent.nk"),
+        include_str!("../../../tests/branch-proofs.nk"),
+        include_str!("../../../tests/indexed.nk"),
+        include_str!("../../../tests/transport.nk"),
+        include_str!("../../../tests/pairs.nk"),
+        include_str!("../../../tests/schemas.nk"),
+        include_str!("../../../tests/equality.nk"),
+        include_str!("../../../tests/order.nk"),
+        include_str!("../../../tests/tree.nk"),
+    ] {
+        check(src).unwrap();
+    }
+    let laws = r"sub : (x : Nat) -> x - x === 0
+sub = x => Refl
+one : (x : Nat) -> x * 1 === x
+one = x => Refl
+zero : (x : Nat) -> 0 === 0 * x
+zero = x => Refl
+minus : (x : Nat) -> x - 0 === x
+minus = x => Refl
+main = 1";
+    let v = check(laws).unwrap();
+    for (name, proof) in [
+        ("sub", "subtractSelf"),
+        ("one", "zeroAdd"),
+        ("zero", "zeroMultiply"),
+        ("minus", "subtractZero"),
+    ] {
+        assert!(v.definitions()[name].references_global(&format!("#law.{proof}")));
+    }
+}
+
+#[test]
+fn reduced_replay_does_not_retry_the_compatibility_kernel() {
+    let long = format!(
+        r#"p : Member "k" [{}"k"]
+p = evidence"#,
+        "\"z\", ".repeat(70)
+    );
+    for (definition, reason) in [
+        (
+            r"Family : Nat -> Type
+Family = \{ NatZero => Nat; NatSucc n => Family n; }",
+            "residual recursion",
+        ),
+        (
+            r"Family : Bool -> Type
+Family = \{ True => Nat; False => Bool; }",
+            "residual pattern",
+        ),
+        (long.as_str(), "compressed evidence"),
+        (
+            r"f : (n : Nat) -> n + (n - n) === n
+f = n => Refl",
+            "cannot establish evidence",
+        ),
+    ] {
+        let src = format!("{definition}\nmain = 1");
+        let program = || naktam_db::compile(src.clone(), vec![]).unwrap();
+        verify(program()).unwrap();
+        let error = naktam_verify::verify_reduced(program()).expect_err(&src);
+        assert!(error.to_string().contains(reason), "{src}: {error:#}");
+    }
+}

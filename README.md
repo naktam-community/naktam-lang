@@ -317,6 +317,8 @@ These declarations go through the same elaboration and core recheck as user code
 
 The [definitions of `+`, `-` and `*`](crates/verify/src/naturals.nk) recurse on `Nat`. Before enabling fast integer operations, the checker validates their defining equations and derives its symbolic simplifications from [checked Naktam proofs](crates/verify/src/natural-laws.nk). Large literal operands still use compact integers, not chains of successors.
 
+The [Kernel II trust inventory](crates/verify/TRUST.md) describes the current elimination-based core. The installed prelude contains no self-recursive definitions. Signed, flat matches can elaborate to ordinary recursor applications; [indexed and nested coverage](crates/verify/src/indices.rs) remains available for cases that need it. These are internal changes, not new syntax.
+
 The design target is a small **logical core**, separate from the **host interface**. The prototype still does more in Rust than that target:
 
 | Layer | Responsibility |
@@ -414,7 +416,7 @@ reindex = eq => xs => transport (Vec a) eq xs
 
 `sym xy` reverses the direction. `trans xy yz` joins two proofs. `cong f xy` proves `f x === f y` for a function with a fixed small result type. Use `congType` for a type-valued family. For example, `congType (Vec a) eq` proves `Vec a m === Vec a n`, so `cast (congType (Vec a) eq) xs` is another way to implement `reindex`. `cast` takes an equality between small types, not a runtime type tag.
 
-[`rewrite`, `transport` and `cast`](crates/verify/src/equality.nk) are checked Naktam functions over one private equality substitution rule. `cast` uses the identity family on `Type`. The four [equality lemmas](crates/verify/src/lemmas.nk) also pass both verification stages before becoming available as opaque proofs. The checker reduces a substitution to its payload only when the endpoints are definitionally equal. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
+[`rewrite`, `transport` and `cast`](crates/verify/src/equality.nk) are checked Naktam functions over one private equality substitution rule. `cast` uses the identity family on `Type`. The four [equality lemmas](crates/verify/src/lemmas.nk) also pass both verification stages before becoming available as opaque proofs. Computational reduction contracts substitution only at matching endpoints. For compatibility, equality checking can additionally simplify using the four checked arithmetic laws. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
 
 ### Inductives and recursion
 
@@ -431,7 +433,7 @@ proof = Refl
 main = [sum xs, count]
 ```
 
-Each data declaration generates three eliminators, with handlers in constructor order. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
+Each data declaration exposes three eliminators, with handlers in constructor order. The fold is a checked constant-motive adapter over the recursor. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
 
 `Nat` and `List` have the same rules. Their generated folds are called `iterNat` and `iterList` so the ordinary prelude functions `foldNat` and `foldList` can keep their existing argument conventions. `iterNat base step n` passes only the previous result to `step`; `foldNat` also passes the predecessor. `iterList` takes the empty case first, whereas `foldList` takes the step first. Use `recList` when the step needs the original tail as well as its result.
 
@@ -449,7 +451,13 @@ main = previous (first [8, 9])
 
 Naktam detects self-calls in a top-level definition. Recursive functions need a signature and use the same `=` as any other definition. A local binding named `sum` shadows the function and does not count as a self-call.
 
-After any leading lambdas, match on the decreasing argument. Recursive calls must pass a child reached through one or more recursive fields at that position. For example, in `Node (Node x _) _` a recursive call on `x` is allowed, but rebuilding the node and calling `sum` on it is not. Both verification passes check the elaborated calls, including implicit arguments. Wildcards are `_`; use lowercase field binders. See [tests/tree.nk](tests/tree.nk) and [core tests](crates/cli/tests/core.rs).
+After any leading lambdas, match on the decreasing argument. Recursive calls must pass a child reached through one or more recursive fields at that position. For example, in `Node (Node x _) _` a recursive call on `x` is allowed, but rebuilding the node and calling `sum` on it is not. The elaborator checks the calls including implicit arguments. Wildcards are `_`; use lowercase field binders.
+
+[Lowering](crates/verify/src/lower.rs) compiles ordered patterns to eliminators where possible. A call on an immediate child uses the corresponding recursor hypothesis. For deeper calls the recursor can carry a record of results at the required paths. Each field can have a different type: for example, a function returning `D n` can use a grandchild's result at the grandchild's own index. See [nested calls with changing arguments](tests/descent.nk) and [dependent results](tests/dependent-descent.nk).
+
+[Deep proofs](tests/proof-descent.nk) can use the same history while staying in `Prop`: the induction hypothesis passes its proof record to a consumer, rather than returning data. [Multiple indices](tests/offsets.nk) can be packaged together and transported one at a time.
+
+[Vector](Std/Vec.nk) `head` and `tail` use the same source patterns as before. Lowering supplies a proof that the length is a successor, rules out `Nil` with a [checked contradiction](crates/verify/src/index.nk), and transports the tail to the requested length. These are ordinary checked terms, not new kernel rules. For definitions that still need a match, replay restricts self-calls to smaller variables identified while checking the pattern.
 
 Coverage excludes only constructors with provably incompatible indices. The checker can recover an index from `n + 1` but will not infer `n = k` from `n - 1 = k - 1`: both `0` and `1` subtract to `0` here. During normalization, a nested match that cannot yet be decided stays unevaluated rather than falling through to a wildcard.
 
@@ -628,6 +636,8 @@ Complete bundled filenames after `"Std/` in the import map and exported members 
 
 Run `nix develop` then `make test` for the Rust suite and [integration tests](tests/integration.sh). These compare the CLI and generated `.drv` paths and build all three example outputs in pure mode with import-from-derivation disabled. For just the Rust workspace use `cargo build --locked --workspace` and `cargo test --locked --workspace`. For the release package run `nix build .` and use `result/bin`.
 
+For the optional [Lean reference checker and proofs](formal/README.md), run `nix develop .#formal -c make formal`. Use `make crosscheck` in that shell to compare selected Rust and Lean judgments, or `make verify` for all gates. Lean is not needed to build, check or execute Naktam programs.
+
 The packaged CLI includes a compatible `nix` on its search path. A Cargo-built CLI needs `nix` on `PATH` with `nix-command` enabled and support for version 4 derivation JSON to use `lock`, `add` or `build`.
 
 ## Trust boundary and limits
@@ -636,15 +646,17 @@ Both backends lower the same verified core; `build` can request a single export.
 
 [Verification](crates/verify/src/lib.rs) has two passes. The elaborator resolves names, infers arguments and discharges obligations. The [core rechecker](crates/verify/src/kernel.rs) starts again from the prelude and checks declarations in order, without the elaborator's inference solutions or local facts. It checks the actual [core terms](crates/core/src/term.rs), not the source expressions. Type annotations retained for lambdas and lists are checked, then ignored by the [evaluator](crates/eval/src/lib.rs).
 
+To find out whether a program needs compatibility rules, run `naktam check --reduced tests/offsets.nk` or call `naktam_verify::verify_reduced`. This checks the linked user declarations without residual matches, recursive self-calls, compressed evidence or theorem-driven arithmetic conversion. It retains computational reflexivity and the shared checked prelude. There is no fallback. Ordinary `check` still accepts programs that require compatibility, such as recursive functions returning `Type`.
+
 The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs pattern bindings and recursor layouts, and validates the entry application against the supplied package names. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
 
-The elaborator's [evidence search](crates/verify/src/evidence.rs) produces proof certificates. The kernel [checks each certificate](crates/verify/src/proof.rs) against the goal it reconstructs at that use site. It does not rerun search. [`All`, `Member` and their proofs](crates/verify/src/list-proofs.nk) are recursive Naktam definitions checked before their implementations are hidden. Search chooses `here` and `there`; replay checks a chain of theorem applications against the actual list and requested key, without a membership-specific proof rule.
+The elaborator's [evidence search](crates/verify/src/evidence.rs) produces proof certificates. [Proof lowering](crates/verify/src/lower/proofs.rs) can turn short derivations into ordinary checked theorem applications before moving a branch's binders. Reduced checking also requests this expansion for standalone evidence. Standard replay [checks remaining certificates](crates/verify/src/kernel/derive.rs) against the goal it reconstructs at that use site. It does not rerun search. [`All`, `Member` and their proofs](crates/verify/src/list-proofs.nk) are recursive Naktam definitions checked before their implementations are hidden. Search chooses `here` and `there`; replay checks a chain of theorem applications against the actual list and requested key, without a membership-specific proof rule.
 
 The [inductive rechecker](crates/verify/src/kernel/data.rs) checks constructor positivity and uniform parameters, then checks the generated eliminator signatures against those constructors. For example, the second recursive hypothesis for `Node l r` must concern `r`. Using `l` twice would give a well-formed type but the wrong induction rule.
 
 `drv` and `package` select a [checked Naktam adapter](crates/verify/src/build.nk) by its input field names. The adapter supplies an empty environment or absent hash when omitted. The call to the host requires evidence that every environment field contains text and that every key passes the [Naktam policy](crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
 
-This is a separate typing pass, **not an independently audited proof kernel**. The primitive and host interfaces, conversion, certificate checker, inductive formation and elimination rules, indexed-pattern rules, coverage and structural recursion are trusted. The checker and evaluator have not been formally proved equivalent.
+This is a separate typing pass, **not an independently audited proof kernel**. The primitive and host interfaces, conversion, certificate checker, inductive formation and elimination rules, index inversion, coverage and the self-call guard for residual matches are trusted. The checker and evaluator have not been formally proved equivalent.
 
 The [core mutation tests](crates/verify/src/kernel/tests.rs) change terms, types or runtime layouts after successful elaboration and require replay to reject them. Run `cargo test --locked -p naktam-verify kernel::tests`.
 

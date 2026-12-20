@@ -8,6 +8,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   native [FILE] --output PATH          Write a Linux x86-64 ELF and print its argument list as JSON
   lock KEY=DRV ...                      Validate and replace naktam.lock in this directory
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
+  check --reduced [FILE] [KEY ...]      Require replay without compatibility rules
   graph [FILE] [KEY ...]                Print the derivation graph as JSON
   emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
   add [FILE] [KEY=DRV ...]              Register derivations and print their paths as JSON
@@ -48,6 +49,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = args.peekable();
+    let reduced = cmd == "check" && args.next_if(|a| a == "--reduced").is_some();
     let file = match cmd.as_str() {
         "lock" => None,
         "native" | "build" | "check" | "eval" | "types" | "graph" | "emit" | "add" => {
@@ -96,7 +98,12 @@ fn main() -> Result<()> {
         inputs.keys().cloned().collect(),
     );
     ws.load(&mut db, &file, &Default::default());
-    let verified = naktam_db::link(&db, ws, root).verify()?;
+    let bundle = naktam_db::link(&db, ws, root);
+    let verified = if reduced {
+        bundle.verify_reduced()?
+    } else {
+        bundle.verify()?
+    };
     match &*cmd {
         "check" => {}
         "types" => {

@@ -1,0 +1,8 @@
+name = "naktam"
+defaultTargets = ["Naktam"]
+
+[leanOptions]
+warningAsError = true
+
+[[lean_lib]]
+name = "Naktam"

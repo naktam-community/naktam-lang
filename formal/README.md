@@ -1,0 +1,145 @@
+# Naktam in Lean
+
+This is an independent reference checker for the **pure logical fragment** of
+Naktam. Its input is a core judgment, not source code. The principal result is
+[`check_sound`](Naktam/Checker.lean): for any conversion budget and depth, if
+`check fuel depth Γ t a` returns `true`, then `HasType Γ t a`. The judgment is
+[defined separately](Naktam/Typing.lean), without invoking either checker.
+No generated Rust or Lean code is used by the other implementation.
+
+## Run from the repository root
+
+```sh
+nix develop .#formal -c make formal      # build proofs, audit, run examples
+nix develop .#formal -c make crosscheck  # also compare Rust and Lean
+nix develop .#formal -c make verify      # also run make test and rustfmt
+```
+
+The optional shell gets Lean 4.35.0 from the repository's locked nixpkgs.
+`lean-toolchain` pins the same version for Lake users. The project has no
+third-party Lean libraries. In the formal shell, `cd formal && lake build`
+checks the library alone. [Regression.lean](../tests/formal/Regression.lean)
+shows how to construct and check a term. For example, the polymorphic identity
+has a hidden type argument and a visible value argument:
+
+```lean
+import Naktam
+open Naktam Term
+#guard check 8 64 empty (.lam (.lam (.var 0)))
+  (.pi .implicit (.sort .type) (.pi .explicit (.var 0) (.var 1)))
+```
+
+The two occurrences of the type parameter are at different distances from
+their binder. Even an anonymous arrow shifts the surrounding slots. Rust
+instead uses fresh identities, with ID zero reserved for anonymous products.
+
+## What the proofs establish
+
+- **Binders.** [Syntax](Naktam/Syntax.lean) and
+  [substitution](Naktam/Substitution.lean) use simultaneous replacements.
+  Under a binder, slot zero stays fixed and every replacement shifts. The
+  composition and instantiation laws hold for open terms, not only closed
+  arguments. [Weakening and typed substitution](Naktam/Preservation.lean)
+  preserve the entire dependent judgment. `check_closed` rules out free
+  locals in both halves of a successful empty-context judgment.
+- **Conversion.** [Reduction](Naktam/Reduction.lean) is compatible beta
+  contraction and annotation removal. `Converts` means having a common
+  reduct. [Parallel reduction](Naktam/Confluence.lean) proves confluence and
+  hence transitivity, without assuming normalization. The executable
+  [conversion test](Naktam/Conversion.lean) compares the actual residuals
+  after at most `fuel` complete developments. Running out of fuel is not an
+  equality rule. `depth` separately bounds bidirectional checking.
+- **Typing.** [Beta inversion](Naktam/Beta.lean) handles a lambda checked by
+  conversion. [Preservation and regularity](Naktam/Soundness.lean) show that
+  every modeled reduction preserves typing and, in a well-formed context,
+  every assigned type is either the internal classifier or itself has a sort.
+  Application requires a formed range before substitution. The checker
+  constructs derivations on success; Lean erases those proofs at execution.
+- **Universes.** [Sort inversion](Naktam/Universe.lean) excludes a type for
+  `#Kind`. `no_resize` applies even to expressions convertible to `Type`.
+  `small_product` excludes such ranges and allows such domains in small
+  products only with propositional result. Evidence domains must have sort
+  `Prop`. This does **not** prove consistency, canonicity, or termination of
+  all typable terms.
+- **Equality.** The calculus has typed equality, reflexivity by conversion,
+  and substitution through a `Prop`- or `Type`-valued family. The
+  [certificate checker](Naktam/Evidence.lean) expands local slots, reflexivity,
+  directed substitutions and explicit proofs. It checks both the sort of the
+  goal and the expanded witness. `Evidence.sound` does not trust expansion,
+  theorem selection, or a claimed conclusion. `motive_typed` checks the
+  generated equality motive by weakening. `trace_iff` proves equivalence
+  between carrying the previous proposition and retaining all witnesses in
+  a run of specialized nondependent theorem applications. `Run.expand`
+  gives the ordinary nested application derivation. Argument inversion and
+  the Rust compressor are not modeled by this theorem.
+- **Computation.** [Erasure](Naktam/Erasure.lean) commutes with instantiation.
+  In the pure call-by-name semantics, `erase_observation` proves that the
+  original and erased terms evaluate to exactly the same natural literals,
+  in both directions. Transport evaluates its payload, not the witness. This
+  is separate from definitional equality: there is no transport contraction
+  in `Red`.
+
+## Separate representation results
+
+These use the logical judgments where applicable, but are **not** extra
+constructors or reduction rules in `HasType`.
+
+| Model | Guarantee | Boundary |
+| --- | --- | --- |
+| [Arithmetic](Naktam/Arithmetic.lean) | All four `lower_*` theorems relate the recursor and recursive bodies. Addition, truncated subtraction and multiplication agree with natural operations. `compact_correct` covers every quotient state, including countdowns beyond the divisor and rejection of zero; `divide_correct` specializes the initial state. | Handwritten models of [naturals.nk](../crates/verify/src/naturals.nk), [arithmetic.nk](../crates/verify/src/arithmetic.nk) and [compact.rs](../crates/core/src/compact.rs), not a verification of `BigUint` or bootstrap recognition. |
+| [Symbolic laws](Naktam/Laws.lean) | The four library simplifications preserve the natural denotation under every variable assignment. | Not a contraction in `Red` or a typing proof for Rust compatibility conversion. |
+| [Inductives](Naktam/Inductive.lean) | `accepts_sound` checks constructor tags, arities, small closed fields and direct positive recursive slots. Nonempty child paths strictly decrease and preserve validity. `eliminate` implements dependent recursion on those children. `fold_node` derives fold by replacing each recursive field with its corresponding hypothesis. `coverage` gives a matching arm for every valid constructor. `select_compiled` and `dispatch_node` show that using the reordered handler table in the eliminator agrees with tag lookup, without inspecting recursive results. | Non-indexed families after parameter specialization, flat constructor patterns with catch-alls. Not Rust's index inversion, dependent fields, nested coverage matrix, arbitrary recursive bodies or generated recursor signatures. |
+| [Descendant history](Naktam/History.lean) | `history_read` and `Dependent.history_read` prove that a table built by `eliminate` with suffix-closed keys returns the descendant's own result at every requested path that matched. The dependent version compares both the selected node and its result at that node's type. `ProofHistory.induction` shows how to combine the finitely many child tables under a proposition-valued continuation without extracting data from a proof. | The value model has no explicit family indices. Not a proof of Rust's path discovery, record encoding, matrix specialization, or the replay guard. |
+| [Lists](Naktam/Lists.lean) | Expansion of a well-typed list is a valid constructor tree. The derived fold agrees with `foldr` for every step and base. `loop_correct` and `length_pass` justify zipped comparison and the constant-true length pass including stuck results. | Does not verify runtime allocation, sharing, the comparator recognizer or callback effects. |
+| [Rows](Naktam/Rows.lean) | Field-by-field typing and absence are preserved by selection with renaming and right-biased overlay. Projection returns a typed value and a field cannot hide `Type` behind conversion. | Finite association lists observed by lookup, not symbolic rows, key ordering, maps, thunks or host inputs. |
+
+## Trust and correspondence
+
+[Audit.lean](Audit.lean) prints dependencies of the principal results and
+checks theorems and definitions in the imported `Naktam` modules, including
+private helpers. It rejects new axioms and dependencies other than Lean's
+propositional extensionality (`propext`) and quotient soundness (`Quot.sound`).
+Warnings are errors. No proof uses `sorry`, classical choice, or an oracle for
+native evaluation. Checking the proofs relies on Lean's kernel and the
+integrity of the toolchain and imported artifacts. Running the executable
+tests also relies on Lean execution, the test harness and the Rust toolchain.
+
+[Canonical.lean](Naktam/Canonical.lean) defines the postfix representation of
+`Term` and proves decoding after encoding is the identity, hence encoding is
+injective. Rust's `Term::canonical` uses the same scope traversal as `closed`:
+local IDs become outward distances (including anonymous arrows), names are
+ignored, spines emit binary applications, and saturated `=` and `#subst` have
+dedicated opcodes. Other globals must be resolved against the modeled signature.
+An unsupported extension fails projection, not replay. The theorem concerns
+typed opcodes in Lean, **not** the Rust traversal or textual tokenization.
+
+The [Rust test](../crates/verify/src/kernel/crosscheck.rs) runs the actual
+kernel on closed judgments, including the elaborated `cast`, `transport` and
+`rewrite` definitions and malformed variants of core terms. It converts
+binder identities to de Bruijn slots, flattens curried applications into
+postfix data, and emits the decisions. [Crosscheck.lean](../tests/formal/Crosscheck.lean)
+parses that data, rejects malformed cases and compares the independent
+results. It also compares open substitutions with colliding IDs, equality
+certificates, arithmetic including multi-word integers, row lookups and flat
+`Nat` coverage. Arithmetic cases exercise the Rust dispatcher as well as
+compact operations, with an additional unoptimized recursor comparison for
+small inputs. List cases exercise a position-sensitive derived fold and both
+comparison paths on common prefixes containing success, failure and stuck tests.
+The `stride` cases also check real Rust lowering of overlapping list patterns
+and a recursive call three tails down against direct Lean equations. The
+exporter requires a checked `recList` body without a self-reference or residual
+match. The vector cases compare a pairwise swap using dependent history and
+a tail operation using successor transport against plain Lean lists. The Rust
+exporter checks the hidden length at every constructor. The temporary file is not Lean source. The exporter is built
+only for tests, and its ignored test is explicitly selected by `make crosscheck`.
+
+**Agreement is finite testing, not a refinement theorem.** The Rust encoder and text protocol are
+not verified. No claim is made that all Rust-accepted programs translate or
+that all valid derivations are recognized. In particular the checker does
+not load environments of global declarations, unfold libraries, replay
+compressed theorem runs, or treat `#Kind` as an equality carrier. Some
+immediate lambda applications need a synthesizable body. Rejection can also
+reflect a budget limit. The model does not prove Rust replay, source
+elaboration, the lazy evaluator, native compilation, Nix or external builds
+correct. The [production trust inventory](../crates/verify/TRUST.md) is
+unchanged by these proofs.

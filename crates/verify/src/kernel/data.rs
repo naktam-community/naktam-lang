@@ -187,11 +187,6 @@ impl Kernel {
             let elim = kind.name(name);
             let ty = &core.globals.get(&elim).context("missing eliminator")?.ty;
             ensure!(ty.closed(), "open eliminator `{elim}`");
-            // The signature contains normalized constructor indices. Their
-            // evidence was checked in the original constructor telescope, not
-            // under the extra motive and handlers of this derived rule.
-            self.eliminator(&family, kind, ty.clone())
-                .with_context(|| format!("invalid eliminator `{elim}`"))?;
             let layout = Recursor {
                 branches: branches.clone(),
                 implicit: nparams + 1,
@@ -202,6 +197,12 @@ impl Kernel {
                 core.recursors.get(&elim) == Some(&layout),
                 "incorrect layout for `{elim}`"
             );
+            // A normalized field may have a bare stuck Case as its head.
+            // Check its provenance at the constructor rather than asking it
+            // to synthesize again. The same interface check protects the
+            // fused fold ABI, but does not postulate a fold implementation.
+            self.interface(&family, kind, ty.clone())
+                .with_context(|| format!("invalid eliminator `{elim}`"))?;
             if let Some(old) = self.env.globals.get(&elim) {
                 ensure!(
                     repeated && self.env.recursors.get(&elim) == Some(&layout),
@@ -210,19 +211,31 @@ impl Kernel {
                 self.convert(ty, &old.ty)?;
                 continue;
             }
+            if kind == Elimination::Fold {
+                // No fold in scope. Its only implementation is a checked
+                // specialization of the dependent eliminator admitted above.
+                let body = self.env.fold_adapter(name, &layout);
+                ensure!(body.closed(), "open fold adapter");
+                self.check(&body, ty)
+                    .with_context(|| format!("invalid fold adapter `{elim}`"))?;
+                self.env.defs.insert(elim.clone(), body);
+            }
             self.env.global(&elim, ty.clone(), None);
             self.env.recursors.insert(elim, layout);
         }
         Ok(())
     }
 
-    fn eliminator(&self, family: &Family, rule: Elimination, mut ty: Term) -> Checked<()> {
+    fn interface(&self, family: &Family, rule: Elimination, mut ty: Term) -> Checked<()> {
         let fresh = || Local(self.env.id(), String::new());
-        let dependent = rule != Elimination::Fold;
+
         let domain = family.apply(family.name, &family.indices);
         self.consume(&mut ty, &Implicit, &family.params)?;
         let motive = fresh();
-        if dependent {
+        let constant = rule == Elimination::Fold;
+        if constant {
+            exact(&self.take(&mut ty, &Implicit, &motive)?, &c("Type"))?;
+        } else {
             let mut kind = self.take(&mut ty, &Explicit, &motive)?;
             self.consume(&mut kind, &Explicit, &family.indices)?;
             exact(&self.take(&mut kind, &Explicit, &fresh())?, &domain)?;
@@ -234,13 +247,11 @@ impl Kernel {
                     "Type"
                 }),
             )?;
-        } else {
-            exact(&self.take(&mut ty, &Implicit, &motive)?, &c("Type"))?;
         }
         // The indices come from the actual field/result, never from the
         // proposed hypothesis. All instances were validated during formation.
         let target = |instance: &Term, value: Term| {
-            if !dependent {
+            if constant {
                 return motive.clone();
             }
             instance
@@ -257,17 +268,16 @@ impl Kernel {
             let mut hypotheses = vec![];
             for field in &ctor.fields {
                 let child = field.domain.named().0 == family.name;
-                if child && !dependent {
-                    // A fold gets the result instead of the child itself.
+                if constant && child {
                     exact(&self.take(&mut handler, &Explicit, &fresh())?, &motive)?;
-                } else {
-                    exact(
-                        &self.take(&mut handler, &field.mode, &field.var)?,
-                        &field.domain,
-                    )?;
-                    if child {
-                        hypotheses.push(target(&field.domain, field.var.clone()));
-                    }
+                    continue;
+                }
+                exact(
+                    &self.take(&mut handler, &field.mode, &field.var)?,
+                    &field.domain,
+                )?;
+                if child {
+                    hypotheses.push(target(&field.domain, field.var.clone()));
                 }
             }
             for ih in hypotheses {

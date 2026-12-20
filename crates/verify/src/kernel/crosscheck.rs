@@ -1,0 +1,465 @@
+//! Test-only producer for tests/formal/Crosscheck.lean. Emit data, never
+//! generated Lean code. Fail on unsupported terms instead of dropping cases.
+use super::*;
+use naktam_core::compact;
+use num_bigint::BigUint;
+use std::fmt::Write;
+
+fn encode(t: &Term, scope: &[Id]) -> String {
+    use naktam_core::term::Op::*;
+    t.canonical(scope)
+        .expect("outside logical core")
+        .into_iter()
+        .map(|op| match op {
+            Global(n @ ("Type" | "Prop" | "#Kind" | "Nat" | "#proof")) => n.to_string(),
+            Bound(i) => format!("v{i}"),
+            Literal(n) => n.to_string(),
+            Lam => "lam".into(),
+            Pi(Mode::Explicit) => "pi".into(),
+            Pi(Mode::Implicit) => "implicit".into(),
+            Pi(Mode::Evidence) => "evidence".into(),
+            Ann => "ann".into(),
+            App => "app".into(),
+            Equality => "eq".into(),
+            Transport => "transport".into(),
+            _ => panic!("outside Lean fragment: {op:?}"),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn judgment(out: &mut String, base: &Checker, t: &Term, a: &Term) -> bool {
+    assert!(t.closed() && a.closed());
+    let mut k = Kernel::new(base);
+    k.reserve(highest(t).max(highest(a))).unwrap();
+    let ok = k.classifier(a).and_then(|_| k.check(t, a)).is_ok();
+    writeln!(out, "check\t{ok}\t{}\t{}", encode(t, &[]), encode(a, &[])).unwrap();
+    ok
+}
+
+fn judgments(out: &mut String, base: &Checker) {
+    // Exercise actual elaborated definitions including the private #subst rule.
+    for name in ["cast", "transport", "rewrite"] {
+        assert!(judgment(
+            out,
+            base,
+            &base.defs[name],
+            &base.globals[name].ty
+        ));
+    }
+    let p = bundled(
+        r#"
+identity : {a : Type} -> a -> a
+identity = x => x
+second : (x : Nat) -> (y : Nat) -> Nat
+second = x => y => y
+family : (a : Type) -> a -> Prop
+family = a => x => x === x
+"#,
+    )
+    .unwrap();
+    let mut core = base.prelude_context();
+    core.elaborate(&p);
+    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
+    Kernel::new(base).recheck(&p, &core).unwrap();
+    for name in ["identity", "second", "family"] {
+        assert!(judgment(
+            out,
+            base,
+            &core.defs[name],
+            &core.globals[name].ty
+        ));
+    }
+    let lit = |x: u32| Nat(x.into());
+    let var = |i| Local(i, "x".into());
+    let lam = |i, b| Lam(i, "x".into(), Box::new(b));
+    let id = core.defs["identity"]
+        .clone()
+        .annotated(core.globals["identity"].ty.clone());
+    let eq = |x, y| call("=", [c("Nat"), x, y]);
+    let beta = lam(1, var(1)).app(lit(4));
+    let mut terms = vec![
+        c("Prop"),
+        c("Type"),
+        c("#Kind"),
+        c("Nat"),
+        c("#proof"),
+        lit(4),
+        lam(1, var(1)),
+        lam(1, lam(2, var(1))),
+        lam(1, lam(2, var(2))),
+        beta.clone(),
+        id.clone().app(c("Nat")).app(lit(4)),
+        id.app(c("Nat")).app(c("Nat")),
+        lam(1, lit(4)).app(lit(4).annotated(c("Type"))),
+    ];
+    let mut types = vec![
+        c("Prop"),
+        c("Type"),
+        c("#Kind"),
+        c("Nat"),
+        arrow(c("Nat"), c("Nat")),
+        eq(beta, lit(4)),
+        eq(lit(4), lit(5)),
+        eq(c("Nat"), c("Nat")),
+        core.globals["identity"].ty.clone(),
+    ];
+    for m in [Mode::Explicit, Mode::Implicit, Mode::Evidence] {
+        for a in [c("Type"), c("Nat"), eq(lit(4), lit(4))] {
+            types.push(Pi(
+                m.clone(),
+                1,
+                "x".into(),
+                Box::new(a),
+                Box::new(c("Nat")),
+            ));
+        }
+    }
+    terms.extend(types.iter().cloned());
+    for t in &terms {
+        for ty in &types {
+            judgment(out, base, t, ty);
+        }
+    }
+    for s in ["Type", "Prop", "#Kind"] {
+        for x in [c("Nat"), c("Prop")] {
+            let t = call(
+                "#subst",
+                [
+                    c("Type"),
+                    c("Nat"),
+                    x,
+                    c(s),
+                    lam(1, var(1)),
+                    c("#proof"),
+                    lit(3),
+                ],
+            );
+            judgment(out, base, &t, &c("Nat"));
+        }
+    }
+    // A free slot 2 in the replacement collides with a binder in the body.
+    for b in [
+        lam(2, var(1)),
+        lam(2, var(1).app(var(2))),
+        Pi(
+            Mode::Explicit,
+            2,
+            "x".into(),
+            Box::new(var(1)),
+            Box::new(eq(var(2), var(1))),
+        ),
+    ] {
+        for v in [var(2), lam(3, var(2)), lit(4)] {
+            let got = base.subst(&b, 1, &v);
+            writeln!(
+                out,
+                "subst\t{}\t{}\t{}",
+                encode(&b, &[2, 1]),
+                encode(&v, &[2]),
+                encode(&got, &[2])
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn certificates(out: &mut String, base: &Checker) {
+    use proof::{Proof, Side};
+    let mut k = Kernel::new(base);
+    let (_, x) = k.bind("x", &c("Nat"), false);
+    let zero = Nat(0u8.into());
+    let eq = |x, y| call("=", [c("Nat"), x, y]);
+    k.bind("p", &eq(x.clone(), zero.clone()), true);
+    for (name, p) in [
+        ("local", Proof::Local(1)),
+        ("bad", Proof::Local(0)),
+        ("refl", Proof::Refl),
+        (
+            "left",
+            Proof::Subst(Side::Left, Box::new(Proof::Local(1)), Box::new(Proof::Refl)),
+        ),
+        (
+            "right",
+            Proof::Subst(
+                Side::Right,
+                Box::new(Proof::Local(1)),
+                Box::new(Proof::Refl),
+            ),
+        ),
+    ] {
+        for a in [&x, &zero] {
+            for b in [&x, &zero] {
+                let goal = eq(a.clone(), b.clone());
+                let ok = k.proves(&p, &goal);
+                let Local(i, _) = x else { unreachable!() };
+                writeln!(out, "cert\t{ok}\t{name}\t{}", encode(&goal, &[i, 0])).unwrap();
+            }
+        }
+    }
+}
+
+fn rows(out: &mut String) {
+    // Include missing fields, relabeling, and right-biased replacement.
+    let row = |key: &str, value: u32| BTreeMap::from([(key.to_string(), value)]);
+    let text = |r: &BTreeMap<String, u32>| {
+        r.iter()
+            .map(|(k, v)| format!("{k}:{v}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let inputs = [
+        BTreeMap::new(),
+        row("a", 1),
+        row("b", 2),
+        BTreeMap::from([("a".into(), 3), ("b".into(), 4)]),
+    ];
+    for left in &inputs {
+        for right in &inputs {
+            let result = compact::overlay(left, right);
+            writeln!(
+                out,
+                "overlay\t{}\t{}\t{}",
+                text(left),
+                text(right),
+                text(&result)
+            )
+            .unwrap();
+        }
+        for src in ["a", "b", "c"] {
+            for dst in ["a", "b", "c"] {
+                let result = compact::select(left, src, dst);
+                writeln!(out, "copy\t{}\t{src}\t{dst}\t{}", text(left), text(&result)).unwrap();
+            }
+        }
+    }
+}
+
+fn coverage(out: &mut String, base: &Checker) {
+    let pat = |name: &str, args| Pattern {
+        name: name.into(),
+        span: 0..0,
+        constructor: name != "_",
+        args,
+    };
+    let wild = pat("_", vec![]);
+    let patterns = [
+        pat(compact::ZERO, vec![]),
+        pat(compact::SUCC, vec![wild.clone()]),
+        wild,
+    ];
+    for mask in 0..8 {
+        let mut arms = vec![];
+        let mut tags = String::new();
+        for (i, p) in patterns.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                arms.push((p.clone(), c("Nat")));
+                tags.push(['0', '1', '_'][i]);
+            }
+        }
+        let result = base.covered(&c("Nat"), &arms);
+        writeln!(out, "covered\t{result}\t{tags}").unwrap();
+    }
+}
+
+fn numbers(out: &mut String, base: &Checker) {
+    // Also exercise the actual conversion dispatcher and, where unary
+    // reduction fits the budget, the checked recursor bodies without it.
+    let mut reference = base.replay_context();
+    reference.arithmetic_laws = None;
+    let nz = Local(reference.id(), "nz".into());
+    let big = (BigUint::from(1u8) << 257usize) + 19u8;
+    for x in (0u32..=16).map(BigUint::from).chain([big.clone()]) {
+        for n in (0u32..=7).map(BigUint::from).chain([big.clone()]) {
+            for op in ["+", "-", "*"] {
+                let got = compact::calculate(op, &x, &n).unwrap();
+                let expr = call(op, [Nat(x.clone()), Nat(n.clone())]);
+                assert_eq!(base.nf(&expr), Nat(got.clone()));
+                if x.bits() <= 3 && n.bits() <= 3 {
+                    assert_eq!(reference.nf(&expr), Nat(got.clone()), "{expr}");
+                }
+                writeln!(out, "arith\t{op}\t{x}\t{n}\t{got}").unwrap();
+            }
+            for left in (0u32..=9)
+                .map(BigUint::from)
+                .chain([&big - 1u8, big.clone()])
+            {
+                let expr = call(
+                    compact::QUOTIENT,
+                    [
+                        Nat(x.clone()),
+                        Nat(n.clone()),
+                        nz.clone(),
+                        Nat(left.clone()),
+                    ],
+                );
+                let got = compact::quotient(&x, &n, &left);
+                assert_eq!(
+                    base.nf(&expr),
+                    got.clone().map(Nat).unwrap_or_else(|| expr.clone())
+                );
+                if x.bits() <= 3
+                    && n.bits() <= 3
+                    && left.bits() <= 3
+                    && let Some(v) = &got
+                {
+                    assert_eq!(reference.nf(&expr), Nat(v.clone()), "{expr}");
+                }
+                let got = got.map_or("none".into(), |v| v.to_string());
+                writeln!(out, "quot\t{x}\t{n}\t{left}\t{got}").unwrap();
+            }
+        }
+    }
+}
+
+// The result at a grandchild is two elements shorter. Compare both the
+// permutation and the dependent tail operation against plain Lean lists.
+fn vectors(base: &Checker) -> Checker {
+    let p = bundled(
+        r#"V : Nat -> Type
+V ::= { N : V 0; C : {n : Nat} -> Nat -> V n -> V (n + 1); }
+swap : {n : Nat} -> V n -> V n
+swap = \{ N => N; C x N => C x N; C x (C y xs) => C y (C x (swap xs)); }
+tail : {n : Nat} -> V (n + 1) -> V n
+tail = \{ C _ xs => xs; }"#,
+    )
+    .unwrap();
+    let env = base.checked_library(&p).unwrap();
+    for name in ["swap", "tail"] {
+        let body = &env.defs[name];
+        assert!(body.references_global("recV") && !body.references_global(name));
+        assert!(!body.any(&|t| matches!(t, Case(_))));
+    }
+    assert!(env.defs["tail"].references_global("transport"));
+    env
+}
+
+fn vector(out: &mut String, env: &Checker, digits: &[u8], input: &str) {
+    fn encode(mut v: &Term, len: usize) -> String {
+        let mut text = String::new();
+        for i in (0..len).rev() {
+            let ("C", [index, Nat(x), xs]) = v.named() else {
+                panic!("stuck vector: {v}")
+            };
+            assert_eq!(index, &Nat(i.into()));
+            text.push_str(&x.to_string());
+            v = xs;
+        }
+        assert_eq!(v, &c("N"));
+        text
+    }
+    let mut v = c("N");
+    for (i, x) in digits.iter().rev().enumerate() {
+        v = call("C", [Nat(i.into()), Nat((*x).into()), v]);
+    }
+    let len = digits.len();
+    let result = env.nf(&call("swap", [Nat(len.into()), v]));
+    let swapped = encode(&result, len);
+    let tail = if len == 0 {
+        String::new()
+    } else {
+        encode(
+            &env.nf(&call("tail", [Nat((len - 1).into()), result])),
+            len - 1,
+        )
+    };
+    writeln!(out, "vector\t{input}\t{swapped}\t{tail}").unwrap();
+}
+
+fn lists(out: &mut String, base: &Checker) {
+    let indexed = vectors(base);
+    // Exercise actual lowering, not a Rust copy of the history algorithm.
+    // Short tails deliberately overlap with the first pattern.
+    let program = bundled(
+        r"stride : List Nat -> Nat
+stride = \{
+  ListCons x (ListCons _ (ListCons _ rest)) => x + 10 * stride rest;
+  ListCons _ (ListCons y _) => y;
+  ListCons x _ => x;
+  ListNil => 0;
+}",
+    )
+    .unwrap();
+    let compiled = base.checked_library(&program).unwrap();
+    let body = &compiled.defs["stride"];
+    assert!(body.references_global("recList") && !body.references_global("stride"));
+    assert!(!body.any(&|t| matches!(t, Case(_))));
+    // Encode the outcome of the comparison at each position as a trit:
+    // false / true / stuck. Vary the shorter side and both empty cases.
+    let lam = |id, body| Lam(id, String::new(), Box::new(body));
+    let always = lam(1, lam(2, c("True")));
+    let step = lam(
+        1,
+        lam(
+            2,
+            call(
+                "+",
+                [
+                    Local(1, String::new()),
+                    call("*", [Nat(10u8.into()), Local(2, String::new())]),
+                ],
+            ),
+        ),
+    );
+    for len in 0..=4 {
+        for mut code in 0..3usize.pow(len) {
+            let digits: Vec<_> = (0..len)
+                .map(|_| {
+                    let n = (code % 3) as u8;
+                    code /= 3;
+                    n
+                })
+                .collect();
+            let input: String = digits.iter().map(|n| char::from(b'0' + n)).collect();
+            vector(out, &indexed, &digits, &input);
+            let xs = List(digits.iter().map(|n| Nat((*n).into())).collect());
+            let Nat(stride) = compiled.nf(&c("stride").app(xs.clone())) else {
+                panic!("stuck stride: {input}")
+            };
+            writeln!(out, "stride\t{input}\t{stride}").unwrap();
+            let fold = call(
+                "iterList",
+                [c("Nat"), c("Nat"), Nat(0u8.into()), step.clone(), xs],
+            );
+            let Nat(got) = base.nf(&fold) else {
+                panic!("stuck fold: {fold}")
+            };
+            writeln!(out, "fold\t{input}\t{got}").unwrap();
+            for count in 0..=5 {
+                for mode in ["worker", "length"] {
+                    let comparator = (mode == "length").then_some(&always);
+                    let result = compact::compare_pairs(
+                        digits.iter().copied(),
+                        std::iter::repeat_n(0, count),
+                        comparator,
+                        |v, _| {
+                            assert_eq!(mode, "worker");
+                            match v {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err(()),
+                            }
+                        },
+                    );
+                    let result = result.map_or("none".into(), |b| b.to_string());
+                    writeln!(out, "pairs\t{mode}\t{input}\t{count}\t{result}").unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "run through make crosscheck with the pinned Lean toolchain"]
+fn emit_formal_cases() {
+    let mut base = Checker::default();
+    base.prelude();
+    let mut out = String::new();
+    judgments(&mut out, &base);
+    certificates(&mut out, &base);
+    numbers(&mut out, &base);
+    lists(&mut out, &base);
+    rows(&mut out);
+    coverage(&mut out, &base);
+    std::fs::write(std::env::var_os("NAKTAM_FORMAL_CASES").unwrap(), out).unwrap();
+}

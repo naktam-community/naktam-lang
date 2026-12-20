@@ -1,0 +1,49 @@
+import Naktam
+import Lean
+
+open Naktam
+#print axioms Canonical.faithful
+#print axioms HasType.sub
+#print axioms check_sound
+#print axioms check_closed
+#print axioms Red.confluent
+#print axioms type_not_small
+#print axioms beta_preserves
+#print axioms preservation
+#print axioms regularity
+#print axioms small_product
+#print axioms Data.accepts_sound
+#print axioms Lists.fold_correct
+#print axioms Lists.loop_correct
+#print axioms Lists.length_pass
+#print axioms Evidence.sound
+#print axioms Evidence.trace_iff
+#print axioms Evidence.Run.expand
+#print axioms Arithmetic.compact_correct
+#print axioms Arithmetic.Expr.simplify_sound
+#print axioms Data.eliminate
+#print axioms Data.fold_node
+#print axioms Data.history_read
+#print axioms Data.Dependent.history_read
+#print axioms Data.ProofHistory.induction
+#print axioms Data.coverage
+#print axioms Data.select_compiled
+#print axioms Data.dispatch_node
+#print axioms Rows.Fits.overlay
+#print axioms erase_observation
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let mut count := 0
+  for (name, info) in env.constants do
+    let some idx := env.getModuleIdxFor? name | continue
+    unless `Naktam |>.isPrefixOf env.header.moduleNames[idx.toNat]! do continue
+    if info matches .axiomInfo _ then throwError "unexpected axiom {name}"
+    unless info matches .thmInfo _ | .defnInfo _ do continue
+    for dep in ← collectAxioms name do
+      unless [``propext, ``Quot.sound].contains dep do
+        throwError "{name} depends on {dep}"
+    count := count + 1
+  if count == 0 then throwError "no theorems audited"
+  logInfo m!"Audited {count} theorems and definitions in Naktam modules"

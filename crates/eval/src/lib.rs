@@ -6,7 +6,7 @@ use naktam_core::{
     Pattern, compact,
     term::{Id, Term as T},
 };
-use naktam_verify::{Elimination, Verified};
+use naktam_verify::{Elimination, Recursor, Verified};
 use num_bigint::BigUint;
 use serde::Serialize;
 use std::{
@@ -64,6 +64,7 @@ enum Value<'p> {
     Implicit(Box<Value<'p>>),
     Ctor(String, usize, Vec<Value<'p>>),
     Builtin(String, Vec<Value<'p>>),
+    Eliminator(&'p Recursor, Vec<Value<'p>>),
     // Number of erased arguments before the payload (supports partial use).
     Transport(usize),
     Drv(Ref),
@@ -132,7 +133,7 @@ struct Machine<'p> {
     globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
     host_layouts: BTreeMap<String, Vec<bool>>,
-    recursors: BTreeMap<String, naktam_verify::Recursor>,
+    recursors: BTreeMap<&'p str, &'p Recursor>,
     nodes: Vec<Derivation>,
 }
 fn boolean<'p>(b: bool) -> Value<'p> {
@@ -154,6 +155,18 @@ fn substitution_prefix(mut body: &T) -> Option<usize> {
         _ => None,
     }
 }
+// A flat match on recursive data is a recursor whose handlers discard
+// their hypotheses. Recognize that property on the checked lambda, not
+// via elaborator metadata. Failure to recognize it still computes the fold.
+fn ignores_argument(f: &Value<'_>, position: usize) -> bool {
+    let Closure(_, mut t) = *f else { return false };
+    for _ in 0..position {
+        let T::Lam(_, _, b) = t else { return false };
+        t = b;
+    }
+    matches!(t, T::Lam(i, _, b) if !b.free(*i))
+}
+
 fn matches_pattern<'p>(p: &Pattern, x: &Value<'p>, bindings: &mut Vec<Value<'p>>) -> bool {
     if !p.constructor {
         if p.name != "_" {
@@ -203,6 +216,9 @@ impl<'p> Machine<'p> {
         if !self.demand {
             return self.eval(env, term);
         }
+        Self::delay(env, term)
+    }
+    fn delay(env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
         // Forward an existing binding without building chains of indirections.
         if let T::Local(id, name) = term {
             return Ok(env
@@ -244,7 +260,7 @@ impl<'p> Machine<'p> {
     }
     fn eliminate(
         &mut self,
-        rec: &naktam_verify::Recursor,
+        rec: &Recursor,
         handlers: &[Value<'p>],
         value: Value<'p>,
     ) -> Result<Value<'p>> {
@@ -252,7 +268,15 @@ impl<'p> Machine<'p> {
         if let [base, step] = handlers {
             match value {
                 Nat(k) => {
-                    let mut acc = base.clone();
+                    if k == BigUint::default() {
+                        return self.force(base);
+                    }
+                    let step = self.force(step)?;
+                    if rec.kind == Elimination::Rec && ignores_argument(&step, 1) {
+                        let f = self.apply(step, Nat(k - 1u8))?;
+                        return self.apply(f, Erased);
+                    }
+                    let mut acc = self.force(base)?;
                     let mut i = BigUint::default();
                     while i < k {
                         let mut f = step.clone();
@@ -265,7 +289,17 @@ impl<'p> Machine<'p> {
                     return Ok(acc);
                 }
                 Seq(xs) => {
-                    let mut acc = base.clone();
+                    let Some(head) = xs.front() else {
+                        return self.force(base);
+                    };
+                    let step = self.force(step)?;
+                    if rec.kind == Elimination::Rec && ignores_argument(&step, 2) {
+                        let f = self.apply(step, head.clone())?;
+                        let tail = Seq(Rc::new(xs.iter().skip(1).cloned().collect()));
+                        let f = self.apply(f, tail)?;
+                        return self.apply(f, Erased);
+                    }
+                    let mut acc = self.force(base)?;
                     let mut tail = Rc::new(VecDeque::new());
                     for x in xs.iter().rev() {
                         let mut f = self.apply(step.clone(), x.clone())?;
@@ -289,7 +323,7 @@ impl<'p> Machine<'p> {
         else {
             bail!("invalid recursor branch")
         };
-        let mut handler = handlers[index].clone();
+        let mut handler = self.force(&handlers[index])?;
         let mut hypotheses = vec![];
         let mut j = 0;
         for field in fields.into_iter().skip(rec.implicit - 1) {
@@ -298,11 +332,11 @@ impl<'p> Machine<'p> {
                 continue;
             }
             if recursive.contains(&j) {
-                let child = self.eliminate(rec, handlers, field.clone())?;
                 if rec.kind == Elimination::Rec {
-                    handler = self.apply(handler, field)?;
-                    hypotheses.push(child)
+                    handler = self.apply(handler, field.clone())?;
+                    hypotheses.push(field)
                 } else {
+                    let child = self.eliminate(rec, handlers, field)?;
                     handler = self.apply(handler, child)?
                 }
             } else {
@@ -310,7 +344,12 @@ impl<'p> Machine<'p> {
             }
             j += 1;
         }
-        for ih in hypotheses {
+        for field in hypotheses {
+            let ih = if ignores_argument(&handler, 0) {
+                Erased
+            } else {
+                self.eliminate(rec, handlers, field)?
+            };
             handler = self.apply(handler, ih)?
         }
         Ok(handler)
@@ -362,16 +401,16 @@ impl<'p> Machine<'p> {
                 args.push(if hidden { Implicit(Box::new(x)) } else { x });
                 Ok(Ctor(c, k - 1, args))
             }
+            Eliminator(rec, mut args) => {
+                let end = rec.implicit + rec.branches.len();
+                if args.len() == end + rec.indices {
+                    return self.eliminate(rec, &args[rec.implicit..end], x);
+                }
+                args.push(x);
+                Ok(Eliminator(rec, args))
+            }
             Builtin(n, mut args) => {
                 args.push(x);
-                if let Some(rec) = self.recursors.get(&n).cloned() {
-                    let end = rec.implicit + rec.branches.len();
-                    if args.len() != end + rec.indices + 1 {
-                        return Ok(Builtin(n, args));
-                    }
-                    let value = args.pop().unwrap();
-                    return self.eliminate(&rec, &args[rec.implicit..end], value);
-                }
                 match (n.as_str(), args.as_slice()) {
                     ("linuxX86_64", [arity, functions]) => native::compile(self, arity, functions),
                     ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
@@ -481,21 +520,24 @@ impl<'p> Machine<'p> {
                     Ctor(n.clone(), layout.len(), vec![])
                 } else if n == "#subst" {
                     Transport(6)
-                } else if self.recursors.contains_key(n)
-                    || matches!(
-                        n.as_str(),
-                        "#nix.node"
-                            | "#nix.output"
-                            | "#row.copy"
-                            | "#row.overlay"
-                            | "linuxX86_64"
-                            | "imageChunks"
-                            | "#cmp.hasPrefix"
-                            | "#cmp.concat"
-                            | "#map.probe"
-                            | "#map.replace"
+                } else if let Some(rec) = self.recursors.get(n.as_str()) {
+                    Eliminator(
+                        rec,
+                        Vec::with_capacity(rec.implicit + rec.branches.len() + rec.indices),
                     )
-                {
+                } else if matches!(
+                    n.as_str(),
+                    "#nix.node"
+                        | "#nix.output"
+                        | "#row.copy"
+                        | "#row.overlay"
+                        | "linuxX86_64"
+                        | "imageChunks"
+                        | "#cmp.hasPrefix"
+                        | "#cmp.concat"
+                        | "#map.probe"
+                        | "#map.replace"
+                ) {
                     Builtin(n.clone(), vec![])
                 } else {
                     Erased
@@ -515,6 +557,12 @@ impl<'p> Machine<'p> {
                             .and_then(|layout| layout.get(args.len())) == Some(&false))
                     {
                         Erased
+                    } else if let Eliminator(rec, args) = &value
+                        && (rec.implicit..rec.implicit + rec.branches.len()).contains(&args.len())
+                    {
+                        // A flat match chooses one branch. Do not evaluate a
+                        // nullary handler (or a host call in it) before selection.
+                        Self::delay(env, x)?
                     } else if self.demand && matches!(value, Closure(_, T::Lam(..))) {
                         // Semicolon blocks elaborate to lambda applications.
                         self.bind(env, x)?
@@ -554,7 +602,7 @@ impl<'p> Machine<'p> {
             .recursors()
             .iter()
             .filter(|(_, rec)| rec.kind != Elimination::Induct)
-            .map(|(n, rec)| (n.clone(), rec.clone()))
+            .map(|(n, rec)| (n.as_str(), rec))
             .collect();
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {

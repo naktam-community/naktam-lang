@@ -57,8 +57,9 @@ square = Refl
 main = {{ same = cases ordinary == cases compact, large = (big + 1) * big - big * big }}"
     );
     let v = checked(&src).unwrap();
-    for op in ["+", "*", "-"] {
-        assert!(v.definitions()[op].references_global(op));
+    for op in ["+", "*", "-", "add", "multiply", "subtract"] {
+        assert!(!v.definitions()[op].references_global(op));
+        assert!(v.definitions()[op].references_global("recNat"));
     }
     assert!(!v.definitions().contains_key("subtractSelf"));
     assert_eq!(
@@ -91,13 +92,30 @@ main = {{ same = cases ordinary == cases fast, large = (big * big + 1) / big }}"
     );
     let v = checked(&src).unwrap();
     for name in ["#nat.quotient", "quotient"] {
-        assert!(v.definitions()[name].references_global(name));
+        assert!(!v.definitions()[name].references_global(name));
+        assert!(v.definitions()[name].references_global("recNat"));
         assert!(!v.host_layouts().contains_key(name));
     }
     assert_eq!(
         naktam_eval::evaluate(&v).unwrap(),
         "{ large = 1000000000000000000000000000000, same = True }"
     );
+}
+
+#[test]
+fn checked_laws_can_expose_dependent_functions_and_propositions() {
+    let src = r"Result : Nat -> Type
+Result = \{ NatZero => Nat -> Nat; NatSucc n => Nat; }
+f : (n : Nat) -> Result (n - n)
+f = n => x => x
+g : (n : Nat) -> Nat
+g = n => f n 4
+P : Nat -> Prop
+P = \{ NatZero => 0 === 0; NatSucc n => 0 === 1; }
+proof : (x : Nat) -> P (x - x)
+proof = x => Refl
+main = g 3";
+    assert_eq!(naktam_eval::evaluate(&checked(src).unwrap()).unwrap(), "4");
 }
 
 #[test]

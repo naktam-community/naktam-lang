@@ -1,0 +1,10 @@
+-- Even a large literal offset gets a single application of this theorem.
+-- The checker does not have to expand the offset into unary successors.
+cancelOffset : (k : Nat) -> (m : Nat) -> (n : Nat) -> (m + k === n + k) -> m === n
+cancelOffset = \{
+  NatZero => m => n => h => h;
+  NatSucc k => m => n => h => cancelOffset k m n (cancel (m + k) (n + k) h);
+}
+
+step : (m : Nat) -> (k : Nat) -> m + NatSucc k === NatSucc (m + k)
+step = m => k => Refl

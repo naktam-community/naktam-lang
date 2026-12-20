@@ -125,7 +125,20 @@ xs = W.Cons 4 (V.singleton 9)
 ys : V.Vec Nat 2
 ys = V.map Nat.succ xs
 main = [first ys, V.head (W.tail ys), W.foldVec 0 (x => n => x + n) ys]"#;
-    assert_eq!(eval(src), "[5, 10, 15]");
+    let v = check(src).unwrap();
+    assert!(v.definitions()["first"].references_global("#index.absurd"));
+    for suffix in [".head", ".tail"] {
+        let (name, body) = v
+            .definitions()
+            .iter()
+            .find(|(n, _)| n.ends_with(suffix))
+            .unwrap();
+        assert!(body.references_global("#index.absurd"), "{name}: {body}");
+        if suffix == ".tail" {
+            assert!(body.references_global("transport"));
+        }
+    }
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[5, 10, 15]");
     reject(
         &src.replace("ys : V.Vec Nat 2", "ys : V.Vec Nat 3"),
         "Type mismatch",

@@ -3,6 +3,12 @@
 use super::*;
 
 fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
+    reject_core(src, false, change, message)
+}
+
+// Keep the original pattern representation for mutation tests of the
+// compatibility path even when the elaborator could now eliminate it.
+fn reject_core(src: &str, keep_matches: bool, change: impl FnOnce(&mut Checker), message: &str) {
     let p = Program {
         export_refs: vec![],
         items: naktam_syntax::parse(src).unwrap().items,
@@ -12,6 +18,7 @@ fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
     };
     let mut core = Checker::default();
     core.prelude();
+    core.keep_matches = keep_matches;
     let (before, after) = (Kernel::new(&core), Kernel::new(&core));
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
@@ -199,11 +206,11 @@ fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
     let Lam(_, _, rest) = &mut **rest else {
         panic!()
     };
-    let Case(left) = &mut **rest else { panic!() };
-    let Case(right) = &mut left[0].1 else {
+    let App(_, args) = &mut **rest else { panic!() };
+    let App(_, right) = &mut args[2] else {
         panic!()
     };
-    right[0].1 = c("False");
+    right[2] = c("False");
     assert!(!list_comparison(body));
     assert_eq!(env.nf(&compare(c("#cmp.nat"), n.clone(), n)), c("False"));
     // The guard also calls the worker, so its changed base case matters.
@@ -424,8 +431,9 @@ fn checks_hidden_pattern_layout_coverage_and_branch_bodies() {
     let src = r"f : Option Nat -> Nat
 f = \{ None => 0; Some x => x; }";
     let corrupt = |edit: fn(&mut Vec<(Pattern, Term)>), msg| {
-        reject(
+        reject_core(
             src,
+            true,
             |core| {
                 let Case(arms) = core.defs.get_mut("f").unwrap() else {
                     unreachable!()
@@ -454,9 +462,10 @@ fn rechecks_decrease_on_the_executable_body() {
     replace("main = 1", c("main"), "missing signature");
     // Even an anonymous pattern retains a binder in the lowered tree.
     // A catch-all binds the whole scrutinee, not a strict subterm.
-    reject(
+    reject_core(
         r"f : Nat -> Nat
 f = \{ _ => 0; }",
+        true,
         |core| {
             let Case(arms) = core.defs.get_mut("f").unwrap() else {
                 panic!()
@@ -471,8 +480,9 @@ f = \{ _ => 0; }",
     let src = r"D ::= Z | S D
 f : D -> Nat
 f = \{ Z => 0; S x => 1; }";
-    reject(
+    reject_core(
         src,
+        true,
         |core| {
             let Case(arms) = core.defs.get_mut("f").unwrap() else {
                 unreachable!()
@@ -496,8 +506,9 @@ g : {a : Type} -> Tree a -> IsTree a -> Nat
 g = t => w => 0
 f : {a : Type} -> Tree a -> IsTree a -> Nat
 f = \{ Leaf => w => 0; Step x tail => \{ Nested => ignore (g x); }; }";
-    reject(
+    reject_core(
         src,
+        true,
         |core| {
             fn recur(t: &Term) -> Term {
                 if t == &c("g") {
@@ -717,6 +728,8 @@ fn computed_manifests_are_reduced_again_during_replay() {
 p : Requires ["ld", "cc"] tools
 p = evidence"#,
         |core| {
+            // Prime the elaborator cache explicitly, independent of hover collection.
+            assert!(matches!(core.nf(&c("tools")), List(_)));
             assert!(core.text_lists.borrow().contains_key("tools"));
             core.defs
                 .insert("tools".into(), List(vec![Text("ld".into())]));
@@ -909,7 +922,7 @@ fn list_replay_checks_each_theorem_domain_and_conclusion() {
     let k = Text("cc".into());
     let goal = call("Member", [k.clone(), List(vec![k])]);
     let proof = evidence::member(0);
-    assert!(proof.checks(&env, &goal));
+    assert!(Kernel::new(&env).proves(&proof, &goal));
     let original = env.globals["#list.here"].ty.clone();
     for pos in [0, 1, 2] {
         let mut ty = original.clone();
@@ -919,7 +932,7 @@ fn list_replay_checks_each_theorem_domain_and_conclusion() {
             _ => *binder(&mut ty, 1).1 = call("Member", [Text("as".into()), List(vec![])]),
         }
         env.globals.get_mut("#list.here").unwrap().ty = ty;
-        assert!(!proof.checks(&env, &goal));
+        assert!(!Kernel::new(&env).proves(&proof, &goal));
     }
 }
 
@@ -955,7 +968,7 @@ extendMark = x => xs => h => Refl",
             proofs: vec![],
         },
     ];
-    assert!(Proof::Chain(None, runs.clone()).checks(&env, &goal));
+    assert!(Kernel::new(&env).proves(&Proof::Chain(None, runs.clone()), &goal));
     for change in 0..6 {
         let mut bad = runs.clone();
         match change {
@@ -966,7 +979,7 @@ extendMark = x => xs => h => Refl",
             4 => bad[1].proofs.push(Proof::Refl),
             _ => bad[0].name = "Marked",
         }
-        assert!(!Proof::Chain(None, bad).checks(&env, &goal));
+        assert!(!Kernel::new(&env).proves(&Proof::Chain(None, bad), &goal));
     }
     // Ordinary explicit arguments are evidence only at a proposition.
     let program = bundled(
@@ -1619,8 +1632,9 @@ fn replay_checks_the_size_of_hidden_existentials_before_elimination() {
     let src = r"Box ::= { Pack : {a : Type} -> a -> Box; }
 get : Box -> Nat
 get = \{ Pack _ => 0; }";
-    reject(
+    reject_core(
         src,
+        true,
         |core| {
             let ty = arrow(c("Box"), c("Type"));
             core.signatures.insert("get".into(), ty.clone());
@@ -1682,8 +1696,9 @@ pick = \{ Known => 0; _ => 1; }
 one : 1 === 1
 one = Refl
 main = pick (Other one)";
-    reject(
+    reject_core(
         src,
+        true,
         |core| {
             // The first index solves m, but k - 1 = 0 is not invertible.
             // Other is inhabited, so replay still needs the fallback.
@@ -1710,8 +1725,9 @@ g : D 1 -> Nat
 g = \{ S x => 2; }";
     // S binds a fresh hidden predecessor in f, but it is forced to 0 in g.
     for (name, marker) in [("f", "_"), ("g", "#index")] {
-        reject(
+        reject_core(
             src,
+            true,
             |core| {
                 core.solutions.clear();
                 let body = core.defs.get_mut(name).unwrap();
@@ -1726,8 +1742,9 @@ g = \{ S x => 2; }";
             "incorrect pattern layout",
         );
     }
-    reject(
+    reject_core(
         src,
+        true,
         |core| {
             let Case(arms) = core.defs.get_mut("g").unwrap() else {
                 unreachable!()
@@ -1736,5 +1753,281 @@ g = \{ S x => 2; }";
             arms[0].0.args.clear();
         },
         "incompatible pattern indices",
+    );
+}
+
+#[test]
+fn streaming_replay_agrees_for_directed_equality_trees() {
+    use proof::{Proof, Side};
+    let mut env = Checker::default();
+    env.prelude();
+    let mut k = Kernel::new(&env);
+    let carrier = arrow(c("Type"), c("Type"));
+    let (_, x) = k.bind("x", &carrier, false);
+    let (_, y) = k.bind("y", &carrier, false);
+    let eq = |x: &Term, y: &Term| call("=", [carrier.clone(), x.clone(), y.clone()]);
+    k.bind("xy", &eq(&x, &y), true);
+    k.bind("yx", &eq(&y, &x), true);
+    let leaves = [
+        Proof::Refl,
+        Proof::Local(0),
+        Proof::Local(2),
+        Proof::Local(3),
+        Proof::Local(4),
+    ];
+    let mut accepted = 0;
+    for side in [Side::Left, Side::Right] {
+        for witness in &leaves {
+            for payload in &leaves {
+                let p = Proof::Subst(side, Box::new(witness.clone()), Box::new(payload.clone()));
+                for goal in [eq(&x, &x), eq(&x, &y), eq(&y, &x), eq(&y, &y)] {
+                    accepted += usize::from(k.proves(&p, &goal));
+                }
+            }
+        }
+    }
+    assert_eq!(accepted, 8);
+}
+
+#[test]
+fn folds_are_checked_constant_motive_adapters() {
+    let mut base = Checker::default();
+    base.prelude();
+    let src = r"Tree a ::= Leaf a | Fork (Tree a) Nat (Tree a)
+D : Nat -> Type
+D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
+count : {n : Nat} -> D n -> Nat
+count = foldD 0 (k => NatSucc k)
+result : count (S (S Z)) === 2
+result = Refl";
+    let env = base.checked_library(&bundled(src).unwrap()).unwrap();
+    for (fold, rec) in [
+        ("iterNat", "recNat"),
+        ("iterList", "recList"),
+        ("foldTree", "recTree"),
+        ("foldD", "recD"),
+    ] {
+        assert!(env.defs[fold].closed());
+        assert!(env.defs[fold].references_global(rec));
+        assert!(!env.defs[fold].references_global(fold));
+    }
+    // Use an asymmetric result to distinguish swapped children or payloads.
+    let n = |v: u8| Nat(v.into());
+    let leaf = |v| call("Leaf", [c("Nat"), n(v)]);
+    let tree = call("Fork", [c("Nat"), leaf(9), n(3), leaf(2)]);
+    let whole = call("foldTree", [c("Nat"), c("Nat"), c("leaf"), c("fork"), tree]);
+    let expected = call("fork", [call("leaf", [n(9)]), n(3), call("leaf", [n(2)])]);
+    assert_eq!(env.nf(&whole), expected);
+}
+
+#[test]
+fn fold_adapter_reuses_formation_of_stuck_dependent_fields() {
+    let src = r"T : Bool -> Type
+T = \{ True => Nat; False => Bool; }
+D ::= { Mk : (b : Bool) -> T b -> D; }
+f : D -> Nat
+f = foldD (b => x => 4)
+main = f (Mk True 7)";
+    let mut base = Checker::default();
+    base.prelude();
+    let env = base.checked_library(&bundled(src).unwrap()).unwrap();
+    assert_eq!(env.nf(&c("main")), Nat(4u8.into()));
+}
+
+#[test]
+fn translated_handlers_are_checked_without_a_self_binding() {
+    let src = r"len : List Nat -> Nat
+len = \{ ListNil => 0; ListCons x xs => NatSucc (len xs); }";
+    reject(
+        src,
+        |core| {
+            let App(head, args) = core.defs.get_mut("len").unwrap() else {
+                panic!()
+            };
+            assert_eq!(**head, c("recList"));
+            args[2] = c("True");
+        },
+        "expected Nat",
+    );
+    reject(
+        src,
+        |core| {
+            let App(_, args) = core.defs.get_mut("len").unwrap() else {
+                panic!()
+            };
+            args[2] = c("len").app(List(vec![]));
+        },
+        "recursion requires a matching lambda",
+    );
+}
+
+#[test]
+fn residual_recursion_cannot_escape_its_branch_guard() {
+    // The first arm has no fields at all. In particular its second match
+    // must not reopen the guard, even though the local depth is still zero.
+    let src = r"g : Nat -> Nat -> Nat
+g = x => y => x
+f : Nat -> Nat -> Nat
+f = \{ NatZero => \{ NatZero => 0; NatSucc k => g k 0; }; NatSucc x => n => f x n; }";
+    reject_core(
+        src,
+        true,
+        |core| {
+            let Case(arms) = core.defs.get_mut("f").unwrap() else {
+                panic!()
+            };
+            let Case(second) = &mut arms[0].1 else {
+                panic!()
+            };
+            let Lam(_, _, body) = &mut second[1].1 else {
+                panic!()
+            };
+            let App(head, _) = &mut **body else { panic!() };
+            **head = c("f");
+            core.recursive.insert("f".into(), 1);
+        },
+        "does not decrease",
+    );
+
+    let src = r"ignore : (Nat -> Nat) -> Nat
+ignore = h => 1
+f : Nat -> Nat
+f = \{ NatZero => 0; NatSucc x => f x; }";
+    reject_core(
+        src,
+        true,
+        |core| {
+            let Case(arms) = core.defs.get_mut("f").unwrap() else {
+                panic!()
+            };
+            let Lam(_, _, body) = &mut arms[1].1 else {
+                panic!()
+            };
+            **body = c("ignore").app(c("f"));
+        },
+        "unknown constant `f`",
+    );
+}
+
+#[test]
+fn history_slots_are_ordinary_checked_projections() {
+    reject(
+        include_str!("../../../../tests/descent.nk"),
+        |core| {
+            let route = &core.defs["route"];
+            assert!(!route.any(&|x| matches!(x, Case(_))));
+            fn corrupt(t: &Term) -> Term {
+                if let Proj(record, _) = t
+                    && matches!(**record, Local(..))
+                {
+                    return Proj(record.clone(), "absent".into());
+                }
+                t.map_children(corrupt)
+            }
+            core.defs.insert("route".into(), corrupt(route));
+        },
+        "missing field",
+    );
+}
+
+#[test]
+fn successor_handlers_cannot_assume_the_refined_index() {
+    let src = r"D : Nat -> Type
+D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
+prev : {n : Nat} -> D (n + 1) -> D n
+prev = \{ S x => x; }";
+    // Neither equality is reflexive inside the recursor's handler, even
+    // though the extra argument supplied at the call site is reflexivity.
+    for name in ["#index.absurd", "#index.cancel"] {
+        reject(
+            src,
+            |core| {
+                let body = &core.defs["prev"];
+                assert!(!body.any(&|x| matches!(x, Case(_))));
+                assert!(body.references_global(name));
+                fn corrupt(t: &Term, name: &str) -> Term {
+                    if t.named().0 == name {
+                        if name == "#index.cancel" {
+                            return c("#proof");
+                        }
+                        let [n, _, ty] = t.named().1 else { panic!() };
+                        return call(name, [n.clone(), c("#proof"), ty.clone()]);
+                    }
+                    t.map_children(|x| corrupt(x, name))
+                }
+                core.defs.insert("prev".into(), corrupt(body, name));
+            },
+            "cannot establish evidence",
+        );
+    }
+}
+
+#[test]
+fn dependent_history_rejects_the_wrong_existing_projection() {
+    reject(
+        include_str!("../../../../tests/dependent-descent.nk"),
+        |core| {
+            for name in ["make", "copy", "withProof"] {
+                let body = &core.defs[name];
+                assert!(!body.any(&|x| matches!(x, Case(_))));
+                assert!(!body.references_global(name));
+                assert!(!core.recursive.contains_key(name));
+            }
+            fn corrupt(t: &Term) -> Term {
+                if let Proj(record, key) = t
+                    && key == "#result[0]"
+                {
+                    // A real slot, but for the child rather than the grandchild.
+                    return Proj(record.clone(), "#result[]".into());
+                }
+                t.map_children(corrupt)
+            }
+            core.defs.insert("make".into(), corrupt(&core.defs["make"]));
+        },
+        "expected D",
+    );
+}
+
+#[test]
+fn proof_history_cannot_read_the_child_instead_of_the_grandchild() {
+    reject(
+        include_str!("../../../../tests/proof-descent.nk"),
+        |core| {
+            fn corrupt(t: &Term) -> Term {
+                if let Proj(record, key) = t
+                    && key == "#result[0]"
+                {
+                    return Proj(record.clone(), "#result[]".into());
+                }
+                t.map_children(corrupt)
+            }
+            let body = &core.defs["lengthProof"];
+            assert!(body.references_global("inductD"));
+            assert!(!body.any(&|t| matches!(t, Case(_))));
+            core.defs.insert("lengthProof".into(), corrupt(body));
+        },
+        "expected",
+    );
+}
+
+#[test]
+fn replay_rejects_a_wrong_offset_in_an_otherwise_valid_transport() {
+    reject(
+        include_str!("../../../../tests/offsets.nk"),
+        |core| {
+            fn corrupt(t: &Term) -> Term {
+                if let ("#index.cancelOffset", [_, m, n, eq]) = t.named() {
+                    return call(
+                        "#index.cancelOffset",
+                        [Nat(1u8.into()), m.clone(), n.clone(), eq.clone()],
+                    );
+                }
+                t.map_children(corrupt)
+            }
+            let body = &core.defs["back"];
+            assert!(body.references_global("#index.cancelOffset"));
+            core.defs.insert("back".into(), corrupt(body));
+        },
+        "expected",
     );
 }

@@ -48,7 +48,7 @@ weakenLess : (x : Nat) -> (y : Nat) -> Less x y -> AtMost x y
 weakenLess = x => y => weaken y x
 
 equalAtLeast : (x : Nat) -> (y : Nat) -> (x === y) -> AtLeast x y
-equalAtLeast = x => y => h => subst h (AtLeast x) Refl
+equalAtLeast = x => y => h => subst h (AtLeast x) (subtractSelf x)
 
 addLeft : (x : Nat) -> (y : Nat) -> Greater x 0 -> Greater (x + y) 0
 addLeft = x => \{
@@ -68,6 +68,9 @@ product = x => \{
   NatSucc n => hx => hy => addRight (x * n) x hx;
 }
 
+successorPositive : (n : Nat) -> Greater (NatSucc n) 0
+successorPositive = n => Refl
+
 -- A proof that a positive divisor is zero would inhabit every proposition.
 nonzero : (n : Nat) -> Greater n 0 -> (n === 0) -> (r : Prop) -> r
-nonzero = n => h => zero => subst zero positive h
+nonzero = n => h => zero => subst zero positive (subst (subtractZero n) positive h)

@@ -40,8 +40,15 @@ fn bind_all(args: &Telescope, tail: Term) -> Term {
 fn vars(xs: &Telescope) -> Vec<Term> {
     xs.iter().map(|(_, i, n, _)| Local(*i, n.clone())).collect()
 }
+pub(super) fn lambdas(vars: impl DoubleEndedIterator<Item = Term>, body: Term) -> Term {
+    vars.rev().fold(body, |body, var| {
+        let Local(id, name) = var else { unreachable!() };
+        Lam(id, name, Box::new(body))
+    })
+}
+
 impl Elimination {
-    pub(super) const ALL: [Self; 3] = [Self::Fold, Self::Rec, Self::Induct];
+    pub(super) const ALL: [Self; 3] = [Self::Rec, Self::Induct, Self::Fold];
 
     pub(super) fn name(self, n: &str) -> String {
         let prefix = match self {
@@ -269,18 +276,59 @@ impl Checker {
                 )));
             }
             self.global(&name, ty, Some(span.clone()));
-            self.recursors.insert(
-                name,
-                Recursor {
-                    branches,
-                    implicit: telescope.len() + 1,
-                    indices: indices.len(),
-                    kind,
-                },
-            );
+            let layout = Recursor {
+                branches,
+                implicit: telescope.len() + 1,
+                indices: indices.len(),
+                kind,
+            };
+            if kind == Elimination::Fold {
+                self.defs
+                    .insert(name.clone(), self.fold_adapter(n, &layout));
+            }
+            self.recursors.insert(name, layout);
         }
         Ok(())
     }
+    // A fold is a recursor with a constant motive. Keep *all* field slots
+    // while constructing the handler, including hidden indices. Replace
+    // recursive fields in place with the hypotheses appended by rec.
+    pub(super) fn fold_adapter(&self, family: &str, layout: &Recursor) -> Term {
+        let fresh = || Local(self.id(), String::new());
+        let vars = |n: usize| (0..n).map(|_| fresh()).collect::<Vec<_>>();
+        let params = vars(layout.implicit - 1);
+        let result = fresh();
+        let handlers = vars(layout.branches.len());
+        let values = vars(layout.indices + 1);
+        let motive = lambdas(vars(values.len()).into_iter(), result.clone());
+        let mut body = call(&Elimination::Rec.name(family), params.clone()).app(motive);
+        for ((ctor, _), handler) in layout.branches.iter().zip(&handlers) {
+            let slots = &self.constructors[ctor][params.len()..];
+            let fields = vars(slots.len());
+            let mut ih = vec![];
+            let mut branch = handler.clone();
+            for (slot, field) in slots.iter().zip(&fields) {
+                branch = if *slot == Slot::Child {
+                    let h = fresh();
+                    ih.push(h.clone());
+                    branch.app(h)
+                } else {
+                    branch.app(field.clone())
+                };
+            }
+            body = body.app(lambdas(fields.into_iter().chain(ih), branch));
+        }
+        body = values.iter().cloned().fold(body, Term::app);
+        lambdas(
+            params
+                .into_iter()
+                .chain([result])
+                .chain(handlers)
+                .chain(values),
+            body,
+        )
+    }
+
     pub(super) fn is_constructor(&self, v: &Term) -> bool {
         matches!(v, Nat(_) | List(_))
             || self.successor(v).is_some()
@@ -353,11 +401,20 @@ impl Checker {
         }
         None
     }
-    pub(super) fn reduce_recursor(&self, n: &str, args: &[Term]) -> Option<Term> {
-        let rec = self.recursors.get(n)?;
-        let value = args.last()?;
+    pub(super) fn reduce_recursor(
+        &self,
+        n: &str,
+        rec: &Recursor,
+        args: &[Term],
+        value: &Term,
+    ) -> Option<Term> {
+        if rec.kind == Elimination::Fold {
+            // Only the evaluator uses the fused layout. Conversion unfolds
+            // the ordinary checked adapter, including at partial application.
+            return None;
+        }
         let handlers = rec.implicit + rec.branches.len();
-        if args.len() != handlers + rec.indices + 1 {
+        if args.len() != handlers + rec.indices {
             return None;
         }
         let (k, xs) = self.constructor(value, args.first())?;
@@ -366,6 +423,14 @@ impl Checker {
         if xs.len() != slots.len() {
             return None;
         }
+        // Beta-reduce literal handlers before forcing the hypotheses. An
+        // IH returning a function (e.g. quotient's countdown worker) may
+        // occur in several alternative arms; expanding its entire body
+        // before choosing an arm would duplicate the recursion tree.
+        let apply = |f: Term, x: Term| match f {
+            Lam(id, _, body) => self.subst(&body, id, &x),
+            f => f.app(x),
+        };
         let mut handler = args[rec.implicit + index].clone();
         // Only indexed children need the constructor telescope. Keep later
         // fields bound so substitution cannot rewrite earlier arguments.
@@ -391,24 +456,17 @@ impl Checker {
                         sub = sub.app(index.clone());
                     }
                 }
-                let sub = sub.app(x.clone());
-                if rec.kind != Elimination::Fold {
-                    handler = handler.app(x.clone());
-                    ih.push(sub)
-                } else {
-                    handler = handler.app(sub)
-                }
-            } else {
-                handler = handler.app(x.clone())
+                ih.push(sub.app(x.clone()));
             }
+            handler = apply(handler, x.clone());
         }
         if matches!(telescope, Some(Pi(..))) {
             return None;
         }
-        Some(ih.into_iter().fold(handler, Term::app))
+        Some(ih.into_iter().fold(handler, apply))
     }
 
-    fn successor<'a>(&self, v: &'a Term) -> Option<&'a Term> {
+    pub(super) fn successor<'a>(&self, v: &'a Term) -> Option<&'a Term> {
         let (x, k) = self.offset(v)?;
         (*k == 1u8.into()).then_some(x)
     }
@@ -533,94 +591,6 @@ impl Checker {
         }
         Ok((Case(cases), expected.unwrap().clone()))
     }
-    // Check the actual elaborated calls. In particular, implicit arguments and
-    // lambdas have no surface syntax and can shadow names in a source pattern.
-    pub(super) fn structural(
-        &self,
-        name: &str,
-        source: Option<&Expr>,
-        value: &Term,
-    ) -> Result<usize> {
-        let mut body = value;
-        let mut index = 0;
-        while let Lam(_, _, next) = body {
-            index += 1;
-            body = next;
-        }
-        let Case(arms) = body else {
-            return Err(Diagnostic::new(
-                source.and_then(|e| e.span.clone()),
-                "recursion requires a matching lambda on the decreasing parameter",
-            ));
-        };
-        let mut source = source;
-        while let Some(E::Lambda(_, _, next)) = source.map(|e| &e.kind) {
-            source = Some(next);
-        }
-        for (j, (pat, rhs)) in arms.iter().enumerate() {
-            let mut smaller = BTreeSet::new();
-            let mut body = rhs;
-            // The pattern was checked against the decreasing parameter.
-            // A catch-all binds the parameter itself, never a child.
-            self.pattern_locals(pat, pat.constructor, &mut body, &mut smaller)?;
-            if !decreases(body, name, index, &smaller) {
-                let at = match source.map(|e| &e.kind) {
-                    Some(E::Match(arms)) => arms.get(j).and_then(|(_, e)| e.span.clone()),
-                    _ => source.and_then(|e| e.span.clone()),
-                };
-                return Err(Diagnostic::new(
-                    at,
-                    "recursive call does not decrease structurally",
-                ));
-            }
-        }
-        Ok(index)
-    }
-
-    // Selection feeds a branch one lambda argument per binding, in pattern
-    // order (including hidden indices). Follow only recursive constructor edges.
-    fn pattern_locals<'a>(
-        &self,
-        pat: &Pattern,
-        follow: bool,
-        body: &mut &'a Term,
-        ids: &mut BTreeSet<Id>,
-    ) -> Result<()> {
-        if !pat.constructor {
-            if pat.name != "_" {
-                let Lam(id, _, next) = *body else {
-                    return Err(Diagnostic::new(pat.span.clone(), "missing pattern binder"));
-                };
-                if follow {
-                    ids.insert(*id);
-                }
-                *body = next;
-            }
-            return Ok(());
-        }
-        let slots = &self.constructors[&pat.name];
-        if slots.len() != pat.args.len() {
-            return Err(Diagnostic::new(
-                pat.span.clone(),
-                "incorrect pattern layout",
-            ));
-        }
-        for (child, slot) in pat.args.iter().zip(slots) {
-            self.pattern_locals(child, follow && *slot == Slot::Child, body, ids)?;
-        }
-        Ok(())
-    }
-}
-
-fn decreases(t: &Term, name: &str, index: usize, smaller: &BTreeSet<Id>) -> bool {
-    let (head, args) = t.split();
-    if matches!(head, Const(n) if n == name) {
-        return matches!(args.get(index), Some(Local(i, _)) if smaller.contains(i))
-            && args.iter().all(|x| decreases(x, name, index, smaller));
-    }
-    let mut ok = true;
-    t.children(|x| ok = ok && decreases(x, name, index, smaller));
-    ok
 }
 
 #[cfg(test)]
@@ -653,7 +623,7 @@ Tree ::= {
             [c("P"), c("leaf"), c("node"), outer.clone(), child.clone()],
         );
         assert_eq!(
-            env.reduce_recursor("recTree", &args),
+            env.reduce_recursor("recTree", &env.recursors["recTree"], &args[..4], &args[4]),
             Some(call("node", [outer, j, child, ih]))
         );
     }

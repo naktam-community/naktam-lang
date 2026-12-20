@@ -66,11 +66,15 @@ impl Checker {
     }
 
     pub(super) fn form(&mut self, e: &Expr) -> Result<Term> {
+        self.formation(e).map(|(value, _)| value)
+    }
+    pub(super) fn formation(&mut self, e: &Expr) -> Result<Judgment> {
         let (value, ty) = self.judge(e, None)?;
-        if !matches!(self.nf(&ty).named(), ("Type" | "Prop" | "#Kind", [])) {
+        let sort = self.nf(&ty);
+        if !matches!(sort.named(), ("Type" | "Prop" | "#Kind", [])) {
             return Err(self.error(e, format!("expected a type, found {ty}")));
         }
-        Ok(self.zonk(&value))
+        Ok((self.zonk(&value), sort))
     }
     pub(super) fn check(&mut self, e: &Expr, ty: &Term) -> Result<Term> {
         self.judge(e, Some(ty)).map(|j| j.0)
@@ -91,16 +95,28 @@ impl Checker {
         let mark = self.locals.len();
         // A visible binder already exposes its domain. Keep that domain
         // typed: it may later supply an implicit argument for an operation.
+        let original = expected;
         let expected = expected.map(|t| {
             if matches!(t, Pi(..)) {
                 self.zonk(t)
             } else {
-                self.nf(t)
+                self.simplify(t)
             }
         });
         let result = self.infer(e, expected.as_ref());
         self.locals.truncate(mark);
-        let (v, ty) = result?;
+        let (mut v, ty) = result?;
+        // Use the original goal, before compatibility simplification has
+        // removed the operation that a checked arithmetic theorem proves.
+        if let Certificate(id) = v
+            && matches!(self.certificates.get(&id), Some(proof::Proof::Refl))
+            && let Some(goal) = original
+            && matches!(goal.named(), ("=", [Const(n), _, _]) if n == "Nat")
+            && let Some(proof) = self.law_witness(&self.nf(goal))
+        {
+            self.certificates.remove(&id);
+            v = proof;
+        }
         if let Some(want) = &expected
             && !self.unify(&ty, want)
         {
@@ -281,7 +297,7 @@ impl Checker {
             E::Field(r, k) => return self.project(e, r, k),
             E::Lookup(r, k) => {
                 let map = self.judge(r, None)?;
-                if self.nf(&map.1).named().0 != "KnownMap" {
+                if self.simplify(&map.1).named().0 != "KnownMap" {
                     return Err(self.error(r, "lookup expects a package set or known map"));
                 }
                 let key = self.check(k, &c("Text"))?;
@@ -296,7 +312,7 @@ impl Checker {
                         // synthesized proofs, for example, erase to #proof.
                         (call("=", [ty, x, y]), c("Prop"))
                     } else {
-                        let eq = comparison(&self.nf(&ty)).ok_or_else(|| {
+                        let eq = comparison(&self.simplify(&ty)).ok_or_else(|| {
                             self.error(e, "computational equality is not defined at this type")
                         })?;
                         let test = eq.app(x).app(y);
@@ -330,7 +346,7 @@ impl Checker {
         if matches!(ty, Pi(..)) {
             return ty;
         }
-        let reduced = self.nf(&ty);
+        let reduced = self.simplify(&ty);
         if matches!(reduced, Pi(..)) {
             reduced
         } else {
@@ -459,7 +475,7 @@ impl Checker {
                     && !args.is_empty() =>
             {
                 let (value, ty) = self.judge(args[0], None)?;
-                let (op, signature) = self.pair_operation(n, &self.nf(&ty), e)?;
+                let (op, signature) = self.pair_operation(n, &self.simplify(&ty), e)?;
                 let Pi(Mode::Explicit, id, _, domain, result) = signature else {
                     return Err(self.error(e, "invalid projection signature"));
                 };

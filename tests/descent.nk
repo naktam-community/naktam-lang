@@ -1,0 +1,17 @@
+-- Child numbers skip the hidden type, payload and middle natural.
+Tree ::= { Leaf : Nat -> Tree; Node : {a : Type} -> a -> Tree -> Nat -> Tree -> Tree; }
+route : Nat -> Tree -> Nat
+route = acc => \{
+  Leaf n => acc + n;
+  Node _ (Node _ _ _ (Node _ _ _ right)) _ other =>
+    route (NatSucc acc) right + route acc other;
+  Node _ (Node _ left _ _) _ _ => route (acc + 2) left;
+  Node _ (Leaf n) _ _ => acc + n;
+}
+small = Node True (Leaf 2) 60 (Leaf 3)
+medium = Node "tag" small 70 (Leaf 4)
+large = Node 0 (Node True (Leaf 8) 80 small) 90 (Leaf 5)
+results = [route 10 small, route 10 medium, route 10 large]
+check : results === [12, 14, 29]
+check = Refl
+main = results
