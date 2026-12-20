@@ -31,13 +31,26 @@ tree = {
   }]
 }
 
--- GCC 15+ needs prototypes (the two edits from which's gcc15.patch).
-which = override (S.plan Src.which) {
-  parallel = True,
-  edits = [
-    File.Replace (Path.file Path.work "getopt.c") "char *getenv();" "char *getenv(const char*);",
-    File.Replace (Path.file Path.work "getopt.h") "extern int getopt();" "extern int getopt(int, char * const [], const char *);",
-  ],
+-- On this glibc target getopt_long is supplied by libc. Upstream's two
+-- fallback translation units would be empty; neither GCC patch is needed.
+which = {
+  src = S.nativeSource Src.which;
+  version = S.version src;
+  features = L.map C.Define ["STDC_HEADERS", "HAVE_UNISTD_H", "HAVE_STDLIB_H", "HAVE_STRING_H",
+    "HAVE_PWD_H", "HAVE_GETPW_DECLS", "HAVE_GETPWENT", "HAVE_GETPWNAM", "HAVE_GETPWUID",
+    "HAVE_GETCWD", "HAVE_SYSCONF", "HAVE_GETGROUPS", "HAVE_EACCESS", "NEED_XMALLOC"];
+  cc = Linux.gcc (override C.defaults {
+    standard = C.GNU23, flags = ["-g", "-O2"],
+    definitions = L.append features [C.DefineAs "GETGROUPS_T" "gid_t", C.DefineAs "VERSION" "\"${version}\""],
+  });
+  compile = stem => C.compile cc (C.Unit Path.work stem);
+  exe = C.link cc (Path.executable Path.work "which") (compile "bash") [compile "which", compile "tilde"] [];
+  share = Path.dir Path.output "share";
+  doc = name => dir => { source = Path.file Path.work name, destination = Path.file dir name };
+  S.native src exe [
+    Native.Manual (doc "which.1" (Path.dir (Path.dir share "man") "man1")),
+    Native.Copy (doc "which.info" (Path.dir share "info")),
+  ]
 }
 
 -- Use the release's man page instead of regenerating it with Perl.
@@ -90,7 +103,7 @@ build = (tools : S.NativeTools) => {
   {
     hello = S.output (S.build tools hello),
     tree = S.output (S.buildNative runtime tree),
-    which = S.output (S.build tools which),
+    which = S.output (S.buildNative runtime which),
     gnused = S.output (S.build tools gnused),
     gnum4 = S.output (S.build tools (gnum4 tools.bash)),
     lzip = S.output lzipPkg,

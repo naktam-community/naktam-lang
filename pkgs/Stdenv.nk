@@ -252,7 +252,7 @@ build = tools => spec => {
   Interface = Interface, interface = interface, header = header,
   LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
-  NativeSource = NativeSource, nativeSource = nativeSource,
+  NativeSource = NativeSource, nativeSource = nativeSource, version = version,
   NativePlan = NativePlan, native = native, buildNative = buildNative,
   runtime = runtime, NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,

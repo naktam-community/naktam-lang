@@ -162,7 +162,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     let nodes = graph["nodes"].as_array().unwrap();
     let node = |name: &str| &nodes[exports[name]["Node"].as_u64().unwrap() as usize];
     assert_eq!(exports["default"], exports["hello"]);
-    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1 + 5);
+    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1 + 6);
     let runtime = nodes
         .iter()
         .position(|n| n["name"] == "naktam-runtime")
@@ -193,7 +193,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         let builder = node(name)["builder"].as_array().unwrap();
         let native = matches!(
             name.as_str(),
-            "tree" | "zlib" | "libogg" | "xxhash" | "libdeflate"
+            "tree" | "which" | "zlib" | "libogg" | "xxhash" | "libdeflate"
         );
         if native {
             let program = &nodes[builder[0]["Output"]["Node"].as_u64().unwrap() as usize];
@@ -325,6 +325,10 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
     assert_eq!(code("tree").matches("write_bytes(output").count(), 1);
+    let which = native_args("which");
+    assert_eq!(which.iter().filter(|a| *a == "-std=gnu23").count(), 3);
+    assert!(which.iter().any(|a| a == r#"-DVERSION="2.25""#));
+    assert!(!which.iter().any(|a| a.contains("getopt")));
     let ogg = native_args("libogg");
     assert_eq!(ogg.iter().filter(|a| *a == "-fPIC").count(), 2);
     assert_eq!(ogg.iter().filter(|a| *a == "-D_V_SELFTEST").count(), 2);
@@ -369,7 +373,7 @@ fn entire_catalog_needs_only_bash_and_stdenv() {
         String::from_utf8_lossy(&result.stderr)
     );
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(full["nodes"].as_array().unwrap().len(), 32);
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 33);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
     for entry in ["tree.nk", "zlib.nk"] {
         let selected = graph(entry, &["bash", "stdenv"]);

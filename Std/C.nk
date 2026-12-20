@@ -5,11 +5,11 @@
 
 -- The driver is resolved in the build environment. Its declared target
 -- is preserved through compilation and checked again when linking.
-Standard ::= { C99 : Standard; C11 : Standard; C17 : Standard; GNU11 : Standard; GNU17 : Standard; }
+Standard ::= { C99 : Standard; C11 : Standard; C17 : Standard; GNU11 : Standard; GNU17 : Standard; GNU23 : Standard; }
 Definition ::= { Define : Text -> Definition; DefineAs : Text -> Text -> Definition; }
 
 standardFlag : Standard -> Text
-standardFlag = \{ C99 => "-std=c99"; C11 => "-std=c11"; C17 => "-std=c17"; GNU11 => "-std=gnu11"; GNU17 => "-std=gnu17"; }
+standardFlag = \{ C99 => "-std=c99"; C11 => "-std=c11"; C17 => "-std=c17"; GNU11 => "-std=gnu11"; GNU17 => "-std=gnu17"; GNU23 => "-std=gnu23"; }
 
 defineFlag : Definition -> Text
 defineFlag = \{ Define key => "-D${key}"; DefineAs key value => "-D${key}=${value}"; }
@@ -152,7 +152,7 @@ commands : {target : T.Platform} -> Executable target -> List (Process.Command P
 commands = exe => Task.flatten (schedule exe)
 
 {
-  Standard = Standard, C99 = C99, C11 = C11, C17 = C17, GNU11 = GNU11, GNU17 = GNU17,
+  Standard = Standard, C99 = C99, C11 = C11, C17 = C17, GNU11 = GNU11, GNU17 = GNU17, GNU23 = GNU23,
   Definition = Definition, Define = Define, DefineAs = DefineAs,
   Options = Options, defaults = defaults, Compiler = Compiler, compiler = compiler,
   Relocation = Relocation, Ordinary = Ordinary, PIC = PIC, Code = Code,

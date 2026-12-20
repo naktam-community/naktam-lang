@@ -61,7 +61,7 @@ def compare_sources(direct, upstream, pins):
     if len(tools) != len(expected_tools) or set(tools) != expected_tools:
         raise SystemExit(f'unexpected native tool manifest: {tools}')
     programs = set()
-    for name in ('tree', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
+    for name in ('tree', 'which', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
         drv = data[Path(direct[name]).name]
         root = inputs[runtime]['env']['out']
         program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
@@ -154,11 +154,29 @@ def smoke(drvs, results, cmake_drv):
     if run(['env', 'LC_ALL=C', packages['hello'] / 'bin/hello']).strip() != 'Hello, world!':
         raise SystemExit('unexpected greeting')
     # A missing compiler-wrapper target marker silently disables hardening.
-    for name, file in [('tree', 'bin/tree'), ('zlib', 'lib/libz.so'), ('libogg', 'lib/libogg.so'),
+    for name, file in [('tree', 'bin/tree'), ('which', 'bin/which'), ('zlib', 'lib/libz.so'),
+                       ('libogg', 'lib/libogg.so'),
                        ('xxhash', 'bin/xxhsum'), ('libdeflate', 'bin/libdeflate-gzip')]:
         elf = run(['readelf', '-l', '-d', packages[name] / file])
         if 'GNU_RELRO' not in elf or 'BIND_NOW' not in elf:
             raise SystemExit(f'{name}: missing ELF hardening')
+    which = packages['which'] / 'bin/which'
+    with TemporaryDirectory() as tmp:
+        # A space in PATH is part of the directory, not an argument separator.
+        dirs = [Path(tmp) / name for name in ('first match', 'not-executable', 'last')]
+        for directory in dirs:
+            directory.mkdir()
+            file = directory / 'probe'
+            file.touch(mode=0o644)
+            if directory != dirs[1]:
+                file.chmod(0o755)
+        search = 'PATH=' + ':'.join(map(str, dirs))
+        found = run(['env', search, which, '--all', 'probe']).splitlines()
+        if found != [str(dirs[i] / 'probe') for i in (0, 2)]:
+            raise SystemExit(f'which: unexpected executable search results: {found}')
+    for doc in ('info/which.info', 'man/man1/which.1.gz'):
+        if not (packages['which'] / 'share' / doc).is_file():
+            raise SystemExit(f'which: missing {doc}')
     tree_bin = packages['tree'] / 'bin'
     listing = json.loads(run([tree_bin / 'tree', '-J', '--noreport', tree_bin]))
     if listing[0]['contents'] != [{'type': 'file', 'name': 'tree'}]:

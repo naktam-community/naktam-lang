@@ -61,7 +61,7 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, five compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, six compiled builders and one shared runtime**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
 [inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
@@ -77,12 +77,13 @@ libpng = zlib => override (S.plan Src.libpng) {
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z` and the declared headers must include both files, in any order. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Eight packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `zlib`, `libogg`, `xxhash` and `libdeflate` use the native C plans below. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Seven packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `which`, `zlib`, `libogg`, `xxhash` and `libdeflate` use the native C plans below. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
 | `tree` | Typed C compilation, linking and installation without Make or `genericBuild` |
-| `hello`, `which`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
+| `which` | Native GNU C23 build with glibc’s `getopt_long`, three translation units and the release manual and Info file |
+| `hello`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
 | `lzip`, `ed` | A `.tar.lz` source requires `Artifact Program "lzip"`; unpacking adds the native tool dependency |
 | `zlib`, `libpng`, `libdeflate` | One native static/shared build of `zlib`, propagated by `libpng` and used only by test code in `libdeflate` |
 | `libogg`, `libvorbis` | Native shared-only library, required Ogg headers and propagation of `libogg` |
@@ -208,7 +209,7 @@ Example local measurements at `9f18225` (before the typed process adapter) on a 
 | Warm store by derivation path, all 13 | 26 ms | 27 ms |
 | Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
 
-`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (32 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` does not build the native runtime.
+`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the runtime and compiled builders (33 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` does not build the native runtime.
 
 ## Minimal grammar
 
