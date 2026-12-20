@@ -54,6 +54,23 @@ erase a bogus ascription) or run evidence search on normalized indices (whose
 original guards were checked in the constructor's scope). This validates the
 generated signatures, not the metatheory of the elimination rule itself.
 
+### Matching and coverage
+
+The [index rules](src/indices.rs) are shared by both passes. They can read
+types and allocate fresh identities, but do not call the elaborator's
+[unifier](src/infer/unify.rs). Only fresh hidden fields and representatives
+of refinable indices can be assigned. Repeated occurrences share a single
+representative, and every assignment must point backwards in scope.
+Inversion descends through injective heads and cancels known additive
+offsets, not subtraction or arbitrary function applications.
+
+The elaborator lowers source patterns. Replay instead walks the submitted
+slots against the checked constructor telescope, substitutes actual fields in
+order, distinguishes forced arguments from fresh hidden binders, and checks
+the resulting indices against the branch domain. Coverage excludes only
+proved clashes. If inversion fails, the constructor remains a coverage
+obligation and no partial substitution is used to prune nested branches.
+
 ### Dependent pairs
 
 The prelude links [one pair declaration](src/pairs.nk) in four private
@@ -124,7 +141,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | --- | --- |
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
-| Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, pattern refinement, coverage and structural decrease still use [shared rules](src/inductive.rs). |
+| Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |

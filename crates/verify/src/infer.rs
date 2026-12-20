@@ -1,5 +1,7 @@
 use super::*;
 
+mod unify;
+
 // Independent arguments may be checked out of order, but the executable
 // application is always assembled in source order (including implicits).
 enum Argument<'a> {

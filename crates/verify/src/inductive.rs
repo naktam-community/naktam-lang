@@ -392,135 +392,8 @@ fn successor(v: &Term) -> Option<&Term> {
     }
 }
 
-struct View {
-    fields: Vec<(Id, Term)>,
-    value: Term,
-    compatible: bool,
-    hidden: BTreeMap<usize, (Id, Term)>,
-    refinements: Vec<(Id, Term)>,
-}
 impl Checker {
-    // Only a provable constructor/index clash removes a coverage obligation. A
-    // failed unification on a neutral index is not evidence of impossibility.
-    fn disjoint(&self, a: &Term, b: &Term) -> bool {
-        match (a, b) {
-            (Nat(x), Nat(y)) => x != y,
-            (Nat(x), y) | (y, Nat(x)) => matches!(y.named(),("+",[_,Nat(k)]) if x<k),
-            (Text(x), Text(y)) => x != y,
-            _ => {
-                let (f, xs) = a.named();
-                let (g, ys) = b.named();
-                if self.arities.contains_key(f) && self.arities.contains_key(g) && f != g {
-                    return true;
-                }
-                f == g
-                    && self.families.contains_key(f)
-                    && xs.iter().zip(ys).any(|(x, y)| self.disjoint(x, y))
-            }
-        }
-    }
-    // Inference may *choose* an argument that makes two expressions equal.
-    // In a pattern we must instead prove that every matching constructor has
-    // that argument. Only invert injective heads, never arbitrary applications
-    // (e.g. n - 1 = k - 1 does not imply n = k for truncated subtraction).
-    fn invert(&mut self, a: &Term, b: &Term, first: Id) -> bool {
-        let (a, b) = (self.nf(a), self.nf(b));
-        if self.defeq(&a, &b) {
-            return true;
-        }
-        match (&a, &b) {
-            (Meta(i), Meta(j)) if i < j && *j >= first => self.solve(*j, &a),
-            (Meta(i), x) | (x, Meta(i)) if *i >= first => self.solve(*i, x),
-            (Nat(n), t) | (t, Nat(n)) => match t.named() {
-                ("+", [x, Nat(k)]) if n >= k => self.invert(x, &Nat(n - k), first),
-                _ => false,
-            },
-            _ => match (a.named(), b.named()) {
-                (("+", [x, Nat(k)]), ("+", [y, Nat(l)])) if k == l => self.invert(x, y, first),
-                ((f, xs), (g, ys))
-                    if f == g
-                        && xs.len() == ys.len()
-                        && (self.families.contains_key(f)
-                            || self.arities.contains_key(f)
-                            || matches!(f, "Record" | "KnownMap")) =>
-                {
-                    xs.iter().zip(ys).all(|(x, y)| self.invert(x, y, first))
-                }
-                _ => false,
-            },
-        }
-    }
-    fn view(&mut self, ctor: &str, domain: &Term) -> Option<View> {
-        let mut ty = self.nf(&self.globals.get(ctor)?.ty);
-        let first = self.id();
-        let mut fields = vec![];
-        let mut hidden = BTreeMap::new();
-        let mut v = c(ctor);
-        while let Pi(mode, id, n, a, b) = ty {
-            let i = self.id();
-            let x = if mode == Mode::Explicit {
-                fields.push((i, *a));
-                Local(i, n)
-            } else {
-                hidden.insert(v.named().1.len(), (i, *a));
-                Meta(i)
-            };
-            ty = b.subst(id, &x);
-            v = v.app(x);
-        }
-        // Instantiate constructor parameters independently in each branch. An
-        // index such as n in Vec a n may refine to 0 or k+1, but a fixed index
-        // cannot be changed, and no refinement escapes to another branch.
-        let old = self.solutions.clone();
-        let scopes = self.scopes.clone();
-        let small = self.small.clone();
-        let mut target = domain.clone();
-        let mut refined = vec![];
-        for (lhs, rhs) in ty.named().1.iter().zip(domain.named().1) {
-            if let Local(i, _) = rhs
-                && !matches!(lhs, Meta(_))
-                && !lhs.any(&|v| v == rhs)
-            {
-                let x = self.meta();
-                target = target.subst(*i, &x);
-                refined.push((*i, x));
-            }
-        }
-        // Coverage must not drop a constructor based on a partial assignment.
-        let clash = self.disjoint(&self.nf(&ty), domain);
-        let compatible = self.invert(&ty, &target, first);
-        for (i, _) in hidden.values() {
-            self.solutions
-                .entry(*i)
-                .or_insert_with(|| Local(*i, format!("_{i}")));
-        }
-        let value = self.zonk(&v);
-        let fields = fields.into_iter().map(|(i, a)| (i, self.nf(&a))).collect();
-        let hidden = hidden
-            .into_iter()
-            .map(|(pos, (i, a))| (pos, (i, self.nf(&a))))
-            .collect();
-        let refinements = refined
-            .into_iter()
-            .map(|(i, v)| (i, self.zonk(&v)))
-            .filter(|(i, v)| !v.metas() && !v.any(&|t| matches!(t,Local(j,_) if i==j)))
-            .collect();
-        self.solutions = old;
-        self.scopes = scopes;
-        self.small = small;
-        if clash {
-            None
-        } else {
-            Some(View {
-                fields,
-                value,
-                compatible,
-                hidden,
-                refinements,
-            })
-        }
-    }
-    pub(super) fn pattern(
+    fn pattern(
         &mut self,
         p: &Pattern,
         expected: &Term,
@@ -594,7 +467,10 @@ impl Checker {
             let (value, child) = self.pattern(&p.args[index], &ty, seen)?;
             lowered.args.push(child);
             view.value = view.value.subst(i, &value);
-            for (_, ty) in &mut view.fields[index + 1..] {
+            for (_, ty) in view.fields[index + 1..]
+                .iter_mut()
+                .chain(view.hidden.range_mut(pos + 1..).map(|(_, field)| field))
+            {
                 *ty = ty.subst(i, &value)
             }
             for (_, ty) in &mut view.refinements {
@@ -604,59 +480,6 @@ impl Checker {
         }
         self.let_values.extend(view.refinements);
         Ok((view.value, lowered))
-    }
-    pub(super) fn covered(
-        &mut self,
-        types: &[Term],
-        rows: Vec<Vec<Option<&Pattern>>>,
-        budget: &mut usize,
-    ) -> bool {
-        if *budget == 0 {
-            return false;
-        }
-        *budget -= 1;
-        if rows.is_empty() {
-            return false;
-        }
-        if rows
-            .iter()
-            .any(|r| r.iter().all(|p| p.is_none_or(|p| !p.constructor)))
-        {
-            return true;
-        }
-        let Some(col) =
-            (0..types.len()).find(|&j| rows.iter().any(|r| r[j].is_some_and(|p| p.constructor)))
-        else {
-            return false;
-        };
-        let Some(cs) = self.families.get(types[col].named().0).cloned() else {
-            return false;
-        };
-        for k in cs {
-            let Some(view) = self.view(&k, &types[col]) else {
-                continue;
-            };
-            let mut subtypes = types.to_vec();
-            subtypes.remove(col);
-            subtypes.extend(view.fields.iter().map(|(_, a)| a.clone()));
-            let mut specialized = vec![];
-            for row in &rows {
-                let mut r = row.clone();
-                if let Some(p) = r.remove(col).filter(|p| p.constructor) {
-                    if p.name != k {
-                        continue;
-                    }
-                    r.extend(p.args.iter().map(Some));
-                } else {
-                    r.extend(vec![None; view.fields.len()]);
-                }
-                specialized.push(r);
-            }
-            if !self.covered(&subtypes, specialized, budget) {
-                return false;
-            }
-        }
-        true
     }
     pub(super) fn matching(
         &mut self,

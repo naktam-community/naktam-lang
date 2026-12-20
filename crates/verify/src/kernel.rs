@@ -553,35 +553,78 @@ impl Kernel {
         })
     }
 
-    // Recover just the explicit pattern matrix. Replay the shared constructor
-    // inversion rules and require the resulting hidden slots to match exactly.
-    fn explicit(&self, pat: &Pattern) -> Checked<Pattern> {
-        let mut p = pat.clone();
+    // Consume the submitted layout directly. Inversion may determine hidden
+    // arguments, but all field domains and the final result are recovered
+    // here from the admitted constructor, in runtime argument order.
+    fn pattern(&mut self, pat: &Pattern, domain: &Term) -> Checked<(Term, Pattern)> {
+        let mut explicit = pat.clone();
         if !pat.constructor {
-            ensure!(pat.args.is_empty(), "pattern variable with arguments");
-            if p.name == "#field" {
-                p.name = "_".into();
-            }
-            return Ok(p);
+            ensure!(
+                pat.args.is_empty() && pat.name != "_" && pat.name != "#index",
+                "incorrect pattern layout"
+            );
+            let value = Local(self.env.id(), pat.name.clone());
+            self.env
+                .bind(&pat.name, domain.clone(), value.clone(), None, false);
+            return Ok((value, explicit));
         }
-        let ctor = self
+        let domain = self.env.nf(domain);
+        ensure!(
+            self.env
+                .families
+                .get(domain.named().0)
+                .is_some_and(|cs| cs.contains(&pat.name)),
+            "wrong pattern family"
+        );
+        let view = self
             .env
-            .globals
-            .get(&pat.name)
-            .context("unknown constructor")?;
-        let mut ty = self.env.nf(&ctor.ty);
-        p.args.clear();
-        for child in &pat.args {
-            let Pi(mode, _, _, _, b) = ty else {
+            .view(&pat.name, &domain)
+            .filter(|v| v.compatible)
+            .context("incompatible pattern indices")?;
+        let mut ty = self.env.nf(&self.env.globals[&pat.name].ty);
+        let mut value = c(&pat.name);
+        let mut substitutions = Vec::new();
+        explicit.args.clear();
+        for (pos, child) in pat.args.iter().enumerate() {
+            let Pi(mode, i, _, field, rest) = ty else {
                 bail!("extra pattern field")
             };
-            if mode == Mode::Explicit {
-                p.args.push(self.explicit(child)?);
-            }
-            ty = *b;
+            let arg = if mode == Mode::Explicit {
+                let (arg, p) = self.pattern(child, &field)?;
+                let (slot, _) = view.fields[explicit.args.len()];
+                substitutions.push((slot, arg.clone()));
+                explicit.args.push(p);
+                arg
+            } else {
+                let (slot, _) = view.hidden[&pos];
+                let arg = &view.value.named().1[pos];
+                let bind = matches!(arg, Local(j, _) if *j == slot);
+                ensure!(
+                    !child.constructor
+                        && child.args.is_empty()
+                        && child.name == if bind { "#index" } else { "_" },
+                    "incorrect pattern layout"
+                );
+                if bind {
+                    self.env.bind("", *field, arg.clone(), None, false);
+                }
+                substitutions
+                    .iter()
+                    .fold(arg.clone(), |v, (j, x)| v.subst(*j, x))
+            };
+            ty = rest.subst(i, &arg);
+            value = value.app(arg);
         }
         ensure!(!matches!(ty, Pi(..)), "missing pattern field");
-        Ok(p)
+        for (id, refined) in view.refinements {
+            let v = substitutions
+                .iter()
+                .fold(refined, |v, (j, x)| v.subst(*j, x));
+            self.env.let_values.insert(id, v);
+        }
+        self.convert(&ty, &domain)
+            .context("pattern result indices")?;
+        Ok((value, explicit))
     }
 
     fn cases(&mut self, arms: &[(Pattern, Term)], i: Id, a: &Term, b: &Term) -> Checked<()> {
@@ -589,9 +632,7 @@ impl Kernel {
         for (pat, rhs) in arms {
             let mark = self.env.locals.len();
             let lets = self.env.let_values.clone();
-            let p = self.explicit(pat)?;
-            let (value, layout) = self.env.pattern(&p, a, &mut BTreeSet::new())?;
-            ensure!(&layout == pat, "incorrect pattern layout");
+            let (value, p) = self.pattern(pat, a)?;
             let mut body = rhs.clone();
             let mut ids = BTreeSet::new();
             for binding in &self.env.locals[mark..] {

@@ -513,3 +513,42 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
         "record fields differ",
     );
 }
+
+#[test]
+fn replay_checks_forced_and_existential_indices_without_elaborator_solutions() {
+    let src = r"D : Nat -> Type
+D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
+f : (n : Nat) -> D n -> Nat
+f = n => \{ Z => 0; S x => 1; }
+g : D 1 -> Nat
+g = \{ S x => 2; }";
+    // S binds a fresh hidden predecessor in f, but it is forced to 0 in g.
+    for (name, marker) in [("f", "_"), ("g", "#index")] {
+        reject(
+            src,
+            |core| {
+                core.solutions.clear();
+                let body = core.defs.get_mut(name).unwrap();
+                let case = if let Lam(_, _, body) = body {
+                    &mut **body
+                } else {
+                    body
+                };
+                let Case(arms) = case else { unreachable!() };
+                arms.last_mut().unwrap().0.args[0].name = marker.into();
+            },
+            "incorrect pattern layout",
+        );
+    }
+    reject(
+        src,
+        |core| {
+            let Case(arms) = core.defs.get_mut("g").unwrap() else {
+                unreachable!()
+            };
+            arms[0].0.name = "Z".into();
+            arms[0].0.args.clear();
+        },
+        "incompatible pattern indices",
+    );
+}

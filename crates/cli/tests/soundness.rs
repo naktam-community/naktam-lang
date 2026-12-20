@@ -230,3 +230,39 @@ main = {
 }"#;
     assert_eq!(eval(src), "4");
 }
+
+#[test]
+fn repeated_indices_share_one_refinement_and_neutral_indices_still_need_coverage() {
+    let src = r"Diag : Nat -> Nat -> Type
+Diag ::= { Mark : (k : Nat) -> Diag k k; }
+extract : (n : Nat) -> Diag n n -> Nat
+extract = n => \{ Mark k => { p : k === n = Refl; k }; }
+main = extract 7 (Mark 7)";
+    assert_eq!(eval(src), "7");
+    reject(&src.replace("Diag k k", "Diag k (k + 1)"), "does not match");
+    let neutral = r"Mark : Nat -> Type
+Mark ::= { Generic : {n : Nat} -> Mark n; Other : {k : Nat} -> Mark (k - 1); }
+f : (n : Nat) -> Mark (n - 1) -> Nat
+f = n => \{ Generic => 0; }
+main = 1";
+    reject(neutral, "non-exhaustive match");
+    assert_eq!(eval(&neutral.replace("0; }", "0; _ => 1; }")), "1");
+}
+
+#[test]
+fn hidden_evidence_tracks_the_actual_preceding_field() {
+    let src = r"Pack ::= { Keep : (n : Nat) -> {h : n > 0} -> (h === h) -> Pack; }
+read : Pack -> Nat
+read = \{ Keep n _ => 12 / n; }
+pos : 3 > 0
+pos = evidence
+same : pos === pos
+same = Refl
+main = read (Keep 3 same)";
+    assert_eq!(eval(src), "4");
+    reject(
+        &src.replace("12 / n", "12 / (n - 1)"),
+        "cannot establish evidence",
+    );
+    reject(&src.replace("Keep 3", "Keep 0"), "Type mismatch");
+}

@@ -3,6 +3,7 @@
 mod diagnostics;
 mod evidence;
 mod host;
+mod indices;
 mod inductive;
 mod infer;
 mod kernel;
