@@ -14,8 +14,6 @@ const HELP: &str = "Usage: naktam COMMAND ...
   add [FILE] [KEY=DRV ...]              Register derivations and print their paths as JSON
   std [Std.MODULE]                      List or print bundled modules
 
-Only builds with --features compat accept --compat after a command to opt into
-the older replay rules. Reduced replay never retries with those rules.
 FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
 DRV is an existing /nix/store/*.drv with a static out output.";
 
@@ -51,14 +49,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = args.peekable();
-    let compat = cmd != "lock" && args.next_if(|a| a == "--compat").is_some();
-    if !compat && cmd == "check" {
+    if cmd == "check" {
         args.next_if(|a| a == "--reduced");
     }
     let file = match cmd.as_str() {
         "lock" => None,
         "native" | "build" | "check" | "eval" | "types" | "graph" | "emit" | "add" => {
-            args.next_if(|a| a != "--output" && !a.contains('='))
+            args.next_if(|a| !a.starts_with("--") && !a.contains('='))
         }
         _ => bail!("unknown command `{cmd}`\n{HELP}"),
     };
@@ -104,11 +101,7 @@ fn main() -> Result<()> {
     );
     ws.load(&mut db, &file, &Default::default());
     let bundle = naktam_db::link(&db, ws, root);
-    let verified = if compat {
-        bundle.verify_compat()?
-    } else {
-        bundle.verify()?
-    };
+    let verified = bundle.verify()?;
     match &*cmd {
         "check" => {}
         "types" => {

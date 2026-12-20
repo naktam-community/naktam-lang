@@ -72,8 +72,8 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   still needs a small type or `Type` itself. `trace_iff` proves equivalence
   between carrying the previous proposition and retaining all witnesses in
   a run of specialized nondependent theorem applications. `Run.expand`
-  gives the ordinary nested application derivation. Argument inversion and
-  the Rust compressor are not modeled by this theorem.
+  gives the ordinary nested application derivation. This is a separate model; the Rust
+  kernel checks explicit proof terms only.
 - **Computation.** [Erasure](Naktam/Erasure.lean) commutes with instantiation.
   In the pure call-by-name semantics, `erase_observation` proves that the
   original and erased terms evaluate to exactly the same natural literals,
@@ -89,10 +89,10 @@ constructors or reduction rules in `HasType`.
 | Model | Guarantee | Boundary |
 | --- | --- | --- |
 | [Arithmetic](Naktam/Arithmetic.lean) | All four `lower_*` theorems relate the recursor and recursive bodies. Addition, truncated subtraction and multiplication agree with natural operations. `compact_correct` covers every quotient state, including countdowns beyond the divisor and rejection of zero; `divide_correct` specializes the initial state. | Handwritten models of [naturals.nk](../crates/verify/src/naturals.nk), [arithmetic.nk](../crates/verify/src/arithmetic.nk) and [compact.rs](../crates/core/src/compact.rs), not a verification of `BigUint` or bootstrap recognition. |
-| [Symbolic laws](Naktam/Laws.lean) | The four library simplifications preserve the natural denotation under every variable assignment. | Not a contraction in `Red` or a typing proof for Rust compatibility conversion. |
-| [Inductives](Naktam/Inductive.lean) | `accepts_sound` checks constructor tags, arities, small closed fields and direct positive recursive slots. Nonempty child paths strictly decrease and preserve validity. `eliminate` implements dependent recursion on those children. `family_typed` and `family_no_resize` show that handlers preserving small types yield a small type that is not convertible to `Type`. `fold_node` derives fold by replacing each recursive field with its corresponding hypothesis. `coverage` gives a matching arm for every valid constructor. `select_compiled` and `dispatch_node` show that using the reordered handler table in the eliminator agrees with tag lookup, without inspecting recursive results. | Non-indexed families after parameter specialization, flat constructor patterns with catch-alls. Not Rust's index inversion, dependent fields, nested coverage matrix, arbitrary recursive bodies or generated recursor signatures. |
+| [Symbolic laws](Naktam/Laws.lean) | The four library simplifications preserve natural denotation under every assignment. `transportIndex_roundtrip` proves that transporting an indexed payload via a common simplified index and back returns the original value. | A dependent semantic model, not a contraction in `Red` or a proof of Rust witness generation. |
+| [Inductives](Naktam/Inductive.lean) | `accepts_sound` checks constructor tags, arities, small closed fields and direct positive recursive slots. Nonempty child paths strictly decrease and preserve validity. `eliminate` implements dependent recursion on those children. `familySignature_kind` proves formation of the fixed `Type` and `Nat -> Type` signatures, with fields before child hypotheses. Given typed handlers, `family_no_resize` and `familyTable_no_resize` exclude a result convertible to `Type`, including at every table index. `fold_node` derives fold by replacing each recursive field with its corresponding hypothesis. `coverage` gives a matching arm for every valid constructor. `select_compiled` and `dispatch_node` show that using the reordered handler table in the eliminator agrees with tag lookup, without inspecting recursive results. | Non-indexed families after parameter specialization, flat constructor patterns with catch-alls. Not Rust's index inversion, dependent fields, nested coverage matrix, arbitrary recursive bodies or user-supplied motives. |
 | [Nested index proofs](Naktam/Inductive.lean) | `Indexed.select_payload` proves that passing cancelled index equalities through nested splits preserves the leaf payload at any depth and positive literal step size. | A separate indexed spine model, not a proof of the Rust matrix compiler or general index inversion. |
-| [Descendant history](Naktam/History.lean) | `history_read` and `Dependent.history_read` prove that a table built by `eliminate` with suffix-closed keys returns the descendant's own result at every requested path that matched. The dependent version compares both the selected node and its result at that node's type. `ProofHistory.induction` shows how to combine the finitely many child tables under a proposition-valued continuation without extracting data from a proof. | The value model has no explicit family indices. Not a proof of Rust's path discovery, record encoding, matrix specialization, or the replay guard. |
+| [Descendant history](Naktam/History.lean) | `history_read` and `Dependent.history_read` prove that a table built by `eliminate` with suffix-closed keys returns the descendant's own result at every requested path that matched. The dependent version compares both the selected node and its result at that node's type. `ProofHistory.induction` shows how to combine the finitely many child tables under a proposition-valued continuation without extracting data from a proof. | The value model has no explicit family indices. Not a proof of Rust's path discovery, record or selector encoding, or matrix specialization. |
 | [Lists](Naktam/Lists.lean) | Expansion of a well-typed list is a valid constructor tree. The derived fold agrees with `foldr` for every step and base. `loop_correct` and `length_pass` justify zipped comparison and the constant-true length pass including stuck results. | Does not verify runtime allocation, sharing, the comparator recognizer or callback effects. |
 | [Rows](Naktam/Rows.lean) | Field-by-field typing and absence are preserved by selection with renaming and right-biased overlay. Projection returns a typed value and a field cannot hide `Type` behind conversion. | Finite association lists observed by lookup, not symbolic rows, key ordering, maps, thunks or host inputs. |
 
@@ -123,8 +123,17 @@ binder identities to de Bruijn slots, flattens curried applications into
 postfix data, and emits the decisions. [Crosscheck.lean](../tests/formal/Crosscheck.lean)
 parses that data, rejects malformed cases and compares the independent
 results. It also compares open substitutions with colliding IDs, equality
-certificates, arithmetic including multi-word integers, row lookups and flat
-`Nat` coverage. Arithmetic cases exercise the Rust dispatcher as well as
+proofs (explicit terms in Rust, expanded evidence in Lean), arithmetic including
+multi-word integers, row lookups and flat `Nat` coverage. For a binary tree with
+an intervening `Nat` payload, Lean reconstructs both private family signatures
+and compares them with the Rust proposals, including altered domains and results.
+The dependent transport cases use Rust-generated terms in both directions and
+corrupt witnesses or payloads. Projection abstracts `n - n` as a neutral `i`
+and `subtractSelf n` as a hypothesis `i === 0`, expanding the checked transport
+and symmetry bodies. This tests the dependent application, not the arithmetic
+proof itself.
+
+Arithmetic cases exercise the Rust dispatcher as well as
 compact operations, with an additional unoptimized recursor comparison for
 small inputs. List cases exercise a position-sensitive derived fold and both
 comparison paths on common prefixes containing success, failure and stuck tests.

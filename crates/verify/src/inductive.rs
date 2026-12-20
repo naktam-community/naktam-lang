@@ -48,7 +48,17 @@ pub(super) fn lambdas(vars: impl DoubleEndedIterator<Item = Term>, body: Term) -
 }
 
 impl Elimination {
-    pub(super) const ALL: [Self; 4] = [Self::Rec, Self::Induct, Self::Fold, Self::Family];
+    pub(super) const ALL: [Self; 5] = [
+        Self::Rec,
+        Self::Induct,
+        Self::Fold,
+        Self::Family,
+        Self::FamilyTable,
+    ];
+
+    pub(super) fn is_family(self) -> bool {
+        matches!(self, Self::Family | Self::FamilyTable)
+    }
 
     pub(super) fn name(self, n: &str) -> String {
         let prefix = match self {
@@ -57,6 +67,7 @@ impl Elimination {
             Self::Fold => "fold",
             Self::Rec => "rec",
             Self::Induct => "induct",
+            Self::FamilyTable => return format!("#familyTable.{n}"),
             Self::Family => return format!("#family.{n}"),
         };
         if let Some((namespace, base)) = n.rsplit_once('.') {
@@ -196,7 +207,7 @@ impl Checker {
             return Ok(());
         }
         for kind in Elimination::ALL {
-            if kind == Elimination::Family && !family_elimination {
+            if kind.is_family() && !family_elimination {
                 continue;
             }
             let name = kind.name(n);
@@ -228,7 +239,9 @@ impl Checker {
                 c("Type")
             };
             let apply = |ty: &Term, v: Term| {
-                if kind == Elimination::Family {
+                if kind == Elimination::FamilyTable {
+                    arrow(c("Nat"), c("Type"))
+                } else if kind == Elimination::Family {
                     c("Type")
                 } else if dependent {
                     ty.named()
@@ -243,7 +256,7 @@ impl Checker {
                 }
             };
             let mut args = telescope.clone();
-            if kind != Elimination::Family {
+            if !kind.is_family() {
                 args.push((
                     if dependent {
                         Mode::Explicit
@@ -295,7 +308,7 @@ impl Checker {
             self.global(&name, ty, Some(span.clone()));
             let layout = Recursor {
                 branches,
-                implicit: telescope.len() + usize::from(kind != Elimination::Family),
+                implicit: telescope.len() + usize::from(!kind.is_family()),
                 indices: indices.len(),
                 kind,
             };

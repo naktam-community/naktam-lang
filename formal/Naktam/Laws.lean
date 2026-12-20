@@ -45,3 +45,25 @@ theorem simplify_sound (ρ : Nat → Nat) (t : Expr) : eval ρ (simplify t) = ev
 
 end Expr
 end Naktam.Arithmetic
+
+namespace Naktam.Arithmetic.Expr
+
+/-- Elaborating from one index to another first transports along the laws
+    on the inferred side, then back along the laws on the expected side.
+    The common intermediate index must agree; no resizing or injectivity
+    of the family is required. -/
+def transportIndex (P : Nat → Sort u) (ρ : Nat → Nat) (a b : Expr)
+    (h : eval ρ (simplify a) = eval ρ (simplify b)) (x : P (eval ρ a)) : P (eval ρ b) :=
+  simplify_sound ρ b ▸ (show P (eval ρ (simplify b)) from
+    h ▸ (show P (eval ρ (simplify a)) from (simplify_sound ρ a).symm ▸ x))
+
+theorem transportIndex_roundtrip (P : Nat → Sort u) (ρ : Nat → Nat) (a b : Expr)
+    (h : eval ρ (simplify a) = eval ρ (simplify b)) (x : P (eval ρ a)) :
+    transportIndex P ρ b a h.symm (transportIndex P ρ a b h x) = x := by
+  have back {i j : Nat} (e : i = j) (v : P i) :
+      (e.symm ▸ (show P j from e ▸ v) : P i) = v := by cases e; rfl
+  unfold transportIndex
+  rw [back, back]
+  exact back (simplify_sound ρ a).symm x
+
+end Naktam.Arithmetic.Expr

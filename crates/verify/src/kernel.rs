@@ -5,13 +5,7 @@ use super::*;
 use anyhow::{Context, Result as Checked, bail, ensure};
 use naktam_core::term::Fields;
 
-#[cfg(any(test, feature = "compat"))]
-mod compat;
 mod data;
-#[cfg(any(test, feature = "compat"))]
-mod derive;
-#[cfg(test)]
-mod legacy;
 
 // A signature is not an axiom. It must precede exactly one declaration in
 // this batch, even if a global by the same name already exists. Do not rely
@@ -71,12 +65,36 @@ fn highest(t: &Term) -> Id {
     id
 }
 
+// Only proposed judgments and layouts cross the replay boundary. In
+// particular no unifier, proof search, reductions or branch refinements.
+pub(super) struct Submission<'a> {
+    types: BTreeMap<&'a str, &'a Term>,
+    signatures: &'a BTreeMap<String, Term>,
+    defs: &'a BTreeMap<String, Term>,
+    recursors: &'a BTreeMap<String, Recursor>,
+    entry: Option<&'a Term>,
+}
+
+impl Checker {
+    pub(super) fn submission(&self) -> Submission<'_> {
+        Submission {
+            types: self
+                .globals
+                .iter()
+                .map(|(n, b)| (n.as_str(), &b.ty))
+                .collect(),
+            signatures: &self.signatures,
+            defs: &self.defs,
+            recursors: &self.recursors,
+            entry: self.entry.as_ref(),
+        }
+    }
+}
+
 pub(super) struct Kernel {
-    #[cfg(any(test, feature = "compat"))]
-    guard: Option<compat::Guard>,
-    #[cfg(any(test, feature = "compat"))]
-    compat: bool,
     env: Checker,
+    // A replay local needs only its fresh identity and checked domain.
+    locals: Vec<(Id, Term)>,
     entry_type: Option<Term>,
 }
 
@@ -112,17 +130,9 @@ pub(super) struct Executable {
 
 impl Kernel {
     pub(super) fn new(prelude: &Checker) -> Self {
-        let mut env = prelude.replay_context();
-        // Never import theorem-directed conversion, even during bootstrap.
-        if let Some(rules) = &mut env.arithmetic_laws {
-            rules.clear();
-        }
         Self {
-            env,
-            #[cfg(any(test, feature = "compat"))]
-            guard: None,
-            #[cfg(any(test, feature = "compat"))]
-            compat: false,
+            env: prelude.replay_context(),
+            locals: Vec::new(),
             entry_type: None,
         }
     }
@@ -130,12 +140,6 @@ impl Kernel {
     // Elaboration probe only. This temporary context can contain proposed
     // globals. No environment, facts or caches from it pass into replay.
     pub(super) fn candidate(context: &Checker, body: &Term, ty: &Term) -> bool {
-        #[cfg(any(test, feature = "compat"))]
-        if !context.expand_evidence {
-            let mut probe = Self::compat(context);
-            probe.env.certificates.clone_from(&context.certificates);
-            return probe.check(body, ty).is_ok();
-        }
         Self::new(context).check(body, ty).is_ok()
     }
 
@@ -159,24 +163,17 @@ impl Kernel {
         Ok(())
     }
 
-    fn replay(&mut self, p: &Program, core: &Checker) -> Result<()> {
+    fn replay(&mut self, p: &Program, core: &Submission<'_>) -> Result<()> {
         declarations(p)?;
-        // These are untrusted proof trees, not facts. Check every reference
-        // against its reconstructed goal in the scope in which it occurs.
-        #[cfg(any(test, feature = "compat"))]
-        if self.compat {
-            self.env.certificates.clone_from(&core.certificates);
-        }
         // Open binders above every ID in the submitted terms, not above an
-        // unchecked counter from the elaborator. Proof slots are a separate
-        // namespace and never participate in substitution.
+        // unchecked counter from the elaborator.
         let largest = core
-            .globals
+            .types
             .values()
-            .map(|b| &b.ty)
+            .copied()
             .chain(core.signatures.values())
             .chain(core.defs.values())
-            .chain(&core.entry)
+            .chain(core.entry)
             .map(highest)
             .max()
             .unwrap_or_default();
@@ -190,18 +187,15 @@ impl Kernel {
                 ));
             }
         }
-        // Library bodies may be reused, but their proof slots are not
-        // premises or certificates for the next program.
-        self.env.certificates.clear();
         Ok(())
     }
 
-    pub(super) fn recheck_library(mut self, p: &Program, core: &Checker) -> Result<Checker> {
+    pub(super) fn recheck_library(mut self, p: &Program, core: &Submission<'_>) -> Result<Checker> {
         self.replay(p, core)?;
         Ok(self.env)
     }
 
-    pub(super) fn recheck(mut self, p: &Program, core: &Checker) -> Result<Executable> {
+    pub(super) fn recheck(mut self, p: &Program, core: &Submission<'_>) -> Result<Executable> {
         self.replay(p, core)?;
         // Export only what was admitted here, not the elaborator's maps.
         let mut layouts = BTreeMap::new();
@@ -222,7 +216,7 @@ impl Kernel {
         })
     }
 
-    fn declaration(&mut self, item: &Item, core: &Checker, keys: &[String]) -> Checked<()> {
+    fn declaration(&mut self, item: &Item, core: &Submission<'_>, keys: &[String]) -> Checked<()> {
         match &item.kind {
             ItemKind::Signature(n, _) => {
                 let ty = core.signatures.get(n).context("missing signature")?;
@@ -233,7 +227,7 @@ impl Kernel {
             ItemKind::Data(n, params, ctors) => self.data(n, params.len(), ctors, core)?,
             ItemKind::Def(n, _) => {
                 ensure!(!self.env.globals.contains_key(n), "cannot redefine `{n}`");
-                let ty = &core.globals.get(n).context("missing type")?.ty;
+                let ty = *core.types.get(n.as_str()).context("missing type")?;
                 let body = core.defs.get(n).context("missing definition")?;
                 ensure!(ty.closed(), "open type `{n}`");
                 ensure!(body.closed(), "open definition `{n}`");
@@ -242,21 +236,14 @@ impl Kernel {
                     self.convert(ty, sig)?;
                 }
                 if body.references_global(n) {
-                    #[cfg(any(test, feature = "compat"))]
-                    self.open_recursion(n, body)?;
-                    #[cfg(not(any(test, feature = "compat")))]
                     bail!("residual recursion in `{n}`");
                 }
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
-                #[cfg(any(test, feature = "compat"))]
-                if let Some(guard) = self.guard.take() {
-                    self.env.recursive.insert(n.clone(), guard.position);
-                }
                 self.env.global(n, ty.clone(), None);
                 self.env.defs.insert(n.clone(), body.clone());
                 if n == "main" {
-                    self.entry_type = Some(self.entry(ty, core.entry.as_ref(), keys)?);
-                    self.env.entry = core.entry.clone();
+                    self.entry_type = Some(self.entry(ty, core.entry, keys)?);
+                    self.env.entry = core.entry.cloned();
                 }
             }
         }
@@ -298,7 +285,7 @@ impl Kernel {
 
     fn convert(&self, got: &Term, want: &Term) -> Checked<()> {
         ensure!(
-            self.env.compatible(got, want),
+            self.env.defeq(got, want),
             "expected {}, found {}",
             self.env.nf(want),
             self.env.nf(got)
@@ -335,23 +322,13 @@ impl Kernel {
         Ok(())
     }
 
-    fn local(&self, id: Id) -> Option<&Binding> {
-        self.env
-            .locals
-            .iter()
-            .rev()
-            .find(|b| matches!(b.value, Local(i, _) if i == id))
-    }
-
-    // Let definitions and pattern refinements are looked up by identity
-    // during reduction. Never index them by a submitted binder: the same
-    // number could occur inside a global or the expected type.
-    fn bind(&mut self, name: &str, domain: &Term, evidence: bool) -> (Id, Term) {
+    // Never index a let by a submitted binder: that number could also
+    // occur inside a global or the expected type. No proof search roles
+    // or inference data are attached to replay locals.
+    fn bind(&mut self, name: &str, domain: &Term) -> (Id, Term) {
         let id = self.env.id();
-        let x = Local(id, name.into());
-        self.env
-            .bind(name, domain.clone(), x.clone(), None, evidence);
-        (id, x)
+        self.locals.push((id, domain.clone()));
+        (id, Local(id, name.into()))
     }
 
     fn check(&mut self, t: &Term, want: &Term) -> Checked<()> {
@@ -360,49 +337,33 @@ impl Kernel {
         // the rest of a visible telescope intact until its arguments arrive.
         let reduced;
         let expose = match t {
-            Lam(..) | Case(_) => !matches!(want, Pi(..)),
+            Lam(..) => !matches!(want, Pi(..)),
             List(_) => !matches!(want.named(), ("List", [_])),
             Record(_) => !matches!(want.named(), ("Record", [Row(_)])),
             _ => false,
         };
         let want = if expose {
-            // A compatibility law can expose the head of a type family,
-            // e.g. Result (n - n) may reduce to a function type.
-            reduced = self.env.simplify(want);
+            reduced = self.env.nf(want);
             &reduced
         } else {
             want
         };
         match (t, want) {
-            #[cfg(any(test, feature = "compat"))]
-            (Certificate(id), _) if self.compat => {
-                let Some(cert) = self.env.certificates.remove(id) else {
-                    bail!("cannot establish evidence: {want}")
-                };
-                let ok = self.proves(&cert, want);
-                self.env.certificates.insert(*id, cert);
-                ensure!(ok, "cannot establish evidence: {want}");
-                Ok(())
-            }
             (Certificate(_), _) => bail!("compressed evidence in reduced replay"),
             (Const(n), _) if n == "#proof" => {
-                let goal = self.env.simplify(want);
+                let goal = self.env.nf(want);
                 ensure!(
                     !goal.metas()
-                        && matches!(goal.named(), ("=", [_, x, y]) if self.env.compatible(x, y)),
+                        && matches!(goal.named(), ("=", [_, x, y]) if self.env.defeq(x, y)),
                     "cannot establish evidence: {want}"
                 );
                 Ok(())
             }
-            (Lam(i, name, body), Pi(mode, j, _, a, b)) => {
-                let (_, x) = self.bind(name, a, *mode == Mode::Evidence);
-                self.check(&self.env.subst(body, *i, &x), &self.env.subst(b, *j, &x))?;
-                self.env.locals.pop();
-                Ok(())
-            }
-            #[cfg(any(test, feature = "compat"))]
-            (Case(arms), Pi(Mode::Explicit, i, _, a, b)) if self.compat => {
-                self.cases(arms, *i, a, b)
+            (Lam(i, name, body), Pi(_, j, _, a, b)) => {
+                let (_, x) = self.bind(name, a);
+                let result = self.check(&self.env.subst(body, *i, &x), &self.env.subst(b, *j, &x));
+                self.locals.pop();
+                result
             }
             (Case(_), _) => bail!("residual pattern in reduced replay"),
             (List(xs), _) if let ("List", [a]) = want.named() => {
@@ -446,19 +407,17 @@ impl Kernel {
         want: Option<&Term>,
     ) -> Checked<Term> {
         let a = self.infer(v)?;
-        let (fresh, x) = self.bind(name, &a, false);
+        let (fresh, x) = self.bind(name, &a);
         let body = self.env.subst(body, id, &x);
         self.env.let_values.insert(fresh, v.clone());
-        let ty = if let Some(want) = want {
-            self.check(&body, want)?;
-            want.clone()
+        let result = if let Some(want) = want {
+            self.check(&body, want).map(|_| want.clone())
         } else {
-            let ty = self.infer(&body)?;
-            self.env.subst(&ty, fresh, v)
+            self.infer(&body).map(|ty| self.env.subst(&ty, fresh, v))
         };
         self.env.let_values.remove(&fresh);
-        self.env.locals.pop();
-        Ok(ty)
+        self.locals.pop();
+        result
     }
 
     fn infer(&mut self, t: &Term) -> Checked<Term> {
@@ -466,7 +425,14 @@ impl Kernel {
             Certificate(_) => bail!("proof needs an expected proposition"),
             Nat(_) => c("Nat"),
             Text(_) => c("Text"),
-            Local(i, _) => self.local(*i).context("unbound local")?.ty.clone(),
+            Local(i, _) => self
+                .locals
+                .iter()
+                .rev()
+                .find(|(id, _)| id == i)
+                .context("unbound local")?
+                .1
+                .clone(),
             Const(n) => self
                 .env
                 .globals
@@ -488,10 +454,10 @@ impl Kernel {
                 let range = if *i == 0 {
                     self.form(b)?
                 } else {
-                    let (_, x) = self.bind(name, a, *mode == Mode::Evidence);
-                    let range = self.form(&self.env.subst(b, *i, &x))?;
-                    self.env.locals.pop();
-                    range
+                    let (_, x) = self.bind(name, a);
+                    let range = self.form(&self.env.subst(b, *i, &x));
+                    self.locals.pop();
+                    range?
                 };
                 if sort == c("#Kind") && range != c("Prop") {
                     sort
@@ -516,7 +482,7 @@ impl Kernel {
             }
             Proj(v, k) => {
                 let ty = self.infer(v)?;
-                match self.env.simplify(&ty).named() {
+                match self.env.nf(&ty).named() {
                     ("Record", [Row(fs)]) => fs.get(k).context("missing field")?.clone(),
                     _ => bail!("invalid projection {t}"),
                 }
@@ -526,18 +492,6 @@ impl Kernel {
                     (_, []) => bail!("empty application"),
                     (Lam(i, name, body), [v, rest @ ..]) => {
                         (self.let_body(*i, name, body, v, None)?, rest)
-                    }
-                    #[cfg(any(test, feature = "compat"))]
-                    (Const(n), args)
-                        if let Some(g) = &self.guard
-                            && g.name == *n =>
-                    {
-                        ensure!(
-                            matches!(args.get(g.position), Some(Local(i, _))
-                            if g.smaller.as_ref().is_some_and(|ids| ids.contains(i))),
-                            "recursive call does not decrease structurally"
-                        );
-                        (self.env.signatures[n].clone(), args)
                     }
                     (Const(n), args) if !self.env.globals.contains_key(n) => {
                         return self.primitive(n, args);
@@ -553,7 +507,7 @@ impl Kernel {
     fn application(&mut self, mut ty: Term, args: &[Term]) -> Checked<Term> {
         for arg in args {
             if !matches!(ty, Pi(..)) {
-                ty = self.env.simplify(&ty);
+                ty = self.env.nf(&ty);
             }
             let Pi(_, i, _, a, b) = ty else {
                 bail!("not a function: {ty}")

@@ -16,3 +16,15 @@ xs : Family 2
 xs = [[7]]
 main : Shape (S (S (toZero 4 (zeroAt 4))))
 main = xs
+
+-- A two-step recurrence must use the grandchild, not the direct child.
+Alternating : Nat -> Type
+Alternating = \{
+  NatZero => Nat;
+  NatSucc NatZero => Bool;
+  NatSucc (NatSucc n) => List (Alternating n);
+}
+evenCase : Alternating 4
+evenCase = [[1]]
+oddCase : Alternating 5
+oddCase = [[True]]

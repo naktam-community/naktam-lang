@@ -23,6 +23,9 @@ open Naktam
 #print axioms Arithmetic.compact_correct
 #print axioms Arithmetic.Expr.simplify_sound
 #print axioms Data.eliminate
+#print axioms Arithmetic.Expr.transportIndex_roundtrip
+#print axioms Data.familySignature_kind
+#print axioms Data.familyTable_no_resize
 #print axioms Data.family_no_resize
 #print axioms Data.fold_node
 #print axioms Data.history_read

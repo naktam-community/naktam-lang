@@ -61,7 +61,7 @@ family = a => x => x === x
     let mut core = base.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::new(base).recheck(&p, &core).unwrap();
+    Kernel::new(base).recheck(&p, &core.submission()).unwrap();
     for name in ["identity", "second", "family"] {
         assert!(judgment(
             out,
@@ -193,34 +193,161 @@ family = a => x => x === x
     }
 }
 
-fn certificates(out: &mut String, base: &Checker) {
-    use proof::{Proof, Side};
+// Compare the actual generated telescope, including corrupt but well-scoped
+// alternatives. Abstract Tree as a rigid type variable, distinct from Nat.
+fn families(out: &mut String, base: &Checker) {
+    let program = bundled("Tree ::= Leaf Nat | Fork Tree Nat Tree").unwrap();
+    let mut core = base.prelude_context();
+    core.elaborate(&program);
+    assert!(core.report.errors.is_empty());
+    let carrier = core.id();
+    fn abstract_tree(t: &Term, id: Id) -> Term {
+        if t == &c("Tree") {
+            Local(id, "Tree".into())
+        } else {
+            t.map_children(|x| abstract_tree(x, id))
+        }
+    }
+    for kind in [Elimination::Family, Elimination::FamilyTable] {
+        let table = kind == Elimination::FamilyTable;
+        let name = kind.name("Tree");
+        let original = core.globals[&name].ty.clone();
+        let mut variants = vec![original.clone()];
+        // Change one binder at a time, including both appended hypotheses.
+        for slot in 0..5 {
+            let mut ty = original.clone();
+            let Pi(_, _, _, _, rest) = &mut ty else {
+                panic!()
+            };
+            let Pi(_, _, _, fork, _) = &mut **rest else {
+                panic!()
+            };
+            let mut tail = fork;
+            for _ in 0..slot {
+                let Pi(_, _, _, _, next) = &mut **tail else {
+                    panic!()
+                };
+                tail = next;
+            }
+            let Pi(_, _, _, domain, _) = &mut **tail else {
+                panic!()
+            };
+            **domain = c("Prop");
+            variants.push(ty);
+        }
+        let mut wrong = original.clone();
+        let mut end = &mut wrong;
+        for _ in 0..3 {
+            let Pi(_, _, _, _, tail) = end else { panic!() };
+            end = tail;
+        }
+        *end = c("Nat");
+        variants.push(wrong);
+        for (i, ty) in variants.into_iter().enumerate() {
+            core.globals.get_mut(&name).unwrap().ty = ty.clone();
+            let ok = Kernel::new(base)
+                .recheck(&program, &core.submission())
+                .is_ok();
+            assert_eq!(ok, i == 0);
+            writeln!(
+                out,
+                "family\t{table}\t{ok}\t{}",
+                encode(&abstract_tree(&ty, carrier), &[carrier])
+            )
+            .unwrap();
+        }
+        core.globals.get_mut(&name).unwrap().ty = original;
+    }
+}
+
+// Keep the arithmetic expression neutral in Lean: abstract n-n as i and
+// subtractSelf n as h : i = 0. Expand the checked transport and symmetry
+// bodies, never replace a law with definitional equality.
+fn dependent_transport(out: &mut String, base: &Checker) {
+    fn project(base: &Checker, t: &Term, i: Id, h: Id) -> Term {
+        match t.named() {
+            ("-", [x, y]) if x == y => Local(i, "i".into()),
+            ("#law.subtractSelf", [_]) => Local(h, "h".into()),
+            ("sym", args) => {
+                let body = args
+                    .iter()
+                    .cloned()
+                    .fold(base.hints.equality_bodies["sym"].clone(), Term::app);
+                project(base, &base.expose_alias(&body), i, h)
+            }
+            ("transport" | "rewrite", _) => project(base, &base.expose_alias(t), i, h),
+            _ => t.map_children(|x| project(base, x, i, h)),
+        }
+    }
+    for forward in [true, false] {
+        let mut k = Kernel::new(base);
+        let (i, n) = k.bind("n", &c("Nat"));
+        let (p, family) = k.bind("P", &arrow(c("Nat"), c("Type")));
+        let h = k.env.id();
+        let expr = family.clone().app(call("-", [n.clone(), n]));
+        let zero = family.app(Nat(0u8.into()));
+        let (from, to) = if forward { (expr, zero) } else { (zero, expr) };
+        let (v, x) = k.bind("x", &from);
+        let search = base.prelude_context();
+        search.fresh.set(v);
+        let term = search.transport_laws(&x, &from, &to).unwrap();
+        k.reserve(highest(&term)).unwrap();
+        for mutation in [None, Some(4), Some(5)] {
+            let mut body = term.clone();
+            if let Some(index) = mutation {
+                let App(_, args) = &mut body else { panic!() };
+                args[index] = c("#proof");
+            }
+            let ok = k.check(&body, &to).is_ok();
+            assert_eq!(ok, mutation.is_none());
+            writeln!(
+                out,
+                "dependent\t{forward}\t{ok}\t{}",
+                encode(&project(base, &body, i, h), &[i, p, h, v])
+            )
+            .unwrap();
+        }
+    }
+}
+
+fn equality_proofs(out: &mut String, base: &Checker) {
     let mut k = Kernel::new(base);
-    let (_, x) = k.bind("x", &c("Nat"), false);
+    let (_, x) = k.bind("x", &c("Nat"));
     let zero = Nat(0u8.into());
     let eq = |x, y| call("=", [c("Nat"), x, y]);
-    k.bind("p", &eq(x.clone(), zero.clone()), true);
+    let (_, h) = k.bind("p", &eq(x.clone(), zero.clone()));
+    let subst = |left| {
+        let id = k.env.id();
+        let v = Local(id, String::new());
+        let body = if left {
+            eq(v, x.clone())
+        } else {
+            eq(x.clone(), v)
+        };
+        call(
+            "#subst",
+            [
+                c("Nat"),
+                x.clone(),
+                zero.clone(),
+                c("Prop"),
+                Lam(id, String::new(), Box::new(body)),
+                h.clone(),
+                c("#proof"),
+            ],
+        )
+    };
     for (name, p) in [
-        ("local", Proof::Local(1)),
-        ("bad", Proof::Local(0)),
-        ("refl", Proof::Refl),
-        (
-            "left",
-            Proof::Subst(Side::Left, Box::new(Proof::Local(1)), Box::new(Proof::Refl)),
-        ),
-        (
-            "right",
-            Proof::Subst(
-                Side::Right,
-                Box::new(Proof::Local(1)),
-                Box::new(Proof::Refl),
-            ),
-        ),
+        ("local", h.clone()),
+        ("bad", x.clone()),
+        ("refl", c("#proof")),
+        ("left", subst(true)),
+        ("right", subst(false)),
     ] {
         for a in [&x, &zero] {
             for b in [&x, &zero] {
                 let goal = eq(a.clone(), b.clone());
-                let ok = k.proves(&p, &goal);
+                let ok = k.check(&p, &goal).is_ok();
                 let Local(i, _) = x else { unreachable!() };
                 writeln!(out, "cert\t{ok}\t{name}\t{}", encode(&goal, &[i, 0])).unwrap();
             }
@@ -485,7 +612,9 @@ fn emit_formal_cases() {
     base.prelude();
     let mut out = String::new();
     judgments(&mut out, &base);
-    certificates(&mut out, &base);
+    families(&mut out, &base);
+    dependent_transport(&mut out, &base);
+    equality_proofs(&mut out, &base);
     numbers(&mut out, &base);
     lists(&mut out, &base);
     rows(&mut out);

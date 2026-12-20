@@ -3,7 +3,7 @@ pub use native::executable;
 
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
-    Pattern, compact,
+    compact,
     term::{Id, Term as T},
 };
 use naktam_verify::{Elimination, Recursor, Verified};
@@ -167,50 +167,6 @@ fn ignores_argument(f: &Value<'_>, position: usize) -> bool {
     matches!(t, T::Lam(i, _, b) if !b.free(*i))
 }
 
-fn matches_pattern<'p>(p: &Pattern, x: &Value<'p>, bindings: &mut Vec<Value<'p>>) -> bool {
-    if !p.constructor {
-        if p.name != "_" {
-            bindings.push(x.clone());
-        }
-        return true;
-    }
-    // Inspect one layer of a compact value, exactly as for an ordinary ctor.
-    if let Nat(n) = x {
-        return if *n == BigUint::default() {
-            p.name == compact::ZERO && p.args.is_empty()
-        } else {
-            p.name == compact::SUCC
-                && p.args.len() == 1
-                && matches_pattern(&p.args[0], &Nat(n - 1u8), bindings)
-        };
-    }
-    if let Seq(xs) = x {
-        // The first pattern slot is the erased, uniform element type.
-        return match (p.name.as_str(), &p.args[..], xs.front()) {
-            (compact::NIL, [_], None) => true,
-            (compact::CONS, [_, head, tail], Some(x)) => {
-                matches_pattern(head, x, bindings)
-                    && matches_pattern(
-                        tail,
-                        &Seq(Rc::new(xs.iter().skip(1).cloned().collect())),
-                        bindings,
-                    )
-            }
-            _ => false,
-        };
-    }
-    let Ctor(c, 0, args) = x else { return false };
-    let mut fields = args
-        .iter()
-        .map(|x| if let Implicit(v) = x { v.as_ref() } else { x });
-    c == &p.name
-        && p.args.iter().all(|p| {
-            fields
-                .next()
-                .is_some_and(|x| matches_pattern(p, x, bindings))
-        })
-        && fields.next().is_none()
-}
 impl<'p> Machine<'p> {
     fn bind(&mut self, env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
         if !self.demand {
@@ -363,19 +319,6 @@ impl<'p> Machine<'p> {
                     Rc::make_mut(&mut env).insert(*id, Rc::new(x));
                     self.eval(&env, body)
                 }
-                T::Case(arms) => {
-                    for (pat, rhs) in arms {
-                        let mut bindings = vec![];
-                        if matches_pattern(pat, &x, &mut bindings) {
-                            let mut result = self.eval(&env, rhs)?;
-                            for v in bindings {
-                                result = self.apply(result, v)?
-                            }
-                            return Ok(result);
-                        }
-                    }
-                    bail!("incomplete match")
-                }
                 _ => bail!("invalid closure"),
             },
             Ctor(c, k, mut args) if k > 0 => {
@@ -509,7 +452,7 @@ impl<'p> Machine<'p> {
             )?,
             T::Meta(_) => bail!("unresolved metavariable in checked term"),
             T::Ann(x, _) => self.eval(env, x)?,
-            T::Certificate(_) => Erased,
+            T::Case(_) | T::Certificate(_) => bail!("unlowered term in verified program"),
             T::Const(n) => {
                 if let Some(value) = self.globals.get(n).cloned() {
                     self.force(&value)
@@ -543,7 +486,7 @@ impl<'p> Machine<'p> {
                     Erased
                 }
             }
-            T::Lam(..) | T::Case(_) => Closure(env.clone(), t),
+            T::Lam(..) => Closure(env.clone(), t),
             T::App(f, xs) => {
                 let mut value = self.eval(env, f)?;
                 for x in xs {

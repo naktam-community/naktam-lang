@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Recursion {
-    pub(crate) position: usize,
+    position: usize,
     pub(super) moving: BTreeSet<usize>,
     pub(super) history: History,
     paths: BTreeMap<Id, Vec<usize>>,
@@ -46,7 +46,13 @@ impl Recursion {
     }
 
     // Drop the index arguments: the IH is already at the child's indices.
-    pub(super) fn replace(&self, t: &Term, changing: &[(usize, Term)], ih: &[Column]) -> Term {
+    pub(super) fn replace(
+        &self,
+        t: &Term,
+        changing: &[(usize, Term)],
+        ih: &[Column],
+        kind: Elimination,
+    ) -> Term {
         let (head, args) = t.named();
         if head == self.name
             && let Some(Local(i, _)) = args.get(self.position)
@@ -57,10 +63,10 @@ impl Recursion {
                 .iter()
                 .map(|(k, _)| &args[*k])
                 .chain(&args[self.position + 1..])
-                .map(|x| self.replace(x, changing, ih))
-                .fold(self.history.read(&h.value, path), Term::app);
+                .map(|x| self.replace(x, changing, ih, kind))
+                .fold(self.history.read(&h.value, path, kind), Term::app);
         }
-        t.map_children(|x| self.replace(x, changing, ih))
+        t.map_children(|x| self.replace(x, changing, ih, kind))
     }
 }
 
@@ -238,16 +244,46 @@ impl History {
         Some(call("Record", [Row(fields)]))
     }
 
-    pub(super) fn read(&self, ih: &Term, path: &[usize]) -> Term {
+    pub(super) fn read(&self, ih: &Term, path: &[usize], kind: Elimination) -> Term {
         if self.is_empty() {
             return ih.clone();
+        }
+        if kind == Elimination::Family {
+            // Suffix closure guarantees that every read has a slot. The
+            // empty path sorts first, so slot zero is always the result.
+            let index = self
+                .0
+                .iter()
+                .position(|p| p == path)
+                .expect("history suffix");
+            return ih.clone().app(Nat(index.into()));
         }
         Proj(Box::new(ih.clone()), Self::label(path)).app(Nat(0u8.into()))
     }
 
-    pub(super) fn pack(&self, env: &Checker, body: Term, ih: &[Term]) -> Term {
+    pub(super) fn pack(&self, env: &Checker, body: Term, ih: &[Term], kind: Elimination) -> Term {
         if self.is_empty() {
             return body;
+        }
+        if kind == Elimination::Family {
+            // Type cannot be a record field. Build a finite selector using
+            // ordinary Nat elimination. Unreachable paths and out-of-range
+            // queries get a total small default, never a fabricated type.
+            let mut rest: Option<Term> = None;
+            for path in self.0.iter().rev() {
+                let value = match path.split_first() {
+                    None => body.clone(),
+                    Some((i, tail)) if *i < ih.len() => self.read(&ih[*i], tail, kind),
+                    _ => c("Nat"),
+                };
+                let n = env.var();
+                let next = rest.map_or_else(|| c("Nat"), |f| f.app(n.clone()));
+                rest = Some(call(
+                    "#family.Nat",
+                    [value, lambdas([n, env.var()].into_iter(), next)],
+                ));
+            }
+            return rest.expect("nonempty history");
         }
         // A missing child means the corresponding pattern cannot match.
         // Use the current result as a total, unforced default for that slot.

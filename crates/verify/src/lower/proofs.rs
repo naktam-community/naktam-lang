@@ -3,9 +3,12 @@
 //! be copied into an eliminator. Propose ordinary terms instead. The probe
 //! and replay both check them; neither imports this expansion table.
 use super::*;
-use proof::{Input, Proof, Run, Side};
+use proof::{Edge, Proof};
 
+// Each level must normalize inside the ordinary conversion budget. The
+// total number of groups is limited by the expansion budget, not a run cap.
 const CHUNK: usize = 16;
+const GROUP: usize = CHUNK * CHUNK;
 
 impl Checker {
     // A dependent type can contain applications with evidence arguments,
@@ -36,19 +39,24 @@ impl Checker {
         }
     }
 
-    pub(crate) fn propose_proof(&mut self, id: Id, proof: &Proof, goal: &Term) {
-        if self.proof_terms.is_none() || matches!(proof, Proof::Refl) && !self.expand_evidence {
-            return;
-        }
+    pub(crate) fn propose_proof(
+        &mut self,
+        id: Id,
+        proof: &Proof,
+        goal: &Term,
+        span: Option<Span>,
+    ) -> Result<()> {
         let Some(mut term) = self.proof_term(proof, goal, &mut 65_536) else {
-            return;
+            return Err(Diagnostic::new(
+                span,
+                "could not expand evidence into a bounded proof term",
+            ));
         };
-        if self.expand_evidence && (matches!(term, Local(..)) || term.named().0 == "#subst") {
+        if matches!(term, Local(..)) || term.named().0 == "#subst" {
             term = call("#evidence.retain", [self.zonk(goal), term]);
         }
-        if let Some(terms) = &mut self.proof_terms {
-            terms.insert(id, term);
-        }
+        self.proof_terms.insert(id, term);
+        Ok(())
     }
 
     // A normalized fold can leave `(x => y => ...) a b` under its
@@ -83,7 +91,7 @@ impl Checker {
                     .unwrap_or_else(|| c("#proof")),
             ),
             Proof::Local(slot) => Some(self.locals.get(*slot)?.value.clone()),
-            Proof::Subst(..) => Some(self.equation_term(proof, budget)?.0),
+            Proof::Equality(path) => self.equation_term(path, budget),
             Proof::Apply(rule, premises) => {
                 let goal = self.simplify(goal);
                 if let (">", [x, Nat(zero)]) = goal.named()
@@ -105,17 +113,13 @@ impl Checker {
                 }
                 Some(term)
             }
-            Proof::Chain(local, runs) => {
-                let (source, mut fact) = match local {
-                    Some(i) => {
-                        let b = self.locals.get(*i)?;
-                        (&b.ty, Some(b.value.clone()))
-                    }
-                    None => (goal, None),
+            Proof::Member(_) | Proof::Element { .. } | Proof::All(_) => {
+                let source = match proof {
+                    Proof::Element { local, .. } => &self.locals.get(*local)?.ty,
+                    _ => goal,
                 };
-                // Only the list must compute. Preserve the original typed
-                // predicate: unfolding it can erase proof arguments, e.g.
-                // a division under Requires in a dependent map index.
+                // Preserve the original typed predicate: unfolding can erase
+                // arguments of a division under Requires, for example.
                 let exposed = self.expose_alias(&self.zonk(source));
                 let source = self.simplify(source);
                 let (List(xs), params) = source.named().1.split_last()? else {
@@ -130,145 +134,187 @@ impl Checker {
                     _ => params,
                 };
                 *budget = budget.checked_sub(xs.len())?;
-                for run in runs {
-                    let len = run.positions.len();
-                    *budget = budget.checked_sub(len)?;
-                    if len > CHUNK {
-                        fact = Some(self.grouped_run(run, xs, params, fact?, budget)?);
-                        continue;
+                match proof {
+                    Proof::All(ps) => {
+                        let [a, p] = params else { return None };
+                        self.all_term(a, p, xs, ps, budget)
                     }
-                    for step in 0..len {
-                        let j = if local.is_some() {
-                            step
-                        } else {
-                            len - 1 - step
-                        };
-                        let i = run.positions.start + j;
-                        let mut term = c(run.name);
-                        for input in run.inputs {
-                            term = term.app(match input {
-                                Input::Param(k) => params.get(*k)?.clone(),
-                                Input::Head => xs.get(i)?.clone(),
-                                Input::Tail => {
-                                    let tail = xs.get(i + 1..)?;
-                                    *budget = budget.checked_sub(tail.len())?;
-                                    List(tail.to_vec())
-                                }
-                            });
+                    Proof::Member(i) => {
+                        let mut h = call(
+                            "#list.here",
+                            [xs.get(*i)?.clone(), List(xs[i + 1..].to_vec())],
+                        );
+                        for start in (0..*i).step_by(GROUP).rev() {
+                            let end = (start + GROUP).min(*i);
+                            h = Self::group("#list.weakenBlocks", params, xs, start, end, budget)?
+                                .app(h);
                         }
-                        if let Some(p) = run.proofs.get(j) {
-                            let mut ty = self.globals.get(run.name)?.ty.clone();
-                            for x in term.named().1 {
-                                let Pi(_, id, _, _, rest) = ty else {
-                                    return None;
-                                };
-                                ty = self.subst(&rest, id, x);
-                            }
-                            let Pi(_, _, _, premise, _) = ty else {
-                                return None;
-                            };
-                            term = term.app(self.proof_term(p, &premise, budget)?);
-                        }
-                        if let Some(prev) = fact.take() {
-                            term = term.app(prev);
-                        }
-                        fact = Some(term);
+                        Some(h)
                     }
+                    Proof::Element { local, index } => {
+                        let x = xs.get(*index)?;
+                        let mut h = self.locals.get(*local)?.value.clone();
+                        for start in (0..*index).step_by(GROUP) {
+                            let end = (start + GROUP).min(*index);
+                            h = Self::group("#list.suffixBlocks", params, xs, start, end, budget)?
+                                .app(h);
+                        }
+                        Some(
+                            call("#list.head", params.iter().cloned())
+                                .app(x.clone())
+                                .app(List(xs[index + 1..].to_vec()))
+                                .app(h),
+                        )
+                    }
+                    _ => None,
                 }
-                fact
             }
         }
     }
 
-    // Group adjacent steps into short, transparent prefixes. Projection
-    // consumes them forwards; construction starts from the last suffix.
-    fn grouped_run(
-        &self,
-        run: &Run,
-        xs: &[Term],
+    fn group(
+        name: &str,
         params: &[Term],
-        mut fact: Term,
+        xs: &[Term],
+        start: usize,
+        end: usize,
         budget: &mut usize,
     ) -> Option<Term> {
-        let (lemma, forwards) = match run.name {
-            "#list.there" => ("#list.weaken", false),
-            "#list.tail" => ("#list.suffix", true),
-            "#list.prepend" => ("#list.join", false),
-            _ => return None,
-        };
-        let count = run.positions.len().div_ceil(CHUNK);
-        if count > 32 {
-            return None;
-        }
-        for step in 0..count {
-            let j = if forwards { step } else { count - 1 - step };
-            let start = run.positions.start + j * CHUNK;
-            let end = (start + CHUNK).min(run.positions.end);
-            let chunk = List(xs.get(start..end)?.to_vec());
-            let tail = xs.get(end..)?;
-            *budget = budget.checked_sub(tail.len())?;
-            let mut term = call(lemma, params.iter().cloned())
-                .app(List(tail.to_vec()))
-                .app(chunk.clone());
-            if run.name == "#list.prepend" {
-                let proofs = run.proofs.get(j * CHUNK..end - run.positions.start)?;
-                let block = evidence::all(proofs.to_vec());
-                let ty = call("All", params.iter().cloned()).app(chunk);
-                term = term.app(self.proof_term(&block, &ty, budget)?);
-            }
-            fact = term.app(fact);
-        }
-        Some(fact)
+        *budget = budget.checked_sub(xs.len() - start)?;
+        let blocks = xs[start..end]
+            .chunks(CHUNK)
+            .map(|chunk| List(chunk.to_vec()))
+            .collect();
+        Some(
+            call(name, params.iter().cloned())
+                .app(List(xs[end..].to_vec()))
+                .app(List(blocks)),
+        )
     }
 
-    // Specialize substitution directly at the equation's actual carrier.
-    // The small {a : Type} of sym/trans cannot range over proofs or kinds.
-    fn equation_term(&self, proof: &Proof, budget: &mut usize) -> Option<(Term, Term)> {
-        *budget = budget.checked_sub(1)?;
-        match proof {
-            Proof::Local(slot) => {
-                let b = self.locals.get(*slot)?;
-                Some((b.value.clone(), self.expose_alias(&self.zonk(&b.ty))))
-            }
-            Proof::Subst(side, witness, payload) => {
-                let (h, eq) = self.equation_term(witness, budget)?;
-                let ("=", [a, y, z]) = eq.named() else {
-                    return None;
-                };
-                let i = self.id();
-                let var = Local(i, String::new());
-                let (family, p) = match side {
-                    Side::Left if matches!(**payload, Proof::Refl) => {
-                        (call("=", [a.clone(), var, y.clone()]), c("#proof"))
-                    }
-                    Side::Right => {
-                        let (p, left) = self.equation_term(payload, budget)?;
-                        let ("=", [_, x, _]) = left.named() else {
-                            return None;
-                        };
-                        (call("=", [a.clone(), x.clone(), var]), p)
-                    }
-                    _ => return None,
-                };
-                let result = self.subst(&family, i, z);
-                let motive = Lam(i, String::new(), Box::new(family));
-                Some((
-                    call(
-                        "#subst",
-                        [a.clone(), y.clone(), z.clone(), c("Prop"), motive, h, p],
-                    ),
-                    result,
-                ))
-            }
-            _ => None,
+    // Apply the same introduction lemmas at both levels, first to the
+    // elements of each block, then to the proofs about the blocks.
+    fn all_block(
+        params: &[Term; 2],
+        xs: &[Term],
+        budget: &mut usize,
+        prove: impl Fn(usize, &mut usize) -> Option<Term>,
+    ) -> Option<Term> {
+        let mut h = call("#list.empty", params.clone());
+        for (i, x) in xs.iter().enumerate().rev() {
+            *budget = budget.checked_sub(xs.len() - i)?;
+            h = call("#list.prepend", params.clone())
+                .app(x.clone())
+                .app(List(xs[i + 1..].to_vec()))
+                .app(prove(i, budget)?)
+                .app(h);
         }
+        Some(h)
+    }
+
+    fn all_term(
+        &self,
+        a: &Term,
+        p: &Term,
+        xs: &[Term],
+        proofs: &[Proof],
+        budget: &mut usize,
+    ) -> Option<Term> {
+        if xs.len() != proofs.len() {
+            return None;
+        }
+        let params = [a.clone(), p.clone()];
+        let block = |start: usize, budget: &mut usize| {
+            let chunk = &xs[start..(start + CHUNK).min(xs.len())];
+            Self::all_block(&params, chunk, budget, |i, budget| {
+                self.proof_term(&proofs[start + i], &p.clone().app(chunk[i].clone()), budget)
+            })
+        };
+        if xs.len() <= CHUNK {
+            return block(0, budget);
+        }
+        // Prove All (All p) over short blocks. The sealed lemma supplies
+        // all intermediate joins; only the outer groups repeat a suffix.
+        let outer = [c("List").app(a.clone()), call("All", params.clone())];
+        let mut h = call("#list.empty", params.clone());
+        for start in (0..xs.len()).step_by(GROUP).rev() {
+            let end = (start + GROUP).min(xs.len());
+            let join = Self::group("#list.joinBlocks", &params, xs, start, end, budget)?;
+            let List(blocks) = join.named().1.last()? else {
+                return None;
+            };
+            let left = Self::all_block(&outer, blocks, budget, |i, budget| {
+                block(start + i * CHUNK, budget)
+            })?;
+            h = join.app(left).app(h);
+        }
+        Some(h)
+    }
+
+    // Use the ordinary sealed theorems whenever the carrier visibly has
+    // sort Type. Otherwise specialize their checked bodies directly. Replay
+    // checks every resulting substitution at its actual carrier and sort.
+    fn equation_term(&self, path: &[Edge], budget: &mut usize) -> Option<Term> {
+        *budget = budget.checked_sub(path.len())?;
+        let mut result: Option<(Term, Term)> = None;
+        for edge in path {
+            let b = self.locals.get(edge.slot)?;
+            let eq = self.expose_alias(&self.zonk(&b.ty));
+            let ("=", [a, x, y]) = eq.named() else {
+                return None;
+            };
+            let small = match a {
+                Local(..) => self
+                    .locals
+                    .iter()
+                    .any(|v| &v.value == a && v.ty == c("Type")),
+                _ => self
+                    .globals
+                    .get(a.named().0)
+                    .is_some_and(|v| inductive::peel(v.ty.clone()).1 == c("Type")),
+            };
+            let step = |name: &str, args: Vec<Term>| {
+                if small {
+                    return Some(call(name, args));
+                }
+                let lemma = self.hints.equality_bodies.get(name)?;
+                let body = args.into_iter().fold(lemma.clone(), Term::app);
+                Some(self.expose_alias(&body))
+            };
+            let (from, to, h) = if edge.reverse {
+                (
+                    y,
+                    x,
+                    step(
+                        "sym",
+                        vec![a.clone(), x.clone(), y.clone(), b.value.clone()],
+                    )?,
+                )
+            } else {
+                (x, y, b.value.clone())
+            };
+            result = Some(match result {
+                None => (from.clone(), h),
+                Some((start, p)) => (
+                    start.clone(),
+                    step(
+                        "trans",
+                        vec![a.clone(), start, from.clone(), to.clone(), p, h],
+                    )?,
+                ),
+            });
+        }
+        result.map(|(_, p)| p)
     }
 
     // Only an erased induction can use arbitrary local proof terms.
     // Elsewhere require a sealed head: evaluation stops before evaluating
     // its arguments, just as it would for the original certificate.
     pub(crate) fn expanded_proofs(&self, value: &Term, induction: bool) -> Option<Term> {
-        let terms = self.proof_terms.as_ref().filter(|p| !p.is_empty())?;
+        let terms = &self.proof_terms;
+        if terms.is_empty() {
+            return None;
+        }
         fn expand(env: &Checker, terms: &BTreeMap<Id, Term>, induction: bool, t: &Term) -> Term {
             if let Certificate(i) = t
                 && let Some(term) = terms.get(i)

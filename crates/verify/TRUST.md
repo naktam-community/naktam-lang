@@ -32,25 +32,24 @@ trusted base if replay actually uses it.
 
 ## Reduced replay
 
-The CLI, editor analysis and `naktam_verify::verify` use reduced replay by
-**default**, including for linked modules. `check --reduced` and
-`verify_reduced` are aliases. The kernel refuses to open a recursive
-definition, check a residual pattern, or read a certificate. Even reflexivity
-must be an explicit `#proof`, checked by conversion. The submitted proof table
-is not imported. The arithmetic theorem list and normalization caches start
-empty. Compact computation, including successor offsets, stays enabled.
-There is no compatibility retry.
+The CLI, editor analysis, linked modules and bootstrap use a single checker.
+`check --reduced` and `verify_reduced` remain aliases. There is no alternative
+replay implementation, including in tests. The kernel rejects residual patterns,
+recursive self-references and evidence slots. Even reflexivity must be an
+explicit `#proof`, checked by conversion.
 
-Bootstrap uses the same reduced checker for all bundled libraries and for
-rechecking opaque interfaces, including when the optional `compat` Cargo
-feature is enabled. The [residual rules](src/kernel/compat.rs) and
-[certificate replay](src/kernel/derive.rs) compile only for unit tests or
-that feature. `--compat` or `verify_compat` selects those rules for user
-programs in a feature build. A standard build refuses this request.
+The [submission](src/kernel.rs) borrows proposed types, signatures, definitions,
+recursor layouts and the entry term. It has no local context, binding roles,
+proof table, unifier, search indexes or cached reductions. The kernel still
+uses `Checker` storage for its own globals and shared normalization routines.
+Its local stack contains only fresh IDs and checked types, not elaborator
+bindings, proof roles or inference data. That environment starts from the preceding checked library with
+empty theorem rewrites and caches. Compact computation, including successor
+offsets, stays enabled once its dependencies are checked. The temporary
+candidate probe used by elaboration never supplies this environment.
 
-Reduced replay is not a proof of the frontend. Lowering and proof expansion
-are incomplete. In particular deep recursion returning `Type` may need a
-history that cannot be represented by a small record.
+Lowering and proof expansion are incomplete. Failure to construct an explicit
+term is not evidence of an invalid source judgment.
 
 ## Declaration boundary
 
@@ -61,7 +60,7 @@ A program can repeat a bundled data declaration (for example `Option`),
 but its family, constructors, handler order and eliminator layouts must
 agree with those already admitted. Opaque interfaces and programs reserve
 fresh binder identities from the terms themselves, not a supplied counter.
-Replay opens local definitions and refinements with fresh identities, so they
+Replay opens local definitions and binders with fresh identities, so they
 cannot rewrite an unrelated binder in a global or expected type. It checks
 scope and rejects shadowed identities on the original tree before opening it.
 Substitution renames a lambda or product binder if it would capture a free
@@ -80,12 +79,12 @@ goal, not just its outer form.
 
 ## Evidence boundary
 
-[Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A
-`Certificate` term references one derivation by ID, not a proposition.
+[Search](src/evidence.rs) proposes a [derivation](src/proof.rs). An
+elaboration-only `Certificate` ID marks where to insert the resulting term.
 [Expansion](src/lower/proofs.rs) replaces slots with ordinary terms before
 moving any binders. A local slot becomes the original variable, an equality
-path becomes explicit substitution, and list and order proofs become theorem
-applications. The kernel checks these terms against the actual goal, not a
+path becomes theorem applications or explicit substitution, and list and
+order proofs become theorem applications. The kernel checks these terms against the actual goal, not a
 claim made by search. For example, a division requires positivity of the
 actual divisor, and a record projection requires the actual selection.
 
@@ -98,27 +97,16 @@ forcing proof arguments. Unsupported slots are rejected, never reinterpreted
 under a new telescope. The kernel has neither the theorem index nor equality
 search templates and does not rerun search.
 
-### Optional certificate replay
-
-Only compatibility replay imports a certificate table. Its [streaming checker](src/kernel/derive.rs)
-can invert a checked application to recover operands. Local slots index
-hypotheses in the current telescope. Only the conclusion of a previous
-proof is retained, so the range must not depend on the dropped witness.
-The ordinary application checker accepts none of these shared judgments.
-[Mutation tests](src/kernel/tests.rs) corrupt certificates even when a valid
-proof exists. Unit tests compare with the [old algorithm](src/kernel/legacy.rs).
-The Lean run theorem covers nondependent spines, not Rust's choice of operands.
-
 ### Sealed theorem applications
 
-An `Apply` certificate names a sealed proof, selects the arguments of the
+An `Apply` proposal names a sealed proof, selects the arguments of the
 goal or one of its operands, and supplies a derivation for each remaining
 premise. For `(x * y) > 0`, the product theorem takes the arguments of
-operand zero, namely `x` and `y`. Replay obtains their types from the
-checked signature of `*`, not from the certificate. It checks each theorem
-domain, rules out dependencies on erased premises, and checks the conclusion
-against the entire goal. Only proofs checked at sort `Prop` during sealing
-are eligible, never arbitrary globals or the declaration under review.
+operand zero, namely `x` and `y`. Search uses the signature of `*` to
+identify those arguments. Replay checks the resulting theorem application,
+including the actual terms `x` and `y`, like any other application.
+[Mutation tests](src/kernel/tests.rs) replace the submitted witness even
+when the goal would still be provable by search.
 
 Search indexes these theorems by their conclusions, looking for leading
 parameters in order in `P x y` or `P (f x y) z`. This is a heuristic, not a
@@ -135,18 +123,22 @@ After replay the checker verifies the exported types again with the bodies
 hidden. This keeps large manifests compact and prevents clients from depending
 on the encoding. `Requires` simply applies `All` to a membership predicate.
 
-Search uses `here` and `there` for membership, `empty` and `prepend` to
-build `All`, or `tail` and `head` to project a fact. Longer runs use the
-checked `weaken`, `join` and `suffix` lemmas. At each boundary, conversion
-computes [the prefix function](src/list-prefix.nk) on a short literal block
-and the remaining suffix. Changing even an unrelated key changes the goal.
+Search identifies the position of a member, the position of a projected
+fact, or the proofs of the individual `All` premises. Expansion uses `here`
+and `head` at a selected position and `empty` and `prepend` for short `All`
+proofs. The checked Naktam lemmas `weakenBlocks`, `suffixBlocks` and
+`joinBlocks` handle longer sequences, including the intermediate applications
+of `weaken`, `suffix` and `join`. `joinBlocks` takes an `All (All p)` proof
+about the blocks. Conversion computes [blocks and prefix](src/list-prefix.nk)
+on the actual arguments. Changing even an unrelated key changes the goal.
 There is no trusted slice operation or membership-specific replay rule.
 
-Expansion permits up to 32 blocks of 16 steps per run and charges a shared
-65,536-unit budget for nodes, list lengths, steps and copied suffixes within
-one derivation. This bounds depth and limits copying, not a guarantee of
-linear cost. Compatibility replay can instead consume a compressed `Chain`
-by checking each theorem against parameters and suffixes from the source.
+A group has at most 16 blocks of 16 elements. Its outer application mentions
+the untouched suffix once, rather than copying it for every block. Groups
+can repeat within a shared 65,536-unit budget for nodes, list lengths and
+copies per derivation. This limits copying, not a guarantee of linear cost
+or a universal limit on manifest length. [Tests](../cli/tests/soundness.rs)
+cover 1,024 skipped positions and rejection on budget exhaustion.
 
 ### Natural order
 
@@ -157,7 +149,7 @@ order requires a zero difference in the opposite direction. The `>` and `>=`
 introductions take the operands and one equality proof. For `5 > 2` that
 equality is `NatSucc ((5 - 2) - 1) === 5 - 2`. Search tries reflexivity
 and replay checks it again by conversion. There is no predecessor or
-comparison result in the certificate. The `<` and `<=` theorems take proofs
+comparison result assumed by the kernel. The `<` and `<=` theorems take proofs
 of `>` and `>=` at swapped operands. Thus `0 < x * y` can reuse the same
 proof of positivity as division, including local premises. Proof search
 only tries these conversions in one direction. Separate theorems weaken
@@ -209,11 +201,12 @@ uses the checked subtraction results for equality and nonzero elimination.
 whereas a rigid `0 + x` does not. `simplify` explicitly opts into checked laws;
 `compatible` tries computational equality before allowing that simplification.
 Product comparison, lambda opening and compact list callbacks preserve the
-selected mode. Manifest caches are separate. Elaboration's unification and type-head exposure can use the historical
-laws, including for `Refl`. The law table is trusted for compatibility
-replay, not for reduced replay. [Laws.lean](../../formal/Naktam/Laws.lean)
-proves the four rewrites preserve evaluation for open arithmetic expressions,
-not that rewriting preserves typing in arbitrary dependent contexts.
+selected mode. Manifest caches are separate. Only elaboration may use the
+law table; the kernel calls `nf` and `defeq` and never imports these rewrites.
+[Laws.lean](../../formal/Naktam/Laws.lean) proves the four rewrites preserve
+evaluation and that transporting through equal simplified indices and back
+preserves a dependent payload. This is a semantic model, not a proof that
+the Rust elaborator finds the right witnesses.
 
 Afterwards conversion and evaluation share [compact operations](../core/src/compact.rs)
 on concrete inputs. Symbolic successor equations for `+`, `*` and `-` use the checked definitions;
@@ -269,7 +262,7 @@ The kernel projects only from a concrete row. For an abstract row `s`,
 field exists. If the selection is itself neutral, the elaborator supplies
 the local equation to [narrow](src/row-policy.nk), which uses `transport`
 to give that record a concrete singleton schema. Replay checks the equation
-as an ordinary term, not a reference into the certificate table. Concrete
+as an ordinary term. Concrete
 selection and overlay share [one implementation](../core/src/compact.rs)
 across schema types, record terms and runtime bindings. These operations and
 selection through abstract unions are trusted; `narrow` is checked.
@@ -317,14 +310,17 @@ its identity coincides with a later field of the constructor.
 
 The private `#family.D` fixes the result to `Type` without a motive binder.
 It keeps the original fields and appends one `Type` hypothesis per child.
-Each handler must itself produce a small type. Replay independently withholds
-this eliminator if any field is large, except for a hidden variable literally
-repeated as a result index. Uniform parameters are fixed before this test.
-Conversion uses the checked child positions and indices; evaluation erases
-the eliminator. This is a trusted restriction on type-valued elimination,
-not an application of `recD` with `Type : Type`. The [Lean model](../../formal/Naktam/Inductive.lean)
-checks the fixed-result construction for valid non-indexed trees given
-handlers preserving small types, not the Rust eligibility test.
+Each handler must itself produce a small type. `#familyTable.D` uses the
+same telescope with fixed result `Nat -> Type` throughout, including in the
+child hypotheses. Neither takes a user-supplied motive. Replay independently
+withholds **both** eliminators if any field is large, except for a hidden
+variable literally repeated as a result index. Uniform parameters are fixed
+before this test. Conversion uses the checked child positions and indices;
+evaluation erases these eliminators. This is a trusted restriction on
+type-valued elimination, not an application of `recD` with `Type : Type`.
+The [Lean model](../../formal/Naktam/Inductive.lean) proves formation of
+both signatures for its non-indexed declarations and excludes resizing for
+typed handlers. It does not verify Rust's eligibility test.
 
 The checker compares the opened parts of the proposed signature directly
 against this rule. It does not normalize an unverified proposal (which could
@@ -387,8 +383,7 @@ Neither a missing arm nor an index assignment from source coverage authorizes a 
 For uncertain translations the elaborator tries the term in a disposable context;
 that check cannot authorize anything in replay. A missing handler, a needed
 transport, a large motive, a proof slot that may move, or exhaustion of the
-translation budget can leave a `Case`. Only compatibility replay can accept
-these residual terms.
+translation budget can leave a `Case`. Replay rejects such residual terms.
 
 Conversion selects the handler of a saturated recursor before reducing the
 alternatives, so a nullary arm cannot force a second recursion tree. The
@@ -397,7 +392,7 @@ handlers, including nullary host computations. It checks whether a handler
 discards an induction hypothesis on the actual closure, including in the two
 compact loops. A predecessor can therefore inspect one layer of a huge natural.
 
-The [index rules](src/indices.rs) are shared by elaboration and compatibility replay. They can read
+The [index rules](src/indices.rs) are used by elaboration only. They can read
 types and allocate fresh identities, but do not call the elaborator's
 [unifier](src/infer/unify.rs). Only fresh hidden fields and representatives
 of refinable indices can be assigned. Repeated occurrences share a single
@@ -407,23 +402,9 @@ offsets, not subtraction or arbitrary function applications.
 
 Inversion returns a single ordered list of explicit fields, fresh hidden
 binders and forced arguments. Only explicit fields consume source patterns.
-Replay walks the submitted slots against the checked constructor telescope,
-substitutes actual fields in order and checks the resulting indices against
-the branch domain. It requires exactly one hidden marker per implicit field:
-`#index` binds an existential; `_` skips a forced argument.
-
-A small datatype may package a type with a value. A constructor branch
-binding such a large field must have a small result. Otherwise matching
-`Pack : Type -> Box` could define `decode : Box -> Type` with
-`decode (Pack a)` reducing to `a`, even for `a = Box`. Replay checks all
-new bindings, including hidden existentials and nested patterns. Forced
-indices are already determined and introduce no binder. The rule uses the
-conservative size test described above. Generated folds and recursors
-already require their results at `Type` or `Prop`, not `#Kind`.
-
-For residual matches elaboration and compatibility replay check the **executable** patterns, including those
-hidden positions. A hidden marker cannot discriminate between alternatives.
-There is no second tree with hidden fields stripped out. Coverage excludes
+An internal `#index` binds an existential; `_` skips a forced argument.
+These markers guide lowering but never reach a replayed branch. A hidden
+marker cannot discriminate between alternatives. Coverage excludes
 only proved clashes. If inversion fails, the constructor remains a coverage
 obligation and no partial substitution is used to prune nested branches.
 The matrix check rejects on budget exhaustion. [Nested examples](../../tests/coverage.nk)
@@ -465,21 +446,19 @@ for proof histories. It does not prove Rust's path selection, evaluation
 order or source equations. [A regression](../../tests/descent.nk)
 distinguishes child ordinals from hidden and plain fields.
 
-The [bootstrap audit](src/audit.rs) requires **no `Case` terms or certificate slots**
-in installed types and definitions, and **no self references or recursive
-unfolding entries** in installed definitions. Compatibility
-replay can still require residual recursion, for example for a history
-of type-valued recursive results, a transport the elaborator cannot construct, or a
-proof whose slots cannot move safely. Replay never installs an
-unchecked self binding. Instead [the compatibility checker](src/kernel/compat.rs)
-accepts a self head only with the decreasing argument present and equal to a
-fresh local from the outer arm, reached exclusively by nonempty child edges.
-A catch-all, a plain field refined to the family, and the children of an
-unrelated inner match cannot grant this permission. The checker verifies
-all arguments against the admitted signature. Only after checking the body
-does it install the definition and its unfolding position. This guard is
-trusted; it does not read the source analysis, a supplied recursion table or
-a second traversal of the original branch binders.
+For [deep type-valued results](../../tests/families.nk), a record would
+have to contain `Type`. Instead `#familyTable.D` returns a selector. The
+empty path gets slot zero, then the other paths in lexicographic order.
+Each handler builds its selector with `#family.Nat`; a nonempty path reads
+the suffix slot from the corresponding child hypothesis. Missing children
+and out-of-range slots default to `Nat`. Even a wrong slot must return a
+small type. This checks typing, not agreement with the source equations.
+
+The [bootstrap audit](src/audit.rs) requires no residual patterns or proof
+slots in installed types and definitions and no self-references in bodies.
+If a recursive definition cannot be lowered, elaboration fails before making
+its body available to later definitions. Replay also rejects submitted
+self-references independently. There is no recursive unfolding table.
 
 ### Dependent pairs
 
@@ -503,19 +482,18 @@ families. The evaluator recognizes a checked wrapper returning its last
 argument through substitution and skips the erased prefix, including when
 partially applied. The public function names have no operational rules.
 
-For automatic evidence, bootstrap opens the checked [symmetry and transitivity
-proofs](src/lemmas.nk) on distinct symbolic arguments. This exposes the
-substitution, motive and premises without reducing the substitution away.
-Only search interprets these templates. Expansion uses an explicit `#subst`
-with an equality motive at sort `Prop` and checks both premises. For this
+Automatic equality search finds a directed path through local hypotheses.
+For visibly small carriers, expansion applies the checked [symmetry and
+transitivity proofs](src/lemmas.nk). For other carriers it specializes their
+checked bodies and unfolds `rewrite` to explicit `#subst` with a `Prop`
+motive. Replay checks the substitution, motive and both premises. At this
 sort the carrier may be any well-formed type, including a proposition or
 large family. It is checked by formation, never passed to `{a : Type}`.
 `#Kind` is not a well-formed carrier or a motive sort. At sort `Type`,
 computational transport still requires `A : Type` or `A` literally `Type`
 (the cast case). Neither sort grants definitional equality from hypotheses.
 The [Lean reference checker](../../formal/Naktam/Checker.lean) makes the
-same distinction. Compatibility certificates reconstruct the equality
-motive from a directed tree instead of submitting the explicit term.
+same distinction.
 
 ## Literal representation
 
@@ -684,11 +662,11 @@ separate obligations are described above and below.
 | Area | What is trusted and why it remains |
 | --- | --- |
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
-| [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
-| Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Only compatibility replay uses [index inversion and coverage](src/indices.rs) and a [self-call guard](src/kernel/compat.rs). |
+| [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
+| Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. [Index inversion and coverage](src/indices.rs) are elaboration only. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
-| Evidence | Reduced replay checks ordinary terms. Only [compatibility replay](src/kernel/derive.rs) trusts operand inversion, provenance of shared judgments and erased equality specialization. |
+| Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
 | [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, selection and field copying, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the two host operations described above. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |

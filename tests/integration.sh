@@ -16,17 +16,8 @@ for file in tests/*.nk pkgs/main.nk; do
     "$cli" check "$file" "${args[@]}"
     "$cli" check --reduced "$file" "${args[@]}"
 done
-cat > "$tmp/residual.nk" <<'NK'
-Family : Nat -> Type
-Family = \{ NatZero => Nat; NatSucc NatZero => Bool; NatSucc (NatSucc n) => Family n; }
-main = 0
-NK
-for flag in '' --reduced; do
-    if "$cli" check ${flag:+"$flag"} "$tmp/residual.nk" 2> "$tmp/error"; then exit 1; fi
-    grep -q 'residual recursion' "$tmp/error"
-done
-if "$cli" check --compat "$tmp/residual.nk" 2> "$tmp/error"; then exit 1; fi
-grep -q -- "--features compat" "$tmp/error"
+if "$cli" check --compat tests/families.nk 2> "$tmp/error"; then exit 1; fi
+grep -q -- "invalid input: --compat" "$tmp/error"
 
 # The example flake must work from the checked-in wrappers alone.
 for file in main modular; do

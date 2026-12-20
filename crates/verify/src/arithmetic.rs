@@ -228,7 +228,7 @@ impl Checker {
                 Some(call("sym", [a.clone(), right.clone(), left.clone(), proof]))
             })
             .or_else(|| {
-                if !self.expand_evidence || goal.metas() {
+                if goal.metas() {
                     return None;
                 }
                 self.rewrite_goal(goal, 16)
@@ -282,8 +282,7 @@ impl Checker {
     // Keep named families in the motives, even when their applications
     // simplify to a product. Replay must type-check each intermediate step.
     pub(super) fn transport_laws(&self, value: &Term, got: &Term, want: &Term) -> Option<Term> {
-        if !self.expand_evidence
-            || got == want
+        if got == want
             || got.metas()
             || want.metas()
             || !self.globals.contains_key("sym")

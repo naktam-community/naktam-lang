@@ -110,12 +110,12 @@ impl Checker {
         // removed the operation that a checked arithmetic theorem proves.
         let mut witnessed = false;
         if let Certificate(id) = v
-            && matches!(self.certificates.get(&id), Some(proof::Proof::Refl))
+            && self.proof_terms.get(&id) == Some(&c("#proof"))
             && let Some(goal) = original
             && matches!(goal.named(), ("=", [Const(n), _, _]) if n == "Nat" || n == "Bool")
             && let Some(proof) = self.law_witness(&self.nf(goal))
         {
-            self.certificates.remove(&id);
+            self.proof_terms.remove(&id);
             v = proof;
             witnessed = true;
         }
@@ -126,7 +126,6 @@ impl Checker {
         }
         let mut ty = self.zonk(&ty);
         if !witnessed
-            && self.expand_evidence
             && let Some(want) = original
             && let Some(transport) = self.transport_laws(&v, &ty, &self.zonk(want))
         {
@@ -356,11 +355,7 @@ impl Checker {
         if matches!(ty, Pi(..)) {
             return ty;
         }
-        let reduced = if self.expand_evidence {
-            self.nf(&ty)
-        } else {
-            self.simplify(&ty)
-        };
+        let reduced = self.nf(&ty);
         if matches!(reduced, Pi(..)) {
             reduced
         } else {
@@ -376,12 +371,7 @@ impl Checker {
         for _ in 0..96 {
             let (f, args) = head.split();
             let (body, rest) = match (f, args) {
-                (Const(n), _)
-                    if !self.recursive.contains_key(n)
-                        && let Some(body) = self.defs.get(n) =>
-                {
-                    (body.clone(), args)
-                }
+                (Const(n), _) if let Some(body) = self.defs.get(n) => (body.clone(), args),
                 (Lam(id, _, body), [x, rest @ ..]) => (self.subst(body, *id, x), rest),
                 _ => break,
             };
@@ -578,7 +568,7 @@ impl Checker {
                 head = self.finish_arguments(head, &mut plan)?;
                 fun = self.expose_function(fun);
             }
-            if self.expand_evidence && !matches!(fun, Pi(..)) {
+            if !matches!(fun, Pi(..)) {
                 // A theorem can expose an arrow, but it cannot silently
                 // change the type of the function being applied.
                 let exposed = self.simplify(&fun);

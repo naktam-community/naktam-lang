@@ -118,7 +118,7 @@ impl Matrix<'_> {
         let rhs = if self.calls.paths_empty() {
             rhs.clone()
         } else {
-            self.calls.replace(rhs, self.changing, ih)
+            self.calls.replace(rhs, self.changing, ih, self.kind)
         };
         let rhs = self.env.specialize(rhs, &bindings);
         let rhs = lambdas(self.changing.iter().map(|(_, x)| x.clone()), rhs);
@@ -139,7 +139,15 @@ impl Matrix<'_> {
             return None;
         };
         let (family, args) = column.ty.named();
-        let rec = self.kind.name(family);
+        // Only the outer recursion returns the history. Inner tests still
+        // select a single small type and use the original hypotheses.
+        let table = root && self.kind == Elimination::Family && !self.calls.history.is_empty();
+        let rec = if table {
+            Elimination::FamilyTable
+        } else {
+            self.kind
+        }
+        .name(family);
         let layout = env.recursors.get(&rec)?;
         let (params, indices) = args.split_at_checked(layout.parameters())?;
         if indices.len() != layout.indices {
@@ -172,7 +180,9 @@ impl Matrix<'_> {
             None
         };
         let x = env.var();
-        let history = if root {
+        let history = if table {
+            arrow(c("Nat"), c("Type"))
+        } else if root {
             self.calls.history.result(env, column, goal, self.plan)?
         } else {
             goal.clone()
@@ -229,7 +239,7 @@ impl Matrix<'_> {
         }
         let mut term = call(&rec, params.iter().cloned());
         if self.kind == Elimination::Family {
-            if result != c("Type") {
+            if result != history || (!table && result != c("Type")) {
                 return None;
             }
         } else {
@@ -330,7 +340,7 @@ impl Matrix<'_> {
                 body = Lam(*fresh, String::new(), Box::new(inner));
             }
             if root {
-                body = self.calls.history.pack(env, body, &ih);
+                body = self.calls.history.pack(env, body, &ih, self.kind);
             }
             body = if proof_table {
                 History::introduce(env, body, ih)
@@ -417,7 +427,7 @@ impl Checker {
 
     // Types can contain ordinary calls with matching arguments too.
     pub(super) fn lower_type(&self, ty: Term) -> Term {
-        if self.expand_evidence && ty.any(&|t| matches!(t, Case(_))) {
+        if ty.any(&|t| matches!(t, Case(_))) {
             self.lower_embedded(&ty, &mut Plan::new())
         } else {
             ty
@@ -431,21 +441,13 @@ impl Checker {
         ty: &Term,
         calls: Option<&Recursion>,
     ) -> Option<Term> {
-        #[cfg(test)]
-        if self.keep_matches {
-            return None;
-        }
         if !value.any(&|t| matches!(t, Case(_))) {
             return None;
         }
         let expanded = self.expanded_proofs(value, self.proof_signatures.contains(name));
         let value = expanded.as_ref().unwrap_or(value);
-        // Proof slots count local binders. Never reinterpret a certificate
-        // under inserted hypotheses or in a reordered telescope.
-        if value.any(&|x| match x {
-            Certificate(i) => !matches!(self.certificates.get(i), Some(proof::Proof::Refl)),
-            _ => false,
-        }) {
+        // Expansion needs the original telescope, before introducing IHs.
+        if value.any(&|x| matches!(x, Certificate(_))) {
             return None;
         }
         let kind = if self.proof_signatures.contains(name) {
@@ -515,7 +517,7 @@ impl Checker {
         };
         let (family, args) = domain.named();
         let layout = self.recursors.get(&kind.name(family))?;
-        let (params, actual) = args.split_at_checked(layout.implicit - 1)?;
+        let (params, actual) = args.split_at_checked(layout.parameters())?;
         // Indices may occur anywhere in the prefix, in a different order
         // from the family telescope. The caller keeps the original order.
         let independent = actual
@@ -622,10 +624,10 @@ impl Checker {
             term = term.app(value.clone());
             term = if let Some(target) = target {
                 let table = self.var();
-                let read = calls.history.read(&table, &[]);
+                let read = calls.history.read(&table, &[], kind);
                 term.app(target).app(lambdas([table].into_iter(), read))
             } else {
-                calls.history.read(&term, &[])
+                calls.history.read(&term, &[], kind)
             };
             for (j, _) in &changing {
                 term = term.app(outer[*j].clone());
@@ -662,14 +664,13 @@ b = Refl";
             ("repeat", "inductNat"),
             (naktam_core::compact::LIST_COMPARE, "recList"),
         ] {
-            assert!(!env.recursive.contains_key(name), "{name}");
             let body = &env.defs[name];
             assert!(!body.references_global(name));
             assert!(body.references_global(rec));
         }
     }
     #[test]
-    fn lowering_matches_legacy_replay_on_constructor_inputs() {
+    fn lowering_computes_expected_constructor_results() {
         let p = bundled(
             r"choose : Option Nat -> Nat
 choose = \{ Some n => n; None => 9; }
@@ -679,30 +680,24 @@ count = n => \{ NatSucc k => count (NatSucc n) k; NatZero => n; }",
         .unwrap();
         let mut base = Checker::default();
         base.prelude();
-        let replay = |keep_matches| {
-            let mut env = base.prelude_context();
-            env.keep_matches = keep_matches;
-            env.elaborate(&p);
-            assert!(env.report.errors.is_empty());
-            kernel::Kernel::compat(&base)
-                .recheck_library(&p, &env)
-                .unwrap()
-        };
-        let old = replay(true);
-        let new = replay(false);
-        assert!(matches!(old.defs["choose"], Case(_)));
-        assert!(old.recursive.contains_key("count"));
+        let mut env = base.prelude_context();
+        env.elaborate(&p);
+        assert!(env.report.errors.is_empty());
+        let new = kernel::Kernel::new(&base)
+            .recheck_library(&p, &env.submission())
+            .unwrap();
         assert!(new.defs["choose"].references_global("recOption"));
-        assert!(!new.recursive.contains_key("count"));
         for i in 0..15u8 {
             let n = Nat(i.into());
-            for term in [
-                c("choose").app(c("None").app(c("Nat"))),
-                c("choose").app(call("Some", [c("Nat"), n.clone()])),
-                call("count", [n.clone(), n]),
-            ] {
-                assert_eq!(old.nf(&term), new.nf(&term), "{term}");
-            }
+            assert_eq!(
+                new.nf(&c("choose").app(c("None").app(c("Nat")))),
+                Nat(9u8.into())
+            );
+            assert_eq!(
+                new.nf(&c("choose").app(call("Some", [c("Nat"), n.clone()]))),
+                n
+            );
+            assert_eq!(new.nf(&call("count", [n.clone(), n])), Nat((2 * i).into()));
         }
     }
 
@@ -720,8 +715,6 @@ main = count (S (S Z))";
         let env = base.checked_library(&bundled(src).unwrap()).unwrap();
         assert!(env.defs["count"].references_global("recD"));
         assert!(env.defs["countIsIndex"].references_global("inductD"));
-        assert!(!env.recursive.contains_key("count"));
-        assert!(!env.recursive.contains_key("countIsIndex"));
         assert_eq!(env.nf(&c("main")), Nat(2u8.into()));
     }
 
@@ -782,7 +775,6 @@ main = [count 10 (S (S Z)), read 4 (S (S Z)), unwrap (S Z) (S Z), jump (S (S (S 
         for name in ["count", "read", "proof", "unwrap", "jump"] {
             let rec = if name == "proof" { "inductD" } else { "recD" };
             assert!(env.defs[name].references_global(rec), "{name}");
-            assert!(!env.recursive.contains_key(name));
         }
         assert_eq!(
             env.nf(&c("main")),
@@ -847,12 +839,11 @@ main = [f (Mk True 4 Refl), f (Mk False True Refl)]";
                 "{name}: {body}"
             );
         }
-        for theorem in ["inductNat", "#subst"] {
+        for theorem in ["inductNat", "trans", "sym"] {
             assert!(core.defs["flip"].references_global(theorem));
         }
-        core.certificates.clear();
         kernel::Kernel::new(&base)
-            .recheck_library(&p, &core)
+            .recheck_library(&p, &core.submission())
             .unwrap();
     }
     #[test]
@@ -871,7 +862,7 @@ main = isZero (shrink (S Z))";
         core.elaborate(&p);
         assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
         let env = kernel::Kernel::new(&base)
-            .recheck_library(&p, &core)
+            .recheck_library(&p, &core.submission())
             .unwrap();
         assert!(env.defs["shrink"].references_global("#index.cancelOffset"));
         assert!(env.defs["isZero"].references_global("#index.step"));

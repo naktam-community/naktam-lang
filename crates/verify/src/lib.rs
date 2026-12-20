@@ -45,6 +45,7 @@ fn foundation() -> anyhow::Result<Program> {
     let names = BTreeMap::from([
         ("subst".into(), "#subst".into()),
         ("prefix".into(), "#list.prefix".into()),
+        ("blocks".into(), "#list.blocks".into()),
     ]);
     Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
     Ok(naktam_elab::elaborate(&file, vec![])?)
@@ -139,6 +140,8 @@ pub enum Elimination {
     Induct,
     /// Private constant result Type. There is no motive argument.
     Family,
+    /// Private fixed result Nat -> Type for a finite table of family results.
+    FamilyTable,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recursor {
@@ -149,7 +152,7 @@ pub struct Recursor {
 }
 impl Recursor {
     fn parameters(&self) -> usize {
-        self.implicit - usize::from(self.kind != Elimination::Family)
+        self.implicit - usize::from(!self.kind.is_family())
     }
 }
 #[derive(Debug)]
@@ -222,7 +225,7 @@ struct Binding {
 }
 #[derive(Clone, Default)]
 struct Hints {
-    equality_steps: BTreeMap<String, Term>,
+    equality_bodies: BTreeMap<String, Term>,
     introductions: BTreeMap<String, Vec<proof::Rule>>,
     adapters: BTreeMap<BTreeSet<String>, String>,
 }
@@ -241,19 +244,14 @@ struct Checker {
     collect_info: bool,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
-    certificates: BTreeMap<Id, proof::Proof>,
-    expand_evidence: bool,
-    proof_terms: Option<BTreeMap<Id, Term>>,
+    proof_terms: BTreeMap<Id, Term>,
     hints: Hints,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     constructors: BTreeMap<String, Vec<inductive::Slot>>,
     host_layouts: BTreeMap<String, Vec<bool>>,
     recursors: BTreeMap<String, Recursor>,
-    recursive: BTreeMap<String, usize>,
     proof_signatures: BTreeSet<String>,
-    #[cfg(test)]
-    keep_matches: bool,
     report: Analysis,
     entry: Option<Term>,
     let_values: BTreeMap<Id, Term>,
@@ -287,7 +285,7 @@ impl Checker {
         self.install(n, ty, span, Role::Ordinary);
     }
     fn install(&mut self, n: &str, ty: Term, span: Option<Span>, role: Role) {
-        if !self.builtin && !n.starts_with("#family.") {
+        if !self.builtin && !n.starts_with("#family.") && !n.starts_with("#familyTable.") {
             self.report.types.insert(n.into(), ty.to_string());
             if let Some(s) = &span {
                 self.record(s.clone(), &ty, span.clone());
@@ -390,6 +388,7 @@ impl Checker {
     fn prelude_context(&self) -> Self {
         Self {
             hints: self.hints.clone(),
+            arithmetic_laws: self.arithmetic_laws.clone(),
             ..self.replay_context()
         }
     }
@@ -397,14 +396,14 @@ impl Checker {
         Self {
             globals: self.globals.clone(),
             defs: self.defs.clone(),
-            recursive: self.recursive.clone(),
             recursors: self.recursors.clone(),
             families: self.families.clone(),
             constructors: self.constructors.clone(),
             host_layouts: self.host_layouts.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
-            arithmetic_laws: self.arithmetic_laws.clone(),
+            // Enable compact arithmetic only after its library is admitted.
+            arithmetic_laws: self.arithmetic_laws.as_ref().map(|_| Vec::new()),
             ..Self::default()
         }
     }
@@ -531,7 +530,6 @@ impl Checker {
     }
     fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
         let mut lib = self.prelude_context();
-        lib.expand_evidence = true;
         lib.elaborate(p);
         if !lib.report.errors.is_empty() {
             return Err(diagnostics::Errors(lib.report.errors).into());
@@ -540,7 +538,7 @@ impl Checker {
         Ok(Self {
             hints: self.hints.clone(),
             arithmetic_laws: self.arithmetic_laws.clone(),
-            ..kernel::Kernel::new(self).recheck_library(p, &lib)?
+            ..kernel::Kernel::new(self).recheck_library(p, &lib.submission())?
         })
     }
     // Check the definitions while transparent, then seal them together with
@@ -550,6 +548,7 @@ impl Checker {
         let mut file = naktam_syntax::parse(include_str!("list-proofs.nk"))?;
         let mut names = declarations(&file, Some("#list"));
         names.insert("prefix".into(), "#list.prefix".into());
+        names.insert("blocks".into(), "#list.blocks".into());
         for name in ["All", "Member"] {
             names.remove(name);
         }
@@ -604,23 +603,14 @@ impl Checker {
         }
         Ok(checked)
     }
-    fn run(
-        p: &Program,
-        collect_info: bool,
-        reduced: bool,
-    ) -> (Analysis, Option<kernel::Executable>) {
+    fn run(p: &Program, collect_info: bool) -> (Analysis, Option<kernel::Executable>) {
         let mut s = PRELUDE.with(Self::prelude_context);
         s.builtin = false;
         s.collect_info = collect_info;
-        s.expand_evidence = reduced;
-        let kernel = match reduced {
-            #[cfg(feature = "compat")]
-            false => kernel::Kernel::compat(&s),
-            _ => kernel::Kernel::new(&s),
-        };
+        let kernel = kernel::Kernel::new(&s);
         s.elaborate(p);
         if s.report.errors.is_empty() {
-            match kernel.recheck(p, &s) {
+            match kernel.recheck(p, &s.submission()) {
                 Ok(core) => return (s.report, Some(core)),
                 Err(d) => s.report.errors.push(d),
             }
@@ -637,26 +627,18 @@ impl Checker {
                 continue;
             }
             let before = self.report.errors.len();
-            if self.expand_evidence {
-                self.proof_terms = Some(BTreeMap::new());
-            }
             let result = self.item(item, &keys);
             if result.is_ok() {
                 self.finish_proofs();
-                if self.expand_evidence {
-                    self.expand_item(&item.kind);
-                }
+                self.expand_item(&item.kind);
             } else {
                 // An interrupted application can leave Refl waiting for
                 // arguments. Don't obscure the actual type error with metas.
                 self.pending.clear();
             }
-            if self.expand_evidence {
-                // Evidence slots belong to this item's telescope. Only
-                // the expanded terms can be used by later declarations.
-                self.certificates.clear();
-            }
-            self.proof_terms = None;
+            // Evidence slots belong to this item's telescope. Only
+            // the expanded terms can be used by later declarations.
+            self.proof_terms.clear();
             self.locals.clear();
             self.let_values.clear();
             if let Err(mut d) = result {
@@ -727,15 +709,6 @@ impl Checker {
                     sig = Some(arrow(call("Packages", [keys.clone()]), self.meta()));
                 }
                 let info_start = self.deferred_info.len();
-                // Compatibility replay still needs expansion for proof
-                // matches whose binders will move.
-                let mut body = e;
-                while let E::Lambda(_, _, next) = &body.kind {
-                    body = next;
-                }
-                if self.proof_signatures.contains(n) && matches!(body.kind, E::Match(_)) {
-                    self.proof_terms = Some(BTreeMap::new());
-                }
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
                 // Keep a declared signature intact for replay. Normalizing a
                 // dependent result may unfold a named function to a stuck
@@ -760,8 +733,10 @@ impl Checker {
                     .transpose()?;
                 if let Some(lowered) = self.lower_match(n, &v, &ty, decreasing.as_ref()) {
                     v = lowered;
-                } else if let Some(calls) = decreasing {
-                    self.recursive.insert(n.clone(), calls.position);
+                } else if decreasing.is_some() {
+                    // Never make an unlowered recursive body available to
+                    // conversion while checking later declarations.
+                    return Err(bad(format!("residual recursion in `{n}`")));
                 }
                 if n == "main" && matches!(self.nf(&ty), Pi(..)) {
                     let mut obligations = vec![];
@@ -819,33 +794,18 @@ pub fn prelude_names() -> Vec<String> {
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p, true, true).0
+    Checker::run(p, true).0
 }
 /// Replay user declarations without recursive applications, pattern
 /// judgments, certificates or theorem-directed conversion. No retry.
 pub fn verify(program: Program) -> anyhow::Result<Verified> {
-    verify_with(program, true)
-}
-
-/// Explicit spelling retained for callers of the original reduced API.
-pub use verify as verify_reduced;
-
-/// Requires the non-default `compat` Cargo feature. Never falls back.
-pub fn verify_compat(program: Program) -> anyhow::Result<Verified> {
-    #[cfg(feature = "compat")]
-    return verify_with(program, false);
-    #[cfg(not(feature = "compat"))]
-    {
-        let _ = program;
-        anyhow::bail!("compatibility replay is not compiled in; rebuild with --features compat")
-    }
-}
-
-fn verify_with(program: Program, reduced: bool) -> anyhow::Result<Verified> {
-    let (report, core) = Checker::run(&program, false, reduced);
+    let (report, core) = Checker::run(&program, false);
     Ok(Verified {
         program,
         core: core.ok_or_else(|| diagnostics::Errors(report.errors))?,
         types: report.types,
     })
 }
+
+/// Explicit spelling retained for callers of the original reduced API.
+pub use verify as verify_reduced;

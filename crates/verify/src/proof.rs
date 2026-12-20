@@ -1,19 +1,20 @@
-//! Small evidence derivations. Certificates carry no asserted types. Replay
-//! recovers every premise from the goal and the current telescope.
+//! Untrusted proof search results. Expanded immediately in the originating
+//! telescope; the kernel sees only applications and local variables.
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Proof {
     Refl,
     Local(usize),
-    Subst(Side, Box<Proof>, Box<Proof>),
-    Chain(Option<usize>, Vec<Run>),
+    Equality(Vec<Edge>),
+    Member(usize),
+    Element { local: usize, index: usize },
+    All(Vec<Proof>),
     Apply(Rule, Vec<Proof>),
 }
 
 // Invert a checked constant application. Even a higher-order argument
 // reduced to a stuck match has a type in the original telescope.
-pub(super) fn arguments<'a>(env: &Checker, source: &'a Term) -> Option<Vec<(&'a Term, Term)>> {
+fn arguments<'a>(env: &Checker, source: &'a Term) -> Option<Vec<(&'a Term, Term)>> {
     let (head, xs) = source.named();
     if xs.is_empty() {
         return None;
@@ -30,7 +31,7 @@ pub(super) fn arguments<'a>(env: &Checker, source: &'a Term) -> Option<Vec<(&'a 
     Some(args)
 }
 
-// A certificate can refer to the arguments of the goal itself, or of one
+// A rule can refer to the arguments of the goal itself, or of one
 // of its immediate operands. It cannot supply its own terms or their types.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Rule {
@@ -73,28 +74,8 @@ impl Rule {
     }
 }
 
-// A substitution motive can vary either endpoint of a typed equality.
-// The other endpoint is recovered from the payload, not the certificate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Side {
-    Left,
-    Right,
-}
-
-// A compact sequence of sealed applications. The last argument of the
-// source is a literal list. Select earlier parameters, or the fields of
-// its constructor at the current position. No predicate is privileged.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Input {
-    Param(usize),
-    Head,
-    Tail,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Run {
-    pub name: &'static str,
-    pub inputs: &'static [Input],
-    pub positions: std::ops::Range<usize>,
-    pub proofs: Vec<Proof>,
+pub(super) struct Edge {
+    pub slot: usize,
+    pub reverse: bool,
 }

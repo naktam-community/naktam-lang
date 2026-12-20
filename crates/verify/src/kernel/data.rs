@@ -50,8 +50,8 @@ fn exact(got: &Term, expected: &Term) -> Checked<()> {
 }
 
 impl Kernel {
-    fn declare(&mut self, name: &str, core: &Checker) -> Checked<Term> {
-        let ty = &core.globals.get(name).context("missing declaration")?.ty;
+    fn declare(&mut self, name: &str, core: &Submission<'_>) -> Checked<Term> {
+        let ty = *core.types.get(name).context("missing declaration")?;
         ensure!(ty.closed(), "open declaration `{name}`");
         self.form(ty)
             .with_context(|| format!("in type of `{name}`"))?;
@@ -105,7 +105,7 @@ impl Kernel {
         name: &str,
         nparams: usize,
         ctors: &naktam_core::Fields,
-        core: &Checker,
+        core: &Submission<'_>,
     ) -> Checked<()> {
         let repeated = self.env.families.get(name);
         if let Some(previous) = repeated {
@@ -188,7 +188,7 @@ impl Kernel {
             // A large existential field would let a small package act as a
             // universe. Only a hidden variable literally repeated as a
             // result index is already fixed by the scrutinee's type.
-            if kind == Elimination::Family
+            if kind.is_family()
                 && family.constructors.iter().any(|ctor| {
                     ctor.fields.iter().any(|f| {
                         self.env.large(&f.domain)
@@ -198,16 +198,19 @@ impl Kernel {
                 })
             {
                 ensure!(
-                    !core.globals.contains_key(&elim),
+                    !core.types.contains_key(elim.as_str()),
                     "unsafe type elimination for `{name}`"
                 );
                 continue;
             }
-            let ty = &core.globals.get(&elim).context("missing eliminator")?.ty;
+            let ty = *core
+                .types
+                .get(elim.as_str())
+                .context("missing eliminator")?;
             ensure!(ty.closed(), "open eliminator `{elim}`");
             let layout = Recursor {
                 branches: branches.clone(),
-                implicit: nparams + usize::from(kind != Elimination::Family),
+                implicit: nparams + usize::from(!kind.is_family()),
                 indices: family.indices.len(),
                 kind,
             };
@@ -253,7 +256,7 @@ impl Kernel {
         let constant = rule == Elimination::Fold;
         if constant {
             exact(&self.take(&mut ty, &Implicit, &motive)?, &c("Type"))?;
-        } else if rule != Elimination::Family {
+        } else if !rule.is_family() {
             let mut kind = self.take(&mut ty, &Explicit, &motive)?;
             self.consume(&mut kind, &Explicit, &family.indices)?;
             exact(&self.take(&mut kind, &Explicit, &fresh())?, &domain)?;
@@ -269,6 +272,9 @@ impl Kernel {
         // The indices come from the actual field/result, never from the
         // proposed hypothesis. All instances were validated during formation.
         let target = |instance: &Term, value: Term| {
+            if rule == Elimination::FamilyTable {
+                return arrow(c("Nat"), c("Type"));
+            }
             if rule == Elimination::Family {
                 return c("Type");
             }

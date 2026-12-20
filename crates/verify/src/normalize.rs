@@ -134,8 +134,7 @@ impl Checker {
             }
             Const(n) if n == compact::ZERO => return Nat(0u8.into()),
             Const(n) => {
-                if !self.recursive.contains_key(n)
-                    && n != compact::LIST_COMPARE
+                if n != compact::LIST_COMPARE
                     && !self.compact_integer(n)
                     && let Some(v) = self.defs.get(n)
                 {
@@ -165,7 +164,7 @@ impl Checker {
                 // Project known records before normalizing unrelated fields. In
                 // particular, a module can contain many large recipe plans.
                 let record = match &**v {
-                    Const(n) if !self.recursive.contains_key(n) => self.defs.get(n),
+                    Const(n) => self.defs.get(n),
                     Local(i, _) => self.let_values.get(i),
                     other => Some(other),
                 };
@@ -249,12 +248,7 @@ impl Checker {
                     {
                         return self.reduce(&step, depth + 1, fuel);
                     }
-                    if (n == compact::LIST_COMPARE
-                        || self
-                            .recursive
-                            .get(n)
-                            .and_then(|i| xs.get(*i))
-                            .is_some_and(|x| self.is_constructor(x)))
+                    if n == compact::LIST_COMPARE
                         && let Some(v) = self.defs.get(n)
                     {
                         g = v.clone()
@@ -272,7 +266,7 @@ impl Checker {
                         let applied = xs.into_iter().skip(1).fold(v, Term::app);
                         return self.reduce(&applied, depth + 1, fuel);
                     }
-                    // Unfolding a recursive constant can expose a partial
+                    // Unfolding a definition can expose a partial
                     // application. Otherwise the spine is already flat.
                     return if matches!(g, App(..)) {
                         xs.into_iter().fold(g, Term::app)

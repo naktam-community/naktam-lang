@@ -3,28 +3,18 @@
 use super::*;
 
 fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
-    reject_core(src, false, change, message)
-}
-
-// Keep the original pattern representation for mutation tests of the
-// compatibility path even when the elaborator could now eliminate it.
-fn reject_core(src: &str, keep_matches: bool, change: impl FnOnce(&mut Checker), message: &str) {
-    let p = Program {
-        export_refs: vec![],
-        items: naktam_syntax::parse(src).unwrap().items,
-        types: BTreeMap::new(),
-        constructors: BTreeMap::new(),
-        keys: vec![],
-    };
-    let mut core = Checker::default();
-    core.prelude();
-    core.keep_matches = keep_matches;
-    let (before, after) = (Kernel::compat(&core), Kernel::compat(&core));
+    let p = bundled(src).unwrap();
+    let mut base = Checker::default();
+    base.prelude();
+    let mut core = base.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    before.recheck(&p, &core).unwrap();
+    Kernel::new(&base).recheck(&p, &core.submission()).unwrap();
+    assert!(core.proof_terms.is_empty());
     change(&mut core);
-    let d = after.recheck(&p, &core).expect_err(src);
+    let d = Kernel::new(&base)
+        .recheck(&p, &core.submission())
+        .expect_err(src);
     assert!(d.span.is_some() && d.message.contains(message), "{d:?}");
 }
 
@@ -347,7 +337,9 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
     core.prelude();
     let prelude = core.prelude_context();
     core.elaborate(&original);
-    Kernel::compat(&prelude).recheck(&original, &core).unwrap();
+    Kernel::new(&prelude)
+        .recheck(&original, &core.submission())
+        .unwrap();
     for (indices, error) in [
         (&[0, 0, 1][..], "duplicate or late signature"),
         (&[1, 0], "duplicate or late signature"),
@@ -357,7 +349,9 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
     ] {
         let mut p = original.clone();
         p.items = indices.iter().map(|&i| original.items[i].clone()).collect();
-        let d = Kernel::compat(&prelude).recheck(&p, &core).unwrap_err();
+        let d = Kernel::new(&prelude)
+            .recheck(&p, &core.submission())
+            .unwrap_err();
         assert!(d.message.contains(error), "{d:?}");
     }
     for name in [
@@ -382,7 +376,9 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
         *n = name.into();
         core.global(name, c("Nat"), None);
         core.defs.insert(name.into(), Nat(1u8.into()));
-        let d = Kernel::compat(&prelude).recheck(&p, &core).expect_err(name);
+        let d = Kernel::new(&prelude)
+            .recheck(&p, &core.submission())
+            .expect_err(name);
         assert!(
             d.message.contains("cannot redefine") || d.message.contains("reserved core name"),
             "{d:?}"
@@ -394,7 +390,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
 fn opaque_interfaces_reserve_their_own_binder_identities() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut k = Kernel::compat(&prelude);
+    let mut k = Kernel::new(&prelude);
     let sig = |i| {
         Pi(
             Mode::Explicit,
@@ -427,88 +423,40 @@ fn checks_signatures_ascriptions_and_unused_lets() {
 }
 
 #[test]
-fn checks_hidden_pattern_layout_coverage_and_branch_bodies() {
-    let src = r"f : Option Nat -> Nat
-f = \{ None => 0; Some x => x; }";
-    let corrupt = |edit: fn(&mut Vec<(Pattern, Term)>), msg| {
-        reject_core(
+fn residual_matches_and_recursion_are_rejected_even_in_signed_definitions() {
+    let src = "f : Nat -> Nat\nf = x => x";
+    reject(
+        src,
+        |core| {
+            core.defs.insert("f".into(), Case(vec![]));
+        },
+        "residual pattern",
+    );
+    for body in [
+        c("f"),
+        Lam(1, "x".into(), Box::new(c("f").app(Local(1, "x".into())))),
+    ] {
+        reject(
             src,
-            true,
             |core| {
-                let Case(arms) = core.defs.get_mut("f").unwrap() else {
-                    unreachable!()
-                };
-                edit(arms);
+                core.defs.insert("f".into(), body);
             },
-            msg,
-        )
-    };
-    corrupt(
-        |arms| arms[1].0.args[0].name = "#index".into(),
-        "incorrect pattern layout",
-    );
-    corrupt(
-        |arms| {
-            arms.pop();
-        },
-        "non-exhaustive",
-    );
-    corrupt(|arms| arms[1].1 = c("True"), "missing pattern binder");
-    corrupt(|arms| arms[0].1 = c("True"), "found Bool");
+            "residual recursion",
+        );
+    }
 }
 
 #[test]
-fn rechecks_decrease_on_the_executable_body() {
-    replace("main = 1", c("main"), "missing signature");
-    // Even an anonymous pattern retains a binder in the lowered tree.
-    // A catch-all binds the whole scrutinee, not a strict subterm.
-    reject_core(
-        r"f : Nat -> Nat
-f = \{ _ => 0; }",
-        true,
-        |core| {
-            let Case(arms) = core.defs.get_mut("f").unwrap() else {
-                panic!()
-            };
-            let Lam(i, name, body) = &mut arms[0].1 else {
-                panic!()
-            };
-            **body = call("f", [Local(*i, name.clone())]);
-        },
-        "does not decrease",
-    );
-    let src = r"D ::= Z | S D
-f : D -> Nat
-f = \{ Z => 0; S x => 1; }";
-    reject_core(
-        src,
-        true,
-        |core| {
-            let Case(arms) = core.defs.get_mut("f").unwrap() else {
-                unreachable!()
-            };
-            arms[0].1 = call("f", [c("Z")]);
-        },
-        "does not decrease",
-    );
-}
-
-#[test]
-fn refinement_and_forged_slots_cannot_turn_a_parameter_into_a_child() {
-    // Under Nested, x : Tree Nat, so the recursive application is well
-    // typed. But x is an ordinary parameter field, not a recursive child.
+fn forged_slots_cannot_authorize_a_recursive_call() {
+    // At this instantiation the payload itself has tree type, but only the
+    // final field is a recursive child. Stale frontend metadata is ignored.
     let src = r"Tree a ::= Leaf | Step a (Tree a)
-IsTree : Type -> Type
-IsTree ::= { Nested : IsTree (Tree Nat); }
-ignore : (IsTree Nat -> Nat) -> Nat
-ignore = k => 0
-g : {a : Type} -> Tree a -> IsTree a -> Nat
-g = t => w => 0
-f : {a : Type} -> Tree a -> IsTree a -> Nat
-f = \{ Leaf => w => 0; Step x tail => \{ Nested => ignore (g x); }; }";
-    reject_core(
+g : Tree (Tree Nat) -> Nat
+g = t => 0
+f : Tree (Tree Nat) -> Nat
+f = \{ Leaf => 0; Step x tail => g tail; }";
+    reject(
         src,
-        true,
         |core| {
             fn recur(t: &Term) -> Term {
                 if t == &c("g") {
@@ -519,9 +467,8 @@ f = \{ Leaf => w => 0; Step x tail => \{ Nested => ignore (g x); }; }";
             }
             core.defs.insert("f".into(), recur(&core.defs["f"]));
             core.constructors.get_mut("Step").unwrap()[1] = inductive::Slot::Child;
-            core.recursive.insert("f".into(), 1);
         },
-        "does not decrease",
+        "residual recursion",
     );
 }
 
@@ -581,7 +528,11 @@ fn record_policy_requires_actual_patch_evidence_before_overlay() {
                 assert_eq!(**f, c(policy));
                 args[1] = Row(Fields::from([(label.into(), ty)]));
             },
-            "cannot establish evidence",
+            if policy == "#row.override" {
+                "cannot establish evidence"
+            } else {
+                "expected All"
+            },
         );
         reject(
             src,
@@ -631,7 +582,7 @@ f = p => p.cc"#;
                 call("Member", [Text("ld".into()), List(vec![Text("cc".into())])]);
             probe(core, "#map.get")[3] = Text("ld".into());
         },
-        "cannot establish evidence",
+        "expected",
     );
     // Keep the valid membership proof but attach it to a different probe.
     reject(
@@ -642,8 +593,9 @@ f = p => p.cc"#;
     reject(
         get,
         |core| {
-            // The certificate still proves membership at slot zero, now for
-            // a different manifest. The map operand must have that manifest.
+            // Supply a matching proof for the forged manifest. The map
+            // operand itself must still have that manifest.
+            args(core, "#map.get")[2] = call("#list.here", [Text("ld".into()), List(vec![])]);
             args(core, "#map.get")[1] =
                 call("Member", [Text("ld".into()), List(vec![Text("ld".into())])]);
             let args = probe(core, "#map.get");
@@ -667,7 +619,7 @@ f = p => override p { cc = p.cc }"#;
                 let args = args(core, "#map.replace");
                 args[2] = Row(Fields::from([(key.into(), ty)]));
             },
-            "cannot establish evidence",
+            "expected",
         );
     }
     reject(
@@ -735,7 +687,7 @@ p = evidence"#,
                 .insert("tools".into(), List(vec![Text("ld".into())]));
             core.globals.get_mut("p").unwrap().ty = core.signatures["p"].clone();
         },
-        "cannot establish evidence",
+        "expected",
     );
 }
 
@@ -748,21 +700,20 @@ fn requires_lemmas(src: &str, names: &[&str]) {
     let prelude = core.prelude_context();
     core.elaborate(&p);
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::compat(&prelude).recheck(&p, &core).unwrap();
+    Kernel::new(&prelude)
+        .recheck(&p, &core.submission())
+        .unwrap();
     for &name in names {
-        let mut kernel = Kernel::compat(&prelude);
+        let mut kernel = Kernel::new(&prelude);
         assert!(!kernel.env.defs.contains_key(name));
         kernel.env.globals.remove(name).unwrap();
-        let d = kernel.recheck(&p, &core).expect_err(name);
-        assert!(
-            d.message.contains("cannot establish evidence"),
-            "{name}: {d:?}"
-        );
+        let d = kernel.recheck(&p, &core.submission()).expect_err(name);
+        assert!(d.message.contains(name), "{name}: {d:?}");
     }
 }
 
 #[test]
-fn list_certificates_apply_the_sealed_introduction_and_projection_lemmas() {
+fn list_terms_apply_the_sealed_introduction_and_projection_lemmas() {
     requires_lemmas(
         r#"needed : Requires ["ld", "cc"] ["cc", "as", "ld"]
 needed = evidence
@@ -770,11 +721,11 @@ pick : (p : Nat -> Prop) -> All p [1, 2, 3] -> p 3
 pick = p => all => evidence"#,
         &[
             "#list.here",
-            "#list.there",
+            "#list.weakenBlocks",
             "#list.empty",
             "#list.prepend",
             "#list.head",
-            "#list.tail",
+            "#list.suffixBlocks",
         ],
     );
 }
@@ -829,46 +780,31 @@ tag = b => Refl",
     .unwrap();
     env.seal(&library).unwrap();
     let program = bundled("p : Tagged True\np = evidence").unwrap();
-    let kernel = Kernel::compat(&env);
+    let kernel = Kernel::new(&env);
     env.elaborate(&program);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
     assert!(kernel.env.hints.introductions.is_empty());
-    kernel.recheck(&program, &env).unwrap();
+    kernel.recheck(&program, &env.submission()).unwrap();
 }
 
 #[test]
-fn erased_applications_require_previously_sealed_proofs() {
-    // ListNil Nat has exactly the requested type but must produce data,
-    // not an erased certificate. The active declaration is also off limits.
-    for name in ["ListNil", "empty"] {
-        reject(
-            "empty : {a : Type} -> List a\nempty = []",
-            |core| {
-                // Only the replayed prelude can assign this authority.
-                core.globals.get_mut(name).unwrap().role = Role::Theorem;
-                let Lam(_, _, body) = core.defs.get_mut("empty").unwrap() else {
-                    panic!()
-                };
-                **body = Certificate(1);
-                core.certificates.insert(
-                    1,
-                    proof::Proof::Apply(
-                        proof::Rule {
-                            name: name.into(),
-                            operand: None,
-                        },
-                        vec![],
-                    ),
-                );
-            },
-            "cannot establish evidence",
-        );
-    }
+fn a_forged_role_or_certificate_cannot_erase_a_data_argument() {
+    reject(
+        "f : List Bool -> List Bool\nf = xs => xs",
+        |core| {
+            let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {
+                panic!()
+            };
+            **body = Certificate(1);
+            core.globals.get_mut("f").unwrap().role = Role::Theorem;
+            core.proof_terms.insert(1, c("ListNil"));
+        },
+        "compressed evidence",
+    );
 }
 
 #[test]
 fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
-    use proof::Proof::*;
     for (op, x, y) in [(">", 2u8, 2u8), ("<", 3, 2), (">=", 1, 2), ("<=", 1, 0)] {
         reject(
             "ok : 2 > 1\nok = evidence",
@@ -877,208 +813,53 @@ fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
                 core.signatures.insert("ok".into(), ty.clone());
                 core.globals.get_mut("ok").unwrap().ty = ty;
             },
-            "cannot establish evidence",
-        );
-    }
-    let apply = |name: &str, operand, ps| {
-        Apply(
-            proof::Rule {
-                name: name.into(),
-                operand,
-            },
-            ps,
-        )
-    };
-    for bad in [
-        apply("#order.less", None, vec![Refl]),
-        apply("#order.greater", Some(9), vec![Refl]),
-        apply("#order.greater", None, vec![]),
-        apply("#order.greater", None, vec![Refl, Refl]),
-        apply("#order.addLeft", Some(0), vec![Refl]),
-        evidence::member(0),
-    ] {
-        reject(
-            "main = 12 / 3",
-            |core| {
-                *core.certificates.values_mut().next().unwrap() = bad;
-            },
-            "cannot establish evidence",
+            "expected",
         );
     }
     reject(
         "both : (x : Nat) -> (y : Nat) -> (x > 0) -> (y > 0) -> Nat\nboth = x => y => hx => hy => 42 / (x * y)",
         |core| {
-            *core.certificates.values_mut().next().unwrap() =
-                apply("#order.product", Some(0), vec![Local(2), Local(2)]);
-        },
-        "cannot establish evidence",
-    );
-}
-
-#[test]
-fn list_replay_checks_each_theorem_domain_and_conclusion() {
-    let mut env = Checker::default();
-    env.prelude();
-    let k = Text("cc".into());
-    let goal = call("Member", [k.clone(), List(vec![k])]);
-    let proof = evidence::member(0);
-    assert!(Kernel::compat(&env).proves(&proof, &goal));
-    let original = env.globals["#list.here"].ty.clone();
-    for pos in [0, 1, 2] {
-        let mut ty = original.clone();
-        match pos {
-            0 => *binder(&mut ty, 0).0 = c("Nat"),
-            1 => *binder(&mut ty, 1).0 = call("List", [c("Nat")]),
-            _ => *binder(&mut ty, 1).1 = call("Member", [Text("as".into()), List(vec![])]),
-        }
-        env.globals.get_mut("#list.here").unwrap().ty = ty;
-        assert!(!Kernel::compat(&env).proves(&proof, &goal));
-    }
-}
-
-#[test]
-fn chains_work_with_unrelated_predicates_and_reject_corrupt_runs() {
-    use proof::{Input::*, Proof, Run};
-    let mut env = Checker::default();
-    env.prelude();
-    env.seal(
-        &bundled(
-            r"Marked : List Bool -> Prop
-Marked = xs => xs === xs
-start : Marked []
-start = Refl
-extendMark : (x : Bool) -> (xs : List Bool) -> Marked xs -> Marked (ListCons x xs)
-extendMark = x => xs => h => Refl",
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    let goal = call("Marked", [List(vec![c("True"), c("False")])]);
-    let runs = vec![
-        Run {
-            name: "start",
-            inputs: &[],
-            positions: 0..1,
-            proofs: vec![],
-        },
-        Run {
-            name: "extendMark",
-            inputs: &[Head, Tail],
-            positions: 0..2,
-            proofs: vec![],
-        },
-    ];
-    assert!(Kernel::compat(&env).proves(&Proof::Chain(None, runs.clone()), &goal));
-    for change in 0..6 {
-        let mut bad = runs.clone();
-        match change {
-            0 => bad[1].inputs = &[Tail, Head],
-            1 => bad[1].inputs = &[Param(0), Tail],
-            2 => bad[1].positions = 0..usize::MAX,
-            3 => bad[1].positions = 0..3,
-            4 => bad[1].proofs.push(Proof::Refl),
-            _ => bad[0].name = "Marked",
-        }
-        assert!(!Kernel::compat(&env).proves(&Proof::Chain(None, bad), &goal));
-    }
-    // Ordinary explicit arguments are evidence only at a proposition.
-    let program = bundled(
-        "useMark : (xs : List Bool) -> Marked xs -> Marked xs\nuseMark = xs => h => evidence",
-    )
-    .unwrap();
-    let kernel = Kernel::compat(&env);
-    env.elaborate(&program);
-    assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
-    assert_eq!(env.certificates.values().next(), Some(&Proof::Local(1)));
-    kernel.recheck(&program, &env).unwrap();
-}
-
-#[test]
-fn explicit_data_arguments_cannot_be_local_evidence() {
-    reject(
-        "f : List Bool -> List Bool\nf = xs => xs",
-        |core| {
-            let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {
+            let mut body = core.defs.get_mut("both").unwrap();
+            while let Lam(_, _, b) = body {
+                body = b;
+            }
+            let App(_, args) = body else { panic!() };
+            let App(head, proofs) = &mut args[2] else {
                 panic!()
             };
-            **body = Certificate(1);
-            core.certificates.insert(1, proof::Proof::Local(0));
+            assert_eq!(**head, c("#order.product"));
+            proofs[3] = proofs[2].clone();
         },
-        "cannot establish evidence",
+        "expected",
     );
 }
 
-// The goal stays provable in each example. Replay must validate the particular
-// derivation supplied, never repair a corrupt one by searching again.
 #[test]
 fn proof_replay_does_not_repeat_search() {
-    use proof::Proof;
-    let wrong = |src: &str, proof: Proof, error: &str| {
-        reject(
-            src,
-            |core| {
-                assert_eq!(core.certificates.len(), 1);
-                *core.certificates.values_mut().next().unwrap() = proof;
-            },
-            error,
-        );
-    };
-    let failure = "cannot establish evidence";
-    wrong(
-        "p : 3 === 3\np = Refl",
-        Proof::Apply(
-            proof::Rule {
-                name: "#order.atLeast".into(),
-                operand: None,
-            },
-            vec![Proof::Refl],
-        ),
-        failure,
-    );
-    wrong("main = 8 / 2", Proof::Local(0), failure);
-    wrong("main = divide 8 2", Proof::Refl, failure);
-    wrong(
-        r#"p : Member "cc" ["ld", "cc"]
-p = evidence"#,
-        evidence::member(0),
-        failure,
-    );
-    wrong(
-        r#"p : Requires ["cc", "ld"] ["cc", "ld"]
-p = evidence"#,
-        evidence::all(vec![evidence::member(0)]),
-        failure,
-    );
-    wrong(
-        r#"f : {ks : List Text} -> ?{Requires ["cc", "ld"] ks} -> Packages ks -> Drv
-f = p => p.cc"#,
-        evidence::element(1, 1),
-        failure,
-    );
-    wrong(
-        "f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (y === z) -> x === z\nf = x => y => z => xy => yz => evidence",
-        Proof::Local(3),
-        failure,
-    );
-}
-
-#[test]
-fn certificates_require_a_derivation_and_an_expected_proposition() {
-    reject(
-        "main = 8 / 2",
-        |core| core.certificates.clear(),
-        "cannot establish evidence",
-    );
     replace(
         "main = 8 / 2",
         call("divide", [Nat(8u8.into()), Nat(2u8.into()), c("#proof")]),
         "cannot establish evidence",
     );
-    replace("main = 1", Certificate(999), "cannot establish evidence");
+    replace("main = 1", Certificate(999), "compressed evidence");
     replace(
         "main = 1",
         Lam(1, "ignored".into(), Box::new(Nat(1u8.into()))).app(Certificate(999)),
         "proof needs an expected proposition",
+    );
+    reject(
+        r#"p : Member "cc" ["ld", "cc"]
+p = evidence"#,
+        |core| {
+            core.defs.insert(
+                "p".into(),
+                call(
+                    "#list.here",
+                    [Text("ld".into()), List(vec![Text("cc".into())])],
+                ),
+            );
+        },
+        "expected Member",
     );
 }
 
@@ -1123,92 +904,21 @@ fn quotient_requires_a_refutation_for_the_actual_divisor() {
 
 #[test]
 fn equality_replay_never_reorients_or_reorders_submitted_proofs() {
-    use proof::{Proof::*, Side::*};
-    let src = "join : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (z === y) -> x === z\njoin = x => y => z => xy => zy => evidence";
-    for step in [
-        Subst(Right, Box::new(Local(4)), Box::new(Local(3))),
-        Subst(
-            Right,
-            Box::new(Local(3)),
-            Box::new(Subst(Left, Box::new(Local(4)), Box::new(Refl))),
-        ),
-        Subst(Left, Box::new(Local(0)), Box::new(Refl)),
-        Subst(Left, Box::new(Local(4)), Box::new(Local(3))),
-    ] {
-        reject(
-            src,
-            |core| {
-                *core.certificates.values_mut().next().unwrap() = step;
-            },
-            "cannot establish evidence",
-        );
-    }
-}
-
-#[test]
-fn substitution_requires_the_payload_at_the_witness_carrier() {
-    // Both empty lists normalize to the same compact term. Replacing the
-    // reflexive payload by a proof at List Bool must still fail.
-    let src = r"ns : List Nat
-ns = []
-bs : List Bool
-bs = []
-f : (xs : List Nat) -> (ns === xs) -> (bs === bs) -> ns === xs
-f = xs => eq => other => evidence";
+    let src = include_str!("../../../../tests/equality.nk");
     reject(
         src,
         |core| {
-            use proof::{Proof::*, Side};
-            *core.certificates.values_mut().next().unwrap() =
-                Subst(Side::Right, Box::new(Local(1)), Box::new(Local(2)));
+            let mut body = core.defs.get_mut("join").unwrap();
+            while let Lam(_, _, b) = body {
+                body = b;
+            }
+            let App(head, args) = body else { panic!() };
+            assert_eq!(**head, c("trans"));
+            assert!(args[5].references_global("sym"));
+            args.swap(4, 5);
         },
-        "cannot establish evidence",
+        "expected",
     );
-}
-
-#[test]
-fn equality_search_compiles_checked_bodies_but_replay_needs_no_templates() {
-    let p = bundled(include_str!("../../../../tests/equality.nk")).unwrap();
-    let mut core = Checker::default();
-    core.prelude();
-    let prelude = core.prelude_context();
-    core.elaborate(&p);
-    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    let kernel = Kernel::compat(&prelude);
-    assert!(kernel.env.hints.equality_steps.is_empty());
-    kernel.recheck(&p, &core).unwrap();
-    for (lemma, slot, bad) in [
-        ("sym", 1, c("#y")),
-        ("sym", 3, c("Type")),
-        (
-            "sym",
-            4,
-            Lam(
-                1,
-                "w".into(),
-                Box::new(call("=", [c("#a"), c("#x"), c("#y")])),
-            ),
-        ),
-        ("sym", 6, c("#p")),
-        ("trans", 5, c("#p")),
-        ("trans", 6, c("#proof")),
-    ] {
-        let mut search = prelude.prelude_context();
-        let App(_, args) = search.hints.equality_steps.get_mut(lemma).unwrap() else {
-            panic!()
-        };
-        args[slot] = bad;
-        search.elaborate(&p);
-        assert!(
-            search
-                .report
-                .errors
-                .iter()
-                .any(|d| d.message.contains("cannot establish evidence")),
-            "{lemma}: {:?}",
-            search.report.errors
-        );
-    }
 }
 
 fn binder(ty: &mut Term, position: usize) -> (&mut Term, &mut Term) {
@@ -1388,7 +1098,7 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 fn field_copy_uses_the_source_type_and_the_destination_label() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut kernel = Kernel::compat(&prelude);
+    let mut kernel = Kernel::new(&prelude);
     let fields = |a, b| Fields::from([("old".into(), a), ("new".into(), b)]);
     let copy = |source: &str, target: &str| {
         call(
@@ -1510,7 +1220,7 @@ read = r => r.x"#
         reject(
             &src,
             |core| {
-                assert!(core.certificates.is_empty());
+                assert!(core.proof_terms.is_empty());
                 let mut body = core.defs.get_mut("read").unwrap();
                 let mut vars = vec![];
                 while let Lam(id, name, rest) = body {
@@ -1554,12 +1264,12 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
     let err = env.build_adapters(&duplicate).unwrap_err();
     assert!(err.to_string().contains("duplicate build adapter shape"));
     assert!(!env.globals.contains_key("other"));
-    let kernel = Kernel::compat(&env);
+    let kernel = Kernel::new(&env);
     assert!(kernel.env.hints.adapters.is_empty());
     env.elaborate(&use_it);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
     assert!(env.defs["f"].references_global("pass"));
-    kernel.recheck(&use_it, &env).unwrap();
+    kernel.recheck(&use_it, &env.submission()).unwrap();
 }
 
 #[test]
@@ -1604,7 +1314,7 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
                     };
                     xs[0] = Row(Fields::from([(key.into(), ty)]));
                 },
-                "cannot establish evidence",
+                "expected",
             );
         }
         reject(
@@ -1628,64 +1338,6 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
 }
 
 #[test]
-fn replay_checks_the_size_of_hidden_existentials_before_elimination() {
-    let src = r"Box ::= { Pack : {a : Type} -> a -> Box; }
-get : Box -> Nat
-get = \{ Pack _ => 0; }";
-    reject_core(
-        src,
-        true,
-        |core| {
-            let ty = arrow(c("Box"), c("Type"));
-            core.signatures.insert("get".into(), ty.clone());
-            core.globals.get_mut("get").unwrap().ty = ty;
-            let Case(arms) = core.defs.get_mut("get").unwrap() else {
-                panic!()
-            };
-            let Lam(i, name, rest) = &mut arms[0].1 else {
-                panic!()
-            };
-            let Lam(_, _, body) = &mut **rest else {
-                panic!()
-            };
-            **body = Local(*i, name.clone());
-        },
-        "binds a large field",
-    );
-}
-
-#[test]
-fn nested_coverage_rechecks_the_executable_slots() {
-    let src = include_str!("../../../../tests/coverage.nk");
-    for (position, error) in [
-        (1, "incorrect pattern layout"),
-        (3, "incorrect pattern layout"),
-        (5, "non-exhaustive"),
-    ] {
-        reject_core(
-            src,
-            true,
-            |core| {
-                let Case(arms) = core.defs.get_mut("pick").unwrap() else {
-                    panic!()
-                };
-                let fields = &mut arms.last_mut().unwrap().0.args;
-                assert_eq!(fields[1].name, "#index");
-                assert_eq!(fields[3].name, "_");
-                match position {
-                    1 => fields[1].name = "_".into(),
-                    3 => fields[3].name = "#index".into(),
-                    // Duplicate the previous nested alternative without changing
-                    // the number of arms or any binding in the branch body.
-                    _ => fields[5].args[1].name = "False".into(),
-                }
-            },
-            error,
-        );
-    }
-}
-
-#[test]
 fn partial_index_solutions_cannot_remove_a_coverage_obligation() {
     let src = r"Tag : Nat -> Nat -> Type
 Tag ::= {
@@ -1697,97 +1349,21 @@ pick = \{ Known => 0; _ => 1; }
 one : 1 === 1
 one = Refl
 main = pick (Other one)";
-    reject_core(
-        src,
-        true,
-        |core| {
-            // The first index solves m, but k - 1 = 0 is not invertible.
-            // Other is inhabited, so replay still needs the fallback.
-            let ty = call("Tag", [Nat(0u8.into()), Nat(0u8.into())]);
-            let view = core.view("Other", &ty).unwrap();
-            assert!(!view.compatible);
-            assert!(matches!(view.fields[0].0, indices::Argument::Bind(_)));
-            let Case(arms) = core.defs.get_mut("pick").unwrap() else {
-                panic!()
-            };
-            arms.pop();
-        },
-        "non-exhaustive",
+    let mut base = Checker::default();
+    base.prelude();
+    let checked = base.checked_library(&bundled(src).unwrap()).unwrap();
+    assert_eq!(checked.nf(&c("main")), Nat(1u8.into()));
+    let missing = bundled(&src.replace("_ => 1;", "")).unwrap();
+    let mut env = base.prelude_context();
+    env.elaborate(&missing);
+    assert!(
+        env.report
+            .errors
+            .iter()
+            .any(|e| e.message.contains("non-exhaustive")),
+        "{:?}",
+        env.report.errors
     );
-}
-
-#[test]
-fn replay_checks_forced_and_existential_indices_without_elaborator_solutions() {
-    let src = r"D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
-f : (n : Nat) -> D n -> Nat
-f = n => \{ Z => 0; S x => 1; }
-g : D 1 -> Nat
-g = \{ S x => 2; }";
-    // S binds a fresh hidden predecessor in f, but it is forced to 0 in g.
-    for (name, marker) in [("f", "_"), ("g", "#index")] {
-        reject_core(
-            src,
-            true,
-            |core| {
-                core.solutions.clear();
-                let body = core.defs.get_mut(name).unwrap();
-                let case = if let Lam(_, _, body) = body {
-                    &mut **body
-                } else {
-                    body
-                };
-                let Case(arms) = case else { unreachable!() };
-                arms.last_mut().unwrap().0.args[0].name = marker.into();
-            },
-            "incorrect pattern layout",
-        );
-    }
-    reject_core(
-        src,
-        true,
-        |core| {
-            let Case(arms) = core.defs.get_mut("g").unwrap() else {
-                unreachable!()
-            };
-            arms[0].0.name = "Z".into();
-            arms[0].0.args.clear();
-        },
-        "incompatible pattern indices",
-    );
-}
-
-#[test]
-fn streaming_replay_agrees_for_directed_equality_trees() {
-    use proof::{Proof, Side};
-    let mut env = Checker::default();
-    env.prelude();
-    let mut k = Kernel::compat(&env);
-    let carrier = arrow(c("Type"), c("Type"));
-    let (_, x) = k.bind("x", &carrier, false);
-    let (_, y) = k.bind("y", &carrier, false);
-    let eq = |x: &Term, y: &Term| call("=", [carrier.clone(), x.clone(), y.clone()]);
-    k.bind("xy", &eq(&x, &y), true);
-    k.bind("yx", &eq(&y, &x), true);
-    let leaves = [
-        Proof::Refl,
-        Proof::Local(0),
-        Proof::Local(2),
-        Proof::Local(3),
-        Proof::Local(4),
-    ];
-    let mut accepted = 0;
-    for side in [Side::Left, Side::Right] {
-        for witness in &leaves {
-            for payload in &leaves {
-                let p = Proof::Subst(side, Box::new(witness.clone()), Box::new(payload.clone()));
-                for goal in [eq(&x, &x), eq(&x, &y), eq(&y, &x), eq(&y, &y)] {
-                    accepted += usize::from(k.proves(&p, &goal));
-                }
-            }
-        }
-    }
-    assert_eq!(accepted, 8);
 }
 
 #[test]
@@ -1858,55 +1434,7 @@ len = \{ ListNil => 0; ListCons x xs => NatSucc (len xs); }";
             };
             args[2] = c("len").app(List(vec![]));
         },
-        "recursion requires a matching lambda",
-    );
-}
-
-#[test]
-fn residual_recursion_cannot_escape_its_branch_guard() {
-    // The first arm has no fields at all. In particular its second match
-    // must not reopen the guard, even though the local depth is still zero.
-    let src = r"g : Nat -> Nat -> Nat
-g = x => y => x
-f : Nat -> Nat -> Nat
-f = \{ NatZero => \{ NatZero => 0; NatSucc k => g k 0; }; NatSucc x => n => f x n; }";
-    reject_core(
-        src,
-        true,
-        |core| {
-            let Case(arms) = core.defs.get_mut("f").unwrap() else {
-                panic!()
-            };
-            let Case(second) = &mut arms[0].1 else {
-                panic!()
-            };
-            let Lam(_, _, body) = &mut second[1].1 else {
-                panic!()
-            };
-            let App(head, _) = &mut **body else { panic!() };
-            **head = c("f");
-            core.recursive.insert("f".into(), 1);
-        },
-        "does not decrease",
-    );
-
-    let src = r"ignore : (Nat -> Nat) -> Nat
-ignore = h => 1
-f : Nat -> Nat
-f = \{ NatZero => 0; NatSucc x => f x; }";
-    reject_core(
-        src,
-        true,
-        |core| {
-            let Case(arms) = core.defs.get_mut("f").unwrap() else {
-                panic!()
-            };
-            let Lam(_, _, body) = &mut arms[1].1 else {
-                panic!()
-            };
-            **body = c("ignore").app(c("f"));
-        },
-        "unknown constant `f`",
+        "residual recursion",
     );
 }
 
@@ -1972,7 +1500,6 @@ fn dependent_history_rejects_the_wrong_existing_projection() {
                 let body = &core.defs[name];
                 assert!(!body.any(&|x| matches!(x, Case(_))));
                 assert!(!body.references_global(name));
-                assert!(!core.recursive.contains_key(name));
             }
             fn corrupt(t: &Term) -> Term {
                 if let Proj(record, key) = t
@@ -2035,7 +1562,7 @@ fn replay_rejects_a_wrong_offset_in_an_otherwise_valid_transport() {
 
 #[test]
 fn reduced_replay_checks_nested_index_witnesses_without_the_source_refinements() {
-    reject_reduced(
+    reject(
         include_str!("../../../../tests/coverage.nk"),
         |core| {
             let body = &core.defs["pick"];
@@ -2062,35 +1589,42 @@ fn reduced_replay_does_not_read_even_a_valid_reflexivity_slot() {
     base.prelude();
     let mut core = base.prelude_context();
     core.elaborate(&p);
-    assert!(matches!(core.defs["p"], Certificate(_)));
-    Kernel::compat(&base).recheck(&p, &core).unwrap();
-    let error = Kernel::new(&base).recheck(&p, &core).unwrap_err();
+    assert_eq!(core.defs["p"], c("#proof"));
+    core.defs.insert("p".into(), Certificate(1));
+    core.proof_terms.insert(1, c("#proof"));
+    let error = Kernel::new(&base)
+        .recheck(&p, &core.submission())
+        .unwrap_err();
     assert!(error.message.contains("compressed evidence"));
     core.defs.insert("p".into(), c("#proof"));
-    core.certificates.clear();
-    Kernel::new(&base).recheck(&p, &core).unwrap();
-}
-
-// Run the normal lowering pipeline first. The kernel must reject the edited
-// term without consulting the original proof search or source patterns.
-fn reject_reduced(src: &str, edit: impl FnOnce(&mut Checker), reason: &str) {
-    let p = bundled(src).unwrap();
-    let mut base = Checker::default();
-    base.prelude();
-    let mut core = base.prelude_context();
-    core.expand_evidence = true;
-    core.elaborate(&p);
-    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
-    Kernel::new(&base).recheck(&p, &core).unwrap();
-    assert!(core.certificates.is_empty());
-    edit(&mut core);
-    let error = Kernel::new(&base).recheck(&p, &core).unwrap_err();
-    assert!(error.message.contains(reason), "{error:?}");
+    core.proof_terms.clear();
+    Kernel::new(&base).recheck(&p, &core.submission()).unwrap();
 }
 
 #[test]
 fn type_elimination_rechecks_eligibility_and_fixed_result() {
-    reject_reduced(
+    reject(
+        "Box ::= { Pack : {a : Type} -> a -> Box; }",
+        |core| {
+            assert!(!core.recursors.contains_key("#familyTable.Box"));
+            core.global(
+                "#familyTable.Box",
+                arrow(c("Box"), arrow(c("Nat"), c("Type"))),
+                None,
+            );
+        },
+        "unsafe type elimination",
+    );
+    reject(
+        "Tree ::= Leaf | Node Tree",
+        |core| {
+            let ty = &mut core.globals.get_mut("#familyTable.Tree").unwrap().ty;
+            let (node, _) = binder(ty, 1);
+            *binder(node, 1).0 = c("Type");
+        },
+        "invalid eliminator",
+    );
+    reject(
         "Box ::= { Pack : Type -> Box; }",
         |core| {
             assert!(!core.recursors.contains_key("#family.Box"));
@@ -2102,7 +1636,7 @@ fn type_elimination_rechecks_eligibility_and_fixed_result() {
         },
         "unsafe type elimination",
     );
-    reject_reduced(
+    reject(
         "Tree ::= Leaf | Node Tree",
         |core| {
             let ty = &mut core.globals.get_mut("#family.Tree").unwrap().ty;
@@ -2120,15 +1654,16 @@ fn reduced_replay_rejects_a_changed_manifest_prefix() {
         "p : Member \"k\" [{}\"k\"]\np = evidence",
         "\"z\", ".repeat(71)
     );
-    reject_reduced(
+    reject(
         &src,
         |core| {
             let App(head, args) = core.defs.get_mut("p").unwrap() else {
                 panic!()
             };
-            assert_eq!(**head, c("#list.weaken"));
+            assert_eq!(**head, c("#list.weakenBlocks"));
             let List(chunk) = &mut args[2] else { panic!() };
-            chunk[0] = Text("different".into());
+            let List(first) = &mut chunk[0] else { panic!() };
+            first[0] = Text("different".into());
         },
         "expected Member",
     );
@@ -2136,7 +1671,7 @@ fn reduced_replay_rejects_a_changed_manifest_prefix() {
 
 #[test]
 fn dependent_laws_do_not_authorize_reflexivity_in_replay() {
-    reject_reduced(
+    reject(
         r"D : Nat -> Type
 D ::= { Z : D 0; }
 f : (n : Nat) -> D (n - n)
@@ -2153,4 +1688,132 @@ f = n => Z",
         },
         "cannot establish evidence",
     );
+}
+
+#[test]
+fn family_history_distinguishes_nonfirst_children_and_longer_paths() {
+    let src = r"Tree ::= Tip | Fork Tree Tree
+Pick : Tree -> Type
+Pick = \{
+  Tip => Nat;
+  Fork (Fork _ (Fork x _)) _ => List (Pick x);
+  Fork _ _ => Bool;
+}
+first : Pick (Fork (Fork Tip (Fork Tip Tip)) Tip)
+first = [7]
+second : Pick (Fork (Fork Tip (Fork (Fork Tip Tip) Tip)) Tip)
+second = [True]";
+    let mut base = Checker::default();
+    base.prelude();
+    let checked = base.checked_library(&bundled(src).unwrap()).unwrap();
+    let body = &checked.defs["Pick"];
+    assert!(body.references_global("#familyTable.Tree"));
+    assert!(!body.any(&|x| matches!(x, Record(_) | Proj(..) | Case(_))));
+    for (name, ty) in [("first", "Nat"), ("second", "Bool")] {
+        assert_eq!(checked.nf(&checked.globals[name].ty), c("List").app(c(ty)));
+    }
+}
+
+#[test]
+fn a_corrupt_table_cannot_return_the_universe() {
+    reject(
+        include_str!("../../../../tests/families.nk"),
+        |core| {
+            fn corrupt(t: &Term) -> Term {
+                if let ("#family.Nat", [_, next]) = t.named() {
+                    return call("#family.Nat", [c("Type"), next.clone()]);
+                }
+                t.map_children(corrupt)
+            }
+            let body = corrupt(&core.defs["Alternating"]);
+            core.defs.insert("Alternating".into(), body);
+        },
+        "expected Type",
+    );
+}
+
+#[test]
+fn replay_locals_and_let_values_are_scoped_even_on_failure() {
+    let mut base = Checker::default();
+    base.prelude();
+    let mut k = Kernel::new(&base);
+    assert!(k.env.hints.equality_bodies.is_empty());
+    assert!(k.env.arithmetic_laws.as_ref().unwrap().is_empty());
+    let bad = Lam(
+        1,
+        "x".into(),
+        Box::new(Lam(2, "y".into(), Box::new(c("True"))).app(Local(1, "x".into()))),
+    );
+    assert!(k.check(&bad, &arrow(c("Nat"), c("Nat"))).is_err());
+    assert!(k.locals.is_empty());
+    assert!(k.env.let_values.is_empty());
+    assert!(k.env.locals.is_empty());
+}
+
+#[test]
+fn substitution_requires_the_payload_at_the_witness_carrier() {
+    // Both empty lists have the same compact normal form. The second
+    // witness still cannot be used for the premise at List Nat.
+    let mut base = Checker::default();
+    base.prelude();
+    let mut k = Kernel::new(&base);
+    let list = |a| c("List").app(c(a));
+    let eq = |a, x| call("=", [list(a), List(vec![]), x]);
+    let (_, xs) = k.bind("xs", &list("Nat"));
+    let goal = eq("Nat", xs.clone());
+    let (_, h) = k.bind("h", &goal);
+    let (_, other) = k.bind("other", &eq("Bool", List(vec![])));
+    let id = k.env.id();
+    let motive = Lam(
+        id,
+        String::new(),
+        Box::new(eq("Nat", Local(id, String::new()))),
+    );
+    let step = call(
+        "#subst",
+        [list("Nat"), List(vec![]), xs, c("Prop"), motive, h],
+    );
+    k.check(&step.clone().app(c("#proof")), &goal).unwrap();
+    assert!(k.check(&step.app(other), &goal).is_err());
+}
+
+#[test]
+fn large_carrier_substitutions_follow_the_supplied_direction() {
+    let mut base = Checker::default();
+    base.prelude();
+    let mut k = Kernel::new(&base);
+    let carrier = arrow(c("Type"), c("Type"));
+    let (_, x) = k.bind("x", &carrier);
+    let (_, y) = k.bind("y", &carrier);
+    let eq = |a: &Term, b: &Term| call("=", [carrier.clone(), a.clone(), b.clone()]);
+    let (_, xy) = k.bind("xy", &eq(&x, &y));
+    let (_, yx) = k.bind("yx", &eq(&y, &x));
+    for (a, b, h) in [(&x, &y, xy), (&y, &x, yx)] {
+        let id = k.env.id();
+        let motive = Lam(
+            id,
+            String::new(),
+            Box::new(eq(&Local(id, String::new()), a)),
+        );
+        let proof = call(
+            "#subst",
+            [
+                carrier.clone(),
+                a.clone(),
+                b.clone(),
+                c("Prop"),
+                motive,
+                h,
+                c("#proof"),
+            ],
+        );
+        for left in [&x, &y] {
+            for right in [&x, &y] {
+                assert_eq!(
+                    k.check(&proof, &eq(left, right)).is_ok(),
+                    left == b && right == a
+                );
+            }
+        }
+    }
 }

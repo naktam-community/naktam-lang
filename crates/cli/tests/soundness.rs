@@ -1,6 +1,6 @@
 //! Programs that previously passed verification despite a false conclusion or a
 //! non-decreasing recursive call. Require a checker error, not a parse error.
-use naktam_verify::{diagnostics, verify, verify_compat};
+use naktam_verify::{diagnostics, verify};
 
 fn reject(src: &str, message: &str) {
     let program = naktam_db::compile(src.into(), vec![]).unwrap();
@@ -129,16 +129,6 @@ f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
 fn constructor_fields_cannot_encode_a_small_universe() {
     let reject_large = |src: &str| {
         reject(src, "residual pattern");
-        #[cfg(feature = "compat")]
-        {
-            let p = naktam_db::compile(src.into(), vec![]).unwrap();
-            let errors = diagnostics(verify_compat(p).unwrap_err());
-            assert!(
-                errors
-                    .iter()
-                    .any(|e| e.span.is_some() && e.message.contains("binds a large field"))
-            );
-        }
     };
     let src = r"Box ::= { Pack : Type -> Box; }
 decode : Box -> Type
@@ -736,29 +726,14 @@ main = 1";
 }
 
 #[test]
-fn reduced_replay_does_not_retry_residual_recursion() {
-    // A history of type-valued results would require a large table.
-    let src = r"Family : Nat -> Type
-Family = \{ NatZero => Nat; NatSucc NatZero => Bool; NatSucc (NatSucc n) => Family n; }
-main = 1";
-    reject(src, "residual recursion");
-    let result = verify_compat(naktam_db::compile(src.into(), vec![]).unwrap());
-    #[cfg(feature = "compat")]
-    result.unwrap();
-    #[cfg(not(feature = "compat"))]
-    assert!(
-        result
-            .unwrap_err()
-            .to_string()
-            .contains("--features compat")
-    );
-}
-
-#[test]
 fn type_families_and_dependent_arithmetic_use_checked_applications() {
     let src = include_str!("../../../tests/families.nk");
     let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
-    for (name, rec) in [("Family", "#family.Nat"), ("Shape", "#family.D")] {
+    for (name, rec) in [
+        ("Family", "#family.Nat"),
+        ("Shape", "#family.D"),
+        ("Alternating", "#familyTable.Nat"),
+    ] {
         assert!(v.definitions()[name].references_global(rec));
         assert!(!v.definitions()[name].references_global(name));
         assert!(!v.types.contains_key(rec));
@@ -780,10 +755,14 @@ all = evidence
 pick : (p : Text -> Prop) -> All p [{0}"k"] -> p "k"
 pick = p => h => evidence
 main = 1"#,
-        "\"z\", ".repeat(256)
+        "\"z\", ".repeat(1024)
     );
     let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
-    for (name, lemma) in [("p", "weaken"), ("all", "join"), ("pick", "suffix")] {
+    for (name, lemma) in [
+        ("p", "weakenBlocks"),
+        ("all", "joinBlocks"),
+        ("pick", "suffixBlocks"),
+    ] {
         assert!(v.definitions()[name].references_global(&format!("#list.{lemma}")));
     }
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "1");
@@ -812,4 +791,24 @@ main = {
     assert!(v.definitions()["choose"].references_global("recBool"));
     assert!(v.definitions()["main"].references_global("recOption"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[8, 8]");
+}
+
+#[test]
+fn manifest_expansion_exhaustion_is_not_a_proof() {
+    let src = format!(
+        "p : Member \"k\" [{}\"k\"]\np = evidence",
+        "\"z\", ".repeat(6000)
+    );
+    reject(&src, "bounded proof term");
+}
+
+#[test]
+fn two_step_type_recursion_cannot_use_the_immediate_child_result() {
+    let src = r"Family : Nat -> Type
+Family = \{ NatZero => Nat; NatSucc NatZero => Bool; NatSucc (NatSucc n) => Family n; }
+x : Family 6
+x = 8
+main = x";
+    assert_eq!(eval(src), "8");
+    reject(&src.replace("Family 6", "Family 5"), "Bool");
 }

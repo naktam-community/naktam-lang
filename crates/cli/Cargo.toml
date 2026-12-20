@@ -7,9 +7,6 @@ edition = "2024"
 name = "naktam"
 path = "src/main.rs"
 
-[features]
-compat = ["naktam-verify/compat"]
-
 [dependencies]
 anyhow.workspace = true
 naktam-db.workspace = true

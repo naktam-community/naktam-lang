@@ -108,22 +108,10 @@ impl Bundle {
         local.render(&file.path, &file.text)
     }
     pub fn verify(&self) -> anyhow::Result<Verified> {
-        self.verify_with(naktam_verify::verify)
-    }
-    pub fn verify_reduced(&self) -> anyhow::Result<Verified> {
-        self.verify()
-    }
-    pub fn verify_compat(&self) -> anyhow::Result<Verified> {
-        self.verify_with(naktam_verify::verify_compat)
-    }
-    fn verify_with(
-        &self,
-        verify: fn(Program) -> anyhow::Result<Verified>,
-    ) -> anyhow::Result<Verified> {
         self.program
             .clone()
             .map_err(anyhow::Error::new)
-            .and_then(verify)
+            .and_then(naktam_verify::verify)
             .map_err(|e| {
                 anyhow::Error::msg(
                     naktam_verify::diagnostics(e)
@@ -133,6 +121,9 @@ impl Bundle {
                         .join("\n"),
                 )
             })
+    }
+    pub fn verify_reduced(&self) -> anyhow::Result<Verified> {
+        self.verify()
     }
 }
 #[salsa::tracked(returns(ref))]

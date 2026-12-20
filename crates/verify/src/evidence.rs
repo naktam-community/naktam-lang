@@ -1,66 +1,5 @@
 use super::*;
-use proof::{Input::*, Proof, Run, Side};
-
-pub(super) fn member(i: usize) -> Proof {
-    Proof::Chain(
-        None,
-        vec![
-            Run {
-                name: "#list.here",
-                inputs: &[Head, Tail],
-                positions: i..i + 1,
-                proofs: vec![],
-            },
-            Run {
-                name: "#list.there",
-                inputs: &[Param(0), Head, Tail],
-                positions: 0..i,
-                proofs: vec![],
-            },
-        ],
-    )
-}
-
-pub(super) fn all(proofs: Vec<Proof>) -> Proof {
-    Proof::Chain(
-        None,
-        vec![
-            Run {
-                name: "#list.empty",
-                inputs: &[Param(0), Param(1)],
-                positions: 0..1,
-                proofs: vec![],
-            },
-            Run {
-                name: "#list.prepend",
-                inputs: &[Param(0), Param(1), Head, Tail],
-                positions: 0..proofs.len(),
-                proofs,
-            },
-        ],
-    )
-}
-
-pub(super) fn element(local: usize, i: usize) -> Proof {
-    let inputs: &'static [_] = &[Param(0), Param(1), Head, Tail];
-    Proof::Chain(
-        Some(local),
-        vec![
-            Run {
-                name: "#list.tail",
-                inputs,
-                positions: 0..i,
-                proofs: vec![],
-            },
-            Run {
-                name: "#list.head",
-                inputs,
-                positions: i..i + 1,
-                proofs: vec![],
-            },
-        ],
-    )
-}
+use proof::{Edge, Proof};
 
 pub(super) struct Obligation {
     id: Id,
@@ -134,8 +73,7 @@ impl Checker {
             let proof = self
                 .derive(goal, refl)
                 .ok_or_else(|| self.error(e, self.evidence_error(goal)))?;
-            self.propose_proof(id, &proof, goal);
-            self.certificates.insert(id, proof);
+            self.propose_proof(id, &proof, goal, e.span.clone())?;
         }
         Ok(())
     }
@@ -154,8 +92,9 @@ impl Checker {
             self.locals = o.locals;
             self.let_values = o.values;
             if let Some(proof) = self.derive(&o.goal, o.refl) {
-                self.propose_proof(o.id, &proof, &o.goal);
-                self.certificates.insert(o.id, proof);
+                if let Err(d) = self.propose_proof(o.id, &proof, &o.goal, o.span) {
+                    self.report.errors.push(d);
+                }
             } else {
                 self.report
                     .errors
@@ -186,55 +125,14 @@ impl Checker {
         let names = BTreeMap::from([("retainProof".into(), "#evidence.retain".into())]);
         naktam_elab::resolve::Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
         let checked = self.seal(&naktam_elab::elaborate(&file, vec![])?)?;
-        // Open the checked proofs on distinct markers so substitution stays
-        // neutral. The resulting recipes are proposals, not new typing rules.
-        for (name, params) in [
-            ("sym", &["#a", "#x", "#y", "#p"][..]),
-            ("trans", &["#a", "#x", "#y", "#z", "#p", "#q"][..]),
-        ] {
-            let step = checked.simplify(&call(name, params.iter().copied().map(c)));
-            self.hints.equality_steps.insert(name.into(), step);
+        // The small signatures cannot be instantiated at proofs or Type.
+        // Keep the checked bodies as inlining templates for those cases.
+        for name in ["sym", "trans"] {
+            self.hints
+                .equality_bodies
+                .insert(name.into(), checked.defs[name].clone());
         }
         Ok(())
-    }
-
-    // Compile a single rewrite in the checked library into a substitution
-    // certificate. Marker interpretation and lemma choice are search hints
-    // only. The kernel never sees them; it checks the actual subproofs.
-    fn rewrite_step(&self, edge: Proof, prefix: Option<Proof>) -> Option<Proof> {
-        let (name, start, end, witness, payload) = if prefix.is_some() {
-            ("trans", "#y", "#z", "#q", "#p")
-        } else {
-            ("sym", "#x", "#y", "#p", "#proof")
-        };
-        let ("#subst", [a, x, y, sort, Lam(i, _, body), h, v]) =
-            self.hints.equality_steps.get(name)?.named()
-        else {
-            return None;
-        };
-        let ("=", [carrier, lhs, rhs]) = body.named() else {
-            return None;
-        };
-        if a != &c("#a")
-            || carrier != a
-            || sort != &c("Prop")
-            || x != &c(start)
-            || y != &c(end)
-            || h != &c(witness)
-            || v != &c(payload)
-        {
-            return None;
-        }
-        let side = match (lhs, rhs) {
-            (Local(j, _), t) if i == j && t == &c("#x") => Side::Left,
-            (t, Local(j, _)) if i == j && t == &c("#x") => Side::Right,
-            _ => return None,
-        };
-        Some(Proof::Subst(
-            side,
-            Box::new(edge),
-            Box::new(prefix.unwrap_or(Proof::Refl)),
-        ))
     }
 
     // Only search treats equality hypotheses as undirected edges. Submit a
@@ -256,31 +154,26 @@ impl Checker {
             })
             .take(limit)
             .collect();
-        let mut frontier = vec![(start.clone(), None::<Proof>)];
+        let mut frontier = vec![(start.clone(), Vec::new())];
         while let Some((here, path)) = frontier.pop() {
             let mut i = 0;
             while i < edges.len() {
                 let (slot, x, y) = &edges[i];
                 let slot = *slot;
-                let (next, step) = if self.compatible(&here, x) {
-                    (edges.swap_remove(i).2, Proof::Local(slot))
+                let (next, reverse) = if self.compatible(&here, x) {
+                    (edges.swap_remove(i).2, false)
                 } else if self.compatible(&here, y) {
-                    (
-                        edges.swap_remove(i).1,
-                        self.rewrite_step(Proof::Local(slot), None)?,
-                    )
+                    (edges.swap_remove(i).1, true)
                 } else {
                     i += 1;
                     continue;
                 };
-                let extended = match &path {
-                    Some(prefix) => self.rewrite_step(step, Some(prefix.clone()))?,
-                    None => step,
-                };
+                let mut extended = path.clone();
+                extended.push(Edge { slot, reverse });
                 if self.compatible(&next, end) {
-                    return Some(extended);
+                    return Some(Proof::Equality(extended));
                 }
-                frontier.push((next, Some(extended)));
+                frontier.push((next, extended));
             }
         }
         None
@@ -354,7 +247,7 @@ impl Checker {
         if let ("Member", [key, List(keys)]) = goal.named()
             && let Some(i) = keys.iter().position(|k| k == key)
         {
-            return Some(member(i));
+            return Some(Proof::Member(i));
         }
         for (local, binding) in self
             .locals
@@ -371,7 +264,7 @@ impl Checker {
                     .iter()
                     .position(|x| self.compatible(&p.clone().app(x.clone()), &goal))
             {
-                return Some(element(local, index));
+                return Some(Proof::Element { local, index });
             }
         }
         match goal.named() {
@@ -380,7 +273,7 @@ impl Checker {
                 .iter()
                 .map(|x| subgoal(p.clone().app(x.clone())))
                 .collect::<Option<_>>()
-                .map(all),
+                .map(Proof::All),
             _ => self.introduce(&goal, depth),
         }
     }

@@ -57,3 +57,26 @@ suffix = p => ys => \{
   ListNil => h => h;
   ListCons x xs => h => suffix p ys xs (tail p x (prefix ys xs) h);
 }
+
+weakenBlocks : (k : Text) -> (ys : List Text) -> (bs : List (List Text))
+            -> Member k ys -> Member k (blocks ys bs)
+weakenBlocks = k => ys => \{
+  ListNil => h => h;
+  ListCons xs rest => h => weaken k (blocks ys rest) xs (weakenBlocks k ys rest h);
+}
+
+suffixBlocks : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (bs : List (List a))
+            -> All p (blocks ys bs) -> All p ys
+suffixBlocks = p => ys => \{
+  ListNil => h => h;
+  ListCons xs rest => h => suffixBlocks p ys rest (suffix p (blocks ys rest) xs h);
+}
+
+joinBlocks : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (bs : List (List a))
+          -> All (All p) bs -> All p ys -> All p (blocks ys bs)
+joinBlocks = p => ys => \{
+  ListNil => left => right => right;
+  ListCons xs rest => left => right =>
+    join p (blocks ys rest) xs (head (All p) xs rest left)
+      (joinBlocks p ys rest (tail (All p) xs rest left) right);
+}

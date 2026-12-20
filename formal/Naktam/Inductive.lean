@@ -151,6 +151,79 @@ def eliminate {d : Decl} {P : Value → Sort u}
 termination_by sizeOf v
 decreasing_by exact p.2
 
+/-- Non-indexed private signatures. `var 0` in the declaration denotes a
+    recursive field; the carrier can itself be open in the output context.
+    Bind all fields in order, *then* one hypothesis per child. -/
+def fixedResult : Bool → Term
+  | false => .sort .type
+  | true => .pi .explicit .nat (.sort .type)
+
+private def arrow (m : Mode) (a b : Term) : Term := .pi m a (shift b)
+
+private def hypotheses (table : Bool) : List Field → Term
+  | [] => fixedResult table
+  | (_,a) :: fs =>
+    let tail := hypotheses table fs
+    if a == .var 0 then arrow .explicit (fixedResult table) tail else tail
+
+private def domains (carrier result : Term) : List Field → Term
+  | [] => result
+  | (m,a) :: fs => arrow m (if a == .var 0 then carrier else a) (domains carrier result fs)
+
+def familySignature (carrier : Term) (table : Bool) : Decl → Term
+  | [] => arrow .explicit carrier (fixedResult table)
+  | fs :: rest => arrow .explicit (domains carrier (hypotheses table fs) fs)
+      (familySignature carrier table rest)
+
+private theorem arrow_kind (ha : HasType Γ a (.sort s)) (hm : m ≠ .evidence)
+    (hb : HasType Γ b (.sort .kind)) : HasType Γ (arrow m a b) (.sort .kind) := by
+  have h := HasType.pi ha (m := m) (fun e => False.elim (hm e))
+    (show HasType (push Γ a) (shift b) (.sort .kind) from hb.weaken a)
+  cases s <;> exact h
+
+private theorem fixed_kind : HasType Γ (fixedResult table) (.sort .kind) := by
+  cases table
+  · exact .type
+  · exact arrow_kind .nat (m := .explicit) (by decide) .type
+
+private theorem hypotheses_kind (fs : List Field) :
+    HasType Γ (hypotheses table fs) (.sort .kind) := by
+  induction fs with
+  | nil => exact fixed_kind
+  | cons f fs ih =>
+    unfold hypotheses; dsimp only; split
+    · exact arrow_kind fixed_kind (by decide) ih
+    · exact ih
+
+private theorem domains_kind (hc : HasType Γ carrier (.sort .type))
+    (hr : HasType Γ result (.sort .kind)) (hp : ∀ f ∈ fs, Positive f) :
+    HasType Γ (domains carrier result fs) (.sort .kind) := by
+  induction fs with
+  | nil => exact hr
+  | cons f fs ih =>
+    obtain ⟨m,a⟩ := f
+    have tail := ih (fun f h => hp f (List.mem_cons_of_mem _ h))
+    have h := hp (m,a) (by simp)
+    rcases h with e | ⟨hm,_,s,ha,_⟩
+    · cases e; exact arrow_kind hc (by decide) tail
+    · have ren : Replaces empty Γ var := by intro i u hu; contradiction
+      have dom : HasType Γ a (.sort s) := by simpa only [sub_id] using ha.sub ren
+      unfold domains; split
+      · exact arrow_kind hc hm tail
+      · exact arrow_kind dom hm tail
+
+/-- Formation of both generated signatures, not an assumption that arbitrary
+    handlers implement a particular source-level matching lambda. -/
+theorem familySignature_kind (hc : HasType Γ carrier (.sort .type))
+    (hf : formed fuel depth d = true) :
+    HasType Γ (familySignature carrier table d) (.sort .kind) := by
+  induction d with
+  | nil => exact arrow_kind hc (by decide) fixed_kind
+  | cons fs rest ih =>
+    have hp := fun f h => formation_sound hf (show fs ∈ fs :: rest by simp) (f := f) h
+    simp only [formed, List.all_cons, Bool.and_eq_true] at hf
+    exact arrow_kind (domains_kind hc (hypotheses_kind fs) hp) (by decide) (ih hf.2)
+
 /-- The private family eliminator returns a term of the fixed sort Type.
     It does not take Type as an argument to a small motive. -/
 abbrev FamilyStep := Nat → (args : Args) → (∀ i v, childAt args i = some v → Term) → Term
@@ -158,19 +231,27 @@ abbrev FamilyStep := Nat → (args : Args) → (∀ i v, childAt args i = some v
 def family (step : FamilyStep) (v : Value) (h : Valid d v) : Term :=
   eliminate (P := fun _ => Term) (fun tag args _ ih => step tag args ih) v h
 
-def FormsTypes (d : Decl) (step : FamilyStep) : Prop :=
+def FormsTypes (d : Decl) (step : FamilyStep) (result : Term := .sort .type) : Prop :=
   ∀ tag args, Valid d (.node tag args) → ∀ ih : ∀ i v, childAt args i = some v → Term,
-    (∀ i v e, HasType empty (ih i v e) (.sort .type)) →
-    HasType empty (step tag args ih) (.sort .type)
+    (∀ i v e, HasType empty (ih i v e) result) →
+    HasType empty (step tag args ih) result
 
-theorem family_typed (hs : FormsTypes d step) (h : Valid d v) :
-    HasType empty (family step v h) (.sort .type) := by
+theorem family_typed (hs : FormsTypes d step result) (h : Valid d v) :
+    HasType empty (family step v h) result := by
   refine eliminate (P := fun t => ∀ ht : Valid d t,
-    HasType empty (family step t ht) (.sort .type)) ?_ v h h
+    HasType empty (family step t ht) result) ?_ v h h
   intro tag args valid ih hv
   unfold family
   rw [eliminate.eq_1]
   exact hs tag args valid _ (fun i x e => ih i x e _)
+
+theorem familyTable_no_resize (hs : FormsTypes d step (fixedResult true)) (h : Valid d v)
+    (index : Nat) : ¬ Converts (.app (family step v h) (.lit index)) (.sort .type) := by
+  have ty : HasType empty (.app (family step v h) (.lit index)) (.sort .type) :=
+    .app (a := .nat) (m := .explicit) (b := .sort .type) .type (family_typed hs h) .lit
+  intro e
+  have := Naktam.no_resize ty e
+  contradiction
 
 theorem family_no_resize (hs : FormsTypes d step) (h : Valid d v) :
     ¬ Converts (family step v h) (.sort .type) := by

@@ -6,11 +6,6 @@ use super::*;
 fn bootstrap_matches_the_documented_primitive_boundary() {
     let mut env = Checker::default();
     env.prelude();
-    assert!(
-        env.recursive.is_empty(),
-        "recursive prelude globals: {:?}",
-        env.recursive
-    );
     for (n, body) in &env.defs {
         assert!(
             !body.any(&|t| matches!(t, Case(_) | Certificate(_))),

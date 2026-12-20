@@ -59,6 +59,19 @@ private def compareCase (fields : List String) : Option Bool := do
     return toString (check 8 64 empty (← parseTerm t) (← parseTerm a)) == result
   | ["subst", body, arg, got] =>
     return instantiate (← parseTerm body) (← parseTerm arg) == (← parseTerm got)
+  | ["family", table, ok, signature] =>
+    guard (table == "true" || table == "false")
+    let tree : Data.Decl := [[(.explicit, .nat)],
+      [(.explicit, .var 0), (.explicit, .nat), (.explicit, .var 0)]]
+    let expected := Data.familySignature (.var 0) (table == "true") tree
+    return toString (expected == (← parseTerm signature)) == ok
+  | ["dependent", forward, ok, proof] =>
+    guard (forward == "true" || forward == "false")
+    let ctx := push (push (push empty .nat) (.pi .explicit .nat (.sort .type)))
+      (.eq .nat (.var 1) (.lit 0))
+    let (src, dst) : Term × Term := if forward == "true" then (.var 2, .lit 0) else (.lit 0, .var 2)
+    let ctx := push ctx (.app (.var 1) src)
+    return toString (check 32 96 ctx (← parseTerm proof) (.app (.var 2) (shift dst))) == ok
   | ["cert", result, name, goal] =>
     let ctx := push (push empty .nat) (.eq .nat (.var 0) (.lit 0))
     let p : Evidence ← match name with
