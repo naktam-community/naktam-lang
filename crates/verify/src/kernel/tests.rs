@@ -355,6 +355,22 @@ f = \{ None => 0; Some x => x; }";
 #[test]
 fn rechecks_decrease_on_the_executable_body() {
     replace("main = 1", c("main"), "missing signature");
+    // Even an anonymous pattern retains a binder in the lowered tree.
+    // A catch-all binds the whole scrutinee, not a strict subterm.
+    reject(
+        r"f : Nat -> Nat
+f = \{ _ => 0; }",
+        |core| {
+            let Case(arms) = core.defs.get_mut("f").unwrap() else {
+                panic!()
+            };
+            let Lam(i, name, body) = &mut arms[0].1 else {
+                panic!()
+            };
+            **body = call("f", [Local(*i, name.clone())]);
+        },
+        "does not decrease",
+    );
     let src = r"D ::= Z | S D
 f : D -> Nat
 f = \{ Z => 0; S x => 1; }";
@@ -365,6 +381,37 @@ f = \{ Z => 0; S x => 1; }";
                 unreachable!()
             };
             arms[0].1 = call("f", [c("Z")]);
+        },
+        "does not decrease",
+    );
+}
+
+#[test]
+fn refinement_and_forged_slots_cannot_turn_a_parameter_into_a_child() {
+    // Under Nested, x : Tree Nat, so the recursive application is well
+    // typed. But x is an ordinary parameter field, not a recursive child.
+    let src = r"Tree a ::= Leaf | Step a (Tree a)
+IsTree : Type -> Type
+IsTree ::= { Nested : IsTree (Tree Nat); }
+ignore : (IsTree Nat -> Nat) -> Nat
+ignore = k => 0
+g : {a : Type} -> Tree a -> IsTree a -> Nat
+g = t => w => 0
+f : {a : Type} -> Tree a -> IsTree a -> Nat
+f = \{ Leaf => w => 0; Step x tail => \{ Nested => ignore (g x); }; }";
+    reject(
+        src,
+        |core| {
+            fn recur(t: &Term) -> Term {
+                if t == &c("g") {
+                    c("f")
+                } else {
+                    t.map_children(recur)
+                }
+            }
+            core.defs.insert("f".into(), recur(&core.defs["f"]));
+            core.constructors.get_mut("Step").unwrap()[1] = inductive::Slot::Child;
+            core.recursive.insert("f".into(), 1);
         },
         "does not decrease",
     );

@@ -3,6 +3,7 @@
 //! proposed eliminator as if applying it to those same variables.
 use super::*;
 use Mode::{Explicit, Implicit};
+use inductive::Slot;
 
 struct Binder {
     mode: Mode,
@@ -152,8 +153,7 @@ impl Kernel {
                 family.instance(&result),
                 "expected `{ctor}` to return {name} with uniform parameters"
             );
-            let mut recursive = vec![];
-            let mut explicit = 0;
+            let mut slots = vec![Slot::Hidden; nparams];
             for field in &fields {
                 ensure!(
                     field.mode != Mode::Evidence,
@@ -164,12 +164,15 @@ impl Kernel {
                         field.mode == Explicit && family.instance(&field.domain),
                         "`{ctor}` requires strictly positive direct fields with uniform parameters"
                     );
-                    recursive.push(explicit);
+                    slots.push(Slot::Child);
+                } else if field.mode == Explicit {
+                    slots.push(Slot::Plain);
+                } else {
+                    slots.push(Slot::Hidden);
                 }
-                explicit += usize::from(field.mode == Explicit);
             }
-            self.env.arities.insert(ctor.clone(), explicit);
-            branches.push((ctor.clone(), recursive));
+            branches.push((ctor.clone(), Slot::children(&slots)));
+            self.env.constructors.insert(ctor.clone(), slots);
             family.constructors.push(Constructor {
                 name: ctor,
                 fields,

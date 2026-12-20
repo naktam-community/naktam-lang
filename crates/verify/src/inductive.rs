@@ -2,6 +2,25 @@ use super::*;
 use naktam_core::compact;
 use std::borrow::Cow;
 
+// Keep constructor positions in application order, including parameters
+// and hidden indices. Only eliminator layouts count explicit positions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Slot {
+    Hidden,
+    Plain,
+    Child,
+}
+impl Slot {
+    pub(super) fn children(slots: &[Self]) -> Vec<usize> {
+        slots
+            .iter()
+            .filter(|s| **s != Self::Hidden)
+            .enumerate()
+            .filter_map(|(i, s)| (*s == Self::Child).then_some(i))
+            .collect()
+    }
+}
+
 // A telescope carries unique local ids. The same representation drives generated
 // eliminators, coverage checking, and the runtime's recursive-field layout.
 type Telescope = Vec<(Mode, Id, String, Term)>;
@@ -122,8 +141,7 @@ impl Checker {
                     "invalid result type of `{ctor}`; expected {n} with uniform parameters"
                 )));
             }
-            let mut recursive = vec![];
-            let mut arity = 0;
+            let mut slots = vec![Slot::Hidden; params.len()];
             for (m, _, _, a) in &fields {
                 if *m == Mode::Evidence {
                     return Err(err("constructor evidence must be an explicit field".into()));
@@ -139,10 +157,11 @@ impl Checker {
                             "{ctor}: recursive occurrence of {n} must be a strictly positive direct field"
                         )));
                     }
-                    recursive.push(arity);
-                }
-                if *m == Mode::Explicit {
-                    arity += 1
+                    slots.push(Slot::Child);
+                } else if *m == Mode::Explicit {
+                    slots.push(Slot::Plain);
+                } else {
+                    slots.push(Slot::Hidden);
                 }
             }
             let full = bind_all(&telescope, ty);
@@ -150,8 +169,8 @@ impl Checker {
                 return Err(err(format!("incompatible {n} constructor")));
             }
             self.global(ctor, full, expr.binding.clone());
-            self.arities.insert(ctor.clone(), arity);
-            constructors.push((ctor.clone(), fields, result, recursive));
+            self.constructors.insert(ctor.clone(), slots);
+            constructors.push((ctor.clone(), fields, result));
         }
         self.families
             .insert(n.into(), ctors.iter().map(|x| x.0.clone()).collect());
@@ -213,13 +232,13 @@ impl Checker {
                 mty,
             ));
             let mut branches = vec![];
-            for (ctor, fields, result, recursive) in &constructors {
+            for (ctor, fields, result) in &constructors {
+                let slots = &self.constructors[ctor];
                 let built = call(ctor, param_values.clone().into_iter().chain(vars(fields)));
                 let mut handler = vec![];
                 let mut ih = vec![];
-                let mut j = 0;
-                for (m, i, x, a) in fields {
-                    if *m == Mode::Explicit && recursive.contains(&j) {
+                for ((m, i, x, a), slot) in fields.iter().zip(&slots[params.len()..]) {
+                    if *slot == Slot::Child {
                         let h = apply(a, Local(*i, x.clone()));
                         if dependent {
                             handler.push((m.clone(), *i, x.clone(), a.clone()));
@@ -230,7 +249,6 @@ impl Checker {
                     } else {
                         handler.push((m.clone(), *i, x.clone(), a.clone()));
                     }
-                    j += usize::from(*m == Mode::Explicit);
                 }
                 handler.extend(ih);
                 args.push((
@@ -239,7 +257,7 @@ impl Checker {
                     String::new(),
                     bind_all(&handler, apply(result, built)),
                 ));
-                branches.push((ctor.clone(), recursive.clone()));
+                branches.push((ctor.clone(), Slot::children(slots)));
             }
             args.extend(indices.clone());
             let id = self.id();
@@ -266,7 +284,7 @@ impl Checker {
     pub(super) fn is_constructor(&self, v: &Term) -> bool {
         matches!(v, Nat(_) | List(_))
             || self.successor(v).is_some()
-            || self.arities.contains_key(v.named().0)
+            || self.constructors.contains_key(v.named().0)
     }
     // Expose just one constructor. Literal lists carry no type argument;
     // eliminators know it, and patterns skip the uniform parameter.
@@ -292,7 +310,7 @@ impl Checker {
             }
             _ => {
                 let (name, args) = v.named();
-                self.arities
+                self.constructors
                     .contains_key(name)
                     .then_some((name, Cow::Borrowed(args)))
             }
@@ -343,34 +361,37 @@ impl Checker {
             return None;
         }
         let (k, xs) = self.constructor(value, args.first())?;
-        let (index, (_, recursive)) = rec.branches.iter().enumerate().find(|(_, b)| b.0 == k)?;
+        let index = rec.branches.iter().position(|b| b.0 == k)?;
+        let slots = self.constructors.get(k)?;
+        if xs.len() != slots.len() {
+            return None;
+        }
         let mut handler = args[rec.implicit + index].clone();
-        // Keep later fields bound while substituting each argument. Peeling
-        // first would let a later substitution rewrite an earlier argument.
-        let mut telescope = self.nf(&self.globals.get(k)?.ty);
-        let mut explicit = 0;
+        // Only indexed children need the constructor telescope. Keep later
+        // fields bound so substitution cannot rewrite earlier arguments.
+        let mut telescope = (rec.indices != 0).then(|| self.nf(&self.globals[k].ty));
         let mut ih = vec![];
         for (i, x) in xs.iter().enumerate() {
-            let Pi(mode, id, _, ty, rest) = telescope else {
-                return None;
-            };
-            telescope = if rec.indices == 0 {
-                *rest
+            let field = if let Some(ty) = telescope.take() {
+                let Pi(_, id, _, domain, rest) = ty else {
+                    return None;
+                };
+                telescope = Some(self.subst(&rest, id, x));
+                Some(domain)
             } else {
-                self.subst(&rest, id, x)
+                None
             };
             if i < rec.implicit - 1 {
                 continue;
             }
-            if mode == Mode::Explicit && recursive.contains(&explicit) {
-                let sub = call(
-                    n,
-                    args[..handlers]
-                        .iter()
-                        .cloned()
-                        .chain(ty.named().1.iter().skip(rec.implicit - 1).cloned()),
-                )
-                .app(x.clone());
+            if slots[i] == Slot::Child {
+                let mut sub = call(n, args[..handlers].iter().cloned());
+                if let Some(domain) = field {
+                    for index in domain.named().1.iter().skip(rec.implicit - 1) {
+                        sub = sub.app(index.clone());
+                    }
+                }
+                let sub = sub.app(x.clone());
                 if rec.kind != Elimination::Fold {
                     handler = handler.app(x.clone());
                     ih.push(sub)
@@ -380,9 +401,8 @@ impl Checker {
             } else {
                 handler = handler.app(x.clone())
             }
-            explicit += usize::from(mode == Mode::Explicit);
         }
-        if matches!(telescope, Pi(..)) {
+        if matches!(telescope, Some(Pi(..))) {
             return None;
         }
         Some(ih.into_iter().fold(handler, Term::app))
@@ -523,7 +543,6 @@ impl Checker {
         name: &str,
         source: Option<&Expr>,
         value: &Term,
-        ty: &Term,
     ) -> Result<usize> {
         let mut body = value;
         let mut index = 0;
@@ -537,16 +556,6 @@ impl Checker {
                 "recursion requires a matching lambda on the decreasing parameter",
             ));
         };
-        let (params, _) = peel(self.nf(ty));
-        let Some((Mode::Explicit, _, _, domain)) = params.get(index) else {
-            return Err(Diagnostic::new(
-                source.and_then(|e| e.span.clone()),
-                "missing decreasing parameter",
-            ));
-        };
-        let rec = self
-            .recursors
-            .get(&Elimination::Fold.name(domain.named().0));
         let mut source = source;
         while let Some(E::Lambda(_, _, next)) = source.map(|e| &e.kind) {
             source = Some(next);
@@ -554,7 +563,9 @@ impl Checker {
         for (j, (pat, rhs)) in arms.iter().enumerate() {
             let mut smaller = BTreeSet::new();
             let mut body = rhs;
-            self.pattern_locals(pat, rec, false, &mut body, &mut smaller)?;
+            // The pattern was checked against the decreasing parameter.
+            // A catch-all binds the parameter itself, never a child.
+            self.pattern_locals(pat, pat.constructor, &mut body, &mut smaller)?;
             if !decreases(body, name, index, &smaller) {
                 let at = match source.map(|e| &e.kind) {
                     Some(E::Match(arms)) => arms.get(j).and_then(|(_, e)| e.span.clone()),
@@ -574,8 +585,7 @@ impl Checker {
     fn pattern_locals<'a>(
         &self,
         pat: &Pattern,
-        rec: Option<&Recursor>,
-        smaller: bool,
+        follow: bool,
         body: &mut &'a Term,
         ids: &mut BTreeSet<Id>,
     ) -> Result<()> {
@@ -584,21 +594,22 @@ impl Checker {
                 let Lam(id, _, next) = *body else {
                     return Err(Diagnostic::new(pat.span.clone(), "missing pattern binder"));
                 };
-                if smaller {
+                if follow {
                     ids.insert(*id);
                 }
                 *body = next;
             }
             return Ok(());
         }
-        let recursive = rec.and_then(|r| r.branches.iter().find(|b| b.0 == pat.name));
-        let (fields, _) = peel(self.nf(&self.globals[&pat.name].ty));
-        let mut explicit = 0;
-        for (child, (mode, ..)) in pat.args.iter().zip(fields) {
-            let edge =
-                mode == Mode::Explicit && recursive.is_some_and(|(_, js)| js.contains(&explicit));
-            self.pattern_locals(child, if edge { rec } else { None }, edge, body, ids)?;
-            explicit += usize::from(mode == Mode::Explicit);
+        let slots = &self.constructors[&pat.name];
+        if slots.len() != pat.args.len() {
+            return Err(Diagnostic::new(
+                pat.span.clone(),
+                "incorrect pattern layout",
+            ));
+        }
+        for (child, slot) in pat.args.iter().zip(slots) {
+            self.pattern_locals(child, follow && *slot == Slot::Child, body, ids)?;
         }
         Ok(())
     }

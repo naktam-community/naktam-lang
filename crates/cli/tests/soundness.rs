@@ -126,6 +126,28 @@ f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
 }
 
 #[test]
+fn hidden_slots_agree_in_structural_recursion_conversion_and_execution() {
+    let src = r#"Tree a ::= {
+  Leaf : a -> Tree a;
+  Step : {b : Type} -> b -> Tree a -> Tree a;
+}
+walk : Tree Nat -> Nat
+walk = \{ Leaf n => n; Step _ child => walk child; }
+value = Step "hi" (Step 9 (Leaf 4))
+check : walk value === 4
+check = Refl
+byFold : Tree Nat -> Nat
+byFold = foldTree (n => n) (x => acc => acc)
+checkFold : byFold value === 4
+checkFold = Refl
+main = [walk value, byFold value]"#;
+    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    assert_eq!(v.layouts()["Step"], [false, false, true, true]);
+    assert_eq!(v.recursors()["foldTree"].branches[1].1, [1]);
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[4, 4]");
+}
+
+#[test]
 fn computational_equality_agrees_with_evaluation_on_nested_values() {
     for (expr, want) in [
         ("[Some 1, None] == [Some 1, None]", "True"),

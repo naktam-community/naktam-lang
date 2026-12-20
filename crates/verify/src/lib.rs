@@ -193,7 +193,7 @@ struct Checker {
     introductions: BTreeMap<String, Vec<proof::Rule>>,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
-    arities: BTreeMap<String, usize>,
+    constructors: BTreeMap<String, Vec<inductive::Slot>>,
     host_layouts: BTreeMap<String, Vec<bool>>,
     recursors: BTreeMap<String, Recursor>,
     recursive: BTreeMap<String, usize>,
@@ -324,7 +324,7 @@ impl Checker {
             recursive: self.recursive.clone(),
             recursors: self.recursors.clone(),
             families: self.families.clone(),
-            arities: self.arities.clone(),
+            constructors: self.constructors.clone(),
             host_layouts: self.host_layouts.clone(),
             equality_steps: self.equality_steps.clone(),
             introductions: self.introductions.clone(),
@@ -395,7 +395,7 @@ impl Checker {
             self.global(n, ty, None);
         }
     }
-    // Literal storage, iterative elimination, comparison and map lookup
+    // Literal storage, iterative elimination, comparison and optional hashes
     // assume these constructors. Check this interface once at bootstrap.
     fn check_host_layouts(&self) -> anyhow::Result<()> {
         use naktam_core::compact::*;
@@ -634,7 +634,7 @@ impl Checker {
                     ));
                 }
                 if v.references_global(n) {
-                    let index = self.structural(n, Some(e), &v, &ty)?;
+                    let index = self.structural(n, Some(e), &v)?;
                     self.recursive.insert(n.clone(), index);
                 }
                 if n == "main" && matches!(self.nf(&ty), Pi(..)) {

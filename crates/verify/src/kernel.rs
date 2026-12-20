@@ -171,13 +171,11 @@ impl Kernel {
         self.replay(p, core)?;
         // Export only what was admitted here, not the elaborator's maps.
         let mut layouts = BTreeMap::new();
-        for name in self.env.arities.keys() {
-            let mut ty = self.env.nf(&self.env.globals[name].ty);
-            let mut layout = vec![];
-            while let Pi(mode, _, _, _, body) = ty {
-                layout.push(mode == Mode::Explicit);
-                ty = *body;
-            }
+        for (name, slots) in &self.env.constructors {
+            let layout = slots
+                .iter()
+                .map(|s| *s != inductive::Slot::Hidden)
+                .collect();
             layouts.insert(name.clone(), layout);
         }
         Ok(Executable {
@@ -221,7 +219,7 @@ impl Kernel {
                 }
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
                 if recursive {
-                    let index = self.env.structural(n, None, body, ty)?;
+                    let index = self.env.structural(n, None, body)?;
                     self.env.recursive.insert(n.clone(), index);
                 } else {
                     self.env.global(n, ty.clone(), None);

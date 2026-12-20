@@ -57,7 +57,7 @@ impl Indices {
                 if f == g
                     && xs.len() == ys.len()
                     && (env.families.contains_key(f)
-                        || env.arities.contains_key(f)
+                        || env.constructors.contains_key(f)
                         || matches!(f, "Record" | "KnownMap")) =>
             {
                 xs.iter().zip(ys).all(|(x, y)| self.invert(env, x, y))
@@ -85,7 +85,8 @@ impl Checker {
             _ => {
                 let (f, xs) = a.named();
                 let (g, ys) = b.named();
-                if self.arities.contains_key(f) && self.arities.contains_key(g) && f != g {
+                if self.constructors.contains_key(f) && self.constructors.contains_key(g) && f != g
+                {
                     return true;
                 }
                 f == g

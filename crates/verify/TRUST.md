@@ -187,8 +187,12 @@ The [elaborator](src/inductive.rs) generates eliminators. The
 [declaration rechecker](src/kernel/data.rs) does not call that generator.
 It checks the family and constructor types, opens them at fresh rigid variables,
 and verifies uniform parameters, direct strict positivity, result indices and
-the distinction between hidden and explicit fields. It reconstructs the
-runtime layout, counting recursive positions among **explicit** fields only.
+the distinction between hidden and explicit fields. For each constructor
+it records one slot per argument in application order: hidden, ordinary
+or direct recursive child. Replay derives both the evaluator's visibility
+mask and the recursor's **explicit** child positions from these slots.
+It never imports the elaborator's slot table. Non-indexed recursor
+conversion uses the slots without reopening the constructor type.
 
 The kernel then consumes each proposed signature one binder at a time.
 `fold` replaces every child with a result. `rec` and `induct` keep the
@@ -222,6 +226,14 @@ order, distinguishes forced arguments from fresh hidden binders, and checks
 the resulting indices against the branch domain. Coverage excludes only
 proved clashes. If inversion fails, the constructor remains a coverage
 obligation and no partial substitution is used to prune nested branches.
+
+The structural check follows these same constructor slots through the
+checked pattern, consuming branch lambdas in binding order. A recursive
+call must supply a bound variable reached exclusively through one or more
+direct child slots. A catch-all binds the whole scrutinee, and an ordinary
+field is not a child even if later refinement gives it the recursive type.
+This is still a trusted syntactic decrease check, not a termination proof
+for the full language.
 
 ### Dependent pairs
 
@@ -265,7 +277,7 @@ of this fragment are trusted, not a new universe-polymorphism principle.
 The [initial data declarations](src/data.nk) use only the two sorts. They
 pass through both checks before the primitive signatures are installed.
 `check_host_layouts` then verifies that the declared constructors, order and
-types agree with the assumptions of literal storage, comparison and lookup.
+types agree with the assumptions of literal storage, comparison and optional hashes.
 For example, a list with `Nat` heads at every element type is a valid
 declaration but would be an invalid representation for polymorphic literals.
 
