@@ -44,6 +44,32 @@ fn checks_inserted_arguments_before_computing_the_result() {
 }
 
 #[test]
+fn specializes_hidden_products_and_literal_domains_before_checking_arguments() {
+    let src = r#"
+Result : Bool -> Type
+Result = \{ False => Nat; True => Nat -> Nat; }
+choose : (b : Bool) -> Result b
+choose = \{ False => 0; True => n => n; }
+Inputs : Bool -> Type
+Inputs = \{ False => Nat; True => { values : List Nat, f : Nat -> Nat }; }
+take : (b : Bool) -> Inputs b -> Nat
+take = \{ False => n => n; True => r => r.f 7; }
+main = choose True (take True { values = [], f = choose True })
+"#;
+    replace(src, call("choose", [c("True"), c("False")]), "expected Nat");
+    replace(
+        src,
+        call("choose", [c("False"), Nat(0u8.into())]),
+        "not a function",
+    );
+    let bad = Record(Fields::from([
+        ("values".into(), List(vec![c("True")])),
+        ("f".into(), call("choose", [c("True")])),
+    ]));
+    replace(src, call("take", [c("True"), bad]), "expected Nat");
+}
+
+#[test]
 fn comparison_and_interpolation_require_typed_applications() {
     for op in ["==", "!=", "#concat", "#nix.hasPrefix"] {
         replace(

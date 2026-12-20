@@ -24,6 +24,14 @@ proposition family can put one copy of its binder under another.
 These checks establish properties of the submitted core, not that parsing
 or linking preserved the programmer's intent.
 
+Application checks each argument before using it to specialize the result.
+Replay consumes a visible product one binder at a time rather than repeatedly
+normalizing the whole remaining type. An anonymous binder (ID zero) cannot
+occur as a local, so its result needs no substitution. Hidden products, list
+types and concrete record types are exposed by bounded normalization when
+needed. Conversion and evidence checks still compare against the specialized
+goal, not just its outer form.
+
 ## Evidence boundary
 
 [Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A

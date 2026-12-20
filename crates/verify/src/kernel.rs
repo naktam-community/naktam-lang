@@ -268,7 +268,12 @@ impl Kernel {
     }
 
     fn convert(&self, got: &Term, want: &Term) -> Checked<()> {
-        ensure!(self.env.defeq(got, want), "expected {want}, found {got}");
+        ensure!(
+            self.env.defeq(got, want),
+            "expected {}, found {}",
+            self.env.nf(want),
+            self.env.nf(got)
+        );
         Ok(())
     }
 
@@ -317,21 +322,36 @@ impl Kernel {
     }
 
     fn check(&mut self, t: &Term, want: &Term) -> Checked<()> {
-        let want = self.env.nf(want);
-        match (t, &want) {
+        // Only introduction forms need the expected type's outer shape.
+        // Conversion and evidence already normalize their own goals. Keep
+        // the rest of a visible telescope intact until its arguments arrive.
+        let reduced;
+        let expose = match t {
+            Lam(..) | Case(_) => !matches!(want, Pi(..)),
+            List(_) => !matches!(want.named(), ("List", [_])),
+            Record(_) => !matches!(want.named(), ("Record", [Row(_)])),
+            _ => false,
+        };
+        let want = if expose {
+            reduced = self.env.nf(want);
+            &reduced
+        } else {
+            want
+        };
+        match (t, want) {
             (Certificate(id), _) => {
                 ensure!(
                     self.env
                         .certificates
                         .get(id)
-                        .is_some_and(|p| p.checks(&self.env, &want)),
+                        .is_some_and(|p| p.checks(&self.env, want)),
                     "cannot establish evidence: {want}"
                 );
                 Ok(())
             }
             (Const(n), _) if n == "#proof" => {
                 ensure!(
-                    proof::Proof::Refl.checks(&self.env, &want),
+                    proof::Proof::Refl.checks(&self.env, want),
                     "cannot establish evidence: {want}"
                 );
                 Ok(())
@@ -363,12 +383,12 @@ impl Kernel {
                 if let Lam(i, name, body) = &**f
                     && let [v] = &xs[..] =>
             {
-                self.let_body(*i, name, body, v, Some(&want))?;
+                self.let_body(*i, name, body, v, Some(want))?;
                 Ok(())
             }
             _ => {
                 let got = self.infer(t)?;
-                self.convert(&got, &want)
+                self.convert(&got, want)
             }
         }
     }
@@ -478,11 +498,18 @@ impl Kernel {
 
     fn application(&mut self, mut ty: Term, args: &[Term]) -> Checked<Term> {
         for arg in args {
-            let Pi(_, i, _, a, b) = self.env.nf(&ty) else {
+            if !matches!(ty, Pi(..)) {
+                ty = self.env.nf(&ty);
+            }
+            let Pi(_, i, _, a, b) = ty else {
                 bail!("not a function: {ty}")
             };
             self.check(arg, &a)?;
-            ty = self.env.subst(&b, i, arg);
+            ty = if i == 0 {
+                *b
+            } else {
+                self.env.subst(&b, i, arg)
+            };
         }
         Ok(ty)
     }
