@@ -171,7 +171,7 @@ impl Checker {
                     self.unify(x, y);
                 }
                 let id = self.require(goal, n == "Refl", e)?;
-                (c("#proof").guarded(vec![id]), goal.clone())
+                (Certificate(id), goal.clone())
             }
             E::Var(_) | E::App(..) => return self.application(e, expected),
             E::Pi(mode, name, a, b) => {
@@ -385,10 +385,11 @@ impl Checker {
             let (f, Pi(Mode::Explicit, id, _, domain, rest)) = operation else {
                 return Err(self.error(e, "invalid operation signature"));
             };
+            let exposed = self.expose_alias(&ty);
             if domain.metas() {
-                self.guide_result(&domain, &self.expose_alias(&ty));
+                self.guide_result(&domain, &exposed);
             }
-            if !self.unify(&domain, &ty) {
+            if !self.unify(&domain, &exposed) {
                 return Err(self.mismatch(e, &domain, &ty));
             }
             let result = rest.subst(id, &value);
@@ -410,7 +411,7 @@ impl Checker {
             } else {
                 let id = self.id();
                 obligations.push((id, *a));
-                c("#proof").guarded(vec![id])
+                Certificate(id)
             };
             ty = self.expose_function(b.subst(i, &arg));
             emit(arg);

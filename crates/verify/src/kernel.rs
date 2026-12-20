@@ -315,23 +315,18 @@ impl Kernel {
         Ok(x)
     }
 
-    fn prove(&self, goal: &Term, guards: &mut std::slice::Iter<'_, Id>) -> Checked<()> {
-        ensure!(
-            guards
-                .next()
-                .and_then(|id| self.env.certificates.get(id))
-                .is_some_and(|p| p.checks(&self.env, goal)),
-            "cannot establish evidence: {goal}"
-        );
-        Ok(())
-    }
-
     fn check(&mut self, t: &Term, want: &Term) -> Checked<()> {
         let want = self.env.nf(want);
         match (t, &want) {
-            (Guard(inner, ids), _) if **inner == c("#proof") => {
-                ensure!(ids.len() == 1, "expected one proof certificate");
-                self.prove(&want, &mut ids.iter())
+            (Certificate(id), _) => {
+                ensure!(
+                    self.env
+                        .certificates
+                        .get(id)
+                        .is_some_and(|p| p.checks(&self.env, &want)),
+                    "cannot establish evidence: {want}"
+                );
+                Ok(())
             }
             (Const(n), _) if n == "#proof" => {
                 ensure!(
@@ -402,18 +397,8 @@ impl Kernel {
     }
 
     fn infer(&mut self, t: &Term) -> Checked<Term> {
-        let (node, mut guards) = match t {
-            Guard(node, ids) => (&**node, ids.iter()),
-            _ => (t, [].iter()),
-        };
-        let ty = self.infer_node(node, &mut guards)?;
-        ensure!(guards.len() == 0, "unused proof certificate");
-        Ok(ty)
-    }
-
-    fn infer_node(&mut self, t: &Term, guards: &mut std::slice::Iter<'_, Id>) -> Checked<Term> {
         Ok(match t {
-            Guard(..) => bail!("nested proof guards"),
+            Certificate(_) => bail!("proof needs an expected proposition"),
             Nat(_) => c("Nat"),
             Text(_) => c("Text"),
             Local(i, _) => self.local(*i).context("unbound local")?.ty.clone(),
@@ -466,17 +451,7 @@ impl Kernel {
             Proj(v, k) => {
                 let ty = self.infer(v)?;
                 match self.env.nf(&ty).named() {
-                    ("Record", [row]) => self
-                        .env
-                        .field_type(row, k, |selection| {
-                            let proof::Proof::Local(slot) =
-                                self.env.certificates.get(guards.next()?)?
-                            else {
-                                return None;
-                            };
-                            self.env.field_at(*slot, selection, k)
-                        })
-                        .context("missing field or invalid field certificate")?,
+                    ("Record", [Row(fs)]) => fs.get(k).context("missing field")?.clone(),
                     _ => bail!("invalid projection {t}"),
                 }
             }

@@ -20,9 +20,10 @@ or linking preserved the programmer's intent.
 
 ## Evidence boundary
 
-[Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A `Guard` on
-an erased proof or abstract projection references its derivation by ID. The
-ID does not identify a proposition. For each use, replay reconstructs the
+[Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A
+`Certificate` term references one derivation by ID. The ID does not identify
+a proposition, and arbitrary applications cannot carry side conditions.
+For each use, replay reconstructs the
 expected proposition from the types and operands, then checks the proposed
 rule. For example:
 
@@ -38,9 +39,9 @@ rule. For example:
   record projection the cited equation must concern the actual selection.
 
 Slots index the local telescope, not names or elaborator-assigned binder IDs.
-There is no fallback to search for a damaged certificate. An unguarded
+There is no fallback to search for a damaged certificate. A bare
 internal `#proof` can establish only reflexive equality by conversion.
-Conversion and evaluation ignore guard metadata; the proof table is discarded
+Conversion and evaluation erase the certificate ID; the proof table is discarded
 after replay. [Mutation tests](src/kernel/tests.rs) corrupt certificates even
 when a valid proof of the same goal exists.
 
@@ -95,10 +96,15 @@ at unknown labels or schemas. A stuck selection does not imply absence.
 Consequently a concrete field check is a reflexivity proof. A fact about an
 abstract row remains applicable after extending it at another literal key
 by conversion, not a separate evidence rule. Neither predicate has a rule
-in proof search or replay. Insertion checks equality to the empty selection;
-projection reads a concrete singleton or checks the cited local equation
-against the actual selection and the singleton label. These row operations
-and selection reduction are trusted; the predicate names are not.
+in proof search or replay. Insertion checks equality to the empty selection.
+
+The kernel projects only from a concrete row. For an abstract row `s`,
+`restrict` returns a record indexed by the selection, without assuming the
+field exists. If the selection is itself neutral, the elaborator supplies
+the local equation to [narrow](src/row-policy.nk), which uses `transport`
+to give that record a concrete singleton schema. Replay checks the equation
+as an ordinary term, not a reference into the certificate table. Restriction
+and its agreement with selection are trusted; `narrow` is checked.
 
 The only binary record operation in the [row interface](src/rows.nk) is a
 right-biased overlay, returning a record indexed by right-biased schema
@@ -137,7 +143,7 @@ scrutinee, and the conclusion must use that same scrutinee.
 The checker compares the opened parts of the proposed signature directly
 against this rule. It does not normalize an unverified proposal (which could
 erase a bogus ascription) or run evidence search on normalized indices (whose
-original guards were checked in the constructor's scope). This validates the
+original certificates were checked in the constructor's scope). This validates the
 generated signatures, not the metatheory of the elimination rule itself.
 
 ### Matching and coverage
@@ -286,7 +292,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation and compact loop above, `Text`, the [integer interface](src/arithmetic.nk), the scalar operations and their reductions. `divide`, `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
-| [Rows](src/records.rs) | `Schema`, `Record`, selection and key enumeration, projection, singleton relabeling, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
+| [Rows](src/records.rs) | `Schema`, `Record`, selection, restriction and key enumeration, concrete projection, singleton relabeling, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the three host operations described above. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

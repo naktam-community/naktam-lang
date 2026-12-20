@@ -7,7 +7,7 @@ impl Checker {
             return true;
         }
         // Infer equality endpoints from the typed expressions, not their
-        // normal forms. Unfolding can erase guards, annotations and named
+        // normal forms. Unfolding can erase certificates, annotations and named
         // matches that are needed when replay checks the inserted terms.
         if let (("=", [t, x, y]), ("=", [u, l, r])) = (a.named(), b.named()) {
             return self.unify(t, u) && self.endpoint(x, l) && self.endpoint(y, r);

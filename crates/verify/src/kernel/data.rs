@@ -42,7 +42,7 @@ impl Family<'_> {
 
 // Only the checked family and constructor types are normalized. Compare the
 // submitted eliminator literally after opening binders. Normalizing an
-// arbitrary proposal could discard an unchecked annotation or proof guard.
+// arbitrary proposal could discard an unchecked annotation or certificate.
 fn exact(got: &Term, expected: &Term) -> Checked<()> {
     ensure!(got == expected, "expected {expected}, found {got}");
     Ok(())

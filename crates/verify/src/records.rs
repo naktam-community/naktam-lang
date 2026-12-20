@@ -75,64 +75,50 @@ impl Checker {
             (Record(values), ty)
         })
     }
-    // Projection uses the same observation as the checked predicates. A
-    // neutral selection needs an equation from the cited local slot.
-    pub(super) fn field_type(
-        &self,
-        row: &Term,
-        k: &str,
-        abstract_field: impl FnOnce(&Term) -> Option<Term>,
-    ) -> Option<Term> {
-        match self.nf(&call("#row.select", [row.clone(), Text(k.into())])) {
-            Row(mut fs) => fs.remove(k),
-            selection => abstract_field(&selection),
+    // Selecting a local equation only guides elaboration. Replay checks the
+    // witness as an ordinary argument of narrow, never by looking up a slot.
+    fn infer_field(&self, row: &Term, k: &str) -> Option<(Term, Option<Judgment>)> {
+        if let Row(fs) = row {
+            return Some((fs.get(k)?.clone(), None));
         }
-    }
-    pub(super) fn field_at(&self, slot: usize, selection: &Term, k: &str) -> Option<Term> {
-        let b = self.locals.get(slot).filter(|b| b.evidence)?;
-        let fact = self.nf(&b.ty);
-        let ("=", [carrier, lhs, Row(fs)]) = fact.named() else {
-            return None;
-        };
-        if carrier != &c("Schema") || fs.len() != 1 || !self.defeq(lhs, selection) {
-            return None;
+        let selection = self.nf(&call("#row.select", [row.clone(), Text(k.into())]));
+        if let Row(mut fs) = selection {
+            return Some((fs.remove(k)?, None));
         }
-        fs.get(k).cloned()
-    }
-    fn infer_field(&self, row: &Term, k: &str) -> Option<(Term, Option<usize>)> {
-        let mut slot = None;
-        let ty = self.field_type(row, k, |selection| {
-            (0..self.locals.len()).find_map(|i| {
-                let ty = self.field_at(i, selection, k)?;
-                slot = Some(i);
-                Some(ty)
-            })
-        })?;
-        Some((ty, slot))
+        self.locals.iter().filter(|b| b.evidence).find_map(|b| {
+            let fact = self.nf(&b.ty);
+            let ("=", [carrier, lhs, Row(fs)]) = fact.named() else {
+                return None;
+            };
+            if carrier != &c("Schema") || fs.len() != 1 || !self.defeq(lhs, &selection) {
+                return None;
+            }
+            Some((fs.get(k)?.clone(), Some((b.value.clone(), b.ty.clone()))))
+        })
     }
     pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
         let (v, t) = self.judge(r, None)?;
         let ty = self.nf(&t);
-        let mut guards = vec![];
-        let field = match ty.named() {
-            ("Drv", []) if k == "out" => return Ok((call("#nix.output", [v]), c("Text"))),
+        match ty.named() {
+            ("Drv", []) if k == "out" => Ok((call("#nix.output", [v]), c("Text"))),
             ("Record", [s]) => {
-                let (field, slot) = self
+                let (field, witness) = self
                     .infer_field(s, k)
                     .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))?;
-                if let Some(i) = slot {
-                    let id = self.id();
-                    self.certificates.insert(id, proof::Proof::Local(i));
-                    guards.push(id);
-                }
-                field
+                let record = if let Some(h) = witness {
+                    self.operation(e, "#row.narrow", [(Text(k.into()), c("Text")), (v, t), h])?
+                        .0
+                } else if !matches!(s, Row(_)) {
+                    self.operation(e, "#row.restrict", [(Text(k.into()), c("Text")), (v, t)])?
+                        .0
+                } else {
+                    v
+                };
+                Ok((Proj(Box::new(record), k.into()), field))
             }
-            ("KnownMap", _) => {
-                return self.operation(e, "#map.get", [(Text(k.into()), c("Text")), (v, t)]);
-            }
-            _ => return Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
-        };
-        Ok((Proj(Box::new(v), k.into()).guarded(guards), field))
+            ("KnownMap", _) => self.operation(e, "#map.get", [(Text(k.into()), c("Text")), (v, t)]),
+            _ => Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
+        }
     }
     pub(super) fn package_op(&mut self, e: &Expr, n: &str, args: &[&Expr]) -> Result<Judgment> {
         let err = |msg: &str| Diagnostic::new(e.span.clone(), msg);

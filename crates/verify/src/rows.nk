@@ -11,3 +11,6 @@ overlay : {s : Schema} -> {t : Schema} -> Record s -> Record t -> Record (union 
 relabel : Text -> (s : Schema) -> (schemaKeys s === ["value"]) -> Schema
 label : {s : Schema} -> (k : Text) -> (one : schemaKeys s === ["value"])
      -> Record s -> Record (relabel k s one)
+
+-- Selection on a value returns the empty record when the key is absent.
+restrict : {s : Schema} -> (k : Text) -> Record s -> Record (select s k)

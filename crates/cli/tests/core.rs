@@ -104,6 +104,26 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
 }
 
 #[test]
+fn abstract_projections_use_restriction_and_checked_transport() {
+    let src = r#"family : Nat -> Type
+family = \{ NatZero => Nat; NatSucc n => Bool; }
+get : {s : Schema} -> (n : Nat) -> ?{HasField s "v" (family n)} -> Record s -> family n
+get = n => r => r.v
+added : {s : Schema} -> ?{Missing s "v"} -> Record s -> Nat
+added = r => (insert "v" 3 r).v
+ok : get 0 { v = 2 } === 2
+ok = Refl
+more : added {} === 3
+more = Refl
+main = get 0 { v = 2 } + added {}"#;
+    let v = checked(src).unwrap();
+    assert!(v.definitions()["get"].references_global("#row.narrow"));
+    assert!(v.definitions()["#row.narrow"].references_global("transport"));
+    assert!(v.definitions()["added"].references_global("#row.restrict"));
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "5");
+}
+
+#[test]
 fn insert_relabels_a_singleton_without_resizing_its_field() {
     let src = r#"put : {s : Schema} -> (key : Text) -> ?{Missing s key} -> Record s -> Record (extend key Nat s)
 put = key => r => insert key 7 r

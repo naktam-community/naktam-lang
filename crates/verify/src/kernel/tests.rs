@@ -620,12 +620,6 @@ f = p => p.cc"#,
         failure,
     );
     wrong(
-        r#"f : {s : Schema} -> ?{HasField s "x" Nat} -> ?{HasField s "y" Nat} -> Record s -> Nat
-f = r => r.x"#,
-        Proof::Local(2),
-        "invalid field certificate",
-    );
-    wrong(
         "f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (y === z) -> x === z\nf = x => y => z => xy => yz => evidence",
         Proof::Equality(proof::Equality::Hyp(3)),
         failure,
@@ -633,7 +627,7 @@ f = r => r.x"#,
 }
 
 #[test]
-fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
+fn certificates_require_a_derivation_and_an_expected_proposition() {
     reject(
         "main = 8 / 2",
         |core| core.certificates.clear(),
@@ -644,10 +638,11 @@ fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
         call("divide", [Nat(8u8.into()), Nat(2u8.into()), c("#proof")]),
         "cannot establish evidence",
     );
+    replace("main = 1", Certificate(999), "cannot establish evidence");
     replace(
         "main = 1",
-        Nat(1u8.into()).guarded(vec![999]),
-        "unused proof certificate",
+        Lam(1, "ignored".into(), Box::new(Nat(1u8.into()))).app(Certificate(999)),
+        "proof needs an expected proposition",
     );
 }
 
@@ -956,16 +951,48 @@ fn schema_replay_checks_the_observation_not_the_predicate_name() {
         "unknown or malformed primitive",
     );
 
-    // Both records have a field called x, but the local proof is for s, not t.
-    let src = r#"read : {s : Schema} -> {t : Schema} -> ?{HasField s "x" Nat} -> ?{HasField t "x" Nat} -> Record t -> Nat
-read = r => r.x"#;
+    // Use the wrong local equation while preserving the original goal.
     reject(
-        src,
+        r#"get : {s : Schema} -> ?{HasField s "x" Nat} -> Record s -> Nat
+get = r => r.x"#,
         |core| {
-            *core.certificates.values_mut().next().unwrap() = proof::Proof::Local(2);
+            let mut body = core.defs.get_mut("get").unwrap();
+            while let Lam(_, _, rest) = body {
+                body = rest;
+            }
+            let Proj(record, _) = body else { panic!() };
+            let App(_, args) = &**record else { panic!() };
+            **record = args[3].clone();
         },
-        "invalid field certificate",
+        "invalid projection",
     );
+
+    for (domain, key) in [("s", "x"), ("t", "y")] {
+        let src = format!(
+            r#"read : {{s : Schema}} -> {{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{HasField t "x" Nat}} -> Record t -> Nat
+read = r => r.x"#
+        );
+        reject(
+            &src,
+            |core| {
+                assert!(core.certificates.is_empty());
+                let mut body = core.defs.get_mut("read").unwrap();
+                let mut vars = vec![];
+                while let Lam(id, name, rest) = body {
+                    vars.push(Local(*id, name.clone()));
+                    body = rest;
+                }
+                let Proj(record, _) = body else { panic!() };
+                let App(head, args) = &mut **record else {
+                    panic!()
+                };
+                assert_eq!(**head, c("#row.narrow"));
+                assert_eq!(args[4], vars[3]);
+                args[4] = vars[2].clone();
+            },
+            "expected HasField",
+        );
+    }
 }
 
 #[test]

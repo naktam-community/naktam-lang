@@ -13,3 +13,9 @@ override = left => right => transport Record same (overlay left right)
 insert : {s : Schema} -> {t : Schema} -> (k : Text) -> ?{one : schemaKeys t === ["value"]}
       -> ?{Missing s k} -> Record t -> Record s -> Record (union s (relabel k t one))
 insert = k => patch => base => merge base (label k one patch)
+
+-- Abstract projection first restricts the record, then transports the
+-- selection along a local equation. Only a concrete singleton is projected.
+narrow : {s : Schema} -> {t : Schema} -> (k : Text) -> Record s
+      -> (select s k === t) -> Record t
+narrow = k => r => h => transport Record h (restrict k r)

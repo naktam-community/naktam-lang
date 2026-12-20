@@ -437,6 +437,12 @@ impl<'p> Machine<'p> {
                         ensure!(*b != BigUint::default(), "division by zero");
                         Ok(Nat(a / b))
                     }
+                    ("#row.restrict", [_, k, Rec(r)]) => {
+                        let field = r
+                            .get_key_value(&k.plain()?)
+                            .map(|(k, v)| (k.clone(), v.clone()));
+                        Ok(Rec(Rc::new(field.into_iter().collect())))
+                    }
                     ("#row.label", [_, k, _, Rec(r)]) => {
                         let v = r.get("value").context("expected singleton field")?;
                         Ok(Rec(Rc::new(BTreeMap::from([(k.plain()?, v.clone())]))))
@@ -462,7 +468,8 @@ impl<'p> Machine<'p> {
                     .with_context(|| format!("unbound core local {n}"))?,
             )?,
             T::Meta(_) => bail!("unresolved metavariable in checked term"),
-            T::Ann(x, _) | T::Guard(x, _) => self.eval(env, x)?,
+            T::Ann(x, _) => self.eval(env, x)?,
+            T::Certificate(_) => Erased,
             T::Const(n) => {
                 if let Some(value) = self.globals.get(n).cloned() {
                     self.force(&value)
@@ -479,6 +486,7 @@ impl<'p> Machine<'p> {
                         "#nix.node"
                             | "#nix.output"
                             | "#row.label"
+                            | "#row.restrict"
                             | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"

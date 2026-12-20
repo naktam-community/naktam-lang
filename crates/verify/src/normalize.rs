@@ -26,7 +26,8 @@ impl Checker {
         *fuel -= 1;
         let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
         match t {
-            Ann(x, _) | Guard(x, _) => return next(x),
+            Ann(x, _) => return next(x),
+            Certificate(_) => return c("#proof"),
             Local(i, _) => {
                 if let Some(v) = self.let_values.get(i) {
                     return next(v);
@@ -218,6 +219,12 @@ impl Checker {
             ("#row.relabel", [Text(k), Row(s), _]) if s.len() == 1 => {
                 Row(BTreeMap::from([(k.clone(), s.get("value")?.clone())]))
             }
+            ("#row.restrict", [_, Text(k), Record(fs)]) => Record(
+                fs.get_key_value(k)
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .into_iter()
+                    .collect(),
+            ),
             ("#row.label", [_, Text(k), _, Record(s)]) if s.len() == 1 => {
                 Record(BTreeMap::from([(k.clone(), s.get("value")?.clone())]))
             }
