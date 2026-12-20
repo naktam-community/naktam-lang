@@ -5,6 +5,34 @@ pub const CONS: &str = "ListCons";
 
 use crate::term::{Term, Term::*, c, call};
 use num_bigint::BigUint;
+use std::collections::BTreeMap;
+
+// Schemas, record terms and runtime bindings must agree on field names,
+// absence and shadowing. Copy bindings, never force their payloads.
+pub fn select<T: Clone>(
+    fields: &BTreeMap<String, T>,
+    source: &str,
+    target: &str,
+) -> BTreeMap<String, T> {
+    fields
+        .get(source)
+        .map(|v| (target.to_owned(), v.clone()))
+        .into_iter()
+        .collect()
+}
+
+pub fn overlay<T: Clone>(
+    left: &BTreeMap<String, T>,
+    right: &BTreeMap<String, T>,
+) -> BTreeMap<String, T> {
+    let mut fields = left.clone();
+    fields.extend(
+        right
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone())),
+    );
+    fields
+}
 
 // Shared by conversion and execution after the checked arithmetic library
 // passes its constructor equations. Never iterate over a BigUint's value.

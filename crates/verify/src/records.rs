@@ -94,7 +94,10 @@ impl Checker {
         if let Row(fs) = row {
             return Some((fs.get(k)?.clone(), None));
         }
-        let selection = self.nf(&call("#row.select", [row.clone(), Text(k.into())]));
+        let selection = self.nf(&call(
+            "#row.select",
+            [row.clone(), Text(k.into()), Text(k.into())],
+        ));
         if let Row(mut fs) = selection {
             return Some((fs.remove(k)?, None));
         }
@@ -122,7 +125,8 @@ impl Checker {
                     self.operation(e, "#row.narrow", [(Text(k.into()), c("Text")), (v, t), h])?
                         .0
                 } else if !matches!(s, Row(_)) {
-                    self.operation(e, "#row.restrict", [(Text(k.into()), c("Text")), (v, t)])?
+                    let key = (Text(k.into()), c("Text"));
+                    self.operation(e, "#row.copy", [key.clone(), key, (v, t)])?
                         .0
                 } else {
                     v

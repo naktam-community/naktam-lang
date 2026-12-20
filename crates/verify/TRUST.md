@@ -146,7 +146,8 @@ compute a quotient only on concrete integers with a nonzero divisor.
 
 The [schema library](src/schema.nk) defines `Missing` and `HasField` as
 equalities of schemas. The private [selection operation](src/rows.nk) returns
-an empty row or a singleton retaining both the label and its type. Selection
+an empty row or a singleton with the source field's type under a requested
+destination label. The two predicates select a field under its own label. Selection
 skips a known distinct extension, stops at a matching label and stays neutral
 at unknown labels or schemas. A stuck selection does not imply absence.
 
@@ -156,12 +157,14 @@ by conversion, not a separate evidence rule. Neither predicate has a rule
 in proof search or replay. Insertion checks equality to the empty selection.
 
 The kernel projects only from a concrete row. For an abstract row `s`,
-`restrict` returns a record indexed by the selection, without assuming the
+`copy` returns a record indexed by the selection, without assuming the
 field exists. If the selection is itself neutral, the elaborator supplies
 the local equation to [narrow](src/row-policy.nk), which uses `transport`
 to give that record a concrete singleton schema. Replay checks the equation
-as an ordinary term, not a reference into the certificate table. Restriction
-and its agreement with selection are trusted; `narrow` is checked.
+as an ordinary term, not a reference into the certificate table. Concrete
+selection and overlay share [one implementation](../core/src/compact.rs)
+across schema types, record terms and runtime bindings. These operations and
+selection through abstract unions are trusted; `narrow` is checked.
 
 The only binary record operation in the [row interface](src/rows.nk) is a
 right-biased overlay, returning a record indexed by right-biased schema
@@ -172,14 +175,14 @@ equality. Contextual typing for patch literals and diagnostics remain in
 the elaborator. Replay checks both wrappers as applications; neither has a
 special kernel, conversion or evaluator rule.
 
-`extend` is union with a singleton. `insert` merges a relabeled singleton
+`extend` is union with a singleton. `insert` overlays a relabeled singleton
 into the base. The elaborator packages its operand as `{ value = x }`, so
 the field can have either a small type or a proposition without conflating
-their sorts. Both schema and value relabeling require proof that the original
-keys are exactly `["value"]`. Hence key enumeration after relabeling yields
-`[k]` even for a variable label; the `Missing` premise suffices for the
-one-element `All` required by `merge`. The evaluator reuses the existing
-field binding rather than forcing an unused recipe.
+their sorts. The checked `insert` signature requires the patch keys to be
+exactly `["value"]` and the destination label to be absent. Its body copies
+that field under the new label. No special relabeling primitive or rule for
+enumerating keys at a symbolic label is needed. The evaluator reuses the
+existing field binding rather than forcing an unused recipe.
 
 ## Inductive declarations
 
@@ -383,7 +386,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the [quotient interface](src/arithmetic.nk), the scalar operations and their reductions. `+`, `-`, `*`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
-| [Rows](src/records.rs) | `Schema`, `Record`, selection, restriction and key enumeration, concrete projection, singleton relabeling, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
+| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, selection and field copying, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the two host operations described above. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

@@ -244,38 +244,18 @@ impl Checker {
                     })
                     .collect(),
             ),
-            ("#row.schemaKeys", [s]) if let ("#row.relabel", [k, _, _]) = s.named() => {
-                List(vec![k.clone()])
-            }
             ("#row.schemaKeys", [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
-            ("#row.select", [s, Text(k)]) => select_field(s, k)?,
+            ("#row.select", [s, Text(source), Text(target)]) => select_field(s, source, target)?,
             ("#nix.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
                 "True"
             } else {
                 "False"
             }),
-            ("#row.relabel", [Text(k), Row(s), _]) if s.len() == 1 => {
-                Row(BTreeMap::from([(k.clone(), s.get("value")?.clone())]))
+            ("#row.copy", [_, Text(source), Text(target), Record(fs)]) => {
+                Record(compact::select(fs, source, target))
             }
-            ("#row.restrict", [_, Text(k), Record(fs)]) => Record(
-                fs.get_key_value(k)
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .into_iter()
-                    .collect(),
-            ),
-            ("#row.label", [_, Text(k), _, Record(s)]) if s.len() == 1 => {
-                Record(BTreeMap::from([(k.clone(), s.get("value")?.clone())]))
-            }
-            ("#row.union", [Row(a), Row(b)]) => {
-                let mut a = a.clone();
-                a.extend(b.clone());
-                Row(a)
-            }
-            ("#row.overlay", [_, _, Record(a), Record(b)]) => {
-                let mut a = a.clone();
-                a.extend(b.clone());
-                Record(a)
-            }
+            ("#row.union", [Row(a), Row(b)]) => Row(compact::overlay(a, b)),
+            ("#row.overlay", [_, _, Record(a), Record(b)]) => Record(compact::overlay(a, b)),
             (compact::SUCC, [Nat(n)]) => Nat(n + 1u8),
             (compact::SUCC, [n]) if self.arithmetic_laws.is_some() => {
                 call("+", [n.clone(), Nat(1u8.into())])
@@ -344,18 +324,20 @@ impl Checker {
 
 // A neutral schema or label is not evidence of absence. Skip only known
 // distinct labels, and stop at the first shadowing extension.
-fn select_field(mut row: &Term, key: &str) -> Option<Term> {
+fn select_field(mut row: &Term, source: &str, target: &str) -> Option<Term> {
     let original = row;
-    let singleton = |a: &Term| Row(BTreeMap::from([(key.to_owned(), a.clone())]));
     while let ("#row.union", [rest, Row(patch)]) = row.named() {
-        if let Some(a) = patch.get(key) {
-            return Some(singleton(a));
+        if patch.contains_key(source) {
+            return Some(Row(compact::select(patch, source, target)));
         }
         row = rest;
     }
     match row {
-        Row(fs) => Some(fs.get(key).map_or_else(|| Row(BTreeMap::new()), singleton)),
-        _ if row != original => Some(call("#row.select", [row.clone(), Text(key.to_owned())])),
+        Row(fs) => Some(Row(compact::select(fs, source, target))),
+        _ if row != original => Some(call(
+            "#row.select",
+            [row.clone(), Text(source.into()), Text(target.into())],
+        )),
         _ => None,
     }
 }

@@ -432,21 +432,12 @@ impl<'p> Machine<'p> {
                         ensure!(*b != BigUint::default(), "division by zero");
                         Ok(Nat(a / b))
                     }
-                    ("#row.restrict", [_, k, Rec(r)]) => {
-                        let field = r
-                            .get_key_value(&k.plain()?)
-                            .map(|(k, v)| (k.clone(), v.clone()));
-                        Ok(Rec(Rc::new(field.into_iter().collect())))
-                    }
-                    ("#row.label", [_, k, _, Rec(r)]) => {
-                        let v = r.get("value").context("expected singleton field")?;
-                        Ok(Rec(Rc::new(BTreeMap::from([(k.plain()?, v.clone())]))))
-                    }
+                    ("#row.copy", [_, source, target, Rec(r)]) => Ok(Rec(Rc::new(
+                        compact::select(r, &source.plain()?, &target.plain()?),
+                    ))),
                     ("#row.overlay", [_, _, Rec(a), Rec(b)])
                     | ("#map.replace", [_, _, _, _, _, Rec(a), Rec(b)]) => {
-                        let mut fields = a.as_ref().clone();
-                        fields.extend(b.as_ref().clone());
-                        Ok(Rec(Rc::new(fields)))
+                        Ok(Rec(Rc::new(compact::overlay(a, b))))
                     }
                     _ => Ok(Builtin(n, args)),
                 }
@@ -480,8 +471,7 @@ impl<'p> Machine<'p> {
                         n.as_str(),
                         "#nix.node"
                             | "#nix.output"
-                            | "#row.label"
-                            | "#row.restrict"
+                            | "#row.copy"
                             | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"

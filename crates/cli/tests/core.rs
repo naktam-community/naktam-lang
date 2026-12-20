@@ -186,7 +186,8 @@ main = get 0 { v = 2 } + added {}"#;
     let v = checked(src).unwrap();
     assert!(v.definitions()["get"].references_global("#row.narrow"));
     assert!(v.definitions()["#row.narrow"].references_global("transport"));
-    assert!(v.definitions()["added"].references_global("#row.restrict"));
+    assert!(v.definitions()["added"].references_global("#row.copy"));
+    assert!(v.definitions()["#row.narrow"].references_global("#row.copy"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "5");
 }
 
@@ -205,10 +206,23 @@ same = Refl
 main = result.count + result.value"#;
     let v = checked(src).unwrap();
     assert!(v.definitions()["extend"].references_global("#row.union"));
-    assert!(v.definitions()["#row.insert"].references_global("#row.merge"));
-    assert!(v.definitions()["#row.insert"].references_global("#row.label"));
+    assert!(v.definitions()["#row.insert"].references_global("#row.overlay"));
+    assert!(v.definitions()["#row.insert"].references_global("#row.copy"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "11");
     assert!(checked(&src.replace("put \"count\" base", "put \"value\" base")).is_err());
+}
+
+#[test]
+fn inserted_fields_remain_lazy_when_selecting_a_different_output() {
+    let src = r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+main = insert "extra" (make "inserted") { default = make "original" }"#;
+    let v = checked(src).unwrap();
+    for (key, name) in [("default", "original"), ("extra", "inserted")] {
+        let graph = naktam_eval::selected_graph(&v, key).unwrap();
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(graph.nodes[0].name, name);
+        assert_eq!(graph.outputs[key], naktam_eval::Ref::Node(0));
+    }
 }
 
 #[test]

@@ -1231,6 +1231,63 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 }
 
 #[test]
+fn field_copy_uses_the_source_type_and_the_destination_label() {
+    let mut prelude = Checker::default();
+    prelude.prelude();
+    let mut kernel = Kernel::new(&prelude);
+    let fields = |a, b| Fields::from([("old".into(), a), ("new".into(), b)]);
+    let copy = |source: &str, target: &str| {
+        call(
+            "#row.copy",
+            [
+                Row(fields(c("Nat"), c("Bool"))),
+                Text(source.into()),
+                Text(target.into()),
+                Record(fields(Nat(7u8.into()), c("True"))),
+            ],
+        )
+    };
+    for (source, ty, value) in [
+        ("old", Some(c("Nat")), Some(Nat(7u8.into()))),
+        ("new", Some(c("Bool")), Some(c("True"))),
+        ("absent", None, None),
+    ] {
+        let output = |x: Option<Term>| x.into_iter().map(|v| ("new".into(), v)).collect();
+        let term = copy(source, "new");
+        let inferred = kernel.infer(&term).unwrap();
+        assert_eq!(kernel.env.nf(&inferred), call("Record", [Row(output(ty))]));
+        assert_eq!(kernel.env.nf(&term), Record(output(value)));
+    }
+    for (source, target) in [("new", "new"), ("absent", "new"), ("old", "other")] {
+        replace("main = { new = 7 }", copy(source, target), "expected");
+    }
+}
+
+#[test]
+fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
+    let mut env = Checker::default();
+    env.prelude();
+    let base = Local(env.id(), "s".into());
+    let unknown = Local(env.id(), "key".into());
+    let singleton = |key: &str| Row(Fields::from([(key.into(), c("Nat"))]));
+    let patch = call("#row.union", [base.clone(), singleton("old")]);
+    let select = |row, source| call("#row.select", [row, source, Text("new".into())]);
+    assert_eq!(
+        env.nf(&select(patch.clone(), Text("old".into()))),
+        singleton("new")
+    );
+    let other = Text("other".into());
+    assert_eq!(
+        env.nf(&select(patch.clone(), other.clone())),
+        select(base, other)
+    );
+    let stuck = select(patch, unknown);
+    assert_eq!(env.nf(&stuck), stuck);
+    let keys = call("#row.schemaKeys", [stuck]);
+    assert_eq!(env.nf(&keys), keys);
+}
+
+#[test]
 fn schema_replay_checks_the_observation_not_the_predicate_name() {
     let src = r#"main = insert "new" 2 { old = 1 }"#;
     for (slot, bad, error) in [

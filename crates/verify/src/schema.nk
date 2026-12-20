@@ -9,13 +9,13 @@ shape : {s : Schema} -> (Record s -> Record s) -> Schema
 shape = identity => s
 
 field : Text -> Type -> Schema
-field = k => a => relabel k (shape ((r : { value : a }) => r)) Refl
+field = k => a => select (shape ((r : { value : a }) => r)) "value" k
 
 extend : Text -> Type -> Schema -> Schema
 extend = k => a => s => union s (field k a)
 
 HasField : Schema -> Text -> Type -> Prop
-HasField = s => k => a => select s k === field k a
+HasField = s => k => a => select s k k === field k a
 
 Missing : Schema -> Text -> Prop
-Missing = s => k => select s k === schemaOf {}
+Missing = s => k => select s k k === schemaOf {}

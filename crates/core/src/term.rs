@@ -173,10 +173,8 @@ impl Term {
             let (key, ty) = fs.first_key_value()?;
             return Some((Text(key.clone()), ty));
         }
-        if let ("#row.relabel", [key, Row(fs), _]) = self.named()
-            && fs.len() == 1
-        {
-            return Some((key.clone(), fs.get("value")?));
+        if let ("#row.select", [Row(fs), Text(source), target]) = self.named() {
+            return Some((target.clone(), fs.get(source)?));
         }
         None
     }
@@ -256,7 +254,9 @@ impl fmt::Display for Term {
                 if let ("=", [_, a, b]) = self.named() {
                     // Keep the public schema predicate in goals and hovers
                     // when conversion leaves an abstract selection stuck.
-                    if let ("#row.select", [s, k]) = a.named() {
+                    if let ("#row.select", [s, k, target]) = a.named()
+                        && k == target
+                    {
                         if matches!(b, Row(fs) if fs.is_empty()) {
                             return call("Missing", [s.clone(), k.clone()]).fmt(f);
                         }
@@ -321,9 +321,10 @@ impl fmt::Display for Term {
                 )
             }
             Proj(r, k) => match r.named() {
-                ("#row.restrict", [_, _, v]) | ("#row.narrow", [_, _, _, v, _]) => {
-                    write!(f, "{v}.{k}")
+                ("#row.copy", [_, Text(source), Text(target), v]) if target == k => {
+                    write!(f, "{v}.{source}")
                 }
+                ("#row.narrow", [_, _, _, v, _]) => write!(f, "{v}.{k}"),
                 _ => write!(f, "{r}.{k}"),
             },
             Case(_) => write!(f, "<match>"),
