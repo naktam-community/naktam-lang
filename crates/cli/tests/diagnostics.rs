@@ -41,6 +41,20 @@ main = drv { args = ["test"], name = "ok", system = "ok", builder = False }"#;
 }
 
 #[test]
+fn infix_division_reports_the_denominator_not_the_prelude() {
+    let src = "main = 10 / (1 - 3)";
+    let p = naktam_db::compile(src.into(), vec![]).unwrap();
+    let errors = diagnostics(verify(p).unwrap_err());
+    assert_eq!(errors.len(), 1);
+    assert_eq!(&src[errors[0].span.clone().unwrap()], "1 - 3");
+    assert!(
+        errors[0]
+            .message
+            .contains("cannot establish evidence: 0 > 0")
+    );
+}
+
+#[test]
 fn dependent_and_argument_holes_are_distinct_and_never_accepted() {
     let src = "refl : (n : Nat) -> n === n\nrefl = n => ?\nmain = divide (?) 2";
     let p = naktam_db::compile(src.into(), vec![]).unwrap();

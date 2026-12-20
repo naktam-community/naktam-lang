@@ -310,10 +310,10 @@ Requires : List Text -> List Text -> Prop
 Requires = needed => available => All (key => Member key available) needed
 
 divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
-divide = x => n => x / n
+divide = x => n => quotient x n (nonzero n evidence)
 ```
 
-These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias, so lookup and override need only the rules for `KnownMap`. `divide` uses its local evidence to justify `/`; the evaluator implements just one division operation.
+These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias, so lookup and override need only the rules for `KnownMap`. `/` calls `divide`. Its two private imports are a [proof that a positive natural cannot be zero](crates/verify/src/order.nk) and the [integer quotient operation](crates/verify/src/arithmetic.nk), which requires that proof.
 
 The design target is a small **logical core**, separate from the **host interface**. The prototype still does more in Rust than that target:
 

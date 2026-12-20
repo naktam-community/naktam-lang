@@ -1,0 +1,6 @@
+-- Compact integer operations. The quotient needs a refutation of zero,
+-- independent of the representation of the library's order predicates.
+add : Nat -> Nat -> Nat
+subtract : Nat -> Nat -> Nat
+multiply : Nat -> Nat -> Nat
+quotient : Nat -> (n : Nat) -> ((n === 0) -> (r : Prop) -> r) -> Nat

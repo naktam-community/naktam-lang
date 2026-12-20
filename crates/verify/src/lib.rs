@@ -31,11 +31,26 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
+fn arithmetic_names() -> BTreeMap<String, String> {
+    [
+        ("add", "+"),
+        ("subtract", "-"),
+        ("multiply", "*"),
+        ("quotient", "#nat.quotient"),
+    ]
+    .into_iter()
+    .map(|(name, op)| (name.into(), op.into()))
+    .collect()
+}
+
 // Sorts are not first-class universe parameters. Link the same ordinary
 // declarations at each supported sort, then check every instance in full.
 fn library() -> anyhow::Result<Program> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut prelude = naktam_syntax::parse(include_str!("prelude.nk"))?;
+    let mut names = arithmetic_names();
+    names.insert("nonzero".into(), "#order.nonzero".into());
+    Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
     let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;
     let names = BTreeMap::from([("subst".into(), "#subst".into())]);
     Resolver::new(0, names, BTreeMap::new()).items(&mut equality)?;
@@ -314,6 +329,12 @@ impl Checker {
         *self = self.checked_library(&data).expect("invalid bundled data");
         self.check_host_layouts()
             .expect("incompatible host representation");
+        let mut arithmetic =
+            naktam_syntax::parse(include_str!("arithmetic.nk")).expect("integer interface");
+        naktam_elab::resolve::Resolver::new(0, arithmetic_names(), BTreeMap::new())
+            .items(&mut arithmetic)
+            .expect("integer operators");
+        self.assume(&arithmetic);
         self.assume(
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );
@@ -654,7 +675,7 @@ pub fn prelude_names() -> Vec<String> {
     PRELUDE.with(|p| {
         p.globals
             .keys()
-            .filter(|n| !n.starts_with('#') && order_intro(n).is_none())
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             .cloned()
             .chain(SPECIAL.iter().map(|s| s.to_string()))
             .collect()

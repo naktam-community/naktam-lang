@@ -75,8 +75,14 @@ with subproofs checked against the actual theorem domains.
 The arithmetic dependency has not disappeared: the normalizer computes on
 compact integers, reduces `0 - x` and `x - x`, and implements right-successor
 equations for addition and multiplication. Those equations and agreement
-with the evaluator remain trusted. The division primitive requires evidence
-of `n > 0` for its denominator.
+with the evaluator remain trusted.
+
+Infix arithmetic and order use ordinary application checking. `/` selects
+[divide](src/prelude.nk), whose local `n > 0` evidence is converted by the
+checked `nonzero` theorem into `(n === 0) -> (r : Prop) -> r`. This is the
+actual third argument required by the [integer quotient](src/arithmetic.nk).
+The kernel has no division-specific typing rule. Conversion and evaluation
+compute a quotient only on concrete integers with a nonzero divisor.
 
 ## Inductive declarations
 
@@ -204,7 +210,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
-| Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
+| Arithmetic, text and lists | The literal representation above, `Text`, the [integer interface](src/arithmetic.nk) and its reductions, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `divide`, `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, `Missing`, `HasField`, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |

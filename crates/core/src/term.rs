@@ -189,11 +189,14 @@ impl fmt::Display for Term {
                 if let ("=", [_, a, b]) = self.named() {
                     return write!(f, "{a} = {b}");
                 }
+                if let ("#nat.quotient" | "divide", [a, b, _]) = self.named() {
+                    return write!(f, "{a} / {b}");
+                }
                 if let Const(op) = &**g
                     && let [a, b] = xs.as_slice()
                     && matches!(
                         &**op,
-                        "==" | "!=" | "+" | "-" | "*" | "/" | ">" | ">=" | "<" | "<="
+                        "==" | "!=" | "+" | "-" | "*" | ">" | ">=" | "<" | "<="
                     )
                 {
                     return write!(f, "{a} {op} {b}");

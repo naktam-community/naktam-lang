@@ -412,7 +412,7 @@ impl<'p> Machine<'p> {
                             None => Ok(Ctor("None".into(), 0, fields)),
                         }
                     }
-                    ("/", [Nat(a), Nat(b)]) => {
+                    ("#nat.quotient", [Nat(a), Nat(b), _]) => {
                         ensure!(*b != BigUint::default(), "division by zero");
                         Ok(Nat(a / b))
                     }
@@ -472,7 +472,7 @@ impl<'p> Machine<'p> {
                             | "+"
                             | "-"
                             | "*"
-                            | "/"
+                            | "#nat.quotient"
                             | "=="
                             | "!="
                             | "#lookup"

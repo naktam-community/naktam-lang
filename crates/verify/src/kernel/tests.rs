@@ -54,7 +54,7 @@ fn evidence_is_replayed_in_the_actual_scope() {
     replace("main = 1", c("#proof"), "cannot establish evidence");
     replace(
         "main = 1",
-        call("/", [Nat(1u8.into()), Nat(0u8.into())]),
+        call("divide", [Nat(1u8.into()), Nat(0u8.into()), c("#proof")]),
         "cannot establish evidence",
     );
     reject(
@@ -471,7 +471,7 @@ fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
     );
     replace(
         "main = 8 / 2",
-        call("/", [Nat(8u8.into()), Nat(2u8.into())]),
+        call("divide", [Nat(8u8.into()), Nat(2u8.into()), c("#proof")]),
         "cannot establish evidence",
     );
     replace(
@@ -479,6 +479,37 @@ fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
         Nat(1u8.into()).guarded(vec![999]),
         "unused proof certificate",
     );
+}
+
+#[test]
+fn quotient_requires_a_refutation_for_the_actual_divisor() {
+    replace(
+        "main = 8 / 2",
+        call("/", [Nat(8u8.into()), Nat(2u8.into())]),
+        "unknown or malformed primitive",
+    );
+    replace(
+        "main = 8 / 2",
+        call(
+            "#nat.quotient",
+            [Nat(8u8.into()), Nat(2u8.into()), c("#proof")],
+        ),
+        "cannot establish evidence",
+    );
+    for n in [0u8, 4] {
+        reject(
+            "main = 8 / 2",
+            |core| {
+                let ("divide", [x, y, h]) = core.defs["main"].named() else {
+                    panic!()
+                };
+                let nonzero = call("#order.nonzero", [y.clone(), h.clone()]);
+                let forged = call("#nat.quotient", [x.clone(), Nat(n.into()), nonzero]);
+                core.defs.insert("main".into(), forged);
+            },
+            "expected",
+        );
+    }
 }
 
 #[test]

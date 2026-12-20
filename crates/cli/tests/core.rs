@@ -24,12 +24,28 @@ main = [get None, get (Some (quotient 3)), recBool (b => Nat) 8 7 True]
 "#;
     let v = checked(src).unwrap();
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[0, 7, 8]");
-    assert!(v.definitions().contains_key("divide"));
+    assert!(v.definitions()["divide"].references_global("#nat.quotient"));
+    assert!(v.definitions()["divide"].references_global("#order.nonzero"));
     assert!(!v.definitions().contains_key("sym"));
     assert!(!v.types.contains_key("divide"));
     assert!(checked("quotient = divide 21\nmain = quotient 0").is_err());
     assert!(checked("Option a ::= None | Some Nat").is_err());
     assert!(checked("Bool ::= True | False | Other").is_err());
+}
+
+#[test]
+fn arithmetic_operators_use_global_telescopes_without_reserving_local_names() {
+    let src = r#"nonzero = n => n
+quotient = n => n + 3
+f : (divide : Nat -> Nat -> Nat) -> Nat
+f = divide => (21 / 3) + divide 2 5
+main = f (x => y => quotient (nonzero (x * y)))"#;
+    assert_eq!(eval(src), "20");
+    assert!(checked(&src.replace("21 / 3", "21 / 0")).is_err());
+    assert!(!naktam_verify::prelude_names().iter().any(|n| matches!(
+        n.as_str(),
+        "+" | "-" | "*" | "/" | ">" | "<" | ">=" | "<=" | "quotient" | "nonzero"
+    )));
 }
 
 #[test]

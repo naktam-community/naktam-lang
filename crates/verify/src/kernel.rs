@@ -554,14 +554,6 @@ impl Kernel {
                 self.check(y, &a)?;
                 c("Bool")
             }
-            ("+" | "-" | "*" | "/", [x, y]) => {
-                self.check(x, &c("Nat"))?;
-                self.check(y, &c("Nat"))?;
-                if n == "/" {
-                    self.prove(&call(">", [y.clone(), Nat(0u8.into())]), guards)?;
-                }
-                c("Nat")
-            }
             ("#concat", xs) => {
                 for x in xs {
                     self.check(x, &c("Text"))?;

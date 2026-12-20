@@ -48,3 +48,7 @@ product = x => \{
   NatZero => hx => hy => hy;
   NatSucc n => hx => hy => addRight (x * n) x hx;
 }
+
+-- A proof that a positive divisor is zero would inhabit every proposition.
+nonzero : (n : Nat) -> Greater n 0 -> (n === 0) -> (r : Prop) -> r
+nonzero = n => h => zero => subst zero positive h

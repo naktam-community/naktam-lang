@@ -297,18 +297,15 @@ impl Checker {
                         (call(op, [x, y]), c("Bool"))
                     }
                 } else {
-                    let (x, y) = (self.check(a, &c("Nat"))?, self.check(b, &c("Nat"))?);
-                    if op == "/" {
-                        let id =
-                            self.require(&call(">", [y.clone(), Nat(0u8.into())]), false, b)?;
-                        return Ok((call(op, [x, y]).guarded(vec![id]), c("Nat")));
-                    }
-                    let ty = if matches!(op.as_str(), "+" | "-" | "*") {
-                        "Nat"
-                    } else {
-                        "Prop"
-                    };
-                    (call(op, [x, y]), c(ty))
+                    // Infix syntax selects a global even when a local binding
+                    // shadows its name. The ordinary telescope supplies the
+                    // domains, result and any evidence (at the divisor span).
+                    let name = if op == "/" { "divide" } else { op };
+                    let f = self
+                        .globals
+                        .get(name)
+                        .ok_or_else(|| self.error(e, "unknown operator"))?;
+                    self.apply_arguments(b, None, (f.value.clone(), f.ty.clone()), &[a, b], vec![])?
                 }
             }
         })
@@ -393,7 +390,7 @@ impl Checker {
         let (f, args) = spine(e);
         let mut obligations = vec![];
         let mut skip = 0;
-        let (mut head, mut ty) = match &f.kind {
+        let function = match &f.kind {
             E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none() => {
                 let pair =
                     expected.ok_or_else(|| self.error(e, "pair needs an expected Sigma type"))?;
@@ -455,8 +452,19 @@ impl Checker {
             }
             _ => self.judge(f, None)?,
         };
+        self.apply_arguments(e, expected, function, &args[skip..], obligations)
+    }
+
+    fn apply_arguments(
+        &mut self,
+        e: &Expr,
+        expected: Option<&Term>,
+        (mut head, mut ty): Judgment,
+        args: &[&Expr],
+        mut obligations: Vec<(Id, Term)>,
+    ) -> Result<Judgment> {
         let mut plan = vec![];
-        for arg in args.iter().skip(skip) {
+        for arg in args {
             let mut fun = self.expose_function(ty);
             if !matches!(fun, Pi(..)) && !plan.is_empty() {
                 // A previous argument may itself determine a function-valued

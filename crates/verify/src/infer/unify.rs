@@ -34,11 +34,7 @@ impl Checker {
                 let typed = match &**f {
                     Local(..) => true,
                     Const(n) => {
-                        self.globals.contains_key(n)
-                            || matches!(
-                                n.as_str(),
-                                "=" | "+" | "-" | "*" | "/" | ">" | ">=" | "<" | "<=" | "#concat"
-                            )
+                        self.globals.contains_key(n) || matches!(n.as_str(), "=" | "#concat")
                     }
                     _ => false,
                 };
