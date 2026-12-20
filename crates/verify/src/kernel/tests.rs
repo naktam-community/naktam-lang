@@ -211,3 +211,19 @@ fn transport_checks_the_witness_and_payload_even_when_the_result_is_constant() {
         "cannot establish evidence",
     );
 }
+
+#[test]
+fn computed_manifests_are_reduced_again_during_replay() {
+    reject(
+        r#"tools = listCons "cc" ["ld"]
+p : Requires ["ld", "cc"] tools
+p = evidence"#,
+        |core| {
+            assert!(core.text_lists.borrow().contains_key("tools"));
+            core.defs
+                .insert("tools".into(), List(vec![Text("ld".into())]));
+            core.globals.get_mut("p").unwrap().ty = core.signatures["p"].clone();
+        },
+        "cannot establish evidence",
+    );
+}

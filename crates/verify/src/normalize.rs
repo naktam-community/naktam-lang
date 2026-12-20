@@ -40,10 +40,37 @@ impl Checker {
                 if !self.recursive.contains_key(n)
                     && let Some(v) = self.defs.get(n)
                 {
+                    // Manifests computed by folds recur in many dependent types.
+                    // Only memoize closed globals reducing to literal text lists:
+                    // no unsolved metas, local assumptions or stuck eliminators.
+                    if matches!(v, App(..) | Const(_)) {
+                        if let Some(list) = self.text_lists.borrow().get(n) {
+                            return list.clone();
+                        }
+                        let value = next(v);
+                        if matches!(&value, List(xs) if xs.iter().all(|x| matches!(x, Text(_)))) {
+                            self.text_lists
+                                .borrow_mut()
+                                .insert(n.clone(), value.clone());
+                        }
+                        return value;
+                    }
                     return next(v);
                 }
             }
             Proj(v, k) => {
+                // Project known records before normalizing unrelated fields. In
+                // particular, a module can contain many large recipe plans.
+                let record = match &**v {
+                    Const(n) if !self.recursive.contains_key(n) => self.defs.get(n),
+                    Local(i, _) => self.let_values.get(i),
+                    other => Some(other),
+                };
+                if let Some(Record(fields)) = record
+                    && let Some(field) = fields.get(k)
+                {
+                    return next(field);
+                }
                 let r = next(v);
                 if let Record(fs) = &r
                     && let Some(x) = fs.get(k)
@@ -208,6 +235,9 @@ impl Checker {
     }
 
     pub(super) fn unify(&mut self, a: &Term, b: &Term) -> bool {
+        if a == b {
+            return true;
+        }
         let (a, b) = (self.nf(a), self.nf(b));
         if a == b {
             return true;
@@ -277,7 +307,7 @@ impl Checker {
     }
     /// Closed conversion never assigns an inference variable while proving a goal.
     pub(super) fn defeq(&self, a: &Term, b: &Term) -> bool {
-        self.same_nf(&self.nf(a), &self.nf(b), 0, &mut 4096)
+        a == b || self.same_nf(&self.nf(a), &self.nf(b), 0, &mut 4096)
     }
     // Transport invokes conversion *inside* normalization. Share the caller's
     // budget when opening binders rather than restarting reduction recursively.

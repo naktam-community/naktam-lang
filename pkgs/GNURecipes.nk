@@ -1,0 +1,103 @@
+!{
+  GNU = "GNU.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk",
+  A = "Std/Action.nk", C = "Std/C.nk", Config = "Std/Config.nk", F = "Std/File.nk",
+  L = "Std/List.nk", P = "Std/Path.nk",
+}
+
+work = P.file P.work
+src = P.dir P.work "src"
+
+-- All three tarballs carry these precompiled translations.
+languages = ["bg", "cs", "da", "de", "el", "eo", "es", "fi", "fr", "ga", "gl", "hr", "id", "ja",
+  "ka", "ko", "nl", "pl", "pt_BR", "ro", "ru", "sr", "sv", "uk", "vi", "zh_CN", "zh_TW"]
+
+hello = {
+  plan = GNU.program (S.nativeSource Src.hello) {
+    name = "hello", title = "GNU Hello", template = work "config.in", directory = src,
+    main = "hello", rest = [], modules = [GNU.properNames],
+    languages = L.append languages ["ast", "ca", "et", "eu", "fa", "he", "hu", "it", "lv", "ms", "nb", "nn",
+      "pt", "scn", "sk", "sl", "ta", "th", "tr"],
+    docs = { manual = work "hello.1", info = work "doc/hello.info", parts = [] },
+  };
+  -- greeting-2 is a clock-dependent full-moon test with a skip status.
+  test = name => Native.checkUsing src ["cat", "tr", "diff", "grep", "rm"] (work "tests/${name}") [];
+  override plan { checks = L.append plan.checks (L.map test [
+    "hello-1", "greeting-1", "traditional-1", "last-1", "operand-1", "atexit-1"]) }
+}
+
+-- Use the release's own no-SELinux headers, not the evaluator's headers.
+sedSupport = override (GNU.moduleFor ["dfa", "localeinfo", "hard-locale", "setlocale_null",
+  "setlocale_null-unlocked", "copy-acl", "set-acl", "qcopy-acl", "qset-acl", "get-permissions",
+  "set-permissions", "acl-internal", "se-context", "se-selinux"]) {
+  requires = [{ feature = Config.Function "stdio.h" "popen", define = C.Define "HAVE_POPEN" }],
+  definitions = L.map C.Define ["GNULIB_MBRTOC32_REGULAR", "HAVE_ISBLANK", "HAVE_MBRLEN", "HAVE_FCHOWN",
+    "HAVE_SYMLINK", "HAVE_READLINK", "HAVE_LSTAT", "HAVE_FCHMOD", "HAVE_MKOSTEMP", "HAVE___FWRITING"],
+  declarations = "#include <setlocale_null.h>\n",
+  generate = [
+    A.WriteWork (work "sed/version.h") "extern char const *Version;\n",
+    A.WriteWork (work "sed/version.c") "#include <config.h>\nchar const *Version = VERSION;\n",
+    A.Copy (work "lib/se-context.in.h") (work "selinux/context.h"),
+    A.Rewrite (F.Template (work "lib/se-selinux.in.h") (work "selinux/selinux.h") [
+      F.Change "@PRAGMA_SYSTEM_HEADER@" "", F.Change "@PRAGMA_COLUMNS@" "",
+      F.Change "@USE_SELINUX_SELINUX_H@" "0", F.Change "@GUARD_PREFIX@" "GL_SED",
+      F.Change "@INCLUDE_NEXT@" "include_next", F.Change "@NEXT_SELINUX_SELINUX_H@" "<selinux/selinux.h>",
+    ]),
+  ],
+}
+
+gnused = GNU.program (S.nativeSource Src.gnused) {
+  name = "sed", title = "GNU sed", template = work "config_h.in", directory = P.dir P.work "sed",
+  main = "sed", rest = ["compile", "debug", "execute", "mbcs", "regexp", "utils", "version"],
+  modules = [sedSupport],
+  languages = L.append languages ["af", "ar", "ast", "be", "ca", "et", "eu", "he", "hu", "it", "nb", "pt", "sk", "sl", "tr"],
+  docs = { manual = work "doc/sed.1", info = work "doc/sed.info", parts = [] },
+}
+
+m4Files = override (GNU.moduleFor ["clean-temp", "clean-temp-simple", "gl_avltree_oset", "gl_oset", "gl_xoset",
+  "filenamecat", "filenamecat-lgpl", "memchr2", "xmemdup0", "fopen-safer", "gl_linked_list", "gl_linkedhash_list",
+  "hashkey-string", "hashcode-string1", "mkstemp-safer", "tmpdir", "tempname", "xmalloca", "canonicalize",
+  "malloc/scratch_buffer_grow", "malloc/scratch_buffer_grow_preserve", "malloc/scratch_buffer_set_array_size",
+  "file-set", "hash", "next-prime", "hashcode-named-file", "hashcode-string2", "concat-filename"]) {
+  definitions = L.map C.Define ["GNULIB_TEMPNAME", "GNULIB_FILENAMECAT", "GNULIB_FOPEN_SAFER", "GNULIB_HASHCODE_STRING1",
+    "HAVE_FTRUNCATE", "HAVE_MKSTEMP", "HAVE_MKDTEMP", "HAVE_READLINK", "HAVE_LSTAT", "HAVE_SYMLINK", "HAVE_LINK",
+    "HAVE_FCHDIR", "HAVE_GETCWD", "HAVE_SECURE_GETENV", "HAVE_GETRANDOM", "HAVE_SYS_RANDOM_H", "HAVE_GETTIMEOFDAY",
+    "HAVE_OBSTACK_H", "RENAME_OPEN_FILE_WORKS"],
+  declarations = "#define S_TYPEISTMO(x) 0\n",
+  generate = [A.Rewrite (F.Template (work "lib/malloc/scratch_buffer.h") (work "lib/malloc/scratch_buffer.gl.h") [
+    F.Change "libc_hidden_proto" "// libc_hidden_proto", F.Change "__glibc_likely" "_GL_LIKELY",
+  ])],
+}
+
+m4Processes = (shell : P.Path P.Store P.Executable) => override (GNU.moduleFor ["sigsegv", "stackvma",
+  "c-stack", "execute", "wait-process", "spawn-pipe", "cloexec", "fatal-signal", "pipe2-safer", "fd-safer-flag",
+  "dup-safer-flag", "asyncsafe-spin", "findprog-in", "dup-safer", "fd-safer", "glthread/spin"]) {
+  requires = [{ feature = Config.Function "spawn.h" "posix_spawn", define = C.Define "HAVE_POSIX_SPAWN" }],
+  definitions = L.append [GNU.quoted "SYSCMD_SHELL" (P.render shell), C.DefineAs "STACK_DIRECTION" "-1"]
+    (L.map C.Define ["HAVE_SIGACTION", "HAVE_SIGALTSTACK", "HAVE_WORKING_SIGALTSTACK", "HAVE_STRUCT_SIGACTION_SA_SIGACTION",
+      "HAVE_SIGSET_T", "HAVE_SYS_WAIT_H", "HAVE_SYS_STAT_H", "HAVE_SYS_TIME_H", "HAVE_SYS_MMAN_H", "HAVE_GETRLIMIT",
+      "HAVE_SETRLIMIT", "HAVE_PIPE", "HAVE_PIPE2", "HAVE_SPAWN_H", "HAVE_WAITID", "HAVE_DECL_POSIX_SPAWN",
+      "HAVE_ENVIRON_DECL", "GNULIB_UNISTD_SAFER", "GNULIB_FD_SAFER_FLAG", "GNULIB_PIPE2_SAFER"]),
+  declarations = "#define posix_spawn_file_actions_addchdir posix_spawn_file_actions_addchdir_np\n",
+  generate = [A.Copy (work "lib/sigsegv.in.h") (work "sigsegv.h")],
+}
+
+m4IO = override (GNU.moduleFor ["error", "getprogname", "closein", "xprintf", "xvasprintf", "xasprintf", "freadahead"]) {
+  definitions = L.map C.Define ["HAVE_ERROR_H", "FUNC_FFLUSH_STDIN", "HAVE___FREADING", "HAVE___FPURGE", "HAVE_VASPRINTF",
+    "HAVE_DECL_STRERROR_R", "HAVE_STRERROR_R", "STRERROR_R_CHAR_P"],
+  declarations = """
+extern const char *getprogname (void);
+extern void verror_at_line (int, int, const char *, unsigned int, const char *, va_list);
+#define vzprintf vprintf
+#define vfzprintf vfprintf
+#define vaszprintf vasprintf
+""",
+}
+
+gnum4 = shell => GNU.program (S.nativeSource Src.gnum4) {
+  name = "m4", title = "GNU M4", template = work "lib/config.hin", directory = src,
+  main = "m4", rest = ["builtin", "debug", "eval", "format", "freeze", "input", "macro", "output", "path", "symtab"],
+  modules = [GNU.properNames, m4Files, m4Processes shell, m4IO], languages = languages,
+  docs = { manual = work "doc/m4.1", info = work "doc/m4.info", parts = ["1", "2"] },
+}
+
+{ hello = hello, gnused = gnused, gnum4 = gnum4 }

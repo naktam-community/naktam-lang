@@ -165,6 +165,9 @@ impl Checker {
             ("Member", [key, keys]) => self.locals.iter().filter(|b| b.evidence).any(|b| {
                 matches!(self.nf(&b.ty).named(), ("Requires", [List(req), s]) if keys == s && req.contains(key))
             }),
+            // The goal is already normalized. Don't copy and reduce the entire
+            // tool manifest once per key. Keep symbolic goals on the evidence path.
+            ("Requires", [List(req), List(keys)]) if req.iter().all(|k| keys.contains(k)) => true,
             ("Requires", [List(req), keys]) => req.iter().all(|k| {
                 subgoal(call("Member", [k.clone(), keys.clone()]))
             }),

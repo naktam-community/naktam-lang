@@ -2,6 +2,8 @@
 """Exercise the port against the nixpkgs revision in the repository's flake.lock."""
 
 import argparse
+import bz2
+import gettext
 import gzip
 import json
 from pathlib import Path
@@ -52,22 +54,37 @@ def compare_sources(direct, upstream, pins):
         elif src != pin['path']:
             raise SystemExit(f'{name}: archive differs from the upstream fixed output')
     # Audit the runtime and each compiled builder, not just the final edges.
-    bootstrap = {Path(pins[name]).name for name in ('bash', 'stdenv')}
+    bootstrap = {Path(drv).name for drv in pins.values()}
     runtime, = (key for key in inputs if key.endswith('-naktam-runtime.drv'))
-    if set(inputs[runtime]['inputs']['drvs']) != bootstrap:
+    rt = inputs[runtime]
+    if set(rt['inputs']['drvs']) != bootstrap or 'stdenv' in rt['env']:
         raise SystemExit('unexpected runtime bootstrap inputs')
-    tools = inputs[runtime]['args'][4:]
+    providers = json.loads(run(['nix', 'derivation', 'show', *pins.values()]))['derivations']
+    roots = {k: providers[Path(d).name]['env']['out'] for k, d in pins.items()}
+    if (rt['builder'] != roots['bash'] + '/bin/bash' or rt['env']['PATH'] != roots['filesystem'] + '/bin'
+            or any(rt['env'][k] != roots[k] for k in ('compiler', 'linker', 'libc'))):
+        raise SystemExit('unexpected runtime toolchain')
+    tools = rt['args'][4:]
     split = tools.index('--checks')
     tools, helpers = tools[:split], tools[split + 1:]
-    expected_helpers = {'bash', 'cat', 'cmp', 'cp', 'date', 'dd', 'grep', 'mkdir', 'mv', 'rm', 'sed',
-                        'sort', 'touch', 'wc'}
-    if len(helpers) != len(expected_helpers) or set(helpers) != expected_helpers:
+
+    def manifest(groups):
+        return sorted(f'{roots[key]}/bin/{name}' for key, names in groups.items() for name in names.split())
+
+    if sorted(helpers) != manifest({
+        'bash': 'bash', 'filesystem': 'cat cp date dd mkdir mv rm sort touch tr wc',
+        'diffutils': 'cmp diff', 'checkGrep': 'grep',
+    }):
         raise SystemExit(f'unexpected upstream check helpers: {helpers}')
-    expected_tools = {'cc', 'gcc', 'c++', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz', 'gawk'}
-    if len(tools) != len(expected_tools) or set(tools) != expected_tools:
+    if sorted(tools) != manifest({
+        'compiler': 'cc gcc c++', 'linker': 'ar strip ld', 'filesystem': 'mkdir',
+        'diffutils': 'cmp', 'archive': 'tar', 'gzip': 'gzip', 'xz': 'xz', 'gawk': 'gawk',
+    }):
         raise SystemExit(f'unexpected native tool manifest: {tools}')
+    # Early tools must never see themselves or a later stage on PATH.
+    seeds = ['bzip2', 'patchelf']
     programs = set()
-    for name in ('tree', 'which', 'lzip', 'ed', 'zlib', 'libogg', 'xxhash', 'libdeflate', 'libpng', 'libvorbis'):
+    for name in direct:
         drv = data[Path(direct[name]).name]
         root = inputs[runtime]['env']['out']
         program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
@@ -75,23 +92,31 @@ def compare_sources(direct, upstream, pins):
         if inputs[program]['builder'] != root + '/bin/materialize' or set(inputs[program]['inputs']['drvs']) != {runtime}:
             raise SystemExit(f'{name}: unexpected builder image inputs')
         expected = inputs[program]['env']['out']
-        if drv['env']['PATH'] != root + '/tools' or drv['env']['SOURCE_DATE_EPOCH'] != '315532800':
+        available = seeds[:seeds.index(name)] if name in seeds else seeds
+        tool_bins = [data[Path(direct[k]).name]['env']['out'] + '/bin' for k in reversed(available)]
+        expected_path = ':'.join([*tool_bins, root + '/tools'])
+        edges = set(drv['inputs']['drvs']) & {Path(direct[k]).name for k in seeds}
+        if edges != {Path(direct[k]).name for k in available}:
+            raise SystemExit(f'{name}: incorrect bootstrap stage')
+        if drv['env']['PATH'] != expected_path or drv['env']['SOURCE_DATE_EPOCH'] != '315532800':
             raise SystemExit(f'{name}: unexpected native build environment')
         for wrapper in ('CC', 'BINTOOLS'):
             if drv['env'][f'NIX_{wrapper}_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu'] != '1':
                 raise SystemExit(f'{name}: missing host marker for {wrapper}')
-        if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap:
-            raise SystemExit(f'{name}: expected a compiled native builder and no direct pins')
+        # m4 embeds its syscmd shell in the generated header, not its build PATH.
+        allowed = {Path(pins['bash']).name} if name == 'gnum4' else set()
+        if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap != allowed:
+            raise SystemExit(f'{name}: unexpected native builder or direct pins')
     ed = data[Path(direct['ed']).name]
     lzip = data[Path(direct['lzip']).name]
     if (Path(direct['lzip']).name not in ed['inputs']['drvs'] or
             '--use-compress-program=' + lzip['env']['out'] + '/bin/lzip' not in ed['args']):
         raise SystemExit('ed: missing native lzip extractor')
-    for name, dep in [('libpng', 'zlib'), ('libvorbis', 'libogg')]:
+    for name, dep in [('ed', 'gnused'), ('libpng', 'zlib'), ('libvorbis', 'libogg')]:
         if Path(direct[dep]).name not in data[Path(direct[name]).name]['inputs']['drvs']:
             raise SystemExit(f'{name}: missing native {dep} dependency')
     external = {Path(dep).name for dep in deps} - set(data) - fetches - {runtime} - programs
-    if external != bootstrap:
+    if external != {Path(pins['bash']).name}:
         raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
     return trees
 
@@ -197,14 +222,22 @@ int main(void) {
         run([root / 'client'], root)
 
 
-def smoke(drvs, results, cmake_drv):
+def smoke(cli, drvs, results, cmake_drv):
     paths = {r['drvPath']: Path(r['outputs']['out']) for r in results}
     packages = {name: paths[drv] for name, drv in drvs.items()}
+    # Exercise demand-driven evaluation independently of the full graph. Never
+    # replace a result link in the checkout, even on a failed comparison.
+    with TemporaryDirectory() as tmp:
+        for name, path in {'default': packages['hello'], **packages}.items():
+            flags = [] if name == 'default' else ['--output', name]
+            selected = run([cli, 'build', HERE / 'main.nk', *flags], tmp).strip()
+            if selected != str(path) or (Path(tmp) / 'result').resolve() != path:
+                raise SystemExit(f'{name}: selected build differs from the full catalog')
     # The compiler itself emits static PIE images. No C++ compiler, dynamic
     # loader or executable stack is needed to run a package builder.
     records = json.loads(run(['nix', 'derivation', 'show', *drvs.values()]))['derivations']
     builders = [record['builder'] for record in records.values() if record['builder'].endswith('-builder')]
-    if len(builders) != 10:
+    if len(builders) != len(drvs):
         raise SystemExit('missing native builder')
     # A cached package may outlive its build-time inputs after garbage collection.
     images = {dep for record in records.values() for dep in record['inputs']['drvs'] if dep.endswith('-builder.drv')}
@@ -215,15 +248,38 @@ def smoke(drvs, results, cmake_drv):
                 'GNU_STACK' not in header or 'RWE' in header):
             raise SystemExit(f'unexpected native ELF layout: {builder}')
     binaries = {
-        'hello': 'hello', 'ed': 'ed', 'gnused': 'sed', 'gnum4': 'm4', 'tree': 'tree',
+        'patchelf': 'patchelf', 'hello': 'hello', 'ed': 'ed', 'gnused': 'sed', 'gnum4': 'm4', 'tree': 'tree',
         'which': 'which', 'lzip': 'lzip', 'xxhash': 'xxhsum', 'libdeflate': 'libdeflate-gzip',
     }
     for name, binary in binaries.items():
         run([packages[name] / 'bin' / binary, '-V' if name == 'libdeflate' else '--version'])
     if run(['env', 'LC_ALL=C', packages['hello'] / 'bin/hello']).strip() != 'Hello, world!':
         raise SystemExit('unexpected greeting')
+    for name, count in [('hello', 46), ('gnused', 42), ('gnum4', 27)]:
+        domain = binaries[name]
+        share = packages[name] / 'share'
+        catalogs = list((share / 'locale').glob(f'*/LC_MESSAGES/{domain}.mo'))
+        if len(catalogs) != count:
+            raise SystemExit(f'{name}: unexpected catalog count')
+        for catalog in catalogs:
+            with catalog.open('rb') as stream:
+                gettext.GNUTranslations(stream)
+        if str(share / 'locale').encode() not in (packages[name] / 'bin' / domain).read_bytes():
+            raise SystemExit(f'{name}: missing installed gettext prefix')
+        for suffix in (['', '-1', '-2'] if name == 'gnum4' else ['']):
+            if not (share / 'info' / f'{domain}.info{suffix}').stat().st_size:
+                raise SystemExit(f'{name}: empty Info file')
+        with gzip.open(share / f'man/man1/{domain}.1.gz', 'rt') as page:
+            if '.SH SYNOPSIS' not in page.read():
+                raise SystemExit(f'{name}: missing release manual')
+    if run(['env', 'LC_ALL=C.UTF-8', packages['gnused'] / 'bin/sed', '-E', r's/(.)/\U\1/g'], stdin='éà\n') != 'ÉÀ\n':
+        raise SystemExit('sed: failed multibyte substitution')
+    if run([packages['gnum4'] / 'bin/m4'], stdin='esyscmd(printf hello) eval(6*7)\n') != 'hello 42\n':
+        raise SystemExit('m4: failed macro or syscmd expansion')
     # A missing compiler-wrapper target marker silently disables hardening.
-    for name, file in [('tree', 'bin/tree'), ('which', 'bin/which'), ('lzip', 'bin/lzip'),
+    for name, file in [('bzip2', 'bin/bzip2'), ('patchelf', 'bin/patchelf'),
+                       ('hello', 'bin/hello'), ('gnused', 'bin/sed'), ('gnum4', 'bin/m4'),
+                       ('tree', 'bin/tree'), ('which', 'bin/which'), ('lzip', 'bin/lzip'),
                        ('ed', 'bin/ed'), ('zlib', 'lib/libz.so'),
                        ('libogg', 'lib/libogg.so'), ('libpng', 'lib/libpng16.so'),
                        ('libpng', 'bin/pngfix'), ('libpng', 'bin/png-fix-itxt'),
@@ -233,6 +289,21 @@ def smoke(drvs, results, cmake_drv):
         elf = run(['readelf', '-l', '-d', packages[name] / file])
         if 'GNU_RELRO' not in elf or 'BIND_NOW' not in elf:
             raise SystemExit(f'{name}: missing ELF hardening')
+    # Check both directions against an independent decoder, not just our own round trip.
+    payload = b'naktam\x00bzip2 test\n' * 8192
+    bz = packages['bzip2'] / 'bin/bzip2'
+    if (bz2.decompress(subprocess.check_output([bz, '-c'], input=payload)) != payload or
+            subprocess.check_output([bz, '-dc'], input=bz2.compress(payload)) != payload):
+        raise SystemExit('bzip2: incompatible compression or extraction')
+    elf = packages['patchelf'] / 'bin/patchelf'
+    with TemporaryDirectory() as tmp:
+        copy = Path(tmp) / 'hello'
+        run([elf, '--set-rpath', '/unused', '--output', copy, packages['hello'] / 'bin/hello'])
+        if run([elf, '--print-rpath', copy]).strip() != '/unused':
+            raise SystemExit('patchelf: failed to replace RPATH')
+        run([elf, '--shrink-rpath', copy])
+        if run([elf, '--print-rpath', copy]).strip():
+            raise SystemExit('patchelf: failed to shrink RPATH')
     payload = b'naktam\x00lzip test\n'
     lzip = packages['lzip'] / 'bin/lzip'
     compressed = subprocess.check_output([lzip, '-c'], input=payload)
@@ -269,9 +340,6 @@ def smoke(drvs, results, cmake_drv):
     with gzip.open(packages['tree'] / 'share/man/man1/tree.1.gz', 'rt') as page:
         if '.SH SYNOPSIS' not in page.read():
             raise SystemExit('tree installed an invalid manual')
-    with gzip.open(packages['gnused'] / 'share/man/man1/sed.1.gz', 'rt') as page:
-        if '.SH SYNOPSIS' not in page.read():
-            raise SystemExit('sed installed a placeholder manual')
     ogg = packages['libogg']
     if (ogg / 'lib/libogg.a').exists() or not (ogg / 'lib/libogg.so.0').samefile(ogg / 'lib/libogg.so'):
         raise SystemExit('unexpected Ogg linkage')
@@ -344,14 +412,15 @@ def main():
 
     add = [cli, 'add']
     direct = json.loads(run(add))
-    native_inputs = [f'{key}={pins[key]}' for key in ('bash', 'stdenv')]
-    base = json.loads(run([cli, 'add', 'base.nk', *native_inputs]))
+    native_inputs = [f'{key}={drv}' for key, drv in pins.items()]
+    # Recompile all images even if the default entry already populated the cache.
+    base = json.loads(run(['env', 'NAKTAM_IMAGE_CACHE=0', cli, 'add', 'base.nk', *native_inputs]))
     if base != direct:
-        raise SystemExit('two-input base catalog differs from the full catalog')
+        raise SystemExit('uncached base catalog differs from the full catalog')
     for name in ('tree', 'zlib'):
         standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
         if standalone != {'default': direct[name]}:
-            raise SystemExit(f'standalone two-input {name} differs from the catalog')
+            raise SystemExit(f'standalone {name} differs from the catalog')
     # The emitted catalog exceeds Linux's per-argument size limit.
     wrapper = prefix + '((' + run([cli, 'emit']) + ') inputs)'
     wrapped = [*EVAL[:-1], '--file', '-']
@@ -370,7 +439,7 @@ def main():
     for name, drv in direct.items():
         if drv == native[name] or drv.split('-', 1)[1] != native[name].split('-', 1)[1]:
             raise SystemExit(f'{name}: expected an independent build of the same version')
-    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs (bash and stdenv): '
+    print(f'{len(direct)} packages, {len(pins)} bootstrap inputs: '
           'lock, versions, '
           f'{len(direct) - len(trees)} flat sources and emitted derivations agree', flush=True)
     if args.verify:
@@ -383,8 +452,8 @@ def main():
     results = json.loads(run(BUILD + ['--json', *port]))
     check_trees(trees)
     consumer_cmake = json.loads(run(EVAL + [prelude + 'pkgs.cmake.drvPath']))
-    smoke(direct, results, consumer_cmake)
-    print(f'{len(trees)} unpacked sources match; smoke tests passed', flush=True)
+    smoke(cli, direct, results, consumer_cmake)
+    print(f'{len(trees)} unpacked sources match; selected builds and smoke tests passed', flush=True)
     run(BUILD + original)
     if args.rebuild:
         data = json.loads(run(['nix', 'derivation', 'show', *direct.values(), *native.values()]))
@@ -394,9 +463,17 @@ def main():
 
     print(run(['nix', '--version']).strip(), '| wall time, median, 4 jobs × 3 cores')
     measure('Naktam check', [cli, 'check'], 5)
-    measure('Naktam graph (includes check)', [cli, 'graph'], 5)
     with TemporaryDirectory() as cache:
-        measure('Naktam add, empty index', ['env', f'XDG_CACHE_HOME={cache}', *add], 1)
+        # Isolate the two caches: populate only the images before the empty-index add.
+        fresh = ['env', f'XDG_CACHE_HOME={cache}']
+        graph = [cli, 'graph']
+        measure('Naktam graph, no image cache', [*fresh, 'NAKTAM_IMAGE_CACHE=0', *graph], 5)
+        fresh.append('NAKTAM_IMAGE_CACHE=1')
+        measure('Naktam graph, cold images', [*fresh, *graph], 1)
+        if not (Path(cache) / 'naktam/images').is_dir():
+            raise SystemExit('image cache unavailable for warm benchmark')
+        measure('Naktam graph, warm images', [*fresh, *graph], 5)
+        measure('Naktam add, empty index', [*fresh, *add], 1)
     measure('Naktam add, warm index', add, 5)
     measure('Nix eval emitted wrapper + inputs', wrapped, 5, stdin=wrapper)
     measure('Nix eval upstream drvPaths', upstream, 5)

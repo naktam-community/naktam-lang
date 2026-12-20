@@ -1,0 +1,62 @@
+!{ P = "Std/Path.nk", L = "Std/List.nk" }
+
+-- The pin boundary is the only place where an untyped Drv gets a role.
+-- In particular, overriding the linker with the compiler is a type error.
+Provider : Text -> Type
+Provider role ::= { From : P.Path P.Store P.Directory -> Provider role; }
+root : {role : Text} -> Provider role -> P.Path P.Store P.Directory
+root = \{ From path => path; }
+
+Tools : Type
+Tools = {
+  bash : P.Path P.Store P.Executable,
+  compiler : Provider "compiler", linker : Provider "linker", libc : Provider "libc",
+  filesystem : Provider "filesystem", archive : Provider "archive",
+  gzip : Provider "gzip", xz : Provider "xz",
+  diffutils : Provider "diffutils", gawk : Provider "gawk",
+  checkGrep : Provider "checkGrep",
+}
+
+required = ["bash", "compiler", "linker", "libc", "filesystem",
+  "archive", "gzip", "xz", "diffutils", "gawk", "checkGrep"]
+
+fromInputs : {keys : List Text} -> ?{Requires required keys}
+  -> Packages keys -> Tools
+fromInputs = inputs => {
+  bash = P.bin (P.store inputs.bash) "bash",
+  compiler = From (P.store inputs.compiler), linker = From (P.store inputs.linker),
+  libc = From (P.store inputs.libc), filesystem = From (P.store inputs.filesystem),
+  archive = From (P.store inputs.archive), gzip = From (P.store inputs.gzip),
+  xz = From (P.store inputs.xz),
+  diffutils = From (P.store inputs.diffutils),
+  gawk = From (P.store inputs.gawk), checkGrep = From (P.store inputs.checkGrep),
+}
+
+-- Derive the two search manifests and the actual links from the same groups.
+Group : Type
+Group = { names : List Text, directory : Tools -> P.Path P.Store P.Directory }
+build : List Group
+build = [
+  { names = ["cc", "gcc", "c++"], directory = t => root t.compiler },
+  { names = ["ar", "strip", "ld"], directory = t => root t.linker },
+  { names = ["mkdir"], directory = t => root t.filesystem },
+  { names = ["cmp"], directory = t => root t.diffutils },
+  { names = ["tar"], directory = t => root t.archive },
+  { names = ["gzip"], directory = t => root t.gzip },
+  { names = ["xz"], directory = t => root t.xz },
+  { names = ["gawk"], directory = t => root t.gawk },
+]
+checks : List Group
+checks = [
+  { names = ["cat", "cp", "date", "dd", "mkdir", "mv", "rm", "sort", "touch", "tr", "wc"], directory = t => root t.filesystem },
+  { names = ["cmp", "diff"], directory = t => root t.diffutils },
+  { names = ["grep"], directory = t => root t.checkGrep },
+]
+manifest : List Group -> List Text
+manifest = groups => L.concat (L.map (g => g.names) groups)
+paths : Tools -> List Group -> List Text
+paths = t => groups => L.concat (L.map (g => L.map (n => P.render (P.bin (g.directory t) n)) g.names) groups)
+
+{ Tools = Tools, required = required, fromInputs = fromInputs, root = root,
+  tools = manifest build, checkTools = listCons "bash" (manifest checks),
+  links = (t : Tools) => L.concat [paths t build, ["--checks", P.render t.bash], paths t checks] }

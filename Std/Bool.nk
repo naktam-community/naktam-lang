@@ -1,7 +1,7 @@
 not : Bool -> Bool
 not = \{ True => False; False => True; }
 
--- Like all ordinary functions, choose evaluates both arguments.
+-- Full graph evaluation forces both arguments; use a match for branching.
 choose : {a : Type} -> Bool -> a -> a -> a
 choose = \{ True => yes => no => yes; False => yes => no => no; }
 

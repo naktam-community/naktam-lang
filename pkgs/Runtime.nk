@@ -1,6 +1,6 @@
 !{
   L = "Std/List.nk", IO = "Std/IO.nk", T = "Std/Platform.nk",
-  B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk", TC = "Std/Toolchain.nk",
+  B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk", Boot = "Bootstrap.nk",
 }
 
 -- Nix expressions cannot embed NULs. Materialize the already compiled ELF
@@ -12,35 +12,37 @@ materialize = """
   chmod +x "$out"
 """
 
--- Only upstream test subprocesses get this directory on PATH. In
--- particular, no shell is added to the compilation or extraction path.
-checkTools = ["bash", "cat", "cmp", "cp", "date", "dd", "grep", "mkdir", "mv", "rm", "sed", "sort", "touch", "wc"]
-
+-- The pinned wrappers own their internal search flags. Check that they
+-- actually use the selected linker and libc rather than silently mixing kits.
 bootstrap = """
-  source "$stdenv/setup"
+  set -eu
+  [[ "$compiler/bin/ld" -ef "$linker/bin/ld" ]]
+  [[ "$(<"$compiler/nix-support/orig-libc")" == "$libc" ]]
+  [[ "$(<"$linker/nix-support/orig-libc")" == "$libc" ]]
   mkdir -p "$out/bin" "$out/tools" "$out/checks"
-  printf '#!%s\n%s' "$BASH" "$1" > "$out/bin/materialize"
-  ln -s "$(type -P chmod)" "$out/bin/chmod"
+  printf '#!%s\n%s' "$0" "$1" > "$out/bin/materialize"
+  ln -s "$PATH/chmod" "$out/bin/chmod"
   chmod +x "$out/bin/materialize"
   shift
   dir=tools
-  for tool in "$@"; do
-    if [[ $tool == --checks ]]; then dir=checks; continue; fi
-    [[ $tool =~ ^[[:alnum:]_][[:alnum:]_.+-]*$ ]] || exit 1
-    exe=$(type -P -- "$tool") || { echo "missing tool: $tool" >&2; exit 1; }
-    ln -s "$exe" "$out/$dir/$tool"
+  for exe in "$@"; do
+    if [[ $exe == --checks ]]; then dir=checks; continue; fi
+    [[ -x $exe ]] || { echo "missing tool: $exe" >&2; exit 1; }
+    ln -s "$exe" "$out/$dir/"
   done
 """
 
 Runtime : T.Platform -> List Text -> Type
 Runtime host tools ::= { Built : P.Path P.Store P.Directory -> Runtime host tools; }
 
-build : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools
-      -> P.Path P.Store P.Executable -> P.Path P.Store P.Directory -> Runtime host tools
-build = kit => bash => stdenv => {
-  args = ["-ec", bootstrap, "naktam-bootstrap", materialize];
-  cmd = Cmd.command bash (L.concat [args, TC.manifest kit, ["--checks"], checkTools]);
-  env = { stdenv = P.render stdenv, strictDeps = "1" };
+host = T.Linux T.X86_64
+build : Boot.Tools -> Runtime host Boot.tools
+build = t => {
+  args = ["-ec", bootstrap, P.render t.bash, materialize];
+  cmd = Cmd.command t.bash (L.append args (Boot.links t));
+  env = { PATH = P.render (P.dir (Boot.root t.filesystem) "bin"),
+    compiler = P.render (Boot.root t.compiler), linker = P.render (Boot.root t.linker),
+    libc = P.render (Boot.root t.libc) };
   drvInput = package (B.withEnv env (B.process (T.system host) "naktam-runtime" cmd));
   Built (P.store drvInput)
 }
@@ -64,4 +66,4 @@ prepare = \{ Built root => name => program => {
 }; }
 
 { Runtime = Runtime, build = build, prepare = prepare, searchPath = searchPath,
-  checkPath = checkPath, checkTools = checkTools }
+  checkPath = checkPath, checkTools = Boot.checkTools }

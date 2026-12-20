@@ -1,0 +1,58 @@
+!{
+  Boot = "Bootstrap.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk",
+  TC = "Std/Toolchain.nk", C = "Std/C.nk", A = "Std/Action.nk",
+  P = "Std/Path.nk", Cmd = "Std/Process.nk", L = "Std/List.nk",
+}
+
+-- Even the compiler, comparison and directory helpers for these two builds
+-- must come from the initial manifest, not the completed Linux kit.
+kit = TC.kit Native.host Boot.tools
+largeFiles = C.DefineAs "_FILE_OFFSET_BITS" "64"
+manual = name => Native.Manual {
+  source = P.file P.work "${name}.1", destination = P.file P.output "share/man/man1/${name}.1",
+}
+
+-- Only the command needed by tar, with the codec linked directly. Check the
+-- release's three reference streams in both directions, including small mode.
+bzip2 : S.Stage Native.host Boot.tools -> S.Tool Boot.tools "bzip2"
+bzip2 = engine => {
+  cc = TC.compiler kit TC.GCC (override C.defaults {
+    standard = C.GNU17, flags = ["-O2"], definitions = [largeFiles],
+  });
+  compile = stem => C.compile cc (C.Unit P.work stem);
+  codec = L.map compile ["blocksort", "huffman", "crctable", "randtable", "compress", "decompress", "bzlib"];
+  path = P.executable P.work "bzip2";
+  exe = C.link cc path (compile "bzip2") codec [];
+  run = args => A.run (Cmd.command path args);
+  compare = a => b => A.run (Cmd.command (TC.resolve kit TC.Compare) [a, b]);
+  sample = number => mode => {
+    stem = "sample${number}";
+    [run ["-k", "-${number}", "${stem}.ref"], compare "${stem}.ref.bz2" "${stem}.bz2",
+     run [mode, "${stem}.bz2"], compare stem "${stem}.ref"]
+  };
+  checks = L.concat [sample "1" "-dk", sample "2" "-dk", sample "3" "-dsk"];
+  S.buildTool engine Src.bzip2 exe checks [manual "bzip2"]
+}
+
+decoders = listCons "bzip2" Boot.tools
+patchelf : S.Stage Native.host decoders -> S.Tool decoders "patchelf"
+patchelf = engine => {
+  version = (S.release Src.patchelf).version;
+  cxx = TC.cxxCompiler kit TC.CXX (override C.cxxDefaults {
+    standard = C.Cxx17, flags = ["-O2"],
+    definitions = [largeFiles, C.DefineAs "PACKAGE_STRING" "\"patchelf ${version}\""],
+  });
+  path = P.executable P.work "patchelf";
+  main = C.compile cxx (C.Unit (P.dir P.work "src") "patchelf");
+  exe = C.link cxx path main [] [];
+  checks = [A.run (Cmd.command path ["--version"]), A.run (Cmd.command path ["--print-interpreter", P.render path])];
+  S.buildTool engine Src.patchelf exe checks [manual "patchelf"]
+}
+
+build = (providers : S.NativeTools) => {
+  bz = bzip2 (S.initial providers);
+  elf = patchelf bz.stage;
+  { bzip2 = bz.artifact, patchelf = elf.artifact, stage = elf.stage }
+}
+
+{ build = build, bzip2 = bzip2, patchelf = patchelf }

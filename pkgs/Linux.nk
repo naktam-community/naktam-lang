@@ -1,30 +1,29 @@
 !{
-  Runtime = "Runtime.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", ELF = "Std/ELF.nk", P = "Std/Path.nk",
+  Boot = "Bootstrap.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", ELF = "Std/ELF.nk", P = "Std/Path.nk",
 }
 
 -- This is the entire search path for native builds, not the bootstrap PATH.
 -- Include indirect helpers (PIC directories and tar's compression programs).
 host = T.Linux T.X86_64
-tools = ["cc", "gcc", "c++", "ar", "mkdir", "strip", "patchelf", "cmp", "tar", "gzip", "xz", "gawk"]
+tools = listCons "patchelf" (listCons "bzip2" Boot.tools)
 kit = TC.kit host tools
 
 -- These markers select the host wrapper flags on the pinned GNU toolchain.
 -- A different target needs its own adapter, not just a different system name.
 libdir = P.dir P.output "lib"
-environment = (policy : TC.Hardening) => (runtime : Runtime.Runtime (T.Linux T.X86_64) tools) =>
-  (seed : Text) => {
-    PATH = P.render (Runtime.searchPath runtime),
+environment = (policy : TC.Hardening) => (path : Text) => (seed : Text) => (ldflags : Text) => {
+    PATH = path,
     NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
     NIX_BINTOOLS_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
     NIX_HARDENING_ENABLE = TC.nixHardening policy,
     NIX_ENFORCE_PURITY = "1", NIX_ENFORCE_NO_NATIVE = "1",
     SOURCE_DATE_EPOCH = "315532800", TZ = "UTC",
     NIX_CFLAGS_COMPILE = "-frandom-seed=${seed}",
-    NIX_LDFLAGS = ELF.wrapperRpath libdir,
+    NIX_LDFLAGS = ldflags,
   }
 
 {
-  host = host, tools = tools, kit = kit, environment = environment TC.hardened,
+  host = host, tools = tools, kit = kit, environment = environment TC.hardened, rpath = ELF.wrapperRpath libdir,
   cc = TC.compiler kit TC.CC, gcc = TC.compiler kit TC.GCC,
   cxx = TC.cxxCompiler kit TC.CXX, ar = TC.archiver kit TC.Ar,
   gawk = TC.resolve kit TC.Gawk, cmp = TC.resolve kit TC.Compare, gzip = TC.resolve kit TC.Gzip,

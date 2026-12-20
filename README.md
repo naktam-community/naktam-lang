@@ -59,6 +59,8 @@ A derivation (`.drv`) describes one build: its system, builder, arguments, envir
 - **Direct build:** `naktam build` takes existing absolute `.drv` paths with static `out` outputs. It uses `nix derivation show` and `nix derivation add`, then `nix build /nix/store/….drv^out` for the selected export. It prints the output path and creates `result`. The CLI never evaluates a Nix expression to resolve a package name. The demo shell uses Nixpkgs to supply the input paths **before** the CLI runs.
 - **Distribution:** `naktam emit` takes input names, not paths. It prints an ordinary Nix function that connects the supplied packages to `builtins.derivation` calls. A consumer can run `nix build ./examples` from this repository without installing Naktam. Nix evaluates the wrapper, not the `.nk` sources. See [publishing a wrapper](#publishing-a-wrapper).
 
+`build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is a derivation, the evaluator checks its value too. `graph`, `emit` and `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.
+
 Useful commands inside the demo shell:
 
 ```sh
@@ -73,11 +75,11 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads, ten native builder images and one shared tool environment**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **15 package builds, 15 fixed-output downloads, 15 native builder images and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
 
-[inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
+[inputs.nix](pkgs/inputs.nix) supplies 11 explicit bootstrap providers in place of the previous `bash` and opaque `stdenv` pair. This exposes more direct inputs, not a bootstrap from scratch: the pinned compiler and linker are still nixpkgs wrappers with transitive dependencies. [base.nk](pkgs/base.nk) remains a compatibility entry for [main.nk](pkgs/main.nk). Use the sibling lock for either entry; passing just `bash stdenv` no longer works. `bench.py --verify` audits the actual provider paths, builder images and direct package edges in Nix.
 
-[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.build`, `S.buildNative` or `S.buildLibrary`. For example, with `Png` bound to [PngRecipe.nk](pkgs/PngRecipe.nk):
+[Sources.nk](pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.buildNative` or `S.buildLibrary`. For example, with `Png` bound to [PngRecipe.nk](pkgs/PngRecipe.nk):
 
 ```haskell
 libpng : {headers : List Text} -> {kind : Lib.Linkage}
@@ -89,13 +91,14 @@ libpng = zlib => Png.plan zlib
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z`, the declared headers must include both files in any order, and the provider must supply a shared library. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. Only `hello`, `gnused` and `gnum4` use a fixed Bash adapter, `stdenv/setup` and `genericBuild`. The other ten packages use native C or C++ plans. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) remains available for generic configure/make, make-only and CMake experiments outside the catalog. Its `S.build` adapter takes a separate record with `bash` and `stdenv` paths, not the native runtime.
 
 | Exports | What the recipes exercise |
 | --- | --- |
+| `bzip2`, `patchelf` | Source-built bootstrap tools, without either program as an external pin |
 | `tree` | Typed C compilation, linking and installation without Make or `genericBuild` |
 | `which` | Native GNU C23 build with glibc’s `getopt_long`, three translation units and the release manual and Info file |
-| `hello`, `gnused`, `gnum4` | Executable version check, make flags and file edits |
+| `hello`, `gnused`, `gnum4` | Generated configuration headers, selected gnulib modules, gettext catalogs, release documentation and version checks |
 | `lzip`, `ed` | GNU C++20 compressor, GNU C23 editor, typed `.tar.lz` extraction and upstream test suites |
 | `zlib`, `libpng`, `libdeflate` | One native static/shared build of `zlib`, propagated by `libpng` and used only by test code in `libdeflate` |
 | `libogg`, `libvorbis` | Native shared-only library, required Ogg headers and propagation of `libogg` |
@@ -112,9 +115,9 @@ target/release/naktam build pkgs/main.nk --output ed
 result/bin/ed --version
 ```
 
-`--verify` checks [naktam.lock](pkgs/naktam.lock), direct/wrapper parity, upstream versions and the ten matching flat source paths without compiling anything. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `python3 pkgs/bench.py --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](pkgs/COPYING).
+`--verify` checks [naktam.lock](pkgs/naktam.lock), cached/uncached and direct/wrapper parity, upstream versions and the twelve matching flat source paths without building the packages. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark compares all 16 selected builds (including `default`) with the outputs of the full graph. It also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `python3 pkgs/bench.py --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](pkgs/COPYING).
 
-The port uses one `out` per recipe rather than splitting headers, manuals and libraries. It uses the final Linux stdenv even for bootstrap packages, enables strict dependencies throughout, and selects `libpng` without APNG on both sides. Cross compilation and other platforms are not covered.
+The port uses one `out` per recipe rather than splitting headers, manuals and libraries. It selects `libpng` without APNG on both sides. Cross compilation and other platforms are not covered.
 
 ### Native C and C++ builds without Make
 
@@ -132,7 +135,7 @@ main = {
 }
 ```
 
-`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native package builders require `Runtime (Linux X86_64) tools` and plans for that same target.
+`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. Native package builders require `S.Stage (Linux X86_64) Linux.tools` and plans for that same target.
 
 [Std.Toolchain](Std/Toolchain.nk) checks both the tool role and the declared search path. In the example, `TC.Ar` is not a C driver and `TC.GCC` is not in the manifest. Either substitution fails before execution. The compiler requires `mkdir` because its PIC plans can create object directories. `TC.manifest kit` returns the very list used in membership proofs. The lower-level `C.compiler` is still available for custom drivers.
 
@@ -141,12 +144,21 @@ For C++, use `TC.cxxCompiler kit TC.CXX C.cxxDefaults` with `"c++"` and `"mkdir"
 [Native.nk](pkgs/Native.nk) produces a plan of typed actions. A generated native executable runs the plan in a single package sandbox. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
 
 ```sh
-target/release/naktam graph pkgs/tree.nk bash stdenv
+target/release/naktam graph pkgs/tree.nk
 target/release/naktam build pkgs/tree.nk
 result/bin/tree -J --noreport result/bin
 ```
 
-The native `lzip` → `ed` chain uses neither configure nor Make. `ed` supplies the built `lzip` executable to tar by store path, not through `PATH`. Both packages run the release’s `testsuite/check.sh` with Bash after linking and before installation. `Native.check` verifies that the declared helpers are available. Only these child processes get the runtime’s separate `checks` directory on `PATH`. The `red` script is installed executable without ELF processing, alongside its relative manual-page link.
+The native `lzip` → `ed` chain uses neither configure nor Make. `ed` supplies the built `lzip` executable to tar by store path, not through `PATH`. Both packages run the release’s `testsuite/check.sh` with Bash after linking and before installation. `Native.check` verifies that the declared helpers are available. `Native.checkUsing` adds the ported `gnused` binary directory only to `ed`’s test `PATH`; the runtime doesn't pin another copy of sed. The `red` script is installed executable without ELF processing, alongside its relative manual-page link.
+
+### Building GNU releases without Autoconf
+
+[GNU.nk](pkgs/GNU.nk) turns a `NativeSource Program key` and a `GNU.Release` into a `NativePlan key`. A release specifies its program name separately from the package key (`sed` vs. `gnused`), source directory, primary and additional units, config template, compatibility modules, languages and documents. For example, [GNURecipes.nk](pkgs/GNURecipes.nk) builds `hello` with `GNU.properNames` while M4 also needs subprocess, file and formatted I/O support.
+
+- A `GNU.Module` groups gnulib units with `C.Definition` values, target requirements, C declarations and generated files. `Config.probe` checks required declarations before compilation. `Config.header` renders the definitions, including the source version and the output-relative locale directory. The builder disables the template’s `#undef` placeholders but retains the release’s own attribute and inline macros. It never evaluates configure scripts or Makefile rules.
+- These are **pinned Linux/glibc decisions**, not general feature detection. The plans use glibc wide-character functions, the release’s no-SELinux headers for sed, and a store-qualified Bash for M4’s `syscmd` and `esyscmd`. That last path is an intentional direct dependency of `gnum4`. Review module lists, declarations and templates on source or toolchain upgrades.
+- The builder installs the release `.gmo` catalogs as `share/locale/<language>/LC_MESSAGES/<program>.mo` (46 for Hello, 42 for sed and 27 for M4). `GNU.documents` installs the real compressed manual and Info files, including both split M4 parts. `which`, `lzip` and `ed` reuse the same document installer.
+- All three run `--version` after linking. Hello runs six upstream scripts, excluding the clock-dependent full-moon test. The full benchmark parses the catalogs, checks installed prefixes and documents, and exercises multibyte sed substitution and M4 macro and shell expansion. This is not the full sed or M4 upstream suite.
 
 ### Static and shared libraries
 
@@ -210,7 +222,11 @@ When the steps have different budgets, `I.bindWith (I.read r src) (I.write w des
 
 [Std.Machine](Std/Machine.nk) separates word expressions, statements and functions. During evaluation, `linuxX86_64` lowers the resulting program to an opaque `NativeImage`. The [native backend](crates/native/src/lib.rs) validates the operation stream, call arities, operand stack, structured branches and argv reservations. It [lowers the validated program](crates/native/src/lower.rs) to Cranelift SSA. Cranelift optimizes for speed, allocates registers and generates machine code for a fixed Linux x86-64 target, independent of the evaluator's CPU features.
 
-The [static linker](crates/native/src/x86_64.rs) resolves local calls and literals using PC-relative relocations. It includes only reachable functions and small fixed routines for process entry, system calls and bulk copying. The resulting [position-independent ELF](crates/native/src/elf.rs) has a read/execute segment and a non-executable stack. Cranelift runs during evaluation, not inside the generated builder. The builder needs no interpreter, libc or dynamic loader.
+The [static linker](crates/native/src/x86_64.rs) resolves local calls and literals using PC-relative relocations. It includes only reachable functions and small fixed routines for process entry, system calls and bulk copying. The resulting [position-independent ELF](crates/native/src/elf.rs) has a read/execute segment and a non-executable stack. On a cache miss Cranelift runs during evaluation, not inside the generated builder. The builder needs no interpreter, libc or dynamic loader.
+
+On Unix, the evaluator reuses [compiled images](crates/native/src/cache.rs) across CLI invocations in `$XDG_CACHE_HOME/naktam/images` (default `~/.cache/naktam/images`). Each lookup follows core checking, decoding and native IR validation. The SHA-256 key covers the functions in name order, including parameters, operations and embedded literals, the argv count, the target, backend sources, native crate manifest and `Cargo.lock`. It excludes runtime argument values, including contextual store paths. Changing a flag or path without changing the generated program can therefore reuse an image while still changing the package derivation.
+
+This is a **trusted local compiler cache**, separate from the registration index. Use a cache directory controlled by your account. Entries are private and atomically replaced. A checksum bound to the key detects damaged or misplaced images, not malicious rewrites by the same user. Unavailable caches, malformed entries and images larger than 16 MiB fall back to compilation. You can delete the directory or set `NAKTAM_IMAGE_CACHE=0` to skip both reads and writes. No cache is needed to run a generated executable or evaluate an emitted Nix wrapper.
 
 The operating-system routines are staged Naktam functions, not package-specific compiler primitives:
 
@@ -222,11 +238,19 @@ The low-level interface is **not memory safe**. Words are 64-bit values with wra
 
 ### Delivering builders to Nix
 
-[Runtime.nk](pkgs/Runtime.nk) provisions the declared tools once from the two pins. `imageChunks` encodes the already compiled ELF as NUL-free byte escapes in bounded chunks. A fixed Bash step uses `printf` and `chmod` to materialize each executable in a separately cached derivation. This keeps `emit` self-contained and gives both backends the same derivation paths. The final package runs that executable directly. Changing only argument values leaves its image unchanged. This still costs one image derivation per native package; the compiler runs during Naktam evaluation, not in those derivations. Upstream C/C++ sources such as `lzip` still need their own compilers.
+[Bootstrap.nk](pkgs/Bootstrap.nk) assigns distinct provider types to the compiler, linker, libc, filesystem utilities, tar, decoders and helpers. The same groups determine both the names used in membership proofs and the absolute paths symlinked into `tools` and `checks`. Bash is available to upstream scripts, not on the compiler search path. Because locks select `out`, `inputs.nix` exposes the split `bin` output of xz via a plain `ln -s` derivation.
 
-[Linux.nk](pkgs/Linux.nk) declares the manifest, compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the single `PATH` directory are explicit in each native derivation; there is no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
+[Runtime.nk](pkgs/Runtime.nk) assembles these tools once without sourcing `stdenv/setup` or discovering commands on an inherited `PATH`. It checks that the compiler uses the selected linker and that both wrappers report the pinned libc before installing links. `imageChunks` encodes the already compiled ELF as NUL-free byte escapes in bounded chunks. A fixed Bash step uses `printf` and `chmod` to materialize each executable in a separately cached derivation. This keeps `emit` self-contained and gives both backends the same derivation paths. The final package runs that executable directly. Changing only argument values leaves its image unchanged. This still costs one image derivation per native package; the compiler cache avoids repeated code generation, not Nix image materialization. Upstream C/C++ sources such as `lzip` still need their own compilers.
 
-[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest; a `.tar.bz2` source would fail that check because only the generic builds use bzip2. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have just four nodes (tool environment, builder image, archive and build).
+[Seed.nk](pkgs/Seed.nk) extends the build path in two steps. `S.initial` supplies only the pinned tools. `S.buildTool` checks the archive decoder against the current stage and returns both a named program artifact and a new stage with that executable’s directory prepended to `PATH`. The materializer and upstream check directory remain unchanged.
+
+1. Build `bzip2` 1.0.8 from a gzip archive. Link the codec directly into the command and check all three release samples in both directions. This is the command and manual, not a separate libbz2 or recovery utility.
+2. Use that decoder for the `.tar.bz2` release of `patchelf` 0.15.2. Build it with C++17. Neither seed tool needs a private output RPATH, so both are stripped without calling `patchelf`.
+3. Use the completed stage for the other 13 builds. Their ELF installation steps shrink RPATHs with this `patchelf`, and GNU M4 uses this `bzip2` for extraction. The benchmark checks the actual paths and dependencies at each step.
+
+[Linux.nk](pkgs/Linux.nk) uses the build manifest to select the compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the stage-specific `PATH` are explicit in each native derivation; there is no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
+
+[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest, and `Src.gnum4` requires `bzip2`. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have ten nodes (the initial tool environment and three nodes each for bzip2, patchelf and the requested package).
 
 The permissions apply to operations constructed through this library. They are **not** a security boundary: an external process can use all the access provided by its sandbox. The filesystem primitives reject `..` and existing symlink components, but checks can race. Nix still provides isolation. See [tests/actions.nk](tests/actions.nk) and [tests/io.py](tests/io.py) for data separation, failure and concurrency tests.
 
@@ -243,20 +267,23 @@ python3 pkgs/bench.py            # build, smoke-test and measure warm operations
 python3 pkgs/bench.py --rebuild  # also recompile both sets, checking against stored outputs
 ```
 
-The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. The benchmark also times one add with an empty local index; this does not clear the Nix store. The upstream comparison imports the pinned nixpkgs expression and forces all 13 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
+The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. It measures `graph` with image caching disabled, cold and warm, then times an add with warm images and an empty registration index. None of these clears the Nix store. The upstream comparison imports the pinned nixpkgs expression and forces all 15 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
 
 For source timings the script first realizes all outputs and build dependencies (potentially a substantial download). It then runs `nix build --offline --rebuild` by derivation path with four jobs and three cores per job, once per set. This excludes evaluation, registration and downloads, and does not delete any store paths. Both sets use the same Nix executor. A difference in compilation time can reflect recipe differences and scheduling; it does not measure the speed of the language.
 
-Example local measurements at `9f18225` (before the typed process adapter) on a Ryzen 5 5600X with Nix 2.35.6, release CLI and nixpkgs `1e69be93f906`:
+Example local measurements for the 46-node native graph on a Ryzen 5 5600X with Nix 2.35.6, the release CLI and nixpkgs `1e69be93f906`:
 
 | Wall time | Naktam port | Upstream nixpkgs |
 | --- | ---: | ---: |
-| Produce all derivation paths | 471 ms | 372 ms |
-| Warm `ed` build including evaluation | 234 ms | 328 ms |
-| Warm store by derivation path, all 13 | 26 ms | 27 ms |
-| Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
+| Produce all derivation paths, warm index | 601 ms | 346 ms |
+| Warm `ed` build including evaluation | 376 ms | 317 ms |
+| Warm store by derivation path, all 15 | 25 ms | 26 ms |
 
-`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the tool environment and builder images (37 nodes). On an empty index the direct backend starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs the shared tool environment and the two downloads, builders and builds for `lzip` and `ed`, but none of the other packages.
+`check` took 226 ms. On the same 15-package graph, `graph` took 673 ms with `NAKTAM_IMAGE_CACHE=0` and 537 ms with warm images (20% less wall time). The first run in an empty image cache took 675 ms. With warm images and an empty registration index, `add` took 1.519 s. The two cold measurements are single runs; all timings are local observations, not performance guarantees.
+
+The evaluator borrows closure bodies from the checked program and shares records and contextual text. The checker projects known fields before reducing whole records, reuses computed literal text lists within a pass and handles concrete `Requires` goals without rebuilding each membership query. Neither the reduction cache nor proof assumptions cross from elaboration to core replay.
+
+On an empty index the direct backend starts one `nix derivation add` process per node, up to four concurrently. `build --output` inspects and registers only the selected dependency closure. In the catalog, `ed` evaluates 16 nodes instead of 46: the shared tool environment plus downloads, builders and builds for `bzip2`, `patchelf`, `lzip`, `gnused` and `ed`. Only five images reach the native compiler or its cache. `bzip2` alone evaluates four nodes and one image.
 
 The [registration index](crates/nix/src/hints.rs) stores only candidate `.drv` paths under `$XDG_CACHE_HOME/naktam` (default `~/.cache/naktam`). It is not a lockfile or a GC root. `add` and `build` still check and evaluate the graph, ask Nix for the candidate records in one batch, then compare every field with the newly rendered specifications in dependency order, accounting for output paths filled by Nix. Only exact matches skip registration. Even if a fixed-output download keeps its output path, a changed source URL changes its derivation and the downstream dependency edges. Missing, malformed or unavailable indexes fall back to normal registration. Removing the index is safe. `graph` and `emit` do not use it.
 
@@ -264,7 +291,7 @@ The [registration index](crates/nix/src/hints.rs) stores only candidate `.drv` p
 
 The parser has no keywords, including contextual declaration words. `module`, `import`, `as`, `export` and `rec` are ordinary identifiers. Files define modules, records describe their public interfaces, and the checker detects recursion. Prelude names and special operations still have their own binding rules.
 
-Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. `Bool.choose` in `Std.Bool` is an ordinary function, so it evaluates both arguments.
+Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. `Bool.choose` in `Std.Bool` is an ordinary function. Full evaluation (`eval`, `graph`, `emit`, `add`, `native`) evaluates both arguments, even though `build` can skip the unused one.
 
 ```haskell
 main = {
@@ -392,7 +419,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.C](Std/C.nk) | `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
-| [Std.Config](Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `probe` |
+| [Std.Config](Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `header`, `probe` |
 | [Std.ELF](Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
@@ -546,7 +573,7 @@ The packaged CLI includes a compatible `nix` on its search path. A Cargo-built C
 
 ## Trust boundary and limits
 
-Both backends consume the same verified graph. **No external proof assistant, generated verifier source or subprocess is used for checking.** `check`, `types`, `eval`, `graph` and `emit` do not call Nix. `add` registers derivations without building them.
+Both backends lower the same verified core; `build` can request a single export. **No external proof assistant, generated verifier source or subprocess is used for checking.** `check`, `types`, `eval`, `graph` and `emit` do not call Nix. `add` registers derivations without building them.
 
 [Verification](crates/verify/src/lib.rs) has two passes. The elaborator resolves names, infers arguments and discharges obligations. The [core rechecker](crates/verify/src/kernel.rs) starts again from the prelude and checks declarations in order, without the elaborator's inference solutions or local facts. It checks the actual [core terms](crates/core/src/term.rs), not the source expressions. Type annotations retained for lambdas and lists are checked, then ignored by the [evaluator](crates/eval/src/lib.rs).
 

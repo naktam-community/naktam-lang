@@ -771,3 +771,13 @@ main = {expr}"#
         );
     }
 }
+
+#[test]
+fn generated_headers_preserve_macro_values() {
+    let src = r#"!{ C = "Std/C.nk", Config = "Std/Config.nk" }
+main = Config.header [C.Define "ENABLED", C.DefineAs "EMPTY" "", C.DefineAs "SIZE" "(1 + 2)"]"#;
+    assert_eq!(
+        eval(src),
+        r##""#define ENABLED 1\n#define EMPTY \n#define SIZE (1 + 2)\n""##
+    );
+}

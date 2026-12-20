@@ -158,3 +158,63 @@ fn reusable_specs_and_overrides_preserve_context() {
         assert!(run(&s).is_err(), "{s}");
     }
 }
+
+#[test]
+fn shared_records_and_captured_bindings_survive_independent_updates() {
+    let src = r#"
+base = { name = "base", flags = ["cc"] }
+rename = (name : Text) => {
+  plan = override base { name = name };
+  (suffix : Text) => "${plan.name}:${suffix}"
+}
+main = {
+  a = rename "one";
+  b = rename "two";
+  [a "first", b "second", a "last", base.name]
+}"#;
+    assert_eq!(
+        eval(src),
+        r#"["one:first", "two:second", "one:last", "base"]"#
+    );
+}
+
+#[test]
+fn selected_graph_shares_bindings_and_skips_replaced_and_unrelated_recipes() {
+    use naktam_eval::{Part, Ref, selected_graph};
+    let program = checked(
+        r#"
+make = (label : Text) => drv { name = label, system = "x", builder = "x", args = [] }
+unused = make "unused"
+collection = (arg : Drv) => {
+  dep = make "dep";
+  left = { lib = dep, app = make "replaced" };
+  right = { app = drv { name = "app", system = "x", builder = left.lib.out,
+    args = [dep.out, left.lib.out], env = { LIB = dep.out } } };
+  insert "other" (make "other") (overlay left right)
+}
+main = {
+  pkgs = collection (make "arg");
+  merge pkgs { default = pkgs.app }
+}
+"#,
+    )
+    .unwrap();
+    let all = naktam_eval::graph(&program).unwrap();
+    assert_eq!(all.nodes.len(), 6);
+    for name in ["app", "default"] {
+        let graph = selected_graph(&program, name).unwrap();
+        assert_eq!(graph.outputs.len(), 1);
+        assert_eq!(graph.outputs[name], Ref::Node(1));
+        assert_eq!(graph.nodes.len(), 2);
+        assert_eq!(graph.nodes[0].name, "dep");
+        let app = &graph.nodes[1];
+        assert_eq!(app.name, "app");
+        let dep = vec![Part::Output(Ref::Node(0))];
+        assert_eq!(app.builder, dep);
+        assert_eq!(app.env["LIB"], dep);
+        assert_eq!(app.args, [dep.clone(), dep]);
+    }
+    let other = selected_graph(&program, "other").unwrap();
+    assert_eq!(other.nodes.len(), 1);
+    assert_eq!(other.nodes[0].name, "other");
+}

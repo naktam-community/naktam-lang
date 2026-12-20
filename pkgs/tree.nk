@@ -1,4 +1,4 @@
-!{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
+!{ Seed = "Seed.nk", S = "Stdenv.nk", Catalog = "Catalog.nk" }
 
--- Standalone entry: only Bash and the native stdenv are required.
-main = inputs => { default = S.output (S.buildNative (S.runtime (S.nativeTools inputs)) Catalog.tree) }
+-- Standalone entry: the two seed tools and just the tree recipe.
+main = inputs => { default = S.output (S.buildNative (Seed.build (S.nativeTools inputs)).stage Catalog.tree) }

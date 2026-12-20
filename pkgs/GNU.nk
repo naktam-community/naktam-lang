@@ -1,0 +1,141 @@
+!{
+  A = "Std/Action.nk", B = "Std/Build.nk", C = "Std/C.nk", Config = "Std/Config.nk",
+  F = "Std/File.nk", L = "Std/List.nk", P = "Std/Path.nk",
+  Linux = "Linux.nk", Native = "Native.nk", S = "Stdenv.nk",
+}
+
+-- Pinned GNU releases on x86_64 Linux/glibc. A module keeps its translation
+-- units together with their config switches, declarations and generated files.
+Module : Type
+Module = {
+  units : List Text, definitions : List C.Definition, declarations : Text,
+  generate : List A.Action, requires : List (Config.Requirement Linux.host),
+}
+moduleFor : List Text -> Module
+moduleFor = units => { units = units, definitions = [], declarations = "", generate = [], requires = [] }
+
+quoted = key => value => C.DefineAs key "\"${value}\""
+work = P.file P.work
+share = P.dir P.output "share"
+locale = P.dir share "locale"
+
+-- The releases include compiled gettext catalogs. The domain is the GNU
+-- program name, not necessarily the package key (e.g. sed, not gnused).
+catalogs : Text -> List Text -> List Native.Resource
+catalogs = domain => languages => L.map (lang => Native.Copy {
+  source = work "po/${lang}.gmo",
+  destination = P.file locale "${lang}/LC_MESSAGES/${domain}.mo",
+}) languages
+
+Documentation : Type
+Documentation = { manual : P.Path P.Work P.File, info : P.Path P.Work P.File, parts : List Text }
+documents : Text -> Documentation -> List Native.Resource
+documents = name => docs => {
+  info = P.dir share "info";
+  part = n => Native.Copy { source = work "doc/${name}.info-${n}", destination = P.file info "${name}.info-${n}" };
+  L.append [Native.Manual { source = docs.manual, destination = P.file share "man/man1/${name}.1" },
+    Native.Copy { source = docs.info, destination = P.file info "${name}.info" }] (L.map part docs.parts)
+}
+
+-- glibc wchar_t is a Unicode scalar representation, so gnulib's char32
+-- operations can use the wide-character API. Do not generate wrappers for
+-- hundreds of unrelated functions or replace the system headers wholesale.
+common = override (moduleFor ["progname", "version-etc", "version-etc-fsf", "xmalloc", "xalloc-die",
+  "exitfail", "localcharset", "quotearg"]) {
+  requires = [
+    { feature = Config.Function "libintl.h" "gettext", define = C.Define "HAVE_GETTEXT" },
+    { feature = Config.Function "locale.h" "setlocale", define = C.Define "HAVE_SETLOCALE" },
+    { feature = Config.Function "uchar.h" "mbrtoc32", define = C.Define "HAVE_UCHAR_H" },
+    { feature = Config.Function "stdlib.h" "reallocarray", define = C.Define "HAVE_REALLOCARRAY" },
+  ],
+  definitions = L.append (L.map C.Define ["STDC_HEADERS", "HAVE_C_BOOL", "HAVE_C_STATIC_ASSERT",
+    "HAVE_C_ALIGNASOF", "HAVE_INLINE", "HAVE___BUILTIN_EXPECT", "HAVE_UNISTD_H", "HAVE_STDLIB_H",
+    "HAVE_STRING_H", "HAVE_WCHAR_H", "HAVE_STDINT_H", "HAVE_WCTYPE_H", "HAVE_MBRTOWC", "HAVE_MBSINIT",
+    "HAVE_LANGINFO_H", "HAVE_LANGINFO_CODESET", "HAVE_NL_LANGINFO", "ENABLE_NLS",
+    "HAVE_DECL_PROGRAM_INVOCATION_NAME", "HAVE_DECL_PROGRAM_INVOCATION_SHORT_NAME", "HAVE_MALLOC_POSIX",
+    "HAVE_REALLOC_POSIX", "HAVE_MALLOC_0_NONNULL", "HAVE_FCNTL", "HAVE___FPENDING", "GNULIB_XALLOC",
+    "GNULIB_XALLOC_DIE", "SETLOCALE_NULL_ONE_MTSAFE", "SETLOCALE_NULL_ALL_MTSAFE", "AVOID_ANY_THREADS",
+    "HAVE_ALLOCA", "HAVE_ALLOCA_H", "HAVE_STDIO_EXT_H", "HAVE_ISWCNTRL", "HAVE_WORKING_MBRTOC32",
+    "HAVE_WORKING_C32RTOMB", "HAVE_WCRTOMB", "HAVE_ISWBLANK", "HAVE_TOWLOWER", "HAVE_WINT_T",
+    "HAVE_WCWIDTH", "HAVE_MBSTATE_T"]) [C.DefineAs "BITSIZEOF_WCHAR_T" "32", C.DefineAs "FLEXIBLE_ARRAY_MEMBER" ""],
+  declarations = """
+#include <stdarg.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <uchar.h>
+_Static_assert(sizeof(wchar_t) == sizeof(char32_t) && __WCHAR_MAX__ == 2147483647, "expected Linux wchar_t");
+#define _GL_ATTRIBUTE_SPEC_PRINTF_STANDARD __gnu_printf__
+#define _GL_ATTRIBUTE_SPEC_PRINTF_SYSTEM __printf__
+#define _GL_ATTRIBUTE_FORMAT_PRINTF_STANDARD(a,b) __attribute__((format(gnu_printf,a,b)))
+#define _GL_ARG_NONNULL(args) __attribute__((nonnull args))
+#define O_BINARY 0
+#define O_TEXT 0
+#define memeq(a,b,n) (memcmp((a),(b),(n)) == 0)
+#define streq(a,b) (strcmp((a),(b)) == 0)
+#define mbszero(p) memset((p),0,sizeof *(p))
+#define c32isprint iswprint
+#define c32iscntrl iswcntrl
+#define c32isalnum iswalnum
+#define c32isspace iswspace
+#define c32width wcwidth
+#define c32tolower towlower
+#define c32toupper towupper
+#define c32tob wctob
+""",
+  generate = [A.WriteWork (work "stdcountof.h") "#define _Countof(x) (sizeof(x) / sizeof((x)[0]))\n"],
+}
+
+properNames = override (moduleFor ["propername", "trim", "c-strcasecmp", "close-stream", "closeout",
+  "basename-lgpl", "striconv", "xstriconv", "mbsstr", "mbslen", "strnlen1", "malloca"]) {
+  requires = [{ feature = Config.Function "iconv.h" "iconv", define = C.Define "HAVE_ICONV" }],
+  definitions = [C.Define "GNULIB_DIRNAME", C.Define "GNULIB_CLOSE_STREAM", C.DefineAs "ICONV_CONST" ""],
+  declarations = """
+extern char *mbsstr (const char *, const char *);
+extern size_t mbslen (const char *);
+""",
+}
+
+Release : Type
+Release = {
+  name : Text, title : Text, template : P.Path P.Work P.File, directory : P.Path P.Work P.Directory,
+  main : Text, rest : List Text, modules : List Module, languages : List Text, docs : Documentation,
+}
+
+-- The template supplies the release's own compiler and attribute macros.
+-- Neutralize autoheader's placeholders, then include it under our definitions.
+configure : C.Compiler Linux.host -> Release -> Text -> List Module -> List A.Action
+configure = cc => spec => version => modules => {
+  name = spec.name;
+  title = spec.title;
+  metadata = [quoted "PACKAGE" name, quoted "PACKAGE_NAME" title, quoted "PACKAGE_TARNAME" name,
+    quoted "PACKAGE_VERSION" version, quoted "VERSION" version, quoted "PACKAGE_STRING" "${title} ${version}",
+    quoted "PACKAGE_BUGREPORT" "bug-${name}@gnu.org", quoted "PACKAGE_URL" "https://www.gnu.org/software/${name}/",
+    quoted "LOCALEDIR" (B.destination locale), C.DefineAs "GNULIB_LOCALEDIR" "LOCALEDIR"];
+  requirements = L.concat (L.map (m => m.requires) modules);
+  defs = L.concat [metadata, Config.definitions requirements, L.concat (L.map (m => m.definitions) modules)];
+  declarations = foldList (m => rest => "${m.declarations}\n${rest}") "" modules;
+  header = "#pragma once\n${Config.header defs}#include \"gnulib-config.h\"\n${declarations}";
+  L.concat [Config.probe cc requirements, [
+    A.Rewrite (F.Template spec.template (work "gnulib-config.h") [F.Change "#undef " "// #undef "]),
+    A.WriteWork (work "config.h") header, A.WriteWork (work "configmake.h") "#include <config.h>\n"],
+    L.concat (L.map (m => m.generate) modules)]
+}
+
+program : {key : Text} -> S.NativeSource S.Program key -> Release -> S.NativePlan key
+program = src => spec => {
+  modules = listCons common spec.modules;
+  cc = Linux.gcc (override C.defaults { standard = C.GNU23, definitions = [C.Define "_GNU_SOURCE"],
+    flags = ["-O2", "-I.", "-Ilib", "-I${P.render spec.directory}"] });
+  compile = dir => stem => C.compile cc (C.Unit dir stem);
+  local = compile spec.directory;
+  support = L.map (compile (P.dir P.work "lib")) (L.concat (L.map (m => m.units) modules));
+  path = P.executable spec.directory spec.name;
+  exe = C.link cc path (local spec.main) (L.append (L.map local spec.rest) support) [];
+  files = L.append (documents spec.name spec.docs) (catalogs spec.name spec.languages);
+  override (S.native src exe files) {
+    binaryName = spec.name, prepare = configure cc spec (S.version src) modules, checks = [Native.Version path],
+  }
+}
+
+{ Module = Module, moduleFor = moduleFor, properNames = properNames, quoted = quoted,
+  Release = Release, program = program, documents = documents, catalogs = catalogs }

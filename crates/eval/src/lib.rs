@@ -10,6 +10,7 @@ use naktam_verify::Verified;
 use num_bigint::BigUint;
 use serde::Serialize;
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, VecDeque},
     rc::Rc,
 };
@@ -40,29 +41,38 @@ pub struct Graph {
     pub nodes: Vec<Derivation>,
     pub outputs: BTreeMap<String, Ref>,
 }
-type Locals = BTreeMap<Id, Rc<Value>>;
-type Env = BTreeMap<String, Rc<Value>>;
+type Locals<'p> = BTreeMap<Id, Rc<Value<'p>>>;
+type Env<'p> = BTreeMap<String, Rc<Value<'p>>>;
+// Only bindings (globals, lambda parameters and record fields) can be
+// suspended. Evaluation and projection always return a forced value.
+#[derive(Debug)]
+enum Suspension<'p> {
+    Pending(Rc<Locals<'p>>, &'p T),
+    Ready(Value<'p>),
+}
 #[derive(Clone, Debug)]
-enum Value {
+enum Value<'p> {
+    Deferred(Rc<RefCell<Suspension<'p>>>),
     Nat(BigUint),
-    Str(ContextText),
+    Str(Rc<ContextText>),
     Image(Rc<Vec<u8>>, u32),
-    Seq(Rc<VecDeque<Value>>),
-    Rec(Env),
-    Closure(Rc<Locals>, T),
-    Implicit(Box<Value>),
-    Ctor(String, usize, Vec<Value>),
-    Builtin(String, Vec<Value>),
+    Seq(Rc<VecDeque<Value<'p>>>),
+    Rec(Rc<Env<'p>>),
+    // Borrow immutable code from Verified; applying a closure must not copy its body.
+    Closure(Rc<Locals<'p>>, &'p T),
+    Implicit(Box<Value<'p>>),
+    Ctor(String, usize, Vec<Value<'p>>),
+    Builtin(String, Vec<Value<'p>>),
     // Number of erased arguments before the payload (supports partial use).
     Transport(usize),
     Drv(Ref),
     Erased,
 }
 use Value::*;
-impl Value {
-    fn text(&self) -> Result<ContextText> {
+impl<'p> Value<'p> {
+    fn text(&self) -> Result<&ContextText> {
         match self {
-            Str(t) => Ok(t.clone()),
+            Str(t) => Ok(t),
             _ => bail!("expected Text"),
         }
     }
@@ -72,20 +82,9 @@ impl Value {
             let Part::Literal(s) = part else {
                 bail!("expected context-free text")
             };
-            out += &s
+            out += s
         }
         Ok(out)
-    }
-    fn field(&self, k: &str) -> Result<Value> {
-        match self {
-            Rec(r) => Ok(r
-                .get(k)
-                .with_context(|| format!("missing field {k}"))?
-                .as_ref()
-                .clone()),
-            Drv(d) if k == "out" => Ok(Str(vec![Part::Output(d.clone())])),
-            _ => bail!("cannot project {k}"),
-        }
     }
     fn show(&self) -> String {
         match self {
@@ -116,16 +115,17 @@ impl Value {
     }
 }
 #[derive(Default)]
-struct Machine {
-    globals: Env,
+struct Machine<'p> {
+    demand: bool,
+    globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
     recursors: BTreeMap<String, naktam_verify::Recursor>,
     nodes: Vec<Derivation>,
 }
-fn boolean(b: bool) -> Value {
+fn boolean<'p>(b: bool) -> Value<'p> {
     Ctor(if b { "True" } else { "False" }.into(), 0, vec![])
 }
-fn matches_pattern(p: &Pattern, x: &Value, bindings: &mut Vec<Value>) -> bool {
+fn matches_pattern<'p>(p: &Pattern, x: &Value<'p>, bindings: &mut Vec<Value<'p>>) -> bool {
     if !p.constructor {
         if p.name != "_" {
             bindings.push(x.clone());
@@ -144,13 +144,57 @@ fn matches_pattern(p: &Pattern, x: &Value, bindings: &mut Vec<Value>) -> bool {
         })
         && fields.next().is_none()
 }
-impl Machine {
+impl<'p> Machine<'p> {
+    fn bind(&mut self, env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
+        if !self.demand {
+            return self.eval(env, term);
+        }
+        // Forward an existing binding without building chains of indirections.
+        if let T::Local(id, name) = term {
+            return Ok(env
+                .get(id)
+                .with_context(|| format!("unbound core local {name}"))?
+                .as_ref()
+                .clone());
+        }
+        Ok(Deferred(Rc::new(RefCell::new(Suspension::Pending(
+            env.clone(),
+            term,
+        )))))
+    }
+    fn force(&mut self, value: &Value<'p>) -> Result<Value<'p>> {
+        let Deferred(cell) = value else {
+            return Ok(value.clone());
+        };
+        // Hold the borrow across evaluation to detect re-entry. Replacing
+        // Pending releases the captured locals and shares the resulting node.
+        let mut state = cell.try_borrow_mut().context("recursive binding")?;
+        match &*state {
+            Suspension::Ready(v) => Ok(v.clone()),
+            Suspension::Pending(env, term) => {
+                let v = self.eval(env, term)?;
+                *state = Suspension::Ready(v.clone());
+                Ok(v)
+            }
+        }
+    }
+    fn optional_field(&mut self, v: &Value<'p>, k: &str) -> Result<Option<Value<'p>>> {
+        match v {
+            Rec(r) => r.get(k).map(|field| self.force(field)).transpose(),
+            Drv(d) if k == "out" => Ok(Some(Str(Rc::new(vec![Part::Output(d.clone())])))),
+            _ => bail!("cannot project {k}"),
+        }
+    }
+    fn field(&mut self, v: &Value<'p>, k: &str) -> Result<Value<'p>> {
+        self.optional_field(v, k)?
+            .with_context(|| format!("missing field {k}"))
+    }
     fn eliminate(
         &mut self,
         rec: &naktam_verify::Recursor,
-        handlers: &[Value],
-        value: Value,
-    ) -> Result<Value> {
+        handlers: &[Value<'p>],
+        value: Value<'p>,
+    ) -> Result<Value<'p>> {
         let Ctor(k, 0, fields) = value else {
             bail!("recursor expects a constructor")
         };
@@ -184,21 +228,20 @@ impl Machine {
         }
         Ok(handler)
     }
-    fn apply(&mut self, f: Value, x: Value) -> Result<Value> {
+    fn apply(&mut self, f: Value<'p>, x: Value<'p>) -> Result<Value<'p>> {
         match f {
             Transport(0) => Ok(x),
             Transport(n) => Ok(Transport(n - 1)),
-            Closure(env, e) => match e {
+            Closure(mut env, e) => match e {
                 T::Lam(id, _, body) => {
-                    let mut scope = (*env).clone();
-                    scope.insert(id, Rc::new(x));
-                    self.eval(&scope, &body)
+                    Rc::make_mut(&mut env).insert(*id, Rc::new(x));
+                    self.eval(&env, body)
                 }
                 T::Case(arms) => {
                     for (pat, rhs) in arms {
                         let mut bindings = vec![];
-                        if matches_pattern(&pat, &x, &mut bindings) {
-                            let mut result = self.eval(&env, &rhs)?;
+                        if matches_pattern(pat, &x, &mut bindings) {
+                            let mut result = self.eval(&env, rhs)?;
                             for v in bindings {
                                 result = self.apply(result, v)?
                             }
@@ -234,26 +277,32 @@ impl Machine {
                     return self.eliminate(&rec, &args[rec.implicit..end], value);
                 }
                 match (n.as_str(), args.as_slice()) {
-                    ("linuxX86_64", [arity, functions]) => native::compile(arity, functions),
+                    ("linuxX86_64", [arity, functions]) => native::compile(self, arity, functions),
                     ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
                     ("drv" | "package", [r]) => {
-                        let Seq(vs) = r.field("args")? else {
+                        let Seq(vs) = self.field(r, "args")? else {
                             bail!("expected args list")
                         };
-                        let env = if let Ok(Rec(vars)) = r.field("env") {
+                        let env = if let Some(Rec(vars)) = self.optional_field(r, "env")? {
                             vars.iter()
-                                .map(|(k, v)| Ok((k.clone(), v.text()?)))
+                                .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
                                 .collect::<Result<_>>()?
                         } else {
                             BTreeMap::new()
                         };
                         let d = Derivation {
-                            sha256: r.field("sha256").ok().map(|v| v.plain()).transpose()?,
+                            sha256: self
+                                .optional_field(r, "sha256")?
+                                .map(|v| v.plain())
+                                .transpose()?,
                             env,
-                            name: r.field("name")?.plain()?,
-                            system: r.field("system")?.plain()?,
-                            builder: r.field("builder")?.text()?,
-                            args: vs.iter().map(Value::text).collect::<Result<_>>()?,
+                            name: self.field(r, "name")?.plain()?,
+                            system: self.field(r, "system")?.plain()?,
+                            builder: self.field(r, "builder")?.text()?.clone(),
+                            args: vs
+                                .iter()
+                                .map(|v| v.text().cloned())
+                                .collect::<Result<_>>()?,
                         };
                         let index = self.nodes.len();
                         self.nodes.push(d);
@@ -267,12 +316,12 @@ impl Machine {
                     ("==" | "!=", [a, b]) => Ok(boolean(equal(a, b)? == (n == "=="))),
                     ("#lookup", [r, k]) => {
                         let mut fields = vec![Implicit(Box::new(Erased))];
-                        match r.field(&k.plain()?) {
-                            Ok(v) => {
+                        match self.optional_field(r, &k.plain()?)? {
+                            Some(v) => {
                                 fields.push(v);
                                 Ok(Ctor("Some".into(), 0, fields))
                             }
-                            Err(_) => Ok(Ctor("None".into(), 0, fields)),
+                            None => Ok(Ctor("None".into(), 0, fields)),
                         }
                     }
                     ("fst" | "snd", [Ctor(c, 0, parts)]) if c == "Pair" && parts.len() == 2 => {
@@ -283,20 +332,20 @@ impl Machine {
                         Ok(Nat(a / b))
                     }
                     ("insert", [k, v, Rec(r)]) => {
-                        let mut t = r.clone();
+                        let mut t = r.as_ref().clone();
                         ensure!(
                             t.insert(k.plain()?, Rc::new(v.clone())).is_none(),
                             "field already exists"
                         );
-                        Ok(Rec(t))
+                        Ok(Rec(Rc::new(t)))
                     }
                     ("overlay" | "merge" | "override", [Rec(a), Rec(b)]) => {
-                        let mut r = a.clone();
-                        for (k, v) in b {
-                            let old = r.insert(k.clone(), v.clone());
+                        let mut fields = a.as_ref().clone();
+                        for (k, v) in b.iter() {
+                            let old = fields.insert(k.clone(), v.clone());
                             ensure!(n != "merge" || old.is_none(), "duplicate field {k}")
                         }
-                        Ok(Rec(r))
+                        Ok(Rec(Rc::new(fields)))
                     }
                     ("foldList", [_, _, f, z, Seq(xs)]) => {
                         let mut acc = z.clone();
@@ -324,18 +373,18 @@ impl Machine {
         }
     }
     // Execute the elaborated core, including inferred indices, not the untyped AST.
-    fn eval(&mut self, env: &Locals, t: &T) -> Result<Value> {
+    fn eval(&mut self, env: &Rc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
         Ok(match t {
-            T::Local(i, n) => env
-                .get(i)
-                .with_context(|| format!("unbound core local {n}"))?
-                .as_ref()
-                .clone(),
+            T::Local(i, n) => self.force(
+                env.get(i)
+                    .with_context(|| format!("unbound core local {n}"))?,
+            )?,
             T::Meta(_) => bail!("unresolved metavariable in checked term"),
             T::Ann(x, _) => self.eval(env, x)?,
             T::Const(n) => {
-                if let Some(value) = self.globals.get(n) {
-                    value.as_ref().clone()
+                if let Some(value) = self.globals.get(n).cloned() {
+                    self.force(&value)
+                        .with_context(|| format!("evaluating {n}"))?
                 } else if let Some(layout) = self.layouts.get(n) {
                     Ctor(n.clone(), layout.len(), vec![])
                 } else if n == "Pair" {
@@ -374,13 +423,13 @@ impl Machine {
                     Erased
                 }
             }
-            T::Lam(..) | T::Case(_) => Closure(Rc::new(env.clone()), t.clone()),
+            T::Lam(..) | T::Case(_) => Closure(env.clone(), t),
             T::App(f, xs) if matches!(&**f,T::Const(n) if n=="#concat") => {
                 let mut parts = vec![];
                 for x in xs {
-                    parts.extend(self.eval(env, x)?.text()?)
+                    parts.extend(self.eval(env, x)?.text()?.iter().cloned())
                 }
-                Str(parts)
+                Str(Rc::new(parts))
             }
             T::App(f, xs) => {
                 let mut value = self.eval(env, f)?;
@@ -392,6 +441,13 @@ impl Machine {
                     // must not add a graph node just because it was inferred.
                     let arg = if matches!(value, Transport(1..)) {
                         Erased
+                    } else if self.demand
+                        && (matches!(value, Closure(_, T::Lam(..)))
+                            || matches!(&value, Builtin(n, args) if n == "insert" && args.len() == 1))
+                    {
+                        // Semicolon blocks elaborate to lambda applications. The
+                        // payload of insert is a field, just like a record literal.
+                        self.bind(env, x)?
                     } else {
                         self.eval(env, x)?
                     };
@@ -400,52 +456,53 @@ impl Machine {
                 value
             }
             T::Nat(n) => Nat(n.clone()),
-            T::Text(s) => Str(vec![Part::Literal(s.clone())]),
+            T::Text(s) => Str(Rc::new(vec![Part::Literal(s.clone())])),
             T::List(xs) => Seq(Rc::new(
                 xs.iter()
                     .map(|x| self.eval(env, x))
                     .collect::<Result<_>>()?,
             )),
-            T::Record(fs) => Rec(fs
-                .iter()
-                .map(|(k, v)| Ok((k.clone(), Rc::new(self.eval(env, v)?))))
-                .collect::<Result<_>>()?),
-            T::Proj(v, k) => self.eval(env, v)?.field(k)?,
+            T::Record(fs) => Rec(Rc::new(
+                fs.iter()
+                    .map(|(k, v)| Ok((k.clone(), Rc::new(self.bind(env, v)?))))
+                    .collect::<Result<_>>()?,
+            )),
+            T::Proj(v, k) => {
+                let r = self.eval(env, v)?;
+                self.field(&r, k)?
+            }
             T::Pi(..) | T::Row(_) => Erased,
         })
     }
-    fn run(&mut self, verified: &Verified) -> Result<Value> {
+    fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
         let p = verified.program();
         self.layouts = verified.layouts().clone();
         self.recursors = verified.recursors().clone();
-        let env = Locals::new();
+        let env = Rc::new(Locals::new());
         for item in &p.items {
             if let ItemKind::Def(n, _) = &item.kind {
                 let x = self
-                    .eval(&env, &verified.definitions()[n])
+                    .bind(&env, &verified.definitions()[n])
                     .with_context(|| format!("evaluating {n}"))?;
                 self.globals.insert(n.clone(), Rc::new(x));
             }
         }
         if let Some(entry) = verified.entry() {
-            let inputs = Rec(p
-                .keys
-                .iter()
-                .map(|n| (n.clone(), Rc::new(Drv(Ref::Input(n.clone())))))
-                .collect());
+            let inputs = Rec(Rc::new(
+                p.keys
+                    .iter()
+                    .map(|n| (n.clone(), Rc::new(Drv(Ref::Input(n.clone())))))
+                    .collect(),
+            ));
             self.globals.insert("#inputs".into(), Rc::new(inputs));
             self.eval(&env, entry)
         } else {
-            Ok(self
-                .globals
-                .get("main")
-                .context("missing main")?
-                .as_ref()
-                .clone())
+            let main = self.globals.get("main").context("missing main")?.clone();
+            self.force(&main)
         }
     }
 }
-fn equal(a: &Value, b: &Value) -> Result<bool> {
+fn equal<'p>(a: &Value<'p>, b: &Value<'p>) -> Result<bool> {
     Ok(match (a, b) {
         (Implicit(_), Implicit(_)) => true,
         (Nat(x), Nat(y)) => x == y,
@@ -456,9 +513,9 @@ fn equal(a: &Value, b: &Value) -> Result<bool> {
         _ => bail!("unsupported computational equality"),
     })
 }
-fn equal_items<'a>(
-    xs: impl ExactSizeIterator<Item = &'a Value>,
-    ys: impl ExactSizeIterator<Item = &'a Value>,
+fn equal_items<'a, 'p: 'a>(
+    xs: impl ExactSizeIterator<Item = &'a Value<'p>>,
+    ys: impl ExactSizeIterator<Item = &'a Value<'p>>,
 ) -> Result<bool> {
     if xs.len() != ys.len() {
         return Ok(false);
@@ -474,21 +531,56 @@ pub fn evaluate(program: &Verified) -> Result<String> {
     Ok(Machine::default().run(program)?.show())
 }
 pub fn graph(program: &Verified) -> Result<Graph> {
-    let mut m = Machine::default();
+    graph_for(program, None)
+}
+/// Evaluate one export, sharing dependencies but not forcing sibling recipes.
+pub fn selected_graph(program: &Verified, output: &str) -> Result<Graph> {
+    graph_for(program, Some(output))
+}
+fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
+    let mut m = Machine {
+        demand: output.is_some(),
+        ..Machine::default()
+    };
     let Rec(r) = m.run(program)? else {
         bail!("main must return a record of derivations")
     };
-    let outputs = r
-        .iter()
-        .map(|(k, v)| {
-            let Drv(d) = v.as_ref() else {
-                bail!("{k} is not a derivation")
-            };
-            Ok((k.clone(), d.clone()))
-        })
-        .collect::<Result<_>>()?;
+    if let Some(name) = output {
+        ensure!(!r.is_empty(), "empty package collection");
+        ensure!(
+            r.contains_key(name),
+            "unknown output `{name}`; choose --output from: {}",
+            r.keys().cloned().collect::<Vec<_>>().join(", ")
+        );
+    }
+    let mut outputs = BTreeMap::new();
+    for (k, v) in r.iter() {
+        let selected = output.is_none_or(|name| name == k);
+        // Still reject a mixed record of derivations and other values. If
+        // normalization left a field type undecided, check it at runtime.
+        if !selected && known_derivation(program, k) {
+            continue;
+        }
+        let Drv(d) = m.force(v)? else {
+            bail!("{k} is not a derivation")
+        };
+        if selected {
+            outputs.insert(k.clone(), d);
+        }
+    }
     Ok(Graph {
         nodes: m.nodes,
         outputs,
     })
+}
+
+fn known_derivation(program: &Verified, key: &str) -> bool {
+    match program.entry_type().map(T::named) {
+        Some(("Packages", [_])) => true,
+        Some(("KnownMap", [ty, _])) => ty.named() == ("Drv", &[]),
+        Some(("Record", [T::Row(fields)])) => {
+            fields.get(key).is_some_and(|ty| ty.named() == ("Drv", &[]))
+        }
+        _ => false,
+    }
 }

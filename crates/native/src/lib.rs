@@ -3,16 +3,20 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 
+#[cfg(unix)]
+mod cache;
 mod elf;
 mod lower;
 mod x86_64;
 
+#[derive(serde::Serialize)]
 pub struct Function {
     pub name: String,
     pub params: Vec<String>,
     pub body: Vec<Op>,
 }
 
+#[derive(serde::Serialize)]
 pub enum Op {
     Const(u64),
     Data(String),
@@ -180,7 +184,7 @@ fn validate(f: &Function, functions: &BTreeMap<&str, &Function>, arity: u32) -> 
     Ok(())
 }
 
-pub fn compile(program: &[Function], arity: u32) -> Result<Vec<u8>> {
+fn checked(program: &[Function], arity: u32) -> Result<BTreeMap<&str, &Function>> {
     let functions: BTreeMap<_, _> = program.iter().map(|f| (f.name.as_str(), f)).collect();
     ensure!(
         functions.len() == program.len(),
@@ -197,7 +201,23 @@ pub fn compile(program: &[Function], arity: u32) -> Result<Vec<u8>> {
     for f in program {
         validate(f, &functions, arity).with_context(|| format!("in native function {}", f.name))?;
     }
-    Ok(elf::executable(x86_64::emit(&functions)?))
+    Ok(functions)
+}
+
+pub fn compile(program: &[Function], arity: u32) -> Result<Vec<u8>> {
+    Ok(elf::executable(x86_64::emit(&checked(program, arity)?)?))
+}
+
+/// Only code generation is cacheable. Validate even the unused functions on
+/// every invocation, and never use an entry to supply the runtime arguments.
+pub fn compile_cached(program: &[Function], arity: u32) -> Result<Vec<u8>> {
+    let functions = checked(program, arity)?;
+    let emit = || Ok(elf::executable(x86_64::emit(&functions)?));
+    #[cfg(unix)]
+    if let Some(cache) = cache::Entry::open(&functions, arity) {
+        return cache.get_or_compile(emit);
+    }
+    emit()
 }
 
 #[cfg(test)]

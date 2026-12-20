@@ -7,12 +7,14 @@ use naktam_core::term::Fields;
 
 pub(super) struct Kernel {
     env: Checker,
+    entry_type: Option<Term>,
 }
 
 #[derive(Debug)]
 pub(super) struct Executable {
     pub(super) definitions: BTreeMap<String, Term>,
     pub(super) entry: Option<Term>,
+    pub(super) entry_type: Option<Term>,
     pub(super) recursors: BTreeMap<String, Recursor>,
     pub(super) layouts: BTreeMap<String, Vec<bool>>,
 }
@@ -21,6 +23,7 @@ impl Kernel {
     pub(super) fn new(prelude: &Checker) -> Self {
         Self {
             env: prelude.prelude_context(),
+            entry_type: None,
         }
     }
 
@@ -49,6 +52,7 @@ impl Kernel {
         Ok(Executable {
             definitions: self.env.defs,
             entry: self.env.entry,
+            entry_type: self.entry_type,
             recursors: self.env.recursors,
             layouts,
         })
@@ -134,7 +138,7 @@ impl Kernel {
                 }
                 self.env.defs.insert(n.clone(), body.clone());
                 if n == "main" {
-                    self.entry(ty, core.entry.as_ref(), keys)?;
+                    self.entry_type = Some(self.entry(ty, core.entry.as_ref(), keys)?);
                     self.env.entry = core.entry.clone();
                 }
             }
@@ -156,11 +160,11 @@ impl Kernel {
         Ok(())
     }
 
-    fn entry(&mut self, ty: &Term, entry: Option<&Term>, keys: &[String]) -> Checked<()> {
+    fn entry(&mut self, ty: &Term, entry: Option<&Term>, keys: &[String]) -> Checked<Term> {
         let mut ty = self.env.nf(ty);
         if !matches!(ty, Pi(..)) {
             ensure!(entry.is_none(), "unexpected entry application");
-            return Ok(());
+            return Ok(ty);
         }
         let (head, args) = entry.context("missing entry application")?.named();
         ensure!(head == "main", "wrong entry function");
@@ -183,7 +187,7 @@ impl Kernel {
             supplied && !matches!(ty, Pi(Mode::Implicit | Mode::Evidence, ..)),
             "incomplete entry"
         );
-        Ok(())
+        Ok(ty)
     }
 
     fn convert(&self, got: &Term, want: &Term) -> Checked<()> {

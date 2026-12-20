@@ -7,3 +7,10 @@ edition = "2024"
 anyhow.workspace = true
 cranelift-codegen = { version = "0.138", default-features = false, features = ["std", "x86"] }
 cranelift-frontend = "0.138"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }

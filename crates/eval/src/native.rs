@@ -4,8 +4,8 @@ use naktam_native::{Function, Op};
 use naktam_verify::Verified;
 use std::{collections::VecDeque, fmt::Write, rc::Rc};
 
-impl Value {
-    fn seq(&self) -> Result<&VecDeque<Value>> {
+impl<'p> Value<'p> {
+    fn seq(&self) -> Result<&VecDeque<Value<'p>>> {
         let Value::Seq(items) = self else {
             bail!("expected native list")
         };
@@ -21,31 +21,35 @@ impl Value {
 
 // Only context-free text enters the executable. In particular a derivation
 // reference cannot silently lose its store dependency in a data literal.
-pub(super) fn compile(arity: &Value, functions: &Value) -> Result<Value> {
+pub(super) fn compile<'p>(
+    m: &mut Machine<'p>,
+    arity: &Value<'p>,
+    functions: &Value<'p>,
+) -> Result<Value<'p>> {
     let program = functions
         .seq()?
         .iter()
         .map(|f| {
-            let params = f
-                .field("params")?
+            let params = m
+                .field(f, "params")?
                 .seq()?
                 .iter()
                 .map(Value::plain)
                 .collect::<Result<_>>()?;
-            let body = f
-                .field("body")?
+            let body = m
+                .field(f, "body")?
                 .seq()?
                 .iter()
                 .map(|op| {
                     Op::decode(
-                        &op.field("op")?.plain()?,
-                        op.field("name")?.plain()?,
-                        op.field("value")?.word()?,
+                        &m.field(op, "op")?.plain()?,
+                        m.field(op, "name")?.plain()?,
+                        m.field(op, "value")?.word()?,
                     )
                 })
                 .collect::<Result<_>>()?;
             Ok(Function {
-                name: f.field("name")?.plain()?,
+                name: m.field(f, "name")?.plain()?,
                 params,
                 body,
             })
@@ -53,14 +57,14 @@ pub(super) fn compile(arity: &Value, functions: &Value) -> Result<Value> {
         .collect::<Result<Vec<_>>>()?;
     let arity = arity.word()?.try_into()?;
     Ok(Value::Image(
-        Rc::new(naktam_native::compile(&program, arity)?),
+        Rc::new(naktam_native::compile_cached(&program, arity)?),
         arity,
     ))
 }
 
 // Nix argv is NUL-free. Keep each string well below Linux's per-argument
 // limit and use only fixed-width byte escapes, never evaluated shell code.
-pub(super) fn chunks(image: &[u8]) -> Value {
+pub(super) fn chunks<'p>(image: &[u8]) -> Value<'p> {
     Value::Seq(Rc::new(
         image
             .chunks(16384)
@@ -69,7 +73,7 @@ pub(super) fn chunks(image: &[u8]) -> Value {
                 for b in chunk {
                     write!(&mut text, "\\x{b:02x}").unwrap();
                 }
-                Value::Str(vec![super::Part::Literal(text)])
+                Value::Str(Rc::new(vec![super::Part::Literal(text)]))
             })
             .collect(),
     ))
@@ -78,15 +82,16 @@ pub(super) fn chunks(image: &[u8]) -> Value {
 /// Return a freestanding program and its literal arguments, without executing
 /// it. Programs referring to store outputs belong in a derivation instead.
 pub fn executable(verified: &Verified) -> Result<(Vec<u8>, Vec<String>)> {
-    let result = Machine::default().run(verified)?;
-    let Value::Image(image, arity) = result
-        .field("image")
+    let mut m = Machine::default();
+    let result = m.run(verified)?;
+    let Value::Image(image, arity) = m
+        .field(&result, "image")
         .context("expected a compiled native program")?
     else {
         bail!("expected a NativeImage")
     };
-    let args: Vec<String> = result
-        .field("args")?
+    let args: Vec<String> = m
+        .field(&result, "args")?
         .seq()?
         .iter()
         .map(Value::plain)

@@ -29,6 +29,16 @@ Requirement = target => { feature : Feature target, define : C.Definition }
 definitions : {target : T.Platform} -> List (Requirement target) -> List C.Definition
 definitions = requirements => L.map (r => r.define) requirements
 
+-- Keep -D and generated header definitions consistent, including a bare -D.
+header : List C.Definition -> Text
+header = defs => {
+  line : C.Definition -> Text = \{
+    C.Define name => "#define ${name} 1\n";
+    C.DefineAs name value => "#define ${name} ${value}\n";
+  };
+  foldList (d => rest => "${line d}${rest}") "" defs
+}
+
 probe : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List A.Action
 probe = cc => requirements => {
   file = P.file P.work "naktam-probe.c";
@@ -38,5 +48,5 @@ probe = cc => requirements => {
 
 {
   Feature = Feature, Requirement = Requirement, Header = Header, Function = Function,
-  SSE2 = SSE2, Neon = Neon, definitions = definitions, probe = probe,
+  SSE2 = SSE2, Neon = Neon, definitions = definitions, header = header, probe = probe,
 }

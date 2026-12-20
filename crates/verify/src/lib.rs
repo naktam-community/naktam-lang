@@ -15,7 +15,7 @@ use naktam_core::{
     term::{Id, Term, arrow, c, call},
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
 };
 
@@ -69,6 +69,10 @@ impl Verified {
     pub fn entry(&self) -> Option<&Term> {
         self.core.entry.as_ref()
     }
+    /// Result type after the kernel checked the entry application, if any.
+    pub fn entry_type(&self) -> Option<&Term> {
+        self.core.entry_type.as_ref()
+    }
     pub fn definitions(&self) -> &BTreeMap<String, Term> {
         &self.core.definitions
     }
@@ -90,6 +94,8 @@ struct Checker {
     globals: BTreeMap<String, Binding>,
     locals: Vec<Binding>,
     defs: BTreeMap<String, Term>,
+    // Per pass: the kernel never imports the elaborator's reductions.
+    text_lists: RefCell<BTreeMap<String, Term>>,
     signatures: BTreeMap<String, Term>,
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,

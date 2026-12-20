@@ -1,17 +1,17 @@
 !{
-  Linux = "Linux.nk",
+  Linux = "Linux.nk", Seed = "Seed.nk",
   Xx = "XxhashRecipe.nk", Deflate = "DeflateRecipe.nk",
   Png = "PngRecipe.nk", Vorbis = "VorbisRecipe.nk", Ogg = "OggRecipe.nk", Zlib = "ZlibRecipe.nk",
   C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
-  S = "Stdenv.nk", P = "Phases.nk", Src = "Sources.nk",
-  Path = "Std/Path.nk", File = "Std/File.nk",
+  S = "Stdenv.nk", GNU = "GNU.nk", Recipes = "GNURecipes.nk", Src = "Sources.nk",
+  Path = "Std/Path.nk",
 }
 
 -- Plans are ordinary values. Recipes needing another package take that
 -- specific artifact rather than a store path or an untyped package set.
-hello = override (S.plan Src.hello) {
-  parallel = True, checks = S.TestVersion (Path.bin Path.output "hello"),
-}
+hello = Recipes.hello
+gnused = Recipes.gnused
+gnum4 = Recipes.gnum4
 
 -- The Linux translation units in upstream link order. No Makefile is run.
 tree = {
@@ -45,33 +45,16 @@ which = {
   });
   compile = stem => C.compile cc (C.Unit Path.work stem);
   exe = C.link cc (Path.executable Path.work "which") (compile "bash") [compile "which", compile "tilde"] [];
-  share = Path.dir Path.output "share";
-  doc = name => dir => { source = Path.file Path.work name, destination = Path.file dir name };
-  S.native src exe [
-    Native.Manual (doc "which.1" (Path.dir (Path.dir share "man") "man1")),
-    Native.Copy (doc "which.info" (Path.dir share "info")),
-  ]
-}
-
--- Use the release's man page instead of regenerating it with Perl.
-gnused = override (S.plan Src.gnused) {
-  edits = [File.Replace (Path.file Path.work "Makefile.in") "doc/sed.1: sed/sed$(EXEEXT) .version $(srcdir)/doc/sed.x" "doc/sed.1:"],
-}
-
-gnum4 = (bash : Path.Path Path.Store Path.Executable) => override (S.plan Src.gnum4) {
-  parallel = True,
-  edits = [File.Replace (Path.file (Path.dir Path.work "build-aux") "config.guess") "/usr/bin/uname" "uname"],
-  backend = P.Configure ["--with-syscmd-shell=${Path.render bash}"] [],
-  cflags = ["-Wno-error=format-security"],
+  S.native src exe (GNU.documents "which" {
+    manual = Path.file Path.work "which.1", info = Path.file Path.work "which.info", parts = [],
+  })
 }
 
 -- Both releases ship the same test harness interface and documentation layout.
 man1 = Path.dir (Path.dir (Path.dir Path.output "share") "man") "man1"
 docs = (name : Text) => {
   doc = Path.dir Path.work "doc";
-  info = Path.dir (Path.dir Path.output "share") "info";
-  [Native.Manual { source = Path.file doc "${name}.1", destination = Path.file man1 "${name}.1" },
-   Native.Copy { source = Path.file doc "${name}.info", destination = Path.file info "${name}.info" }]
+  GNU.documents name { manual = Path.file doc "${name}.1", info = Path.file doc "${name}.info", parts = [] }
 }
 
 tests = Path.dir Path.work "testsuite"
@@ -92,7 +75,7 @@ lzip = {
   override (S.native src exe (docs "lzip")) { checks = [check] }
 }
 
-ed = (lzip : S.Artifact S.Program "lzip") => {
+ed = (lzip : S.Artifact S.Program "lzip") => (sed : S.Artifact S.Program "gnused") => {
   src = S.nativeSource (Src.ed lzip);
   v = S.version src;
   opts = override C.defaults { standard = C.GNU23, flags = ["-Wall", "-W", "-O2"] };
@@ -104,7 +87,8 @@ ed = (lzip : S.Artifact S.Program "lzip") => {
   exe = C.link cc (Path.executable Path.work "ed") (compile "buffer") rest [];
   files = L.append (docs "ed") [Native.Script (Path.file Path.work "red.in") (Path.bin Path.output "red"),
     Native.Symlink (Path.file man1 "ed.1.gz") (Path.file man1 "red.1.gz")];
-  check = Native.check ["cat", "cmp", "cp", "date", "grep", "mkdir", "mv", "rm", "sed", "sort", "touch", "wc"]
+  check = Native.checkUsing (Path.dir (Path.store (S.output sed)) "bin")
+    ["cat", "cmp", "cp", "date", "grep", "mkdir", "mv", "rm", "sort", "touch", "wc"]
     suite [Path.render tests, v];
   override (S.native src exe files) { checks = [check] }
 }
@@ -114,20 +98,23 @@ zlib = Zlib.plan
 xxhash = Xx.plan
 libogg = Ogg.plan
 
--- All recipes now use the same two bootstrap tools.
+-- Share one tool environment across the complete native catalog.
 build = (tools : S.NativeTools) => {
-  runtime = S.runtime tools;
+  seed = Seed.build tools;
+  runtime = seed.stage;
   lzipPkg = S.buildNative runtime lzip;
+  sedPkg = S.buildNative runtime gnused;
   zlibPkg = S.buildLibrary runtime zlib;
   ogg = S.buildLibrary runtime libogg;
   {
-    hello = S.output (S.build tools hello),
+    bzip2 = S.output seed.bzip2, patchelf = S.output seed.patchelf,
+    hello = S.output (S.buildNative runtime hello),
     tree = S.output (S.buildNative runtime tree),
     which = S.output (S.buildNative runtime which),
-    gnused = S.output (S.build tools gnused),
-    gnum4 = S.output (S.build tools (gnum4 tools.bash)),
+    gnused = S.output sedPkg,
+    gnum4 = S.output (S.buildNative runtime (gnum4 tools.bash)),
     lzip = S.output lzipPkg,
-    ed = S.output (S.buildNative runtime (ed lzipPkg)),
+    ed = S.output (S.buildNative runtime (ed lzipPkg sedPkg)),
     zlib = S.output (S.artifact zlibPkg),
     libpng = S.output (S.artifact (S.buildLibrary runtime (Png.plan zlibPkg))),
     libogg = S.output (S.artifact ogg),

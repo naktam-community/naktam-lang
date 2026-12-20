@@ -1,6 +1,6 @@
-!{ S = "Stdenv.nk", Zlib = "ZlibRecipe.nk" }
+!{ Seed = "Seed.nk", S = "Stdenv.nk", Zlib = "ZlibRecipe.nk" }
 
 main = inputs => {
-  pkg = S.buildLibrary (S.runtime (S.nativeTools inputs)) Zlib.plan;
+  pkg = S.buildLibrary (Seed.build (S.nativeTools inputs)).stage Zlib.plan;
   { default = S.output (S.artifact pkg) }
 }

@@ -34,7 +34,10 @@ fn valid_sha256(hash: &str) -> bool {
 }
 
 pub fn lower(program: &Verified) -> Result<Graph> {
-    let g = naktam_eval::graph(program)?;
+    validate(program, naktam_eval::graph(program)?)
+}
+
+fn validate(program: &Verified, g: Graph) -> Result<Graph> {
     ensure!(!g.outputs.is_empty(), "empty package collection");
     for (i, d) in g.nodes.iter().enumerate() {
         ensure!(
@@ -161,13 +164,7 @@ pub fn register(
 
 /// Realize one exported derivation by store path, without evaluating Nix code.
 pub fn build(program: &Verified, paths: BTreeMap<String, String>, output: &str) -> Result<()> {
-    let mut graph = lower(program)?;
-    ensure!(
-        graph.outputs.contains_key(output),
-        "unknown output `{output}`; choose --output from: {}",
-        graph.outputs.keys().cloned().collect::<Vec<_>>().join(", ")
-    );
-    graph.outputs.retain(|name, _| name == output);
+    let graph = validate(program, naktam_eval::selected_graph(program, output)?)?;
     let drvs = register_graph(graph, &program.program().keys, paths)?;
     let status = Command::new("nix")
         .args([

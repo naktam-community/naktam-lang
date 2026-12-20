@@ -1,4 +1,4 @@
--- Compatibility entry: the entire catalog now uses just Bash and stdenv.
+-- Compatibility entry for the same native catalog and bootstrap providers.
 !{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
 
 main = inputs => {
