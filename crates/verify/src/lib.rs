@@ -185,15 +185,7 @@ impl Checker {
         let evidence = evidence
             || matches!(
                 self.nf(&ty).named().0,
-                "=" | ">"
-                    | "<"
-                    | ">="
-                    | "<="
-                    | "Member"
-                    | "Requires"
-                    | "HasField"
-                    | "Missing"
-                    | "All"
+                "=" | ">" | "<" | ">=" | "<=" | "Member" | "HasField" | "Missing" | "All"
             );
         self.locals.push(Binding {
             name: n.into(),

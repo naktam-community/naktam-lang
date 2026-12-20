@@ -9,7 +9,6 @@ extend : Text -> Type -> Schema -> Schema
 HasField : Schema -> Text -> Type -> Prop
 Missing : Schema -> Text -> Prop
 KnownMap : Type -> List Text -> Type
-Requires : List Text -> List Text -> Prop
 Member : Text -> List Text -> Prop
 All : {a : Type} -> (a -> Prop) -> List a -> Prop
 foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a

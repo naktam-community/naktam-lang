@@ -51,31 +51,39 @@ impl Checker {
         Ok(())
     }
     pub(super) fn require(&mut self, goal: &Term, refl: bool, e: &Expr) -> Result<()> {
-        let goal = self.nf(goal);
-        if goal.metas() {
+        if self.nf(goal).metas() {
             // A later argument can determine the family parameter of a motive.
             // Retain the *original* local facts, never facts from later branches.
             self.pending.push(Obligation {
-                goal,
+                goal: goal.clone(),
                 refl,
                 locals: self.locals.clone(),
                 values: self.let_values.clone(),
                 span: e.span.clone(),
             });
-        } else if !self.prove(&goal, refl) {
-            return Err(self.error(e, format!("cannot establish evidence: {goal}")));
+        } else if !self.prove(goal, refl) {
+            return Err(self.error(e, self.evidence_error(goal)));
         }
         Ok(())
+    }
+    // Keep the name of a defined predicate while displaying computed arguments.
+    fn evidence_error(&self, goal: &Term) -> String {
+        let (name, args) = goal.named();
+        let shown = if self.defs.contains_key(name) {
+            call(name, args.iter().map(|arg| self.nf(arg)))
+        } else {
+            self.nf(goal)
+        };
+        format!("cannot establish evidence: {shown}")
     }
     pub(super) fn finish_proofs(&mut self) {
         for o in std::mem::take(&mut self.pending) {
             self.locals = o.locals;
             self.let_values = o.values;
             if !self.prove(&o.goal, o.refl) {
-                self.report.errors.push(Diagnostic::new(
-                    o.span,
-                    format!("cannot establish evidence: {}", self.nf(&o.goal)),
-                ))
+                self.report
+                    .errors
+                    .push(Diagnostic::new(o.span, self.evidence_error(&o.goal)))
             }
         }
     }
@@ -138,12 +146,20 @@ impl Checker {
         if refl {
             return false;
         }
-        if self
-            .locals
-            .iter()
-            .any(|b| b.evidence && self.nf(&b.ty) == goal)
-        {
-            return true;
+        for binding in self.locals.iter().filter(|b| b.evidence) {
+            let fact = self.nf(&binding.ty);
+            if self.defeq(&fact, &goal) {
+                return true;
+            }
+            // All p [x, ...] entails p x. Check the whole application, not
+            // just the element: both the predicate and its captures matter.
+            if let ("All", [_, p, List(xs)]) = fact.named()
+                && xs
+                    .iter()
+                    .any(|x| self.defeq(&p.clone().app(x.clone()), &goal))
+            {
+                return true;
+            }
         }
         match goal.named() {
             ("=", [ty, a, b]) => self.equality_chain(ty, a, b, depth),
@@ -162,18 +178,11 @@ impl Checker {
                 }
             }
             ("Member", [key, List(keys)]) => keys.contains(key),
-            ("Member", [key, keys]) => self.locals.iter().filter(|b| b.evidence).any(|b| {
-                matches!(self.nf(&b.ty).named(), ("Requires", [List(req), s]) if keys == s && req.contains(key))
-            }),
-            // The goal is already normalized. Don't copy and reduce the entire
-            // tool manifest once per key. Keep symbolic goals on the evidence path.
-            ("Requires", [List(req), List(keys)]) if req.iter().all(|k| keys.contains(k)) => true,
-            ("Requires", [List(req), keys]) => req.iter().all(|k| {
-                subgoal(call("Member", [k.clone(), keys.clone()]))
-            }),
             ("All", [_, p, List(xs)]) => xs.iter().all(|x| subgoal(p.clone().app(x.clone()))),
             ("Missing", [Row(fs), Text(k)]) => !fs.contains_key(k),
-            ("HasField", [row, Text(k), t]) => self.field_type(row,k).is_some_and(|a|self.defeq(&a,t)),
+            ("HasField", [row, Text(k), t]) => {
+                self.field_type(row, k).is_some_and(|a| self.defeq(&a, t))
+            }
             _ => false,
         }
     }

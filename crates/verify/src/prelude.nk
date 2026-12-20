@@ -5,5 +5,8 @@ Option a ::= None | Some a
 Packages : List Text -> Type
 Packages = KnownMap Drv
 
+Requires : List Text -> List Text -> Prop
+Requires = needed => available => All (key => Member key available) needed
+
 divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
 divide = x => n => x / n

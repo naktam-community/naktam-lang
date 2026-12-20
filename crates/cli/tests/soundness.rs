@@ -128,6 +128,27 @@ fn computational_equality_agrees_with_evaluation_on_nested_values() {
 }
 
 #[test]
+fn all_evidence_specializes_only_the_given_predicate_and_elements() {
+    let src = r#"pick : (p : Nat -> Prop) -> (x : Nat) -> (y : Nat) -> All p [x, y] -> p y
+pick = p => x => y => both => evidence
+subset : (ks : List Text) -> ?{Requires ["cc", "ld"] ks} -> Requires ["ld"] ks
+subset = ks => evidence
+same : (xs : List Text) -> (ks : List Text) ->
+       Requires xs ks === All (k => Member k ks) xs
+same = xs => ks => Refl
+main = 1"#;
+    assert_eq!(eval(src), "1");
+    for bad in [
+        src.replace("[x, y]", "[x]"),
+        src.replace("All p [x, y]", "All (n => n === n) [x, y]"),
+        src.replace(r#"Requires ["ld"] ks"#, r#"Requires ["ld"] []"#),
+        src.replace(r#"Requires ["ld"] ks"#, r#"Requires ["as"] ks"#),
+    ] {
+        reject(&bad, "cannot establish evidence");
+    }
+}
+
+#[test]
 fn equality_chains_are_local_and_do_not_change_conversion() {
     let src = include_str!("../../../tests/equality.nk");
     assert_eq!(eval(src), "True");

@@ -281,7 +281,7 @@ Example local measurements for the 46-node native graph on a Ryzen 5 5600X with 
 
 `check` took 226 ms. On the same 15-package graph, `graph` took 673 ms with `NAKTAM_IMAGE_CACHE=0` and 537 ms with warm images (20% less wall time). The first run in an empty image cache took 675 ms. With warm images and an empty registration index, `add` took 1.519 s. The two cold measurements are single runs; all timings are local observations, not performance guarantees.
 
-The evaluator borrows closure bodies from the checked program and shares records and contextual text. The checker projects known fields before reducing whole records, reuses computed literal text lists within a pass and handles concrete `Requires` goals without rebuilding each membership query. Neither the reduction cache nor proof assumptions cross from elaboration to core replay.
+The evaluator borrows closure bodies from the checked program and shares records and contextual text. The checker projects known fields before reducing whole records and reuses computed literal text lists within a pass. Neither the reduction cache nor proof assumptions cross from elaboration to core replay.
 
 On an empty index the direct backend starts one `nix derivation add` process per node, up to four concurrently. `build --output` inspects and registers only the selected dependency closure. In the catalog, `ed` evaluates 16 nodes instead of 46: the shared tool environment plus downloads, builders and builds for `bzip2`, `patchelf`, `lzip`, `gnused` and `ed`. Only five images reach the native compiler or its cache. `bzip2` alone evaluates four nodes and one image.
 
@@ -298,6 +298,9 @@ Option a ::= None | Some a
 Packages : List Text -> Type
 Packages = KnownMap Drv
 
+Requires : List Text -> List Text -> Prop
+Requires = needed => available => All (key => Member key available) needed
+
 divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
 divide = x => n => x / n
 ```
@@ -312,7 +315,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | Other compiler-supported operations | Compact naturals and lists, arithmetic and folds, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
-The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). A useful next step is to express `Requires` in terms of `All` and `Member`. That also needs a way to recover individual membership proofs from a symbolic `All` hypothesis; replacing just the signature would lose that behavior.
+The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs).
 
 ## Minimal grammar
 
@@ -371,6 +374,8 @@ main = {
 - `==` computes a `Bool`; `===` forms an equality proposition. `Refl` checks definitional equality. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record schemas. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. See [tests/indexed.nk](tests/indexed.nk).
 - Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. `Record s`, `HasField`, `Missing` and `extend` describe generic schemas; concrete schemas are inferred. See [tests/schemas.nk](tests/schemas.nk).
+
+`All p [x, y]` requires evidence for both `p x` and `p y`. Conversely, given a local proof of `All p [x, y]`, `evidence` can recover either fact. This is how `Requires ["cc", "ld"] keys` lets a function project `inputs.cc` without knowing the entire list of keys. It does not imply membership in a different list.
 
 `evidence` can use local equalities in either direction and chain them when their endpoints have the same type. For example, `xy` and `zy` meet at `y`:
 
