@@ -225,12 +225,20 @@ representative, and every assignment must point backwards in scope.
 Inversion descends through injective heads and cancels known additive
 offsets, not subtraction or arbitrary function applications.
 
-The elaborator lowers source patterns. Replay instead walks the submitted
-slots against the checked constructor telescope, substitutes actual fields in
-order, distinguishes forced arguments from fresh hidden binders, and checks
-the resulting indices against the branch domain. Coverage excludes only
-proved clashes. If inversion fails, the constructor remains a coverage
+Inversion returns a single ordered list of explicit fields, fresh hidden
+binders and forced arguments. Only explicit fields consume source patterns.
+Replay walks the submitted slots against the checked constructor telescope,
+substitutes actual fields in order and checks the resulting indices against
+the branch domain. It requires exactly one hidden marker per implicit field:
+`#index` binds an existential; `_` skips a forced argument.
+
+Both passes check coverage on the **executable** patterns, including those
+hidden positions. A hidden marker cannot discriminate between alternatives.
+There is no second tree with hidden fields stripped out. Coverage excludes
+only proved clashes. If inversion fails, the constructor remains a coverage
 obligation and no partial substitution is used to prune nested branches.
+The matrix check rejects on budget exhaustion. [Nested examples](../../tests/coverage.nk)
+exercise mixed hidden positions, dependent children and wildcards.
 
 The structural check follows these same constructor slots through the
 checked pattern, consuming branch lambdas in binding order. A recursive

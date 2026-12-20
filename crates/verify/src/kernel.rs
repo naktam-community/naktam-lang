@@ -527,8 +527,7 @@ impl Kernel {
     // Consume the submitted layout directly. Inversion may determine hidden
     // arguments, but all field domains and the final result are recovered
     // here from the admitted constructor, in runtime argument order.
-    fn pattern(&mut self, pat: &Pattern, domain: &Term) -> Checked<(Term, Pattern)> {
-        let mut explicit = pat.clone();
+    fn pattern(&mut self, pat: &Pattern, domain: &Term) -> Checked<Term> {
         if !pat.constructor {
             ensure!(
                 pat.args.is_empty() && pat.name != "_" && pat.name != "#index",
@@ -537,7 +536,7 @@ impl Kernel {
             let value = Local(self.env.id(), pat.name.clone());
             self.env
                 .bind(&pat.name, domain.clone(), value.clone(), None, false);
-            return Ok((value, explicit));
+            return Ok(value);
         }
         let domain = self.env.nf(domain);
         ensure!(
@@ -555,55 +554,50 @@ impl Kernel {
         let mut ty = self.env.nf(&self.env.globals[&pat.name].ty);
         let mut value = c(&pat.name);
         let mut substitutions = Vec::new();
-        explicit.args.clear();
-        for (pos, child) in pat.args.iter().enumerate() {
+        ensure!(
+            pat.args.len() == view.fields.len(),
+            "incorrect pattern layout"
+        );
+        for (child, (slot, _)) in pat.args.iter().zip(view.fields) {
+            use indices::Argument::*;
             let Pi(mode, i, _, field, rest) = ty else {
                 bail!("extra pattern field")
             };
-            let arg = if mode == Mode::Explicit {
-                let (arg, p) = self.pattern(child, &field)?;
-                let (slot, _) = view.fields[explicit.args.len()];
-                substitutions.push((slot, arg.clone()));
-                explicit.args.push(p);
-                arg
-            } else {
-                let (slot, _) = view.hidden[&pos];
-                let arg = &view.value.named().1[pos];
-                let bind = matches!(arg, Local(j, _) if *j == slot);
-                ensure!(
-                    !child.constructor
-                        && child.args.is_empty()
-                        && child.name == if bind { "#index" } else { "_" },
-                    "incorrect pattern layout"
-                );
-                if bind {
-                    self.env.bind("", *field, arg.clone(), None, false);
+            let marker =
+                |name: &str| !child.constructor && child.args.is_empty() && child.name == name;
+            let arg = match (mode, slot) {
+                (Mode::Explicit, Explicit(id)) => {
+                    let arg = self.pattern(child, &field)?;
+                    substitutions.push((id, arg.clone()));
+                    arg
                 }
-                substitutions
-                    .iter()
-                    .fold(arg.clone(), |v, (j, x)| self.env.subst(&v, *j, x))
+                (Mode::Implicit, Bind(x)) if marker("#index") => {
+                    self.env.bind("", *field, x.clone(), None, false);
+                    x
+                }
+                (Mode::Implicit, Forced(x)) if marker("_") => {
+                    self.env.specialize(x, &substitutions)
+                }
+                _ => bail!("incorrect pattern layout"),
             };
             ty = self.env.subst(&rest, i, &arg);
             value = value.app(arg);
         }
         ensure!(!matches!(ty, Pi(..)), "missing pattern field");
         for (id, refined) in view.refinements {
-            let v = substitutions
-                .iter()
-                .fold(refined, |v, (j, x)| self.env.subst(&v, *j, x));
+            let v = self.env.specialize(refined, &substitutions);
             self.env.let_values.insert(id, v);
         }
         self.convert(&ty, &domain)
             .context("pattern result indices")?;
-        Ok((value, explicit))
+        Ok(value)
     }
 
     fn cases(&mut self, arms: &[(Pattern, Term)], i: Id, a: &Term, b: &Term) -> Checked<()> {
-        let mut patterns = vec![];
         for (pat, rhs) in arms {
             let mark = self.env.locals.len();
             let lets = self.env.let_values.clone();
-            let (value, p) = self.pattern(pat, a)?;
+            let value = self.pattern(pat, a)?;
             let mut body = rhs.clone();
             for binding in &self.env.locals[mark..] {
                 let Lam(id, _, tail) = body else {
@@ -614,13 +608,8 @@ impl Kernel {
             self.check(&body, &self.env.subst(b, i, &value))?;
             self.env.locals.truncate(mark);
             self.env.let_values = lets;
-            patterns.push(p);
         }
-        let rows = patterns.iter().map(|p| vec![Some(p)]).collect();
-        ensure!(
-            self.env.covered(&[self.env.nf(a)], rows, &mut 10000),
-            "non-exhaustive match"
-        );
+        ensure!(self.env.covered(a, arms), "non-exhaustive match");
         Ok(())
     }
 }

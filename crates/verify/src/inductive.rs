@@ -454,54 +454,55 @@ impl Checker {
                 p.name
             )));
         }
-        let Some(mut view) = self.view(&p.name, &domain).filter(|v| v.compatible) else {
+        let Some(view) = self.view(&p.name, &domain).filter(|v| v.compatible) else {
             return Err(error(format!(
                 "constructor `{}` does not match {domain}",
                 p.name
             )));
         };
-        if view.fields.len() != p.args.len() {
-            return Err(error(format!(
-                "{} expects {} fields",
-                p.name,
-                view.fields.len()
-            )));
+        use indices::Argument::*;
+        let count = view
+            .fields
+            .iter()
+            .filter(|(arg, _)| matches!(arg, Explicit(_)))
+            .count();
+        if count != p.args.len() {
+            return Err(error(format!("{} expects {count} fields", p.name)));
         }
         self.record(p.span.clone(), &domain, self.globals[&p.name].span.clone());
         lowered.args.clear();
-        let mut index = 0;
-        for pos in 0..view.value.named().1.len() {
-            if let Some((id, ty)) = view.hidden.get(&pos) {
-                let arg = &view.value.named().1[pos];
-                let bind = matches!(arg,Local(i,_) if i==id);
-                if bind {
-                    self.bind("", ty.clone(), arg.clone(), None, false)
+        let mut children = p.args.iter();
+        let mut value = c(&p.name);
+        let mut substitutions = Vec::new();
+        let hidden = |name: &str| Pattern {
+            name: name.into(),
+            span: p.span.clone(),
+            args: vec![],
+            constructor: false,
+        };
+        for (arg, ty) in view.fields {
+            let (x, child) = match arg {
+                Explicit(id) => {
+                    let ty = self.specialize(ty, &substitutions);
+                    let (x, child) = self.pattern(children.next().unwrap(), &ty, seen)?;
+                    substitutions.push((id, x.clone()));
+                    (x, child)
                 }
-                lowered.args.push(Pattern {
-                    name: if bind { "#index" } else { "_" }.into(),
-                    span: p.span.clone(),
-                    args: vec![],
-                    constructor: false,
-                });
-                continue;
-            }
-            let (i, ty) = view.fields[index].clone();
-            let (value, child) = self.pattern(&p.args[index], &ty, seen)?;
+                Bind(x) => {
+                    let ty = self.specialize(ty, &substitutions);
+                    self.bind("", ty, x.clone(), None, false);
+                    (x, hidden("#index"))
+                }
+                Forced(x) => (self.specialize(x, &substitutions), hidden("_")),
+            };
             lowered.args.push(child);
-            view.value = self.subst(&view.value, i, &value);
-            for (_, ty) in view.fields[index + 1..]
-                .iter_mut()
-                .chain(view.hidden.range_mut(pos + 1..).map(|(_, field)| field))
-            {
-                *ty = self.subst(ty, i, &value)
-            }
-            for (_, ty) in &mut view.refinements {
-                *ty = self.subst(ty, i, &value)
-            }
-            index += 1;
+            value = value.app(x);
         }
-        self.let_values.extend(view.refinements);
-        Ok((view.value, lowered))
+        for (id, t) in view.refinements {
+            let refined = self.specialize(t, &substitutions);
+            self.let_values.insert(id, refined);
+        }
+        Ok((value, lowered))
     }
     pub(super) fn matching(
         &mut self,
@@ -527,11 +528,7 @@ impl Checker {
             self.locals.truncate(mark);
             self.let_values = lets;
         }
-        if !self.covered(
-            &[self.nf(domain)],
-            arms.iter().map(|(p, _)| vec![Some(p)]).collect(),
-            &mut 10000,
-        ) {
+        if !self.covered(domain, &cases) {
             return Err(self.error(e, format!("non-exhaustive match on {domain}")));
         }
         Ok((Case(cases), expected.unwrap().clone()))

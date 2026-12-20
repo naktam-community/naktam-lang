@@ -67,14 +67,27 @@ impl Indices {
     }
 }
 
-pub(super) struct View {
-    pub(super) fields: Vec<(Id, Term)>,
-    pub(super) value: Term,
-    pub(super) compatible: bool,
-    pub(super) hidden: BTreeMap<usize, (Id, Term)>,
-    pub(super) refinements: Vec<(Id, Term)>,
+// One entry per constructor argument, in application order. Only explicit
+// fields consume source patterns; every slot occurs in the executable tree.
+pub(super) enum Argument {
+    Explicit(Id),
+    Bind(Term),
+    Forced(Term),
 }
+
+pub(super) struct View {
+    pub fields: Vec<(Argument, Term)>,
+    pub compatible: bool,
+    pub refinements: Vec<(Id, Term)>,
+}
+
 impl Checker {
+    // Explicit fields are opened at fresh slots before checking any child.
+    // Instantiate later domains and refinements with the actual patterns.
+    pub(super) fn specialize(&self, t: Term, fields: &[(Id, Term)]) -> Term {
+        fields.iter().fold(t, |t, (id, x)| self.subst(&t, *id, x))
+    }
+
     // Only a provable constructor/index clash removes a coverage obligation. A
     // failed unification on a neutral index is not evidence of impossibility.
     fn disjoint(&self, a: &Term, b: &Term) -> bool {
@@ -100,21 +113,17 @@ impl Checker {
     // cannot constrain the scrutinee for the next arm.
     pub(super) fn view(&self, ctor: &str, domain: &Term) -> Option<View> {
         let mut ty = self.nf(&self.globals[ctor].ty);
-        let mut fields = vec![];
-        let mut hidden = BTreeMap::new();
+        let mut telescope = vec![];
         let mut equations = Indices::default();
-        let mut v = c(ctor);
         while let Pi(mode, id, n, a, b) = ty {
             let i = self.id();
             let x = if mode == Mode::Explicit {
-                fields.push((i, *a));
                 Local(i, n)
             } else {
-                hidden.insert(v.named().1.len(), (i, *a));
                 equations.slot(i)
             };
             ty = self.subst(&b, id, &x);
-            v = v.app(x);
+            telescope.push((i, x, *a));
         }
         // Only a clash in the original types can remove an obligation from
         // coverage. Inversion below may fail on merely neutral expressions.
@@ -142,10 +151,19 @@ impl Checker {
             // any nested field using a partially solved set of equations.
             equations.assigned.clear();
         }
-        let value = equations.apply(self, &v);
-        for (_, ty) in fields.iter_mut().chain(hidden.values_mut()) {
-            *ty = self.nf(&equations.apply(self, ty));
-        }
+        let fields = telescope
+            .into_iter()
+            .map(|(id, x, domain)| {
+                let arg = if let Some(forced) = equations.assigned.get(&id) {
+                    Argument::Forced(equations.apply(self, forced))
+                } else if equations.slots.contains(&id) {
+                    Argument::Bind(x)
+                } else {
+                    Argument::Explicit(id)
+                };
+                (arg, self.nf(&equations.apply(self, &domain)))
+            })
+            .collect();
         let refinements = refined
             .into_iter()
             .filter_map(|(id, slot)| {
@@ -157,15 +175,20 @@ impl Checker {
             .collect();
         Some(View {
             fields,
-            value,
             compatible,
-            hidden,
             refinements,
         })
     }
-    pub(super) fn covered(
+    // Check the same lowered patterns that selection will execute. Hidden
+    // positions are validated wildcards, never a new column to split on.
+    pub(super) fn covered(&self, domain: &Term, arms: &[(Pattern, Term)]) -> bool {
+        let rows = arms.iter().map(|(p, _)| vec![Some(p)]).collect();
+        self.cover_matrix(&[&self.nf(domain)], rows, &mut 10000)
+    }
+
+    fn cover_matrix(
         &self,
-        types: &[Term],
+        types: &[&Term],
         rows: Vec<Vec<Option<&Pattern>>>,
         budget: &mut usize,
     ) -> bool {
@@ -187,30 +210,34 @@ impl Checker {
         else {
             return false;
         };
-        let Some(cs) = self.families.get(types[col].named().0).cloned() else {
+        let Some(cs) = self.families.get(types[col].named().0) else {
             return false;
         };
         for k in cs {
-            let Some(view) = self.view(&k, &types[col]) else {
+            let Some(view) = self.view(k, types[col]) else {
                 continue;
             };
             let mut subtypes = types.to_vec();
             subtypes.remove(col);
-            subtypes.extend(view.fields.iter().map(|(_, a)| a.clone()));
+            let width = view.fields.len();
+            subtypes.extend(view.fields.iter().map(|(_, a)| a));
             let mut specialized = vec![];
             for row in &rows {
                 let mut r = row.clone();
                 if let Some(p) = r.remove(col).filter(|p| p.constructor) {
-                    if p.name != k {
+                    if p.name != *k {
                         continue;
+                    }
+                    if p.args.len() != width {
+                        return false;
                     }
                     r.extend(p.args.iter().map(Some));
                 } else {
-                    r.extend(vec![None; view.fields.len()]);
+                    r.extend(vec![None; width]);
                 }
                 specialized.push(r);
             }
-            if !self.covered(&subtypes, specialized, budget) {
+            if !self.cover_matrix(&subtypes, specialized, budget) {
                 return false;
             }
         }

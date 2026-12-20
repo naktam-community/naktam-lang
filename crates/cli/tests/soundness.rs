@@ -452,6 +452,20 @@ main = 1";
 }
 
 #[test]
+fn coverage_uses_the_executable_positions_of_nested_patterns() {
+    let src = include_str!("../../../tests/coverage.nk");
+    assert_eq!(eval(src), "[0, 1, 2, 3]");
+    for arm in ["Pack False", "None => 1", "Some False", "Some True"] {
+        let incomplete = src
+            .lines()
+            .filter(|line| !(line.contains(arm) && line.contains("=>")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        reject(&incomplete, "non-exhaustive match");
+    }
+}
+
+#[test]
 fn hidden_evidence_tracks_the_actual_preceding_field() {
     let src = r"Pack ::= { Keep : (n : Nat) -> {h : n > 0} -> (h === h) -> Pack; }
 read : Pack -> Nat

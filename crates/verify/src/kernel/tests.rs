@@ -1455,6 +1455,66 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
 }
 
 #[test]
+fn nested_coverage_rechecks_the_executable_slots() {
+    let src = include_str!("../../../../tests/coverage.nk");
+    for (position, error) in [
+        (1, "incorrect pattern layout"),
+        (3, "incorrect pattern layout"),
+        (5, "non-exhaustive"),
+    ] {
+        reject(
+            src,
+            |core| {
+                let Case(arms) = core.defs.get_mut("pick").unwrap() else {
+                    panic!()
+                };
+                let fields = &mut arms.last_mut().unwrap().0.args;
+                assert_eq!(fields[1].name, "#index");
+                assert_eq!(fields[3].name, "_");
+                match position {
+                    1 => fields[1].name = "_".into(),
+                    3 => fields[3].name = "#index".into(),
+                    // Duplicate the previous nested alternative without changing
+                    // the number of arms or any binding in the branch body.
+                    _ => fields[5].args[1].name = "False".into(),
+                }
+            },
+            error,
+        );
+    }
+}
+
+#[test]
+fn partial_index_solutions_cannot_remove_a_coverage_obligation() {
+    let src = r"Tag : Nat -> Nat -> Type
+Tag ::= {
+  Known : {n : Nat} -> Tag n n;
+  Other : {m : Nat} -> {k : Nat} -> (k === 1) -> Tag m (k - 1);
+}
+pick : Tag 0 0 -> Nat
+pick = \{ Known => 0; _ => 1; }
+one : 1 === 1
+one = Refl
+main = pick (Other one)";
+    reject(
+        src,
+        |core| {
+            // The first index solves m, but k - 1 = 0 is not invertible.
+            // Other is inhabited, so replay still needs the fallback.
+            let ty = call("Tag", [Nat(0u8.into()), Nat(0u8.into())]);
+            let view = core.view("Other", &ty).unwrap();
+            assert!(!view.compatible);
+            assert!(matches!(view.fields[0].0, indices::Argument::Bind(_)));
+            let Case(arms) = core.defs.get_mut("pick").unwrap() else {
+                panic!()
+            };
+            arms.pop();
+        },
+        "non-exhaustive",
+    );
+}
+
+#[test]
 fn replay_checks_forced_and_existential_indices_without_elaborator_solutions() {
     let src = r"D : Nat -> Type
 D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
