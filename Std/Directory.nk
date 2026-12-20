@@ -49,11 +49,8 @@ routines = [
   -- lstat handles filesystems which do not populate d_type.
   function "directory" ["from", "to", "pattern"] [
     set "fd" (check (sys 2 [v "from", n 196608, zero]) "open directory failed"),
-    set "r" (sys 83 [v "to", n 493]),
-    require (or (eq (v "r") zero) (eq (v "r") (sub zero (n 17)))) "mkdir failed",
     set "stat" (alloc (n 144)),
-    run (check (sys 6 [v "to", v "stat"]) "missing destination"),
-    require (eq (F.kind (v "stat")) (n 16384)) "not a directory",
+    F.ensureDirectory (v "to") (v "stat"),
     set "buf" (alloc (n 32768)), set "saved" mark, set "count" one,
     loop (v "count") [
       set "count" (check (sys 217 [v "fd", v "buf", n 32768]) "getdents64 failed"),

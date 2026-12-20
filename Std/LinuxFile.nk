@@ -15,7 +15,14 @@ child = parent => name => B.join parent (B.join (string "/") name)
 close = fd => run (check (sys 3 [fd]) "close failed")
 read = p => call "read" [p]
 write = p => buf => run (call "write" [p, buf])
-mkdir = dir => run (check (sys 83 [dir, n 493]) "mkdir failed")
+-- Two writers may both have observed ENOENT. EEXIST alone does not prove
+-- the other writer created a directory: recheck without following symlinks.
+ensureDirectory = dir => stat => block [
+  set "r" (sys 83 [dir, n 493]),
+  require (or (eq (v "r") zero) (eq (v "r") (sub zero (n 17)))) "mkdir failed",
+  run (check (sys 6 [dir, stat]) "missing destination"),
+  require (eq (kind stat) directory) "not a directory",
+]
 chmod = p => run (check (sys 90 [p, n 493]) "chmod failed")
 
 -- Access is known while staging. Do not allow writes through a reader or
@@ -52,7 +59,7 @@ stdout = Handle one
 inspect = last => block [
   set "r" (sys 6 [v "path", v "stat"]),
   branch (eq (v "r") (sub zero (n 2))) [
-    when (and (v "create") (not last)) [mkdir (v "path")],
+    when (and (v "create") (not last)) [ensureDirectory (v "path") (v "stat")],
   ] [
     require (eq (v "r") zero) "lstat failed",
     set "mode" (kind (v "stat")),
@@ -117,5 +124,6 @@ link = (hard : Bool) => block [
 ]
 
 { routines = routines, path = path, work = work, output = output, child = child,
+  ensureDirectory = ensureDirectory,
   Descriptor = Descriptor, Reader = Reader, Writer = Writer, stdout = stdout, readInto = readInto, writeFrom = writeFrom,
   read = read, write = write, link = link, chmod = chmod, close = close, kind = kind, regular = regular }

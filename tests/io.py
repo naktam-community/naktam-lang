@@ -93,6 +93,9 @@ def check_files(cli, root):
     assert image == builder.read_bytes()
     for cores in ['2', '0', 'invalid']:
         out = work / cores
+        if cores == '0':
+            # Exercise the same EEXIST path as two simultaneous writers.
+            (out / 'docs').mkdir(parents=True)
         subprocess.run([builder, *args], cwd=work, env={'out': str(out), 'NIX_BUILD_CORES': cores},
                        check=True, timeout=10)
         for path in ['first', 'second', 'original', 'bin/tool', 'docs/keep me', 'links/relative']:
@@ -104,6 +107,15 @@ def check_files(cli, root):
         assert (out / 'bin/tool').stat().st_mode & 0o777 == 0o755
         assert not (out / 'original').stat().st_mode & 0o111
         assert sorted(f.name for f in (out / 'docs').iterdir()) == ['empty', 'keep me']
+
+    # An existing non-directory cannot be accepted as a shared destination.
+    out = work / 'collision'
+    out.mkdir()
+    (out / 'docs').write_bytes(b'keep')
+    result = subprocess.run([builder, *args], cwd=work, env={'out': str(out)},
+                            stderr=subprocess.PIPE, timeout=10)
+    assert result.returncode != 0 and b'not a directory' in result.stderr
+    assert (out / 'docs').read_bytes() == b'keep'
 
 
 def check_machine(cli, root):
