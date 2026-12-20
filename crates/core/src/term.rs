@@ -186,6 +186,14 @@ impl fmt::Display for Term {
             Lam(_, n, b) => write!(f, "{n} => {b}"),
             Ann(x, _) | Guard(x, _) => x.fmt(f),
             App(g, xs) => {
+                match self.named() {
+                    ("#map.get", [_, _, Text(k), _, map]) => return write!(f, "{map}.{k}"),
+                    ("#map.lookup", [_, _, map, k]) => return write!(f, "{map}[{k}]"),
+                    ("#map.replace", [_, _, _, _, _, map, patch]) => {
+                        return write!(f, "override {map} {patch}");
+                    }
+                    _ => (),
+                }
                 if let ("=", [_, a, b]) = self.named() {
                     // Keep the public schema predicate in goals and hovers
                     // when conversion leaves an abstract selection stuck.

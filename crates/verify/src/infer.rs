@@ -89,7 +89,15 @@ impl Checker {
     }
     pub(super) fn judge(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         let mark = self.locals.len();
-        let expected = expected.map(|t| self.nf(t));
+        // A visible binder already exposes its domain. Keep that domain
+        // typed: it may later supply an implicit argument for an operation.
+        let expected = expected.map(|t| {
+            if matches!(t, Pi(..)) {
+                self.zonk(t)
+            } else {
+                self.nf(t)
+            }
+        });
         let result = self.infer(e, expected.as_ref());
         self.locals.truncate(mark);
         let (v, ty) = result?;
@@ -270,15 +278,12 @@ impl Checker {
             E::Record(is_type, fields) => return self.record_expr(*is_type, fields, expected),
             E::Field(r, k) => return self.project(e, r, k),
             E::Lookup(r, k) => {
-                let (value, ty) = self.judge(r, None)?;
-                let item = match self.nf(&ty).named() {
-                    ("KnownMap", [a, _]) => a.clone(),
-                    _ => return Err(self.error(r, "lookup expects a package set or known map")),
-                };
-                (
-                    call("#lookup", [value, self.check(k, &c("Text"))?]),
-                    call("Option", [item]),
-                )
+                let map = self.judge(r, None)?;
+                if self.nf(&map.1).named().0 != "KnownMap" {
+                    return Err(self.error(r, "lookup expects a package set or known map"));
+                }
+                let key = self.check(k, &c("Text"))?;
+                self.operation(e, "#map.lookup", [map, (key, c("Text"))])?
             }
             E::Binary(op, a, b) => {
                 if matches!(op.as_str(), "===" | "==" | "!=") {
@@ -331,6 +336,28 @@ impl Checker {
             ty
         }
     }
+    // Peel type aliases without normalizing their arguments. In particular
+    // Packages (keys n) must yield KnownMap Drv (keys n), not a bare stuck
+    // case for which the kernel cannot synthesize a type. This only guides
+    // inference: the original operand type is still checked by conversion.
+    fn expose_alias(&self, ty: &Term) -> Term {
+        let mut head = ty.clone();
+        for _ in 0..96 {
+            let (f, args) = head.split();
+            let (body, rest) = match (f, args) {
+                (Const(n), _)
+                    if !self.recursive.contains_key(n)
+                        && let Some(body) = self.defs.get(n) =>
+                {
+                    (body.clone(), args)
+                }
+                (Lam(id, _, body), [x, rest @ ..]) => (body.subst(*id, x), rest),
+                _ => break,
+            };
+            head = rest.iter().cloned().fold(body, Term::app);
+        }
+        head
+    }
     pub(super) fn instantiate(
         &mut self,
         v: Term,
@@ -340,6 +367,34 @@ impl Checker {
         let mut args = vec![];
         let ty = self.insert_arguments(ty, obligations, |x| args.push(x));
         (args.into_iter().fold(v, Term::app), ty)
+    }
+    // Overloaded surface forms have already synthesized their operands to
+    // select an interface. Consume them once, deriving all hidden arguments
+    // and evidence obligations from that interface, not the operation name.
+    pub(super) fn operation(
+        &mut self,
+        e: &Expr,
+        name: &str,
+        args: impl IntoIterator<Item = Judgment>,
+    ) -> Result<Judgment> {
+        let mut obligations = vec![];
+        let mut operation =
+            self.instantiate(c(name), self.globals[name].ty.clone(), &mut obligations);
+        for (value, ty) in args {
+            let (f, Pi(Mode::Explicit, id, _, domain, rest)) = operation else {
+                return Err(self.error(e, "invalid operation signature"));
+            };
+            if domain.metas() {
+                self.guide_result(&domain, &self.expose_alias(&ty));
+            }
+            if !self.unify(&domain, &ty) {
+                return Err(self.mismatch(e, &domain, &ty));
+            }
+            let result = rest.subst(id, &value);
+            operation = self.instantiate(f.app(value), result, &mut obligations);
+        }
+        self.discharge(&obligations, e)?;
+        Ok(operation)
     }
     fn insert_arguments(
         &mut self,

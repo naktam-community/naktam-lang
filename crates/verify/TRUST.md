@@ -192,6 +192,24 @@ iterator and recursor layouts, and erases proposition-valued induction.
 [Conversion and execution tests](../../tests/compact.nk) compare these
 implementations on examples; the optimizations are not formally verified.
 
+## Known maps and host erasure
+
+The [map interface](src/maps.nk) has three assumed operations. Static
+projection requires `Member` for its key; dynamic lookup returns `Option`
+instead. Replacement requires `Requires` for the patch's own keys and an
+`All` proof that every replacement has the map's element type. The result
+retains the original manifest. The elaborator selects the operation and
+infers its arguments. Replay checks ordinary applications; neither record
+projection nor the record override rule accepts a map. The host must supply
+the actual inputs promised by the entry telescope and implement these
+operations faithfully.
+
+At bootstrap the checked host signatures determine which arguments are
+implicit indices or evidence. The evaluator skips these positions before
+evaluating their expressions, so an inferred manifest mentioning a recipe
+does not register a derivation. This convention applies only to host calls,
+not general implicit parameters, which can be used at runtime.
+
 ## Build boundary
 
 The [elaborator](src/host.rs) selects one of four [checked adapters](src/build.nk)
@@ -228,7 +246,8 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, the [integer interface](src/arithmetic.nk) and its reductions, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `divide`, `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
-| [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, selection and key enumeration, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
+| [Rows](src/records.rs) | `Schema`, `Record`, `extend`, selection and key enumeration, projection, `insert`, `merge`, `overlay` and `override`. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
+| Known maps | `KnownMap` and the three host operations described above. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 

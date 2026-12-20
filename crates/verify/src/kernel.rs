@@ -96,6 +96,7 @@ pub(super) struct Executable {
     pub(super) entry_type: Option<Term>,
     pub(super) recursors: BTreeMap<String, Recursor>,
     pub(super) layouts: BTreeMap<String, Vec<bool>>,
+    pub(super) host_layouts: BTreeMap<String, Vec<bool>>,
 }
 
 impl Kernel {
@@ -183,6 +184,7 @@ impl Kernel {
             entry: self.env.entry,
             entry_type: self.entry_type,
             recursors: self.env.recursors,
+            host_layouts: self.env.host_layouts,
             layouts,
         })
     }
@@ -475,10 +477,6 @@ impl Kernel {
                             self.env.field_at(*slot, selection, k)
                         })
                         .context("missing field or invalid field certificate")?,
-                    ("KnownMap", [item, keys]) => {
-                        self.prove(&call("Member", [Text(k.clone()), keys.clone()]), guards)?;
-                        item.clone()
-                    }
                     _ => bail!("invalid projection {t}"),
                 }
             }
@@ -560,15 +558,6 @@ impl Kernel {
                 }
                 c("Text")
             }
-            ("#lookup", [r, k]) => {
-                self.check(k, &c("Text"))?;
-                let ty = self.infer(r)?;
-                let ty = self.env.nf(&ty);
-                let ("KnownMap", [item, _]) = ty.named() else {
-                    bail!("expected package set or known map")
-                };
-                call("Option", [item.clone()])
-            }
             ("insert", [key, x, r]) => {
                 self.check(key, &c("Text"))?;
                 let a = self.infer(x)?;
@@ -593,13 +582,6 @@ impl Kernel {
                     bail!("expected a record")
                 };
                 match lt.named() {
-                    ("KnownMap", [item, keys]) if n == "override" => {
-                        for (key, ty) in right {
-                            self.convert(ty, item)?;
-                            self.prove(&call("Member", [Text(key.clone()), keys.clone()]), guards)?;
-                        }
-                        lt
-                    }
                     ("Record", [Row(left)]) => {
                         let mut fields = left.clone();
                         for (key, ty) in right {

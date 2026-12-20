@@ -69,6 +69,41 @@ main = p => p.cc"#)
 }
 
 #[test]
+fn map_interfaces_preserve_typed_indices_without_running_them() {
+    let src = r#"keys : Nat -> List Text
+keys = \{ NatZero => ["a"]; NatSucc n => ["b"]; }
+Tools : Nat -> Type
+Tools = n => Packages (keys (n / 2))
+read : (n : Nat) -> Tools n -> Option Drv
+read = n => p => p["x"]
+update : (n : Nat) -> ?{Member "a" (keys (n / 2))} -> Tools n -> Tools n
+update = n => p => override p { a = p.a }
+manifest : Drv -> List Text
+manifest = d => ["a"]
+main : Packages (manifest (drv { name = "index", system = "os", builder = "x", args = [] })) -> { default : Drv }
+main = p => { default = (override p { a = (update 0 p).a }).a }"#;
+    let v = verify(naktam_db::compile(src.into(), vec!["a".into()]).unwrap()).unwrap();
+    let graph = naktam_eval::graph(&v).unwrap();
+    assert!(graph.nodes.is_empty());
+    assert!(v.definitions()["main"].references_global("manifest"));
+    assert_eq!(
+        graph.outputs["default"],
+        naktam_eval::Ref::Input("a".into())
+    );
+    assert_eq!(
+        v.host_layouts()["#map.get"],
+        [false, false, true, false, true]
+    );
+    assert_eq!(
+        v.host_layouts()["#map.replace"],
+        [false, false, false, false, false, true, true]
+    );
+    assert!(v.definitions()["read"].references_global("#map.lookup"));
+    assert!(v.definitions()["update"].references_global("#map.replace"));
+    assert!(v.definitions()["update"].references_global("#map.get"));
+}
+
+#[test]
 fn beta_delta_iota_zeta_and_alpha_conversion() {
     let src = r#"
 Alias : Type

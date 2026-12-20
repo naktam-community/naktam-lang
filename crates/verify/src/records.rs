@@ -92,13 +92,8 @@ impl Checker {
                 }
                 field
             }
-            ("KnownMap", [item, keys]) => {
-                guards.push(self.require(
-                    &call("Member", [Text(k.into()), keys.clone()]),
-                    false,
-                    e,
-                )?);
-                item.clone()
+            ("KnownMap", _) => {
+                return self.operation(e, "#map.get", [(Text(k.into()), c("Text")), (v, t)]);
             }
             _ => return Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
         };
@@ -125,8 +120,8 @@ impl Checker {
                 )
             }
             ("merge" | "overlay" | "override", [x, y]) => {
-                let (l, lt) = self.judge(x, None)?;
-                let lt = self.nf(&lt);
+                let (l, left_type) = self.judge(x, None)?;
+                let lt = self.nf(&left_type);
                 // An override is a partial record, but each supplied field has
                 // a known type (including indices and empty list elements).
                 if let ("override", ("Record", [Row(left)]), E::Record(false, fields)) =
@@ -147,28 +142,18 @@ impl Checker {
                     let r = self.check(y, &ty)?.annotated(ty);
                     return Ok((call(n, [l, r]), lt));
                 }
-                let (r, rt) = self.judge(y, None)?;
-                let rt = self.nf(&rt);
+                let (r, right_type) = self.judge(y, None)?;
+                let rt = self.nf(&right_type);
                 let ("Record", [Row(right)]) = rt.named() else {
                     return Err(err("expected a concrete override record"));
                 };
-                let mut guards = vec![];
                 let result = match lt.named() {
-                    ("KnownMap", [item, keys]) if n == "override" => {
-                        for (k, v) in right {
-                            guards.push(self.require(
-                                &call("Member", [Text(k.clone()), keys.clone()]),
-                                false,
-                                y,
-                            )?);
-                            if !self.defeq(v, item) {
-                                return Err(self.error(
-                                    y,
-                                    format!("override must preserve field `{k}` of type {item}"),
-                                ));
-                            }
-                        }
-                        lt.clone()
+                    ("KnownMap", _) if n == "override" => {
+                        return self.operation(
+                            y,
+                            "#map.replace",
+                            [(l, left_type), (r, right_type)],
+                        );
                     }
                     ("Record", [Row(left)]) => {
                         let mut fields = left.clone();
@@ -188,7 +173,7 @@ impl Checker {
                     }
                     _ => return Err(err("expected a concrete record or package collection")),
                 };
-                (call(n, [l, r]).guarded(guards), result)
+                (call(n, [l, r]), result)
             }
             ("drv" | "package", [x]) => return self.derivation(x),
             _ => return Err(self.error(e, format!("invalid arguments to `{n}`"))),

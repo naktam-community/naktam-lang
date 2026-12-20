@@ -121,6 +121,7 @@ struct Machine<'p> {
     demand: bool,
     globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
+    host_layouts: BTreeMap<String, Vec<bool>>,
     recursors: BTreeMap<String, naktam_verify::Recursor>,
     nodes: Vec<Derivation>,
 }
@@ -402,7 +403,8 @@ impl<'p> Machine<'p> {
                     }
                     ("*", [Nat(a), Nat(b)]) => Ok(Nat(a * b)),
                     ("==" | "!=", [a, b]) => Ok(boolean(equal(a, b)? == (n == "=="))),
-                    ("#lookup", [r, k]) => {
+                    ("#map.get", [_, _, k, _, r]) => self.field(r, &k.plain()?),
+                    ("#map.lookup", [_, _, r, k]) => {
                         let mut fields = vec![Implicit(Box::new(Erased))];
                         match self.optional_field(r, &k.plain()?)? {
                             Some(v) => {
@@ -424,7 +426,8 @@ impl<'p> Machine<'p> {
                         );
                         Ok(Rec(Rc::new(t)))
                     }
-                    ("overlay" | "merge" | "override", [Rec(a), Rec(b)]) => {
+                    ("overlay" | "merge" | "override", [Rec(a), Rec(b)])
+                    | ("#map.replace", [_, _, _, _, _, Rec(a), Rec(b)]) => {
                         let mut fields = a.as_ref().clone();
                         for (k, v) in b.iter() {
                             let old = fields.insert(k.clone(), v.clone());
@@ -475,7 +478,9 @@ impl<'p> Machine<'p> {
                             | "#nat.quotient"
                             | "=="
                             | "!="
-                            | "#lookup"
+                            | "#map.get"
+                            | "#map.lookup"
+                            | "#map.replace"
                     )
                 {
                     Builtin(n.clone(), vec![])
@@ -499,7 +504,10 @@ impl<'p> Machine<'p> {
                     }
                     // A type-level index may itself mention a derivation. It
                     // must not add a graph node just because it was inferred.
-                    let arg = if matches!(value, Transport(1..)) {
+                    let arg = if matches!(value, Transport(1..))
+                        || matches!(&value, Builtin(n, args) if self.host_layouts.get(n)
+                            .and_then(|layout| layout.get(args.len())) == Some(&false))
+                    {
                         Erased
                     } else if self.demand
                         && (matches!(value, Closure(_, T::Lam(..)))
@@ -537,6 +545,7 @@ impl<'p> Machine<'p> {
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
         let p = verified.program();
         self.layouts = verified.layouts().clone();
+        self.host_layouts = verified.host_layouts().clone();
         // Proposition-valued eliminators are erased. In particular an
         // induction proof over a large literal must not iterate at runtime.
         self.recursors = verified

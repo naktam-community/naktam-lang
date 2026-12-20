@@ -232,12 +232,69 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
             };
             **body = Proj(Box::new(Local(*i, name.clone())), "absent".into());
         },
-        "cannot establish evidence",
+        "invalid projection",
     );
     replace(
         "main = 1",
         call("drv", [Record(Fields::new())]),
         "unknown or malformed primitive",
+    );
+}
+
+#[test]
+fn map_replay_checks_keys_element_types_and_the_entire_patch() {
+    fn args<'a>(core: &'a mut Checker, op: &str) -> &'a mut [Term] {
+        let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {
+            panic!()
+        };
+        let App(head, args) = &mut **body else {
+            panic!()
+        };
+        assert_eq!(**head, c(op));
+        args
+    }
+    let get = r#"f : Packages ["cc"] -> Drv
+f = p => p.cc"#;
+    reject(
+        get,
+        |core| args(core, "#map.get")[2] = Text("ld".into()),
+        "cannot establish evidence",
+    );
+    reject(
+        get,
+        |core| {
+            let args = args(core, "#map.get");
+            // The certificate still proves membership at slot zero, now for
+            // a different manifest. The map operand must have that manifest.
+            args[1] = List(vec![Text("ld".into())]);
+            args[2] = Text("ld".into());
+        },
+        "expected KnownMap",
+    );
+    reject(
+        r#"f : Packages ["cc"] -> Option Drv
+f = p => p["cc"]"#,
+        |core| args(core, "#map.lookup")[0] = c("Nat"),
+        "expected KnownMap",
+    );
+    let replace = r#"f : Packages ["cc"] -> Packages ["cc"]
+f = p => override p { cc = p.cc }"#;
+    for (key, ty) in [("ld", c("Drv")), ("cc", c("Nat"))] {
+        reject(
+            replace,
+            |core| {
+                let args = args(core, "#map.replace");
+                args[2] = Row(Fields::from([(key.into(), ty)]));
+            },
+            "cannot establish evidence",
+        );
+    }
+    reject(
+        replace,
+        |core| {
+            args(core, "#map.replace")[6] = Record(Fields::from([("cc".into(), Nat(1u8.into()))]));
+        },
+        "expected Drv",
     );
 }
 

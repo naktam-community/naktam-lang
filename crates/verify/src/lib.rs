@@ -81,14 +81,20 @@ fn library() -> anyhow::Result<Program> {
 }
 
 static LIBRARY: LazyLock<Program> = LazyLock::new(|| library().expect("bundled prelude"));
-static ROWS: LazyLock<naktam_syntax::File> = LazyLock::new(|| {
+fn private_interface(source: &str, namespace: &str) -> naktam_syntax::File {
     use naktam_elab::resolve::{Resolver, declarations};
-    let mut file = naktam_syntax::parse(include_str!("rows.nk")).expect("schema observations");
-    Resolver::new(0, declarations(&file, Some("#row")), BTreeMap::new())
+    let mut file = naktam_syntax::parse(source).expect("private signatures");
+    let mut names = declarations(&file, Some(namespace));
+    names.insert("schemaKeys".into(), "#row.schemaKeys".into());
+    Resolver::new(0, names, BTreeMap::new())
         .items(&mut file)
-        .expect("schema operations");
+        .expect("private operations");
     file
-});
+}
+static ROWS: LazyLock<naktam_syntax::File> =
+    LazyLock::new(|| private_interface(include_str!("rows.nk"), "#row"));
+static MAPS: LazyLock<naktam_syntax::File> =
+    LazyLock::new(|| private_interface(include_str!("maps.nk"), "#map"));
 
 // Predicate name, infix spelling in core and source, introduction theorem.
 const ORDER: [(&str, &str, &str); 4] = [
@@ -182,6 +188,11 @@ impl Verified {
     pub fn layouts(&self) -> &BTreeMap<String, Vec<bool>> {
         &self.core.layouts
     }
+    /// Explicit argument positions of primitive operations with erased
+    /// parameters. Not used for user code, whose implicits can be relevant.
+    pub fn host_layouts(&self) -> &BTreeMap<String, Vec<bool>> {
+        &self.core.host_layouts
+    }
 }
 #[derive(Clone)]
 struct Binding {
@@ -209,6 +220,7 @@ struct Checker {
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     arities: BTreeMap<String, usize>,
+    host_layouts: BTreeMap<String, Vec<bool>>,
     recursors: BTreeMap<String, Recursor>,
     recursive: BTreeMap<String, usize>,
     report: Analysis,
@@ -322,6 +334,7 @@ impl Checker {
             recursors: self.recursors.clone(),
             families: self.families.clone(),
             arities: self.arities.clone(),
+            host_layouts: self.host_layouts.clone(),
             equality_steps: self.equality_steps.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
@@ -361,6 +374,7 @@ impl Checker {
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
         self.assume(&host::BUILD.operations);
+        self.assume(&MAPS);
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;
@@ -377,6 +391,17 @@ impl Checker {
             kernel
                 .opaque(n, &ty)
                 .unwrap_or_else(|e| panic!("invalid host signature {n}: {e:#}"));
+            // Host implementations consume only explicit operands. Record
+            // the checked interface's erasure mask, never one from user code.
+            let (args, _) = inductive::peel(ty.clone());
+            if args.iter().any(|(m, ..)| *m != Mode::Explicit) {
+                self.host_layouts.insert(
+                    n.clone(),
+                    args.into_iter()
+                        .map(|(m, ..)| m == Mode::Explicit)
+                        .collect(),
+                );
+            }
             self.global(n, ty, None);
         }
     }

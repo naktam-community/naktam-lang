@@ -1,0 +1,11 @@
+-- The host supplies an opaque homogeneous map. Static projection requires a
+-- known key. Dynamic lookup instead returns an explicit failure alternative.
+get : {a : Type} -> {ks : List Text} -> (k : Text) -> ?{Member k ks} -> KnownMap a ks -> a
+lookup : {a : Type} -> {ks : List Text} -> KnownMap a ks -> Text -> Option a
+
+-- The patch determines its own keys. It can neither add a key nor change
+-- the map's element type, including when the original key list is abstract.
+replace : {a : Type} -> {ks : List Text} -> {s : Schema}
+       -> ?{Requires (schemaKeys s) ks}
+       -> ?{All (k => HasField s k a) (schemaKeys s)}
+       -> KnownMap a ks -> Record s -> KnownMap a ks
