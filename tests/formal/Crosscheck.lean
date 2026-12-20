@@ -72,6 +72,8 @@ private def compareCase (fields : List String) : Option Bool := do
     return toString (check 8 64 empty (← parseTerm t) (← parseTerm a)) == result
   | ["payload", count, result, t] =>
     return toString (erase (← parseTerm t) == Payload.projection (← count.toNat?)) == result
+  | ["usage", position, result, t] =>
+    return toString (Handler.discards (← position.toNat?) (← parseTerm t)) == result
   | ["subst", body, arg, got] =>
     return instantiate (← parseTerm body) (← parseTerm arg) == (← parseTerm got)
   | ["family", table, ok, signature] =>

@@ -81,7 +81,12 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   For a wrapper whose erasure projects the final argument, `Payload.partial_apply`
   proves that supplying a prefix leaves the remaining projection without
   evaluating those arguments. `Payload.observation` proves the saturated call
-  has exactly the payload's literal results. These are not rules of `Red`
+  has exactly the payload's literal results. `Handler.partial_apply` proves
+  that after supplying the preceding fields, substituting any two values
+  for an unused argument gives identical bodies, even in a closure with
+  captured variables. `Handler.observation` therefore permits replacing an
+  unused recursive result with a placeholder without changing the possible
+  results of the application. These are not rules of `Red`
   or proofs about effects in the Rust evaluator.
 
 ## Separate representation results
@@ -125,7 +130,11 @@ kernel on closed judgments, including the elaborated `cast`, `transport` and
 binder identities to de Bruijn slots, flattens curried applications into
 postfix data, and emits the decisions. [Crosscheck.lean](../tests/formal/Crosscheck.lean)
 parses that data, rejects malformed cases and compares the independent
-results. It also compares open substitutions with colliding IDs, equality
+results. Lean recomputes argument usage by de Bruijn index and compares it
+with all eight bits exported by Rust for each fixture. These include every
+subset of the three list-step binders, occurrences in annotations and product
+types, interrupted lambda prefixes and the projected equality wrappers.
+It also compares open substitutions with colliding IDs, equality
 proofs (explicit terms in Rust, expanded evidence in Lean), symbolic pattern
 selection including overlapping and unmatched operands, arithmetic including
 multi-word integers, row lookups and flat `Nat` coverage. For open arithmetic

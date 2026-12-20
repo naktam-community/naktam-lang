@@ -4,7 +4,7 @@ pub use native::executable;
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
     compact,
-    term::{Code as T, Id},
+    term::{Binder, Code as T, Id},
 };
 use naktam_verify::{Elimination, Recursor, Verified};
 use num_bigint::BigUint;
@@ -60,7 +60,7 @@ enum Value<'p> {
     Seq(Rc<VecDeque<Value<'p>>>),
     Rec(Rc<Env<'p>>),
     // Borrow immutable code from Verified; applying a closure must not copy its body.
-    Closure(Rc<Locals<'p>>, &'p T),
+    Closure(Rc<Locals<'p>>, Binder, &'p T),
     Implicit(Box<Value<'p>>),
     Ctor(String, usize, Vec<Value<'p>>),
     Builtin(String, Vec<Value<'p>>),
@@ -72,6 +72,11 @@ enum Value<'p> {
 }
 use Value::*;
 impl<'p> Value<'p> {
+    // Only recursors may skip an unused induction hypothesis. Ordinary
+    // arguments retain their evaluation policy even for constant functions.
+    fn discards_hypothesis(&self, position: u32) -> bool {
+        matches!(self, Closure(_, binder, _) if binder.discards(position))
+    }
     fn text(&self) -> Result<&ContextText> {
         match self {
             Str(t) => Ok(t),
@@ -139,18 +144,6 @@ struct Machine<'p> {
 fn boolean<'p>(b: bool) -> Value<'p> {
     Ctor(if b { "True" } else { "False" }.into(), 0, vec![])
 }
-// A flat match on recursive data is a recursor whose handlers discard
-// their hypotheses. Recognize that property on the checked lambda, not
-// via elaborator metadata. Failure to recognize it still computes the fold.
-fn ignores_argument(f: &Value<'_>, position: usize) -> bool {
-    let Closure(_, mut t) = *f else { return false };
-    for _ in 0..position {
-        let T::Lam(_, _, b) = t else { return false };
-        t = b;
-    }
-    matches!(t, T::Lam(i, _, b) if !b.free(*i))
-}
-
 impl<'p> Machine<'p> {
     fn bind(&mut self, env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
         if !self.demand {
@@ -212,7 +205,7 @@ impl<'p> Machine<'p> {
                         return self.force(base);
                     }
                     let step = self.force(step)?;
-                    if rec.kind == Elimination::Rec && ignores_argument(&step, 1) {
+                    if rec.kind == Elimination::Rec && step.discards_hypothesis(1) {
                         let f = self.apply(step, Nat(k - 1u8))?;
                         return self.apply(f, Erased);
                     }
@@ -233,7 +226,7 @@ impl<'p> Machine<'p> {
                         return self.force(base);
                     };
                     let step = self.force(step)?;
-                    if rec.kind == Elimination::Rec && ignores_argument(&step, 2) {
+                    if rec.kind == Elimination::Rec && step.discards_hypothesis(2) {
                         let f = self.apply(step, head.clone())?;
                         let tail = Seq(Rc::new(xs.iter().skip(1).cloned().collect()));
                         let f = self.apply(f, tail)?;
@@ -285,7 +278,7 @@ impl<'p> Machine<'p> {
             j += 1;
         }
         for field in hypotheses {
-            let ih = if ignores_argument(&handler, 0) {
+            let ih = if handler.discards_hypothesis(0) {
                 Erased
             } else {
                 self.eliminate(rec, handlers, field)?
@@ -298,13 +291,10 @@ impl<'p> Machine<'p> {
         match f {
             Transport(0) => Ok(x),
             Transport(n) => Ok(Transport(n - 1)),
-            Closure(mut env, e) => match e {
-                T::Lam(id, _, body) => {
-                    Rc::make_mut(&mut env).insert(*id, Rc::new(x));
-                    self.eval(&env, body)
-                }
-                _ => bail!("invalid closure"),
-            },
+            Closure(mut env, binder, body) => {
+                Rc::make_mut(&mut env).insert(binder.id, Rc::new(x));
+                self.eval(&env, body)
+            }
             Ctor(c, k, mut args) if k > 0 => {
                 if c == compact::SUCC {
                     let Nat(i) = x else {
@@ -466,7 +456,7 @@ impl<'p> Machine<'p> {
                     Erased
                 }
             }
-            T::Lam(..) => Closure(env.clone(), t),
+            T::Lam(binder, _, body) => Closure(env.clone(), *binder, body),
             // Unlike the ordinary wrappers, the private rule is always saturated.
             T::App(..) if let Some(payload) = t.substitution_payload() => {
                 self.eval(env, payload)?
@@ -490,7 +480,7 @@ impl<'p> Machine<'p> {
                         // A flat match chooses one branch. Do not evaluate a
                         // nullary handler (or a host call in it) before selection.
                         Self::delay(env, x)?
-                    } else if self.demand && matches!(value, Closure(_, T::Lam(..))) {
+                    } else if self.demand && matches!(value, Closure(..)) {
                         // Semicolon blocks elaborate to lambda applications.
                         self.bind(env, x)?
                     } else {

@@ -2,7 +2,10 @@
 //! include inferred arguments; surface syntax and source ranges are kept separately.
 use crate::{Mode, Pattern};
 use num_bigint::BigUint;
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 pub type Id = u32;
 pub type Fields<P = Draft> = BTreeMap<String, Term<P>>;
@@ -10,22 +13,41 @@ pub type Fields<P = Draft> = BTreeMap<String, Term<P>>;
 /// The final phase has no inhabitants for any elaboration-only payload.
 /// Keep one definition of the recursive spine, binders and traversals.
 pub trait Phase: Clone + fmt::Debug + Eq {
+    type Binder: Copy + fmt::Debug + Eq;
     type Hole: fmt::Display + Clone + fmt::Debug + Eq;
     type Match: Clone + fmt::Debug + Eq;
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Draft {}
 impl Phase for Draft {
+    type Binder = Id;
     type Hole = Id;
     type Match = ();
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Final {}
 impl Phase for Final {
+    type Binder = Binder;
     type Hole = std::convert::Infallible;
     type Match = std::convert::Infallible;
 }
 pub type Code = Term<Final>;
+
+/// Only executable lambdas carry usage information. Bit zero describes this
+/// binder; higher bits describe consecutive lambdas in its body. Unknown or
+/// out-of-range positions always require the argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binder {
+    pub id: Id,
+    unused: u8,
+}
+impl Binder {
+    pub fn discards(self, position: u32) -> bool {
+        self.unused
+            .checked_shr(position)
+            .is_some_and(|bits| bits & 1 != 0)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Term<P: Phase = Draft> {
@@ -33,7 +55,7 @@ pub enum Term<P: Phase = Draft> {
     Local(Id, String),
     Meta(P::Hole),
     Pi(Mode, Id, String, Box<Self>, Box<Self>),
-    Lam(Id, String, Box<Self>),
+    Lam(P::Binder, String, Box<Self>),
     App(Box<Self>, Vec<Self>),
     /// A checked type ascription at a synthesis boundary (value, type).
     Ann(Box<Self>, Box<Self>),
@@ -88,32 +110,82 @@ impl Term {
     /// Move a replayed tree across the execution boundary without copying
     /// strings or literals. Fail closed even if replay missed a residual.
     pub fn into_code(self) -> Result<Code, &'static str> {
-        let child = |x: Box<Term>| x.into_code().map(Box::new);
-        let terms = |xs: Vec<Term>| {
+        self.export(&mut BTreeSet::new())
+    }
+    // Collect occurrences while moving the tree. Isolate just this identity
+    // across a binder, preserving uses in siblings and any shadowed scope.
+    fn export_body(
+        self,
+        i: Id,
+        used: &mut BTreeSet<Id>,
+    ) -> Result<(Box<Code>, bool), &'static str> {
+        let outer = used.remove(&i);
+        let body = self.export(used)?;
+        let unused = !used.remove(&i);
+        if outer {
+            used.insert(i);
+        }
+        Ok((Box::new(body), unused))
+    }
+    fn export(self, used: &mut BTreeSet<Id>) -> Result<Code, &'static str> {
+        let terms = |xs: Vec<Term>, used: &mut BTreeSet<Id>| {
             xs.into_iter()
-                .map(Term::into_code)
+                .map(|x| x.export(used))
                 .collect::<Result<_, _>>()
         };
-        let fields = |fs: Fields| {
+        let fields = |fs: Fields, used: &mut BTreeSet<Id>| {
             fs.into_iter()
-                .map(|(k, v)| Ok((k, v.into_code()?)))
+                .map(|(k, v)| Ok((k, v.export(used)?)))
                 .collect::<Result<_, &'static str>>()
         };
         Ok(match self {
             Meta(_) | Certificate(_) | Case(..) => return Err("residual elaboration term"),
             Const(n) => Const(n),
-            Local(i, n) => Local(i, n),
-            Pi(m, i, n, a, b) => Pi(m, i, n, child(a)?, child(b)?),
-            Lam(i, n, b) => Lam(i, n, child(b)?),
-            App(f, xs) => App(child(f)?, terms(xs)?),
-            Ann(x, a) => Ann(child(x)?, child(a)?),
+            Local(i, n) => {
+                used.insert(i);
+                Local(i, n)
+            }
+            Pi(m, i, n, a, b) => Pi(
+                m,
+                i,
+                n,
+                Box::new(a.export(used)?),
+                b.export_body(i, used)?.0,
+            ),
+            Lam(i, n, b) => {
+                let (body, unused) = b.export_body(i, used)?;
+                let rest = match &*body {
+                    Lam(next, ..) => next.unused,
+                    _ => 0,
+                };
+                let binder = Binder {
+                    id: i,
+                    unused: u8::from(unused) | (rest << 1),
+                };
+                Lam(binder, n, body)
+            }
+            App(f, xs) => App(Box::new(f.export(used)?), terms(xs, used)?),
+            Ann(x, a) => Ann(Box::new(x.export(used)?), Box::new(a.export(used)?)),
             Nat(n) => Nat(n),
             Text(t) => Text(t),
-            List(xs) => List(terms(xs)?),
-            Row(fs) => Row(fields(fs)?),
-            Record(fs) => Record(fields(fs)?),
-            Proj(x, k) => Proj(child(x)?, k),
+            List(xs) => List(terms(xs, used)?),
+            Row(fs) => Row(fields(fs, used)?),
+            Record(fs) => Record(fields(fs, used)?),
+            Proj(x, k) => Proj(Box::new(x.export(used)?), k),
         })
+    }
+    /// A product binds only in its range, not in its domain.
+    pub fn free(&self, id: Id) -> bool {
+        match self {
+            Local(i, _) => *i == id,
+            Lam(i, _, b) => *i != id && b.free(id),
+            Pi(_, i, _, a, b) => a.free(id) || (*i != id && b.free(id)),
+            _ => {
+                let mut found = false;
+                self.children(|x| found = found || x.free(id));
+                found
+            }
+        }
     }
     pub fn map_children(&self, mut f: impl FnMut(&Self) -> Self) -> Self {
         match self {
@@ -170,19 +242,6 @@ impl<P: Phase> Term<P> {
         match self.named() {
             ("#subst", [_, _, _, _, _, _, payload]) => Some(payload),
             _ => None,
-        }
-    }
-    /// A product binds only in its range, not in its domain.
-    pub fn free(&self, id: Id) -> bool {
-        match self {
-            Local(i, _) => *i == id,
-            Lam(i, _, b) => *i != id && b.free(id),
-            Pi(_, i, _, a, b) => a.free(id) || (*i != id && b.free(id)),
-            _ => {
-                let mut found = false;
-                self.children(|x| found = found || x.free(id));
-                found
-            }
         }
     }
     pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Self)) {
@@ -502,6 +561,44 @@ mod canonical_tests {
             let term = c("x").annotated(arrow(c("Nat"), List(vec![residual])));
             assert!(term.into_code().is_err());
         }
+    }
+
+    #[test]
+    fn exported_usage_respects_scopes_and_extension_fields() {
+        let lam = |b| Lam(1, "x".into(), Box::new(b));
+        let pi = |a, b| Pi(Mode::Explicit, 1, "x".into(), Box::new(a), Box::new(b));
+        let x = Local(1, "x".into());
+        for body in [
+            lam(x.clone()),
+            pi(c("Nat"), x.clone()),
+            pi(x.clone(), c("Nat")),
+            List(vec![x.clone(), lam(c("Nat"))]),
+            List(vec![lam(x.clone()), lam(c("Nat"))]),
+            Proj(
+                Box::new(Record(Fields::from([("k".into(), x.clone())]))),
+                "k".into(),
+            ),
+            c("Nat").annotated(Row(Fields::from([("k".into(), x)]))),
+        ] {
+            let unused = !body.free(1);
+            let Lam(binder, ..) = lam(body).into_code().unwrap() else {
+                panic!()
+            };
+            assert_eq!(binder.discards(0), unused);
+        }
+    }
+
+    #[test]
+    fn usage_lookahead_is_bounded_but_restarts_at_each_lambda() {
+        let chain = (1..=9).fold(c("Nat"), |b, i| Lam(i, String::new(), Box::new(b)));
+        let Lam(first, _, body) = chain.into_code().unwrap() else {
+            panic!()
+        };
+        assert!(first.discards(7));
+        assert!(!first.discards(8));
+        assert!(!first.discards(u32::MAX));
+        let Lam(second, ..) = *body else { panic!() };
+        assert!(second.discards(7));
     }
 
     #[test]

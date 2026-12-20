@@ -441,6 +441,8 @@ Each data declaration exposes three eliminators, with handlers in constructor or
 
 `Nat` and `List` have the same rules. Their generated folds are called `iterNat` and `iterList` so the ordinary prelude functions `foldNat` and `foldList` can keep their existing argument conventions. `iterNat base step n` passes only the previous result to `step`; `foldNat` also passes the predecessor. `iterList` takes the empty case first, whereas `foldList` takes the step first. Use `recList` when the step needs the original tail as well as its result.
 
+When a recursor handler ignores a recursive result, the evaluator can skip computing it. For example, `recNat (n => Nat) 0 (n => ih => n)` takes the predecessor of a positive literal in one step, even for a very large number. The verifier records unused arguments before execution. Ordinary function calls keep their usual evaluation behavior.
+
 A matching lambda can also define a [recursive type family](tests/families.nk). For example, `Family 2` here computes to `List (List Nat)`:
 
 ```haskell

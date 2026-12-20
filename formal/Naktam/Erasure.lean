@@ -138,4 +138,75 @@ theorem observation (args : List Term) (h : erase f = projection args.length) :
 
 end Payload
 
+namespace Handler
+
+/-- Count occurrences even in types and witnesses. Only the range of a
+    product shifts the index of the argument under consideration. -/
+def absent (i : Nat) : Term → Bool
+  | .var j => j != i
+  | .lam b => absent (i+1) b
+  | .pi _ a b => absent i a && absent (i+1) b
+  | .app f x | .ann f x => absent i f && absent i x
+  | .eq a x y => absent i a && absent i x && absent i y
+  | .transport _ a x y p e v => absent i a && absent i x && absent i y &&
+      absent i p && absent i e && absent i v
+  | _ => true
+
+def discards : Nat → Term → Bool
+  | 0, .lam b => absent 0 b
+  | n+1, .lam b => discards n b
+  | _, _ => false
+
+private theorem independent (t : Term) (h : absent i t) (σ δ : Sub)
+    (same : ∀ j, j ≠ i → σ j = δ j) : t.sub σ = t.sub δ := by
+  have under {i : Nat} {σ δ : Sub} (p : ∀ j, j ≠ i → σ j = δ j) :
+      ∀ j, j ≠ i+1 → lift σ j = lift δ j := by
+    intro j ne
+    cases j with
+    | zero => rfl
+    | succ j => simp only [lift, p j (fun e => ne (congrArg Nat.succ e))]
+  induction t generalizing i σ δ <;> simp only [absent, Bool.and_eq_true, sub] at h ⊢
+  case var => exact same _ (by simpa using h)
+  case lam ih => rw [ih h _ _ (under same)]
+  case pi ia ib => rw [ia h.1 _ _ same, ib h.2 _ _ (under same)]
+  case app a b | ann a b => rw [a h.1 _ _ same, b h.2 _ _ same]
+  case eq a b c => rw [a h.1.1 _ _ same, b h.1.2 _ _ same, c h.2 _ _ same]
+  case transport a b c d e f =>
+    obtain ⟨⟨⟨⟨⟨ha,hb⟩,hc⟩,hd⟩,he⟩,hf⟩ := h
+    rw [a ha _ _ same, b hb _ _ same, c hc _ _ same, d hd _ _ same, e he _ _ same, f hf _ _ same]
+
+/-- The skipped hypothesis can follow constructor fields. The closure may
+    capture any environment, including earlier recursive results. -/
+theorem partial_apply (args : List Term) (σ : Sub) (h : discards args.length f)
+    (ev : Eval g (f.sub σ)) : ∃ b, Eval (args.foldl app g) (.lam b) ∧
+      ∀ x y, instantiate b x = instantiate b y := by
+  induction args generalizing f g σ with
+  | nil =>
+    cases f <;> simp [discards] at h
+    case lam b =>
+      refine ⟨_, ev, ?_⟩
+      intro x y
+      simp only [instantiate, sub_sub]
+      apply independent b h
+      intro j ne
+      cases j with
+      | zero => contradiction
+      | succ j => exact (instantiate_shift (σ j) x).trans (instantiate_shift (σ j) y).symm
+  | cons x xs ih =>
+    cases f <;> simp [discards] at h
+    case lam b =>
+      apply ih (sub (single x) ∘ lift σ) h
+      rw [← sub_sub]
+      apply Eval.app ev
+      cases xs <;> cases b <;> simp [discards] at h <;> exact .lam
+
+theorem observation (args : List Term) (σ : Sub) (h : discards args.length f)
+    (ev : Eval g (f.sub σ)) :
+    Eval (.app (args.foldl app g) x) v ↔ Eval (.app (args.foldl app g) y) v := by
+  obtain ⟨b, p, same⟩ := partial_apply args σ h ev
+  constructor <;> intro e <;> cases e with
+  | app q r => cases p.deterministic q; exact .app p (by rw [same]; exact r)
+
+end Handler
+
 end Naktam

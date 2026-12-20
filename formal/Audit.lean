@@ -46,6 +46,8 @@ open Naktam
 #print axioms erase_observation
 #print axioms Payload.partial_apply
 #print axioms Payload.observation
+#print axioms Handler.partial_apply
+#print axioms Handler.observation
 
 open Lean in
 run_cmd do

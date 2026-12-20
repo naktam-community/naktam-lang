@@ -37,6 +37,41 @@ fn judgment(out: &mut String, base: &Checker, t: &Term, a: &Term) -> bool {
     ok
 }
 
+fn usage(out: &mut String, t: &Term) {
+    let Lam(binder, ..) = t.clone().into_code().unwrap() else {
+        panic!()
+    };
+    let encoded = encode(t, &[]);
+    for i in 0..u8::BITS {
+        writeln!(out, "usage\t{i}\t{}\t{encoded}", binder.discards(i)).unwrap();
+    }
+}
+
+// All subsets of the three list-step arguments, including occurrences
+// under binders and in types. A break in the lambda chain stops lookahead.
+fn handlers(out: &mut String) {
+    let lam = |i, b| Lam(i, "x".into(), Box::new(b));
+    for mask in 0..8 {
+        let arg = |i: Id| {
+            if mask & (1 << (i - 1)) != 0 {
+                Local(i, "x".into())
+            } else {
+                Nat(0u8.into())
+            }
+        };
+        let body = arg(1).app(arg(2)).app(arg(3));
+        for t in [
+            body.clone(),
+            arrow(arg(1), arrow(arg(2), arg(3))),
+            c("Nat").annotated(lam(4, body.clone())),
+            call("=", [arg(1), arg(2), arg(3)]),
+        ] {
+            usage(out, &lam(1, lam(2, lam(3, t))));
+        }
+        usage(out, &lam(1, lam(2, lam(3, body).annotated(c("Nat")))));
+    }
+}
+
 fn judgments(out: &mut String, base: &Checker) {
     for name in ["#history.Hidden", "#history.hide", "#history.bind"] {
         assert!(judgment(
@@ -389,6 +424,7 @@ fn dependent_transport(out: &mut String, base: &Checker) {
     for (name, &prefix) in &base.erased_prefixes {
         let body = project(base, &base.defs[name], None);
         assert!(judgment(out, base, &body, &base.globals[name].ty));
+        usage(out, &body);
         let term = encode(&body, &[]);
         for count in prefix.saturating_sub(1)..=prefix + 1 {
             writeln!(out, "payload\t{count}\t{}\t{term}", count == prefix).unwrap();
@@ -817,6 +853,7 @@ fn emit_formal_cases() {
     base.prelude();
     let mut out = String::new();
     judgments(&mut out, &base);
+    handlers(&mut out);
     families(&mut out, &base);
     indexed_families(&mut out, &base);
     selectors(&mut out, &base);

@@ -633,6 +633,47 @@ main = first [pred large, 0]";
 }
 
 #[test]
+fn compact_handlers_use_the_partially_applied_closure() {
+    let src = r#"recipe = drv { name = "p", system = "os", builder = "x", args = [] }
+pick : Bool -> Nat -> Bool -> Bool
+pick = flag => n => ih => flag
+first : List Bool -> Bool
+first = recList (xs => Bool) (recipe.out == "bad") (x => xs => ih => x)
+main = [recNat (n => Bool) (recipe.out == "bad") (pick True) 3, first [True, False]]"#;
+    assert_eq!(eval(src), "[True, True]");
+    // Used hypotheses must still force the base. Iterators (unlike recursors)
+    // do so even when their step ignores its argument.
+    for changed in [
+        src.replace("ih => flag", "ih => ih"),
+        src.replace("ih => x", "ih => ih"),
+        src.replace("recNat (n => Bool)", "iterNat")
+            .replace("(pick True)", "(ih => True)"),
+    ] {
+        let verified = verify(naktam_db::compile(changed, vec![]).unwrap()).unwrap();
+        let err = naktam_eval::evaluate(&verified).unwrap_err();
+        assert!(format!("{err:#}").contains("context-free text"));
+    }
+}
+
+#[test]
+fn tree_handlers_skip_only_the_unused_child() {
+    let src = r#"Tree ::= Bad | Good | Fork Tree Tree
+recipe = drv { name = "p", system = "os", builder = "x", args = [] }
+pick : Tree -> Bool
+pick = recTree (t => Bool) (recipe.out == "bad") True (l => r => il => ir => il)
+main = pick (Fork (Fork Good Bad) Bad)"#;
+    assert_eq!(eval(src), "True");
+    let right = src.replace("ir => il", "ir => ir");
+    assert_eq!(
+        eval(&right.replace("(Fork Good Bad) Bad", "Bad (Fork Bad Good)")),
+        "True"
+    );
+    let verified = verify(naktam_db::compile(right, vec![]).unwrap()).unwrap();
+    let err = naktam_eval::evaluate(&verified).unwrap_err();
+    assert!(format!("{err:#}").contains("context-free text"));
+}
+
+#[test]
 fn nested_descent_uses_checked_history_and_changing_arguments() {
     let src = include_str!("../../../tests/descent.nk");
     let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
@@ -766,7 +807,7 @@ pick = p => h => evidence
 main = 1"#,
         "\"z\", ".repeat(1024)
     );
-    let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    let v = verify(naktam_db::compile(src, vec![]).unwrap()).unwrap();
     for (name, lemma) in [
         ("p", "weakenBlocks"),
         ("all", "joinBlocks"),

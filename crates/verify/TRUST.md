@@ -53,10 +53,12 @@ IDs and checked domains. A checked let computing a literal text list may
 cache that result until the binder leaves scope. The temporary
 candidate probe used by elaboration never supplies this environment.
 
-The export traversal moves admitted definitions, entry and result type into
+The [export traversal](../core/src/term.rs) moves admitted definitions, entry and result type into
 `Code` (`Term<Final>`). The three draft-only variants require an uninhabited
 payload in this phase. Export rejects a residual even inside an annotation;
-the evaluator has no runtime recovery path for such terms.
+the evaluator has no runtime recovery path for such terms. Only final lambda
+binders carry argument usage. The submission cannot supply it, and neither
+typing nor conversion consults it.
 
 Lowering and proof expansion are incomplete. Failure to construct an explicit
 term is not evidence of an invalid source judgment.
@@ -422,9 +424,23 @@ translation budget can leave a `Case`. Replay rejects such residual terms.
 Conversion selects the handler of a saturated recursor before reducing the
 alternatives, so a nullary arm cannot force a second recursion tree. The
 evaluator borrows the checked layout through partial applications and delays
-handlers, including nullary host computations. It checks whether a handler
-discards an induction hypothesis on the actual closure, including in the two
-compact loops. A predecessor can therefore inspect one layer of a huge natural.
+handlers, including nullary host computations.
+
+Export collects local occurrences in one pass, including those in types,
+witnesses and extension fields. It isolates the bound identity within each
+lambda body and product range, not the domain. Each lambda records a byte
+of unused-argument bits for itself and the next seven consecutive lambdas.
+A non-lambda ends the prefix. Missing bits never authorize skipping work.
+
+The evaluator reads the actual closure's bits, without inspecting its body.
+`recNat` and `recList` consult positions 1 and 2 respectively (zero-based),
+before forcing the base or entering a loop. A predecessor can therefore
+inspect one layer of a huge natural. For other recursors, after applying the
+fields, each recursive child uses position 0 of the current closure. This
+does not make ordinary applications or iterators lazy. The occurrence
+collector and the choice of positions remain trusted for execution.
+[Lean](../../formal/Naktam/Erasure.lean) proves independence of a discarded
+argument in the pure model, not correctness of the Rust traversal or effects.
 
 The [index rules](src/indices.rs) are used by elaboration only. They can read
 types and allocate fresh identities, but do not call the elaborator's
