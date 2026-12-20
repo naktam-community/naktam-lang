@@ -221,6 +221,48 @@ f = x => y => z => yz => \{ Some xy => { p = snd xy; evidence }; None => evidenc
 }
 
 #[test]
+fn schema_evidence_is_equality_of_the_selected_singleton_or_empty_row() {
+    let src = r#"schemaOf : {s : Schema} -> Record s -> Schema
+schemaOf = r => s
+select = n => n
+row = schemaOf { count = 3, label = "text" }
+present : HasField row "count" Nat
+present = Refl
+absent : Missing row "other"
+absent = Refl
+keep : (s : Schema) -> HasField s "count" Nat -> HasField (extend "label" Text s) "count" Nat
+keep = s => h => h
+get : {s : Schema} -> ?{HasField s "count" Nat} -> Record s -> Nat
+get = r => r.count
+add : {s : Schema} -> ?{HasField s "count" Nat} -> ?{Missing s "label"} -> Record s -> Nat
+add = r => get (insert "label" "ok" r)
+main = select (add { count = 42 })"#;
+    assert_eq!(eval(src), "42");
+    for bad in [
+        src.replace("row \"count\" Nat", "row \"label\" Nat"),
+        src.replace("row \"count\" Nat", "row \"count\" Text"),
+        src.replace("Missing row \"other\"", "Missing row \"count\""),
+        src.replace("count = 42", "count = 42, label = 5"),
+    ] {
+        reject(&bad, "cannot establish evidence");
+    }
+    reject(
+        &src.replace("extend \"label\"", "extend \"count\""),
+        "Type mismatch",
+    );
+    reject(
+        r#"bad : (s : Schema) -> (k : Text) -> HasField s "count" Nat -> HasField (extend k Text s) "count" Nat
+bad = s => k => h => evidence"#,
+        "cannot establish evidence",
+    );
+    reject(
+        r#"bad : (s : Schema) -> (k : Text) -> Missing s k
+bad = s => k => evidence"#,
+        "cannot establish evidence",
+    );
+}
+
+#[test]
 fn insert_enforces_the_same_universe_as_record_literals() {
     reject(r#"main = insert "ty" Nat { n = 1 }"#, "small types");
 }

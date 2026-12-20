@@ -187,6 +187,29 @@ impl fmt::Display for Term {
             Ann(x, _) | Guard(x, _) => x.fmt(f),
             App(g, xs) => {
                 if let ("=", [_, a, b]) = self.named() {
+                    // Keep the public schema predicate in goals and hovers
+                    // when conversion leaves an abstract selection stuck.
+                    if let ("#row.select", [s, k]) = a.named() {
+                        match b {
+                            Row(fs) if fs.is_empty() => {
+                                return call("Missing", [s.clone(), k.clone()]).fmt(f);
+                            }
+                            Row(fs)
+                                if fs.len() == 1
+                                    && let Text(key) = k
+                                    && let Some(ty) = fs.get(key) =>
+                            {
+                                return call("HasField", [s.clone(), k.clone(), ty.clone()]).fmt(f);
+                            }
+                            _ if let ("extend", [key, ty, Row(fs)]) = b.named()
+                                && key == k
+                                && fs.is_empty() =>
+                            {
+                                return call("HasField", [s.clone(), k.clone(), ty.clone()]).fmt(f);
+                            }
+                            _ => (),
+                        }
+                    }
                     return write!(f, "{a} = {b}");
                 }
                 if let ("#nat.quotient" | "divide", [a, b, _]) = self.named() {

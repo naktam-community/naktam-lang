@@ -35,7 +35,7 @@ rule. For example:
   rule, and replay never chooses which way to orient it.
 - For `x / y`, the goal is `y > 0`. A positive product needs two proofs; a
   positive sum needs a proof for the indicated summand. For an abstract
-  record projection the cited `HasField` must name the actual schema and key.
+  record projection the cited equation must concern the actual selection.
 
 Slots index the local telescope, not names or elaborator-assigned binder IDs.
 There is no fallback to search for a damaged certificate. An unguarded
@@ -83,6 +83,22 @@ checked `nonzero` theorem into `(n === 0) -> (r : Prop) -> r`. This is the
 actual third argument required by the [integer quotient](src/arithmetic.nk).
 The kernel has no division-specific typing rule. Conversion and evaluation
 compute a quotient only on concrete integers with a nonzero divisor.
+
+### Schema evidence
+
+The [schema library](src/schema.nk) defines `Missing` and `HasField` as
+equalities of schemas. The private [selection operation](src/rows.nk) returns
+an empty row or a singleton retaining both the label and its type. Selection
+skips a known distinct extension, stops at a matching label and stays neutral
+at unknown labels or schemas. A stuck selection does not imply absence.
+
+Consequently a concrete field check is a reflexivity proof. A fact about an
+abstract row remains applicable after extending it at another literal key
+by conversion, not a separate evidence rule. Neither predicate has a rule
+in proof search or replay. Insertion checks equality to the empty selection;
+projection reads a concrete singleton or checks the cited local equation
+against the actual selection and the singleton label. These row operations
+and selection reduction are trusted; the predicate names are not.
 
 ## Inductive declarations
 
@@ -187,9 +203,9 @@ the `__` prefix. There is no Rust list of reserved attributes in the kernel.
 The private [node operation](src/host.nk) requires two `All` proofs over keys
 computed from `s`: each field must contain `Text`, and each key must satisfy
 `allowed`. The caller cannot supply a different key list. Replay checks the
-schema, both certificates and the request as an ordinary application. Two
-private [inspection operations](src/inspect.nk) compute schema keys and text
-prefixes during conversion; they are not runtime user functions. `.out` on a
+schema, both certificates and the request as an ordinary application. Private
+operations compute [schema keys](src/rows.nk) and [text prefixes](src/inspect.nk)
+during conversion; they are not runtime user functions. `.out` on a
 derivation elaborates to the private output operation.
 
 The kernel checks that primitive and host signatures are closed, well-formed
@@ -211,8 +227,8 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, the [integer interface](src/arithmetic.nk) and its reductions, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `divide`, `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
-| [Evidence rules](src/proof.rs) | Reflexivity, assumptions, `Missing`, `HasField`, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
-| [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
+| [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
+| [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, selection and key enumeration, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 

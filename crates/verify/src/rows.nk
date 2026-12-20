@@ -1,0 +1,3 @@
+-- Private, type-level observations of a schema.
+select : Schema -> Text -> Schema
+schemaKeys : Schema -> List Text

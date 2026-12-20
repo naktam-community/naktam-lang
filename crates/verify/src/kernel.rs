@@ -466,13 +466,13 @@ impl Kernel {
                 match self.env.nf(&ty).named() {
                     ("Record", [row]) => self
                         .env
-                        .field_type(row, k, |tail| {
+                        .field_type(row, k, |selection| {
                             let proof::Proof::Local(slot) =
                                 self.env.certificates.get(guards.next()?)?
                             else {
                                 return None;
                             };
-                            self.env.field_at(*slot, tail, k)
+                            self.env.field_at(*slot, selection, k)
                         })
                         .context("missing field or invalid field certificate")?,
                     ("KnownMap", [item, keys]) => {
@@ -578,7 +578,11 @@ impl Kernel {
                 let ("Record", [s]) = ty.named() else {
                     bail!("expected a record")
                 };
-                self.prove(&call("Missing", [s.clone(), key.clone()]), guards)?;
+                let selection = call("#row.select", [s.clone(), key.clone()]);
+                self.prove(
+                    &call("=", [c("Schema"), selection, Row(Fields::new())]),
+                    guards,
+                )?;
                 call("Record", [call("extend", [key.clone(), a, s.clone()])])
             }
             ("merge" | "overlay" | "override", [l, r]) => {

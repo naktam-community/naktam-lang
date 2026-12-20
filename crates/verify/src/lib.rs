@@ -51,6 +51,11 @@ fn library() -> anyhow::Result<Program> {
     let mut names = arithmetic_names();
     names.insert("nonzero".into(), "#order.nonzero".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
+    let mut schema = naktam_syntax::parse(include_str!("schema.nk"))?;
+    let mut names = BTreeMap::from([("select".into(), "#row.select".into())]);
+    names.insert("schemaOf".into(), "#row.schemaOf".into());
+    Resolver::new(0, names, BTreeMap::new()).items(&mut schema)?;
+    prelude.items.extend(schema.items);
     let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;
     let names = BTreeMap::from([("subst".into(), "#subst".into())]);
     Resolver::new(0, names, BTreeMap::new()).items(&mut equality)?;
@@ -76,6 +81,14 @@ fn library() -> anyhow::Result<Program> {
 }
 
 static LIBRARY: LazyLock<Program> = LazyLock::new(|| library().expect("bundled prelude"));
+static ROWS: LazyLock<naktam_syntax::File> = LazyLock::new(|| {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut file = naktam_syntax::parse(include_str!("rows.nk")).expect("schema observations");
+    Resolver::new(0, declarations(&file, Some("#row")), BTreeMap::new())
+        .items(&mut file)
+        .expect("schema operations");
+    file
+});
 
 // Predicate name, infix spelling in core and source, introduction theorem.
 const ORDER: [(&str, &str, &str); 4] = [
@@ -254,7 +267,7 @@ impl Checker {
         let evidence = evidence
             || matches!(
                 self.nf(&ty).named().0,
-                "=" | ">" | "<" | ">=" | "<=" | "Member" | "HasField" | "Missing" | "All"
+                "=" | ">" | "<" | ">=" | "<=" | "Member" | "All"
             );
         self.locals.push(Binding {
             name: n.into(),
@@ -338,6 +351,7 @@ impl Checker {
         self.assume(
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );
+        self.assume(&ROWS);
         self.assume(&host::BUILD.inspection);
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));

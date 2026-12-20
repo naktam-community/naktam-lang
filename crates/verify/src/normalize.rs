@@ -182,7 +182,8 @@ impl Checker {
                     })
                     .collect(),
             ),
-            ("#nix.schemaKeys", [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
+            ("#row.schemaKeys", [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
+            ("#row.select", [s, Text(k)]) => select_field(s, k)?,
             ("#nix.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
                 "True"
             } else {
@@ -263,6 +264,24 @@ impl Checker {
             (Proj(x, k), Proj(y, l)) => k == l && same(x, y),
             _ => false,
         }
+    }
+}
+
+// A neutral schema or label is not evidence of absence. Skip only known
+// distinct labels, and stop at the first shadowing extension.
+fn select_field(mut row: &Term, key: &str) -> Option<Term> {
+    let original = row;
+    let singleton = |a: &Term| Row(BTreeMap::from([(key.to_owned(), a.clone())]));
+    while let ("extend", [Text(k), a, rest]) = row.named() {
+        if k == key {
+            return Some(singleton(a));
+        }
+        row = rest;
+    }
+    match row {
+        Row(fs) => Some(fs.get(key).map_or_else(|| Row(BTreeMap::new()), singleton)),
+        _ if row != original => Some(call("#row.select", [row.clone(), Text(key.to_owned())])),
+        _ => None,
     }
 }
 

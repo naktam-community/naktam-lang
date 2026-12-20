@@ -7,9 +7,6 @@ Request : Schema -> Type
 Request = s => { name : Text, system : Text, builder : Text, args : List Text,
                  env : Record s, sha256 : Option Text }
 
-schemaOf : {s : Schema} -> Record s -> Schema
-schemaOf = r => s
-
 plain : Recipe -> Request (schemaOf {})
 plain = r => { name = r.name, system = r.system, builder = r.builder, args = r.args,
                env = {}, sha256 = None }

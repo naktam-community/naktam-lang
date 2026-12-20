@@ -371,7 +371,7 @@ both = x => y => hx => hy => 42 / (x * y)"#,
 #[test]
 fn order_replay_rejects_forged_differences_and_mismatched_premises() {
     use proof::Proof::*;
-    for bad in [Strict(1u8.into()), NonStrict, Compute] {
+    for bad in [Strict(1u8.into()), NonStrict, Member(0)] {
         reject(
             "main = 12 / 3",
             |core| {
@@ -428,7 +428,7 @@ fn proof_replay_does_not_repeat_search() {
         );
     };
     let failure = "cannot establish evidence";
-    wrong("p : 3 === 3\np = Refl", Proof::Compute, failure);
+    wrong("p : 3 === 3\np = Refl", Proof::NonStrict, failure);
     wrong("main = 8 / 2", Proof::Local(0), failure);
     wrong("main = divide 8 2", Proof::Refl, failure);
     wrong(
@@ -739,6 +739,33 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
         args[slot] = bad;
         replace("main = 7", call("#subst", args), msg);
     }
+}
+
+#[test]
+fn schema_replay_checks_the_observation_not_the_predicate_name() {
+    let src = r#"main = insert "new" 2 { old = 1 }"#;
+    reject(
+        src,
+        |core| {
+            let Guard(op, _) = core.defs.get_mut("main").unwrap() else {
+                panic!()
+            };
+            let App(_, args) = &mut **op else { panic!() };
+            args[0] = Text("old".into());
+        },
+        "cannot establish evidence",
+    );
+
+    // Both records have a field called x, but the local proof is for s, not t.
+    let src = r#"read : {s : Schema} -> {t : Schema} -> ?{HasField s "x" Nat} -> ?{HasField t "x" Nat} -> Record t -> Nat
+read = r => r.x"#;
+    reject(
+        src,
+        |core| {
+            *core.certificates.values_mut().next().unwrap() = proof::Proof::Local(2);
+        },
+        "invalid field certificate",
+    );
 }
 
 #[test]

@@ -18,10 +18,13 @@ fn build_files() -> anyhow::Result<Interface> {
         naktam_syntax::parse(include_str!("build.nk"))?,
         naktam_syntax::parse(include_str!("host.nk"))?,
     ];
-    let names = files
+    let mut names: BTreeMap<_, _> = files
         .iter()
         .flat_map(|f| declarations(f, Some("#nix")))
         .collect();
+    for n in ["schemaOf", "schemaKeys"] {
+        names.insert(n.into(), format!("#row.{n}"));
+    }
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
     for file in &mut files {
         resolver.items(file)?;

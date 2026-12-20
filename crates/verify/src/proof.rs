@@ -15,20 +15,6 @@ pub(super) enum Proof {
     AddLeft(Box<Proof>),
     AddRight(Box<Proof>),
     Product(Box<Proof>, Box<Proof>),
-    Tail(Box<Proof>),
-    Compute,
-}
-
-// Trusted decisions on a normalized goal. No hypotheses or search here.
-pub(super) fn computes(env: &Checker, goal: &Term) -> bool {
-    match goal.named() {
-        ("Missing", [Row(fs), Text(k)]) => !fs.contains_key(k),
-        ("HasField", [Row(fs), Text(k), t]) => fs.get(k).is_some_and(|v| env.defeq(v, t)),
-        ("HasField", [row, Text(k), t]) => {
-            matches!(row.named(), ("extend", [Text(key), v, _]) if key == k && env.defeq(v, t))
-        }
-        _ => false,
-    }
 }
 
 // Apply a checked theorem to components of a well-typed goal or hypothesis.
@@ -252,7 +238,6 @@ impl Proof {
             return false;
         }
         match (self, goal.named()) {
-            (Self::Compute, _) => computes(env, &goal),
             (Self::Refl, ("=", [_, x, y])) => env.defeq(x, y),
             (Self::Local(i), _) => premise(env, *i).is_some_and(|p| env.defeq(&p, &goal)),
             (Self::Equality(eq), _) => eq.infer(env).is_some_and(|p| env.defeq(&p, &goal)),
@@ -290,16 +275,6 @@ impl Proof {
                     _ => None,
                 };
                 result.is_some_and(|p| env.defeq(&p, &goal))
-            }
-            (Self::Tail(proof), ("HasField", [row, Text(k), t])) => {
-                let ("extend", [Text(key), _, rest]) = row.named() else {
-                    return false;
-                };
-                key != k
-                    && proof.checks(
-                        env,
-                        &call("HasField", [rest.clone(), Text(k.clone()), t.clone()]),
-                    )
             }
             _ => false,
         }

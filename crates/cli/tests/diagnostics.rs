@@ -41,6 +41,23 @@ main = drv { args = ["test"], name = "ok", system = "ok", builder = False }"#;
 }
 
 #[test]
+fn abstract_schema_goals_show_public_predicates() {
+    for goal in [
+        "Missing s k",
+        "HasField s k Nat",
+        "HasField s \"name\" Text",
+    ] {
+        let src = format!("f : (s : Schema) -> (k : Text) -> {goal}\nf = s => k => evidence");
+        let p = naktam_db::compile(src, vec![]).unwrap();
+        let errors = diagnostics(verify(p).unwrap_err());
+        assert_eq!(
+            errors[0].message,
+            format!("cannot establish evidence: {goal}")
+        );
+    }
+}
+
+#[test]
 fn infix_division_reports_the_denominator_not_the_prelude() {
     let src = "main = 10 / (1 - 3)";
     let p = naktam_db::compile(src.into(), vec![]).unwrap();

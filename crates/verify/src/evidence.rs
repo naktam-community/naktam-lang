@@ -180,9 +180,6 @@ impl Checker {
         if refl {
             return None;
         }
-        if proof::computes(self, &goal) {
-            return Some(Proof::Compute);
-        }
         // A comparison proposes a witness for a checked order lemma. None
         // of these BigUint decisions is used by replay to establish a goal.
         match goal.named() {
@@ -232,16 +229,6 @@ impl Checker {
                 .map(|x| subgoal(p.clone().app(x.clone())))
                 .collect::<Option<_>>()
                 .map(Proof::All),
-            ("HasField", [row, Text(k), t]) => {
-                let ("extend", [Text(key), _, rest]) = row.named() else {
-                    return None;
-                };
-                if key == k {
-                    return None;
-                }
-                let tail = call("HasField", [rest.clone(), Text(k.clone()), t.clone()]);
-                Some(Proof::Tail(Box::new(subgoal(tail)?)))
-            }
             _ => None,
         }
     }

@@ -40,40 +40,35 @@ impl Checker {
             (Record(values), ty)
         })
     }
-    // A concrete prefix determines the field directly. Only an abstract tail
-    // needs a HasField witness; replay supplies exactly the cited local slot.
+    // Projection uses the same observation as the checked predicates. A
+    // neutral selection needs an equation from the cited local slot.
     pub(super) fn field_type(
         &self,
         row: &Term,
         k: &str,
         abstract_field: impl FnOnce(&Term) -> Option<Term>,
     ) -> Option<Term> {
-        let normalized = self.nf(row);
-        let mut row = &normalized;
-        while let ("extend", [Text(key), v, rest]) = row.named() {
-            if key == k {
-                return Some(v.clone());
-            }
-            row = rest;
-        }
-        if let Row(fs) = row {
-            fs.get(k).cloned()
-        } else {
-            abstract_field(row)
+        match self.nf(&call("#row.select", [row.clone(), Text(k.into())])) {
+            Row(mut fs) => fs.remove(k),
+            selection => abstract_field(&selection),
         }
     }
-    pub(super) fn field_at(&self, slot: usize, row: &Term, k: &str) -> Option<Term> {
+    pub(super) fn field_at(&self, slot: usize, selection: &Term, k: &str) -> Option<Term> {
         let b = self.locals.get(slot).filter(|b| b.evidence)?;
-        match self.nf(&b.ty).named() {
-            ("HasField", [s, Text(key), t]) if s == row && key == k => Some(t.clone()),
-            _ => None,
+        let fact = self.nf(&b.ty);
+        let ("=", [carrier, lhs, Row(fs)]) = fact.named() else {
+            return None;
+        };
+        if carrier != &c("Schema") || fs.len() != 1 || !self.defeq(lhs, selection) {
+            return None;
         }
+        fs.get(k).cloned()
     }
     fn infer_field(&self, row: &Term, k: &str) -> Option<(Term, Option<usize>)> {
         let mut slot = None;
-        let ty = self.field_type(row, k, |tail| {
+        let ty = self.field_type(row, k, |selection| {
             (0..self.locals.len()).find_map(|i| {
-                let ty = self.field_at(i, tail, k)?;
+                let ty = self.field_at(i, selection, k)?;
                 slot = Some(i);
                 Some(ty)
             })
