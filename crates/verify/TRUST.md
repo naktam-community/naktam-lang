@@ -89,12 +89,14 @@ An erased proof can fill only a binder unused by the rest of the telescope.
 The four infix relations are [sealed predicates](src/order.nk) of type
 `Nat -> Nat -> Prop`. Strict order matches on the truncated difference:
 zero gives falsity and a successor gives a reflexive equality. Non-strict
-order requires a zero difference in the opposite direction. Each introduction
-theorem takes just the operands and one equality proof. For `5 > 2` that
+order requires a zero difference in the opposite direction. The `>` and `>=`
+introductions take the operands and one equality proof. For `5 > 2` that
 equality is `NatSucc ((5 - 2) - 1) === 5 - 2`. Search tries reflexivity
 and replay checks it again by conversion. There is no predecessor or
-comparison result in the certificate. Positive sums and products use checked
-proofs by cases, with subproofs checked against the actual theorem domains.
+comparison result in the certificate. The `<` and `<=` theorems take proofs
+of `>` and `>=` at swapped operands. Thus `0 < x * y` can reuse the same
+proof of positivity as division, including local premises. Proof search
+only tries these conversions in one direction.
 
 The arithmetic dependency has not disappeared: the normalizer computes on
 compact integers, reduces `0 - x` and `x - x`, and implements right-successor

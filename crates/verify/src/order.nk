@@ -18,20 +18,20 @@ AtLeast = x => y => (y - x) === 0
 AtMost : Nat -> Nat -> Prop
 AtMost = x => y => AtLeast y x
 
--- All four introductions take the operands and one equality. Truncation
--- makes the successor of the predecessor equal to the difference exactly
--- when the difference is positive.
+-- Truncation makes the successor of the predecessor equal to the
+-- difference exactly when the difference is positive.
 greater : (x : Nat) -> (y : Nat) -> (NatSucc ((x - y) - 1) === (x - y)) -> Greater x y
 greater = x => y => h => subst h positive Refl
-
-less : (x : Nat) -> (y : Nat) -> (NatSucc ((y - x) - 1) === (y - x)) -> Less x y
-less = x => y => greater y x
 
 atLeast : (x : Nat) -> (y : Nat) -> ((y - x) === 0) -> AtLeast x y
 atLeast = x => y => h => h
 
-atMost : (x : Nat) -> (y : Nat) -> ((x - y) === 0) -> AtMost x y
-atMost = x => y => atLeast y x
+-- Reuse any proof in the opposite spelling, including a local hypothesis.
+less : (x : Nat) -> (y : Nat) -> Greater y x -> Less x y
+less = x => y => h => h
+
+atMost : (x : Nat) -> (y : Nat) -> AtLeast y x -> AtMost x y
+atMost = x => y => h => h
 
 addLeft : (x : Nat) -> (y : Nat) -> Greater x 0 -> Greater (x + y) 0
 addLeft = x => \{

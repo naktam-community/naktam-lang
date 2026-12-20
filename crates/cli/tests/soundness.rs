@@ -212,6 +212,28 @@ main = 1"#;
 }
 
 #[test]
+fn reversed_orders_reuse_symbolic_evidence_and_checked_introductions() {
+    let src = r"strict : (x : Nat) -> (y : Nat) -> (x > y) -> y < x
+strict = x => y => h => evidence
+weak : (x : Nat) -> (y : Nat) -> (x >= y) -> y <= x
+weak = x => y => h => evidence
+fromDifference : (x : Nat) -> (y : Nat) -> (0 === y - x) -> y <= x
+fromDifference = x => y => h => evidence
+positive : (x : Nat) -> (y : Nat) -> (x > 0) -> 0 < (x + y) * x
+positive = x => y => h => evidence
+main = 1";
+    assert_eq!(eval(src), "1");
+    for bad in [
+        src.replace("y < x", "x < y"),
+        src.replace("(x >= y)", "(y >= x)"),
+        src.replace("0 === y - x", "0 === x - y"),
+        src.replace("(x + y) * x", "(x + y) * y"),
+    ] {
+        reject(&bad, "cannot establish evidence");
+    }
+}
+
+#[test]
 fn order_evidence_and_symbolic_successor_equations_agree_with_execution() {
     let src = r#"plus : (x : Nat) -> (y : Nat) -> x + NatSucc y === NatSucc (x + y)
 plus = x => y => Refl
