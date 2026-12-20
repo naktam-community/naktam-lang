@@ -219,6 +219,8 @@ times : (x : Nat) -> (y : Nat) -> x * NatSucc y === x * y + x
 times = x => y => Refl
 sub : (x : Nat) -> x - x === 0
 sub = x => Refl
+zeroLeast : (x : Nat) -> 0 <= x
+zeroLeast = x => evidence
 le : 3 <= 5
 le = evidence
 ge : 5 >= 3

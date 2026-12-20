@@ -10,8 +10,7 @@ pub(super) enum Proof {
     Element { local: usize, index: usize },
     All(Vec<Proof>),
     Member(usize),
-    Strict(num_bigint::BigUint),
-    NonStrict,
+    Order,
     AddLeft(Box<Proof>),
     AddRight(Box<Proof>),
     Product(Box<Proof>, Box<Proof>),
@@ -253,14 +252,7 @@ impl Proof {
             (_, (op, [x, y])) if let Some(intro) = order_intro(op) => {
                 let nat = |n| Value(n, c("Nat"));
                 let result = match (self, x.named()) {
-                    (Self::Strict(d), _) => apply(
-                        env,
-                        intro,
-                        &[nat(x), nat(y), nat(&Nat(d.clone())), Derive(&Proof::Refl)],
-                    ),
-                    (Self::NonStrict, _) => {
-                        apply(env, intro, &[nat(x), nat(y), Derive(&Proof::Refl)])
-                    }
+                    (Self::Order, _) => apply(env, intro, &[nat(x), nat(y), Derive(&Proof::Refl)]),
                     (Self::AddLeft(p), ("+", [a, b])) => {
                         apply(env, "#order.addLeft", &[nat(a), nat(b), Derive(p)])
                     }

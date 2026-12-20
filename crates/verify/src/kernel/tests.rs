@@ -633,9 +633,20 @@ both = x => y => hx => hy => 42 / (x * y)"#,
 }
 
 #[test]
-fn order_replay_rejects_forged_differences_and_mismatched_premises() {
+fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
     use proof::Proof::*;
-    for bad in [Strict(1u8.into()), NonStrict, Member(0)] {
+    for (op, x, y) in [(">", 2u8, 2u8), ("<", 3, 2), (">=", 1, 2), ("<=", 1, 0)] {
+        reject(
+            "ok : 2 > 1\nok = evidence",
+            |core| {
+                let ty = call(op, [Term::Nat(x.into()), Term::Nat(y.into())]);
+                core.signatures.insert("ok".into(), ty.clone());
+                core.globals.get_mut("ok").unwrap().ty = ty;
+            },
+            "cannot establish evidence",
+        );
+    }
+    for bad in [AddLeft(Box::new(Refl)), Member(0)] {
         reject(
             "main = 12 / 3",
             |core| {
@@ -692,7 +703,7 @@ fn proof_replay_does_not_repeat_search() {
         );
     };
     let failure = "cannot establish evidence";
-    wrong("p : 3 === 3\np = Refl", Proof::NonStrict, failure);
+    wrong("p : 3 === 3\np = Refl", Proof::Order, failure);
     wrong("main = 8 / 2", Proof::Local(0), failure);
     wrong("main = divide 8 2", Proof::Refl, failure);
     wrong(

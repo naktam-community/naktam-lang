@@ -180,18 +180,10 @@ impl Checker {
         if refl {
             return None;
         }
-        // A comparison proposes a witness for a checked order lemma. None
-        // of these BigUint decisions is used by replay to establish a goal.
-        match goal.named() {
-            (">", [Nat(a), Nat(b)]) | ("<", [Nat(b), Nat(a)]) if a > b => {
-                return Some(Proof::Strict(a - b - 1u8));
-            }
-            (">=", [Nat(a), Nat(b)]) | ("<=", [Nat(b), Nat(a)]) if a >= b => {
-                return Some(Proof::NonStrict);
-            }
-            (">=" | "<=", [a, b]) if a == b => return Some(Proof::NonStrict),
-            (">=", [_, Nat(n)]) if *n == Default::default() => return Some(Proof::NonStrict),
-            _ => (),
+        // Try the checked introduction with reflexivity. The theorem,
+        // not a second integer comparison here, determines its premise.
+        if order_intro(goal.named().0).is_some() && Proof::Order.checks(self, &goal) {
+            return Some(Proof::Order);
         }
         if let ("Member", [key, List(keys)]) = goal.named()
             && let Some(i) = keys.iter().position(|k| k == key)
