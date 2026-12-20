@@ -21,17 +21,17 @@ impl Indices {
             _ => None,
         }
     }
-    fn apply(&self, t: &Term) -> Term {
+    fn apply(&self, env: &Checker, t: &Term) -> Term {
         self.assigned
             .iter()
             .rev()
-            .fold(t.clone(), |v, (i, x)| v.subst(*i, x))
+            .fold(t.clone(), |v, (i, x)| env.subst(&v, *i, x))
     }
     // Only invert injective heads. For example n - 1 = k - 1 does not
     // imply n = k for truncated subtraction, even if n := k would unify.
     fn invert(&mut self, env: &Checker, a: &Term, b: &Term) -> bool {
-        let a = env.nf(&self.apply(a));
-        let b = env.nf(&self.apply(b));
+        let a = env.nf(&self.apply(env, a));
+        let b = env.nf(&self.apply(env, b));
         if env.defeq(&a, &b) {
             return true;
         }
@@ -108,7 +108,7 @@ impl Checker {
                 hidden.insert(v.named().1.len(), (i, *a));
                 equations.slot(i)
             };
-            ty = b.subst(id, &x);
+            ty = self.subst(&b, id, &x);
             v = v.app(x);
         }
         // Only a clash in the original types can remove an obligation from
@@ -127,7 +127,7 @@ impl Checker {
                 && !refined.contains_key(i)
             {
                 let slot = self.id();
-                target = target.subst(*i, &equations.slot(slot));
+                target = self.subst(&target, *i, &equations.slot(slot));
                 refined.insert(*i, slot);
             }
         }
@@ -137,15 +137,15 @@ impl Checker {
             // any nested field using a partially solved set of equations.
             equations.assigned.clear();
         }
-        let value = equations.apply(&v);
+        let value = equations.apply(self, &v);
         for (_, ty) in fields.iter_mut().chain(hidden.values_mut()) {
-            *ty = self.nf(&equations.apply(ty));
+            *ty = self.nf(&equations.apply(self, ty));
         }
         let refinements = refined
             .into_iter()
             .filter_map(|(id, slot)| {
                 let value = equations.assigned.get(&slot)?;
-                let value = equations.apply(value);
+                let value = equations.apply(self, value);
                 (!value.metas() && !value.any(&|t| matches!(t, Local(j, _) if *j == id)))
                     .then_some((id, value))
             })

@@ -129,6 +129,86 @@ fn evidence_is_replayed_in_the_actual_scope() {
 }
 
 #[test]
+fn replay_does_not_capture_an_endpoint_when_unfolding_a_global() {
+    let src = "first : Nat -> Nat -> Nat\nfirst = a => b => a\np : (x : Nat) -> (y : Nat) -> first x y === x\np = x => y => Refl";
+    reject(
+        src,
+        |core| {
+            let Lam(_, _, body) = &core.defs["first"] else {
+                panic!()
+            };
+            let Lam(capture, _, _) = &**body else {
+                panic!()
+            };
+            let x = Local(*capture, "x".into());
+            let y = Local(42, "y".into());
+            let eq = call("=", [c("Nat"), call("first", [x, y.clone()]), y]);
+            let ty = Pi(
+                Mode::Explicit,
+                *capture,
+                "x".into(),
+                Box::new(c("Nat")),
+                Box::new(Pi(
+                    Mode::Explicit,
+                    42,
+                    "y".into(),
+                    Box::new(c("Nat")),
+                    Box::new(eq),
+                )),
+            );
+            core.signatures.insert("p".into(), ty.clone());
+            core.globals.get_mut("p").unwrap().ty = ty;
+        },
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn local_definitions_cannot_rewrite_the_expected_types_binders() {
+    reject(
+        "p : (x : Nat) -> x === x\np = x => Refl",
+        |core| {
+            let mut ty = core.signatures["p"].clone();
+            let Pi(_, i, _, _, result) = &mut ty else {
+                unreachable!()
+            };
+            let App(_, args) = &mut **result else {
+                unreachable!()
+            };
+            args[2] = Nat(0u8.into());
+            let body = core.defs["p"].clone();
+            let block = Lam(*i, "zero".into(), Box::new(body)).app(Nat(0u8.into()));
+            core.defs.insert("p".into(), block);
+            core.signatures.insert("p".into(), ty.clone());
+            core.globals.get_mut("p").unwrap().ty = ty;
+        },
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn replay_checks_scope_before_opening_binders() {
+    let src = "f : Nat -> Nat -> Nat\nf = x => y => x";
+    for inner in [
+        Lam(1, "y".into(), Box::new(Local(1, "y".into()))),
+        Lam(0, "y".into(), Box::new(Local(1, "x".into()))),
+        App(
+            Box::new(Lam(2, "y".into(), Box::new(Local(1, "x".into())))),
+            vec![],
+        ),
+    ] {
+        reject(
+            src,
+            |core| {
+                core.defs
+                    .insert("f".into(), Lam(1, "x".into(), Box::new(inner)));
+            },
+            "open definition",
+        );
+    }
+}
+
+#[test]
 fn no_forward_definitions_or_elaborator_solutions() {
     replace("main = 1\nlater = 1", c("later"), "unknown constant");
     replace("main = 1", Local(1, "x".into()), "open definition");

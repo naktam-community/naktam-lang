@@ -18,6 +18,17 @@ fn eval(src: &str) -> String {
 }
 
 #[test]
+fn nested_uses_of_one_family_bind_independent_variables() {
+    let src = r"For : (Nat -> Prop) -> Prop
+For = p => (n : Nat) -> p n
+both : For (x => For (y => x === y))
+both = x => y => Refl
+main = 1";
+    reject(src, "cannot establish evidence");
+    assert_eq!(eval(&src.replace("x === y", "x === x")), "1");
+}
+
+#[test]
 fn equality_retains_its_carrier_during_inference() {
     let src = r#"fake : {p : 1 === 0} -> (p === p) -> 1 === 0
 fake = eq => p

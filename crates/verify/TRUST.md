@@ -15,6 +15,12 @@ A program can repeat a bundled data declaration (for example `Option`),
 but its family, constructors, handler order and eliminator layouts must
 agree with those already admitted. Opaque interfaces and programs reserve
 fresh binder identities from the terms themselves, not a supplied counter.
+Replay opens local definitions and refinements with fresh identities, so they
+cannot rewrite an unrelated binder in a global or expected type. It checks
+scope and rejects shadowed identities on the original tree before opening it.
+Substitution renames a lambda or product binder if it would capture a free
+local. This also matters without malformed input: two uses of the same
+proposition family can put one copy of its binder under another.
 These checks establish properties of the submitted core, not that parsing
 or linking preserved the programmer's intent.
 

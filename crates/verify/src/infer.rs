@@ -132,7 +132,7 @@ impl Checker {
             let id = self.id();
             let value = Local(id, n.clone());
             self.bind(n, *a.clone(), value.clone(), None, *mode == Mode::Evidence);
-            let body = self.check(e, &b.subst(*i, &value))?;
+            let body = self.check(e, &self.subst(b, *i, &value))?;
             return Ok((
                 Lam(id, n.clone(), Box::new(body)),
                 expected.unwrap().clone(),
@@ -222,7 +222,7 @@ impl Checker {
                             format!("Type mismatch: expected parameter {a}, found {domain}"),
                         ));
                     }
-                    Some(b.subst(*j, &var))
+                    Some(self.subst(b, *j, &var))
                 } else {
                     None
                 };
@@ -261,7 +261,7 @@ impl Checker {
                 // can constrain them, so check ambiguity at definition end.
                 for (id, name, v) in lets.into_iter().rev() {
                     // Retain sharing in the executable term; substitute only in its dependent type.
-                    ty = ty.subst(id, &v);
+                    ty = self.subst(&ty, id, &v);
                     body = Lam(id, name.clone(), Box::new(body)).app(v);
                 }
                 (body, ty)
@@ -352,7 +352,7 @@ impl Checker {
                 {
                     (body.clone(), args)
                 }
-                (Lam(id, _, body), [x, rest @ ..]) => (body.subst(*id, x), rest),
+                (Lam(id, _, body), [x, rest @ ..]) => (self.subst(body, *id, x), rest),
                 _ => break,
             };
             head = rest.iter().cloned().fold(body, Term::app);
@@ -392,7 +392,7 @@ impl Checker {
             if !self.unify(&domain, &exposed) {
                 return Err(self.mismatch(e, &domain, &ty));
             }
-            let result = rest.subst(id, &value);
+            let result = self.subst(&rest, id, &value);
             operation = self.instantiate(f.app(value), result, &mut obligations);
         }
         self.discharge(&obligations, e)?;
@@ -413,7 +413,7 @@ impl Checker {
                 obligations.push((id, *a));
                 Certificate(id)
             };
-            ty = self.expose_function(b.subst(i, &arg));
+            ty = self.expose_function(self.subst(&b, i, &arg));
             emit(arg);
         }
         ty
@@ -467,11 +467,11 @@ impl Checker {
                     return Err(self.mismatch(e, &domain, &ty));
                 }
                 skip = 1;
-                let result = result.subst(id, &value);
+                let result = self.subst(&result, id, &value);
                 // Expose a family lambda without unfolding a neutral fst
                 // into a bare match whose type cannot be synthesized.
                 let result = match result.split() {
-                    (Lam(i, _, body), [arg]) => body.subst(*i, arg),
+                    (Lam(i, _, body), [arg]) => self.subst(body, *i, arg),
                     _ => result,
                 };
                 (op.app(value), result)
@@ -543,7 +543,7 @@ impl Checker {
                     self.check_data(&mut plan)?;
                 }
                 let x = self.check(arg, &a)?;
-                let rest = b.subst(i, &x);
+                let rest = self.subst(&b, i, &x);
                 plan.push(Argument::Ready(x));
                 rest
             };
@@ -651,7 +651,7 @@ impl Checker {
             let Pi(Mode::Implicit, i, _, _, body) = ty else {
                 return Err(self.error(e, "invalid pair parameters"));
             };
-            ty = body.subst(i, arg);
+            ty = self.subst(&body, i, arg);
         }
         Ok((call(&name, params.iter().cloned()), ty))
     }

@@ -39,9 +39,9 @@ fn instantiate(env: &Checker, mut ty: Term, args: &[Arg<'_>]) -> Option<Term> {
             return None;
         };
         ty = match arg {
-            Value(x, a) if env.defeq(a, &domain) => body.subst(i, x),
+            Value(x, a) if env.defeq(a, &domain) => env.subst(&body, i, x),
             Value(..) => return None,
-            _ if body.any(&|t| matches!(t, Local(j, _) if *j == i)) => return None,
+            _ if body.free(i) => return None,
             Fact(p) if env.defeq(p, &domain) => *body,
             Derive(proof) if proof.checks(env, &domain) => *body,
             _ => return None,

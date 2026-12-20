@@ -360,7 +360,7 @@ impl Checker {
             if *mode == Mode::Explicit && recursive.contains(&explicit) {
                 let mut ty = fields[i].3.clone();
                 for (j, (_, id, ..)) in fields[..i].iter().enumerate() {
-                    ty = ty.subst(*id, &xs[j]);
+                    ty = self.subst(&ty, *id, &xs[j]);
                 }
                 let sub = call(
                     n,
@@ -466,15 +466,15 @@ impl Checker {
             let (i, ty) = view.fields[index].clone();
             let (value, child) = self.pattern(&p.args[index], &ty, seen)?;
             lowered.args.push(child);
-            view.value = view.value.subst(i, &value);
+            view.value = self.subst(&view.value, i, &value);
             for (_, ty) in view.fields[index + 1..]
                 .iter_mut()
                 .chain(view.hidden.range_mut(pos + 1..).map(|(_, field)| field))
             {
-                *ty = ty.subst(i, &value)
+                *ty = self.subst(ty, i, &value)
             }
             for (_, ty) in &mut view.refinements {
-                *ty = ty.subst(i, &value)
+                *ty = self.subst(ty, i, &value)
             }
             index += 1;
         }
@@ -495,7 +495,7 @@ impl Checker {
             let mark = self.locals.len();
             let lets = self.let_values.clone();
             let (value, lowered) = self.pattern(pat, domain, &mut BTreeSet::new())?;
-            let mut term = self.check(body, &range.subst(*i, &value))?;
+            let mut term = self.check(body, &self.subst(range, *i, &value))?;
             for b in self.locals[mark..].iter().rev() {
                 if let Local(id, n) = &b.value {
                     term = Lam(*id, n.clone(), Box::new(term))

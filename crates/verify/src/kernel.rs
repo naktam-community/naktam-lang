@@ -114,7 +114,7 @@ impl Kernel {
             !self.env.globals.contains_key(name),
             "duplicate declaration"
         );
-        ensure!(!ty.metas() && ty.scoped(0), "open signature");
+        ensure!(ty.closed(), "open signature");
         self.reserve(highest(ty))?;
         let sort = self.form(ty)?;
         self.env.global(name, ty.clone(), None);
@@ -193,7 +193,7 @@ impl Kernel {
         match &item.kind {
             ItemKind::Signature(n, _) => {
                 let ty = core.signatures.get(n).context("missing signature")?;
-                ensure!(ty.scoped(0) && !ty.metas(), "open signature `{n}`");
+                ensure!(ty.closed(), "open signature `{n}`");
                 self.form(ty)?;
                 self.env.signatures.insert(n.clone(), ty.clone());
             }
@@ -202,8 +202,8 @@ impl Kernel {
                 ensure!(!self.env.globals.contains_key(n), "cannot redefine `{n}`");
                 let ty = &core.globals.get(n).context("missing type")?.ty;
                 let body = core.defs.get(n).context("missing definition")?;
-                ensure!(ty.scoped(0) && !ty.metas(), "open type `{n}`");
-                ensure!(!body.metas() && body.scoped(0), "open definition `{n}`");
+                ensure!(ty.closed(), "open type `{n}`");
+                ensure!(body.closed(), "open definition `{n}`");
                 self.classifier(ty)?;
                 if let Some(sig) = self.env.signatures.get(n) {
                     self.convert(ty, sig)?;
@@ -241,7 +241,9 @@ impl Kernel {
             ensure!(entry.is_none(), "unexpected entry application");
             return Ok(ty);
         }
-        let (head, args) = entry.context("missing entry application")?.named();
+        let entry = entry.context("missing entry application")?;
+        ensure!(entry.closed(), "open entry application");
+        let (head, args) = entry.named();
         ensure!(head == "main", "wrong entry function");
         // Check the actual host input representation, not the prelude alias.
         let packages = host::inputs(keys);
@@ -257,7 +259,7 @@ impl Kernel {
             } else {
                 self.check(arg, &a)?;
             }
-            ty = self.env.nf(&b.subst(i, arg));
+            ty = self.env.nf(&self.env.subst(&b, i, arg));
         }
         ensure!(
             supplied && !matches!(ty, Pi(Mode::Implicit | Mode::Evidence, ..)),
@@ -304,15 +306,15 @@ impl Kernel {
             .find(|b| matches!(b.value, Local(i, _) if i == id))
     }
 
-    fn bind(&mut self, id: Id, name: &str, domain: &Term, evidence: bool) -> Checked<Term> {
-        ensure!(
-            id != 0 && self.local(id).is_none(),
-            "invalid binder identity {id}"
-        );
+    // Let definitions and pattern refinements are looked up by identity
+    // during reduction. Never index them by a submitted binder: the same
+    // number could occur inside a global or the expected type.
+    fn bind(&mut self, name: &str, domain: &Term, evidence: bool) -> (Id, Term) {
+        let id = self.env.id();
         let x = Local(id, name.into());
         self.env
             .bind(name, domain.clone(), x.clone(), None, evidence);
-        Ok(x)
+        (id, x)
     }
 
     fn check(&mut self, t: &Term, want: &Term) -> Checked<()> {
@@ -336,8 +338,8 @@ impl Kernel {
                 Ok(())
             }
             (Lam(i, name, body), Pi(mode, j, _, a, b)) => {
-                let x = self.bind(*i, name, a, *mode == Mode::Evidence)?;
-                self.check(body, &b.subst(*j, &x))?;
+                let (_, x) = self.bind(name, a, *mode == Mode::Evidence);
+                self.check(&self.env.subst(body, *i, &x), &self.env.subst(b, *j, &x))?;
                 self.env.locals.pop();
                 Ok(())
             }
@@ -383,15 +385,17 @@ impl Kernel {
         want: Option<&Term>,
     ) -> Checked<Term> {
         let a = self.infer(v)?;
-        self.bind(id, name, &a, false)?;
-        self.env.let_values.insert(id, v.clone());
+        let (fresh, x) = self.bind(name, &a, false);
+        let body = self.env.subst(body, id, &x);
+        self.env.let_values.insert(fresh, v.clone());
         let ty = if let Some(want) = want {
-            self.check(body, want)?;
+            self.check(&body, want)?;
             want.clone()
         } else {
-            self.infer(body)?.subst(id, v)
+            let ty = self.infer(&body)?;
+            self.env.subst(&ty, fresh, v)
         };
-        self.env.let_values.remove(&id);
+        self.env.let_values.remove(&fresh);
         self.env.locals.pop();
         Ok(ty)
     }
@@ -420,13 +424,14 @@ impl Kernel {
                     *mode != Mode::Evidence || sort == c("Prop"),
                     "non-proposition evidence binder"
                 );
-                if *i != 0 {
-                    self.bind(*i, name, a, *mode == Mode::Evidence)?;
-                }
-                let range = self.form(b)?;
-                if *i != 0 {
+                let range = if *i == 0 {
+                    self.form(b)?
+                } else {
+                    let (_, x) = self.bind(name, a, *mode == Mode::Evidence);
+                    let range = self.form(&self.env.subst(b, *i, &x))?;
                     self.env.locals.pop();
-                }
+                    range
+                };
                 if sort == c("#Kind") && range != c("Prop") {
                     sort
                 } else {
@@ -478,7 +483,7 @@ impl Kernel {
                 bail!("not a function: {ty}")
             };
             self.check(arg, &a)?;
-            ty = b.subst(i, arg);
+            ty = self.env.subst(&b, i, arg);
         }
         Ok(ty)
     }
@@ -577,16 +582,16 @@ impl Kernel {
                 }
                 substitutions
                     .iter()
-                    .fold(arg.clone(), |v, (j, x)| v.subst(*j, x))
+                    .fold(arg.clone(), |v, (j, x)| self.env.subst(&v, *j, x))
             };
-            ty = rest.subst(i, &arg);
+            ty = self.env.subst(&rest, i, &arg);
             value = value.app(arg);
         }
         ensure!(!matches!(ty, Pi(..)), "missing pattern field");
         for (id, refined) in view.refinements {
             let v = substitutions
                 .iter()
-                .fold(refined, |v, (j, x)| v.subst(*j, x));
+                .fold(refined, |v, (j, x)| self.env.subst(&v, *j, x));
             self.env.let_values.insert(id, v);
         }
         self.convert(&ty, &domain)
@@ -601,24 +606,13 @@ impl Kernel {
             let lets = self.env.let_values.clone();
             let (value, p) = self.pattern(pat, a)?;
             let mut body = rhs.clone();
-            let mut ids = BTreeSet::new();
             for binding in &self.env.locals[mark..] {
                 let Lam(id, _, tail) = body else {
                     bail!("missing pattern binder")
                 };
-                ensure!(
-                    id != 0 && self.local(id).is_none() && ids.insert(id),
-                    "invalid pattern binder"
-                );
-                // Opening this binder must not hide a reused identity from
-                // the structural recursion check on the original branch.
-                ensure!(
-                    !tail.any(&|t| matches!(t, Lam(j, ..) | Pi(_, j, ..) if *j == id)),
-                    "shadowed pattern identity"
-                );
-                body = tail.subst(id, &binding.value);
+                body = self.env.subst(&tail, id, &binding.value);
             }
-            self.check(&body, &b.subst(i, &value))?;
+            self.check(&body, &self.env.subst(b, i, &value))?;
             self.env.locals.truncate(mark);
             self.env.let_values = lets;
             patterns.push(p);

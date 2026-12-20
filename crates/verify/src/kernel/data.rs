@@ -51,7 +51,7 @@ fn exact(got: &Term, expected: &Term) -> Checked<()> {
 impl Kernel {
     fn declare(&mut self, name: &str, core: &Checker) -> Checked<Term> {
         let ty = &core.globals.get(name).context("missing declaration")?.ty;
-        ensure!(ty.scoped(0) && !ty.metas(), "open declaration `{name}`");
+        ensure!(ty.closed(), "open declaration `{name}`");
         self.form(ty)
             .with_context(|| format!("in type of `{name}`"))?;
         if let Some(previous) = self.env.globals.get(name) {
@@ -70,7 +70,7 @@ impl Kernel {
         let mut args = Vec::new();
         while let Pi(mode, id, name, domain, body) = ty {
             let var = Local(self.env.id(), name);
-            ty = body.subst(id, &var);
+            ty = self.env.subst(&body, id, &var);
             args.push(Binder {
                 mode,
                 domain: *domain,
@@ -88,7 +88,7 @@ impl Kernel {
         };
         ensure!(actual == mode, "wrong binder mode");
         let domain = *domain.clone();
-        *ty = body.subst(*id, arg);
+        *ty = self.env.subst(body, *id, arg);
         Ok(domain)
     }
 
@@ -183,7 +183,7 @@ impl Kernel {
         for kind in Elimination::ALL {
             let elim = kind.name(name);
             let ty = &core.globals.get(&elim).context("missing eliminator")?.ty;
-            ensure!(ty.scoped(0) && !ty.metas(), "open eliminator `{elim}`");
+            ensure!(ty.closed(), "open eliminator `{elim}`");
             // The signature contains normalized constructor indices. Their
             // evidence was checked in the original constructor telescope, not
             // under the extra motive and handlers of this derived rule.

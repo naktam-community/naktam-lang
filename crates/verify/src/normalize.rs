@@ -4,6 +4,44 @@ use naktam_core::compact;
 use num_bigint::BigUint;
 
 impl Checker {
+    // Two unfoldings of even a single checked definition can put a free
+    // local from one copy under a binder of the other. Rename that binder
+    // before descending, using the same fresh supply as rigid comparison.
+    pub(super) fn subst(&self, t: &Term, id: Id, value: &Term) -> Term {
+        if id == 0 {
+            return t.clone();
+        }
+        let under = |i: Id, name: &str, body: &Term| {
+            if i == id {
+                (i, body.clone())
+            } else if i != 0 && value.free(i) && body.free(id) {
+                let j = self.id();
+                let renamed = self.subst(body, i, &Local(j, name.into()));
+                (j, self.subst(&renamed, id, value))
+            } else {
+                (i, self.subst(body, id, value))
+            }
+        };
+        match t {
+            Local(i, _) if *i == id => value.clone(),
+            Lam(i, n, b) => {
+                let (i, b) = under(*i, n, b);
+                Lam(i, n.clone(), Box::new(b))
+            }
+            Pi(m, i, n, a, b) => {
+                let (i, b) = under(*i, n, b);
+                Pi(
+                    m.clone(),
+                    i,
+                    n.clone(),
+                    Box::new(self.subst(a, id, value)),
+                    Box::new(b),
+                )
+            }
+            _ => t.map_children(|x| self.subst(x, id, value)),
+        }
+    }
+
     pub(super) fn zonk(&self, t: &Term) -> Term {
         if let Meta(i) = t
             && let Some(v) = self.solutions.get(i)
@@ -127,7 +165,7 @@ impl Checker {
                 let mut iter = xs.into_iter();
                 if let Some(x) = iter.next() {
                     let step = match &g {
-                        Lam(i, _, b) => Some(b.subst(*i, &x)),
+                        Lam(i, _, b) => Some(self.subst(b, *i, &x)),
                         Case(arms) if self.is_constructor(&x) => self.select(arms, &x),
                         _ => None,
                     };
@@ -250,7 +288,7 @@ impl Checker {
     // particular zero is an anonymous arrow, never a valid rigid local.
     pub(super) fn open_both(&self, i: Id, x: &Term, j: Id, y: &Term) -> (Term, Term) {
         let rigid = Local(self.id(), String::new());
-        (x.subst(i, &rigid), y.subst(j, &rigid))
+        (self.subst(x, i, &rigid), self.subst(y, j, &rigid))
     }
 
     pub(super) fn large(&self, t: &Term) -> bool {

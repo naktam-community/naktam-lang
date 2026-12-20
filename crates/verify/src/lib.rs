@@ -669,7 +669,7 @@ impl Checker {
                     }
                     let (entry, result) = self.instantiate(
                         entry.app(c("#inputs")),
-                        b.subst(i, &c("#inputs")),
+                        self.subst(&b, i, &c("#inputs")),
                         &mut obligations,
                     );
                     self.discharge(&obligations, e)?;

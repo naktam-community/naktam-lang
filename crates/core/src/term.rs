@@ -87,14 +87,17 @@ impl Term {
             x => x.clone(),
         }
     }
-    pub fn subst(&self, id: Id, value: &Term) -> Term {
-        if id == 0 {
-            return self.clone();
-        }
+    /// A product binds only in its range, not in its domain.
+    pub fn free(&self, id: Id) -> bool {
         match self {
-            Local(i, _) if *i == id => value.clone(),
-            Lam(i, ..) | Pi(_, i, ..) if *i == id => self.clone(),
-            _ => self.map_children(|x| x.subst(id, value)),
+            Local(i, _) => *i == id,
+            Lam(i, _, b) => *i != id && b.free(id),
+            Pi(_, i, _, a, b) => a.free(id) || (*i != id && b.free(id)),
+            _ => {
+                let mut found = false;
+                self.children(|x| found = found || x.free(id));
+                found
+            }
         }
     }
     pub fn children(&self, mut f: impl FnMut(&Term)) {
@@ -125,28 +128,39 @@ impl Term {
     /// All free locals must have been introduced before `limit`. At a module
     /// boundary no free locals are allowed, so the limit is zero.
     pub fn scoped(&self, limit: Id) -> bool {
-        fn go(t: &Term, limit: Id, bound: &mut Vec<Id>) -> bool {
-            match t {
-                Local(i, _) => *i < limit || bound.contains(i),
-                Lam(i, _, b) | Pi(_, i, _, _, b) => {
-                    if let Pi(_, _, _, a, _) = t
-                        && !go(a, limit, bound)
-                    {
-                        return false;
-                    }
-                    bound.push(*i);
-                    let ok = go(b, limit, bound);
-                    bound.pop();
-                    ok
+        self.scope(limit, &mut vec![], false)
+    }
+    /// Replay needs the original tree to be closed and canonical. Opening
+    /// a binder could otherwise hide a shadowed pattern ID from structural
+    /// descent, or flatten a malformed application before checking it.
+    pub fn closed(&self) -> bool {
+        self.scope(0, &mut vec![], true)
+    }
+    fn scope(&self, limit: Id, bound: &mut Vec<Id>, replay: bool) -> bool {
+        match self {
+            Local(i, _) => *i != 0 && (*i < limit || bound.contains(i)),
+            Meta(_) | Lam(0, ..) if replay => false,
+            App(f, xs) if replay && (xs.is_empty() || matches!(**f, App(..))) => false,
+            Lam(i, _, b) | Pi(_, i, _, _, b) => {
+                if replay && *i != 0 && bound.contains(i) {
+                    return false;
                 }
-                _ => {
-                    let mut ok = true;
-                    t.children(|x| ok = ok && go(x, limit, bound));
-                    ok
+                if let Pi(_, _, _, a, _) = self
+                    && !a.scope(limit, bound, replay)
+                {
+                    return false;
                 }
+                bound.push(*i);
+                let ok = b.scope(limit, bound, replay);
+                bound.pop();
+                ok
+            }
+            _ => {
+                let mut ok = true;
+                self.children(|x| ok = ok && x.scope(limit, bound, replay));
+                ok
             }
         }
-        go(self, limit, &mut vec![])
     }
     pub fn metas(&self) -> bool {
         self.any(&|x| matches!(x, Meta(_)))
