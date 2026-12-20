@@ -1,5 +1,5 @@
 !{
-  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
+  A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -51,14 +51,14 @@ files = {
 }
 
 -- Upstream embeds a standalone test driver in each translation unit.
-selfTest : Text -> List (Cmd.Command P.Search)
+selfTest : Text -> List A.Action
 selfTest = stem => {
   driver = C.compiler Native.host (P.tool "gcc") (override options {
     definitions = [C.Define "_V_SELFTEST"],
   });
   obj = C.compile driver (source stem);
   exe = C.link driver (P.executable P.work "test_${stem}") obj [] [];
-  L.append (C.commands exe) [Cmd.command (P.tool "env") [P.render (C.executable exe)]]
+  L.append (L.map A.run (C.commands exe)) [A.run (Cmd.command (C.executable exe) [])]
 }
 
 headers = ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"]

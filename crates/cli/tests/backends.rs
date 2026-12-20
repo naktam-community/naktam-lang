@@ -162,7 +162,18 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     let nodes = graph["nodes"].as_array().unwrap();
     let node = |name: &str| &nodes[exports[name]["Node"].as_u64().unwrap() as usize];
     assert_eq!(exports["default"], exports["hello"]);
-    assert_eq!(nodes.len(), 2 * (exports.len() - 1));
+    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1);
+    let runner = nodes
+        .iter()
+        .position(|n| n["name"] == "naktam-run")
+        .unwrap();
+    assert!(
+        nodes[runner]["builder"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["Output"]["Input"] == "bash")
+    );
     let mut sources = std::collections::BTreeSet::new();
     for name in exports.keys().filter(|k| *k != "default") {
         let src = node(name)["env"]["src"][0]["Output"]["Node"]
@@ -179,12 +190,20 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             .map(|part| part["Literal"].as_str().unwrap())
             .collect();
         assert!(url.starts_with("https://"));
-        let cmake = node(name)["env"]["nativeBuildInputs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|part| part["Output"]["Input"] == "cmake");
-        assert!(!cmake, "{name} still uses CMake");
+        let builder = node(name)["builder"].as_array().unwrap();
+        let native = matches!(
+            name.as_str(),
+            "tree" | "zlib" | "libogg" | "xxhash" | "libdeflate"
+        );
+        assert_eq!(
+            builder.iter().any(|part| part["Output"]["Node"] == runner),
+            native
+        );
+        assert_eq!(
+            builder.iter().any(|part| part["Output"]["Input"] == "bash"),
+            !native
+        );
+        assert_eq!(node(name)["env"]["stdenv"].is_null(), native);
     }
     // Native builds should not fall back to configure, Make or genericBuild.
     let native_args = |name: &str| {
@@ -199,6 +218,8 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                     .map(|part| {
                         if let Some(text) = part["Literal"].as_str() {
                             text
+                        } else if part["Output"] == node(name)["env"]["src"][0]["Output"] {
+                            "<source>"
                         } else {
                             assert_eq!(name, "libdeflate");
                             assert_eq!(part["Output"], exports["zlib"]);
@@ -208,12 +229,12 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                     .collect()
             })
             .collect();
-        assert!(!args[1].contains("genericBuild"));
-        assert!(
-            !args
-                .iter()
-                .any(|a| matches!(a.as_str(), "make" | "./configure" | "cmake"))
-        );
+        assert_eq!(args[0], "naktam-actions-v1");
+        assert!(args.iter().any(|a| a == "<source>"));
+        assert!(!args.iter().any(|a| matches!(
+            a.as_str(),
+            "make" | "./configure" | "cmake" | "bash" | "-ec" | "substitute" | "substituteInPlace"
+        )));
         args
     };
     let xxhash = native_args("xxhash");
@@ -248,12 +269,15 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     // the eight test cases can see the comparison library from zlib.
     let mut tests = Vec::new();
     let mut cmd = Vec::new();
-    let mut args = deflate[3..].iter();
+    let mut args = deflate[1..].iter();
     while let Some(tag) = args.next() {
         match tag.as_str() {
             "arg" => cmd.push(args.next().unwrap().as_str()),
-            "join" => assert!(cmd.is_empty()),
-            "run" | "spawn" => {
+            "batch" | "join" => assert!(cmd.is_empty()),
+            "rewrite" | "install" | "library" | "publish" | "write" | "symlink" | "alias" => {
+                cmd.clear()
+            }
+            "exec" => {
                 if cmd.starts_with(&["gcc", "-o"]) {
                     assert!(cmd.iter().any(|a| a.ends_with("/lib/libdeflate.a")));
                     assert_eq!(
@@ -261,8 +285,8 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                         cmd[2] != "./libdeflate-gzip"
                     );
                 }
-                if cmd.first() == Some(&"env") {
-                    tests.push(cmd[1]);
+                if cmd[0].starts_with("./test_") {
+                    tests.push(cmd[0]);
                 }
                 cmd.clear();
             }
@@ -283,17 +307,17 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         ]
     );
     let tree = native_args("tree");
-    assert_eq!(tree.iter().filter(|a| *a == "spawn").count(), 13);
+    assert_eq!(tree.iter().filter(|a| *a == "batch").count(), 1);
     assert_eq!(tree.iter().filter(|a| *a == "-c").count(), 13);
     assert_eq!(tree.iter().filter(|a| *a == "cc").count(), 14);
-    assert_eq!(tree.iter().filter(|a| *a == "install").count(), 2);
+    assert_eq!(tree.iter().filter(|a| *a == "install").count(), 1);
     let ogg = native_args("libogg");
-    assert_eq!(ogg.iter().filter(|a| *a == "spawn").count(), 2);
+    assert_eq!(ogg.iter().filter(|a| *a == "-fPIC").count(), 2);
     assert_eq!(ogg.iter().filter(|a| *a == "-D_V_SELFTEST").count(), 2);
     assert_eq!(ogg.iter().filter(|a| *a == "-shared").count(), 1);
     assert!(!ogg.iter().any(|a| a == "ar" || a == "cmake"));
     let zlib = native_args("zlib");
-    assert_eq!(zlib.iter().filter(|a| *a == "spawn").count(), 15);
+    assert_eq!(zlib.iter().filter(|a| *a == "batch").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "join").count(), 1);
     assert_eq!(zlib.iter().filter(|a| *a == "-fPIC").count(), 15);
     assert_eq!(zlib.iter().filter(|a| *a == "ar").count(), 1);
@@ -331,7 +355,7 @@ fn entire_catalog_needs_only_bash_and_stdenv() {
         String::from_utf8_lossy(&result.stderr)
     );
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(full["nodes"].as_array().unwrap().len(), 26);
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 27);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
     assert_eq!(graph("base.nk", &["bash", "stdenv"]).stdout, result.stdout);
     for only in ["bash", "stdenv"] {
@@ -351,6 +375,7 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "Sources.nk",
         "Phases.nk",
         "Native.nk",
+        "Runner.nk",
         "ZlibRecipe.nk",
         "OggRecipe.nk",
         "CMakeExport.nk",
@@ -360,12 +385,13 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     ] {
         std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
     }
-    let program = r#"!{ Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    let program = r#"!{ R = "Runner.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
-  z = S.buildLibrary tools C.zlib;
+  runner = S.runner tools;
+  z = S.buildLibrary runner C.zlib;
   hello = S.build tools C.hello;
-  ogg = S.buildLibrary tools C.libogg;
+  ogg = S.buildLibrary runner C.libogg;
   zstatic = S.staticLibrary z;
   zshared = S.sharedLibrary z;
   oggshared = S.sharedLibrary ogg;
@@ -375,6 +401,11 @@ main = inputs => {
   EXPR
 }"#;
     for (expr, expected) in [
+        ("S.buildNative tools.bash C.tree", "Runner.Runner"),
+        (
+            "(r : R.Runner (T.Linux T.AArch64)) => S.buildLibrary r C.zlib",
+            "AArch64",
+        ),
         ("override C.tree { executable = arm }", "AArch64"),
         ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),

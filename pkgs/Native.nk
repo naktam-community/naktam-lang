@@ -1,70 +1,59 @@
 !{
-  Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk", L = "Std/List.nk", P = "Std/Path.nk",
-  Task = "Std/Task.nk", File = "Std/File.nk", Process = "Std/Process.nk", T = "Std/Platform.nk",
+  A = "Std/Action.nk", Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk",
+  L = "Std/List.nk", P = "Std/Path.nk", Task = "Std/Task.nk", Process = "Std/Process.nk",
+  T = "Std/Platform.nk",
 }
 
--- The platform of the pinned stdenv. A different compiler target can be
--- described in Std.C, but cannot be run through this native adapter.
 host = T.Linux T.X86_64
 
 DataFile : Type
 DataFile = { source : P.Path P.Work P.File, destination : P.Path P.Output P.File }
 
-installData : DataFile -> Process.Command P.Search
-installData = file => Process.command (P.tool "install")
-  ["-Dm644", "--", P.render file.source, B.destination file.destination]
-
--- Resources use relative source paths and typed output destinations. A
--- directory selection covers regular files immediately inside one directory.
 Resource ::= {
   Copy : DataFile -> Resource;
+  Manual : DataFile -> Resource;
   Document : P.Path P.Output P.File -> Text -> Resource;
   Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Resource;
 }
 
-installResource : Resource -> List (Process.Command P.Search)
+tool = name => args => A.run (Process.command (P.tool name) args)
+
+installResource : Resource -> List A.Action
 installResource = \{
-  Copy file => [installData file];
-  Document dest text => [Process.command (P.tool "writeText") [B.destination dest, text]];
-  Directory src dest exclude => [
-    Process.command (P.tool "mkdir") ["-p", "--", B.destination dest],
-    Process.command (P.tool "find") [P.render src, "-maxdepth", "1", "-type", "f",
-      "!", "-name", exclude, "-exec", "install", "-m644", "-t", B.destination dest, "--", "{}", "+"],
-  ];
+  Copy file => [A.Install file.source file.destination];
+  Manual file => [A.Install file.source file.destination,
+    tool "gzip" ["-n", "-f", "--", B.destination file.destination]];
+  Document dest text => [A.Write dest text];
+  Directory src dest exclude => [A.Directory src dest exclude];
 }
 
-changeArgs : File.Substitution -> List Text
-changeArgs = \{ File.Change before after => ["--replace-fail", before, after]; }
+-- Linux-specific output policy is part of the plan, not the interpreter.
+strip = file => tool "strip" ["-S", "-p", file]
+fixElf = file => [tool "patchelf" ["--shrink-rpath", file], strip file]
 
-rewriteFile : File.Rewrite -> Process.Command P.Search
-rewriteFile = \{
-  File.InPlace file changes => Process.command (P.tool "substituteInPlace")
-    (listCons (P.render file) (L.concat (L.map changeArgs changes)));
-  File.Template src dest changes => Process.command (P.tool "substitute")
-    (L.append [P.render src, P.render dest] (L.concat (L.map changeArgs changes)));
+publish = name => src => {
+  dest = P.bin P.output name;
+  listCons (A.Publish src dest) (fixElf (B.destination dest))
 }
 
-schedule : Text -> C.Executable host -> List DataFile -> Task.Plan (Process.Command P.Search)
+schedule : Text -> C.Executable host -> List Resource -> Task.Plan A.Action
 schedule = name => exe => files => {
-  binary = Process.command (P.tool "install") ["-Dm755", "--",
-    P.render (C.executable exe), B.destination (P.bin P.output name)];
-  L.append (C.schedule exe) (Task.serial (listCons binary (L.map installData files)))
+  install = L.append (publish name (C.executable exe)) (L.concat (L.map installResource files));
+  L.append (Task.map A.run (C.schedule exe)) (Task.serial install)
 }
 
 -- Relative symlinks keep the installed directory relocatable. The same
 -- layout is used by the linker, the installation and the test programs.
-installLibraries : Lib.Linkage -> Lib.Layout -> List (Process.Command P.Search)
+installLibraries : Lib.Linkage -> Lib.Layout -> List A.Action
 installLibraries = kind => names => {
   lib = P.dir P.output "lib";
-  dest = name => B.destination (P.file lib name);
-  alias = name => Process.command (P.tool "ln") ["-s", "--", names.shared, dest name];
+  dest = P.file lib;
+  alias = name => A.Symlink (dest names.shared) (dest name);
   links = (\{ True => []; False => [alias names.soname]; }) (names.shared == names.soname);
-  archive = [installData { source = P.file P.work names.archive, destination = P.file lib names.archive }];
-  shared = L.append [
-    Process.command (P.tool "install") ["-Dm755", "--", "./${names.shared}", dest names.shared],
-    alias names.link,
-  ] links;
-  -- Use the same predicates that guard the consumer projections.
+  archive = [A.Install (P.file P.work names.archive) (dest names.archive),
+    strip (B.destination (dest names.archive))];
+  shared = L.concat [[A.InstallLibrary (P.file P.work names.shared) (dest names.shared)],
+    fixElf (B.destination (dest names.shared)), [alias names.link], links];
   L.append ((\{ True => archive; False => []; }) (Lib.hasArchive kind))
     ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }
@@ -87,20 +76,18 @@ Suite = kind => {
   first : Program, rest : List Program,
 }
 
-finish : Program -> List (Process.Command P.Search)
+finish : Program -> List A.Action
 finish = prog => {
-  path = P.render (P.executable P.work prog.name);
-  dest = name => B.destination (P.bin P.output name);
-  alias = name => Process.command (P.tool "ln") ["--", dest prog.name, dest name];
+  path = P.executable P.work prog.name;
+  alias = name => A.Alias (P.bin P.output prog.name) (P.bin P.output name);
   (\{
-    Publish aliases => listCons (Process.command (P.tool "install") ["-Dm755", "--", path, dest prog.name])
-      (L.map alias aliases);
-    Test args => [Process.command (P.tool "env") (listCons path args)];
+    Publish aliases => L.append (publish prog.name path) (L.map alias aliases);
+    Test args => [A.run (Process.command path args)];
     BuildOnly => [];
   }) prog.purpose
 }
 
-programs : {kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan (Process.Command P.Search)
+programs : {kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan A.Action
 programs = names => suite => {
   first = suite.first;
   all = listCons first suite.rest;
@@ -110,74 +97,18 @@ programs = names => suite => {
     extra = (\{ Publish _ => noSupport; _ => suite.testing; }) prog.purpose;
     objects = L.append extra.objects suite.common.objects;
     libs = listCons lib (L.append suite.common.libraries extra.libraries);
-    C.linkCommand (C.link suite.cc (P.executable P.work prog.name) prog.main objects libs)
+    A.run (C.linkCommand (C.link suite.cc (P.executable P.work prog.name) prog.main objects libs))
   };
-  L.concat [C.compilePlan first.main others,
+  L.concat [Task.map A.run (C.compilePlan first.main others),
     Task.map link (Task.parallelBy (prog => prog.name) first suite.rest),
     Task.serial (L.concat (L.map finish all))]
 }
 
--- The adapter knows nothing about C, compiler flags or the files to install.
--- A value (even the literal "run") is never interpreted as an instruction.
-encode : Text -> Process.Command P.Search -> List Text
-encode = op => cmd => foldList (x => rest => listCons "arg" (listCons x rest)) [op] (Process.argv cmd)
-
-batch : Process.Command P.Search -> List (Process.Command P.Search) -> List Text
-batch = first => rest => L.append (L.concat (L.map (encode "spawn") (listCons first rest))) ["join"]
-
--- Only wait on our own children. A failed command drains the active batch
--- and returns its exit status without running any dependent stages.
-execute = "\"\${cmd[@]}\""
-pids = "\"\${!pending[@]}\""
-count = "\${#pending[@]}"
-cores = "\${NIX_BUILD_CORES:-1}"
-launcher = """
-  source "$stdenv/setup"
-  export GZIP_NO_TIMESTAMPS=1
-  runPhase unpackPhase
-  writeText() {
-    mkdir -p -- "$(dirname -- "$1")"
-    printf '%s' "$2" > "$1"
-  }
-  limit=${cores}
-  [[ $limit =~ ^[1-9][0-9]*$ ]] || limit=1
-  declare -A pending=()
-  reap() {
-    local done_pid rc
-    if wait -n -p done_pid ${pids}; then
-      unset 'pending[$done_pid]'
-    else
-      rc=$?
-      wait ${pids} 2>/dev/null || :
-      exit "$rc"
-    fi
-  }
-  cmd=()
-  while (( $# )); do
-    case $1 in
-      arg) cmd+=("$2"); shift 2 ;;
-      run) ${execute}; cmd=(); shift ;;
-      spawn)
-        if (( ${count} >= limit )); then reap; fi
-        ${execute} &
-        pending[$!]=1
-        cmd=(); shift ;;
-      join) while (( ${count} )); do reap; done; shift ;;
-      *) exit 1 ;;
-    esac
-  done
-  runPhase fixupPhase
-"""
-
-prepare : P.Path P.Store P.Executable -> Task.Plan (Process.Command P.Search) -> Process.Command P.Store
-prepare = shell => steps => Process.command shell
-  (L.append ["-ec", launcher, "naktam-native"] (Task.interpret (encode "run") batch steps))
-
 {
   Purpose = Purpose, Publish = Publish, Test = Test, BuildOnly = BuildOnly,
   Program = Program, Support = Support, noSupport = noSupport, Suite = Suite, programs = programs,
-  Resource = Resource, Copy = Copy, Document = Document, Directory = Directory,
+  Resource = Resource, Copy = Copy, Manual = Manual, Document = Document, Directory = Directory,
   installResource = installResource,
-  host = host, DataFile = DataFile, schedule = schedule, prepare = prepare,
-  rewriteFile = rewriteFile, installData = installData, installLibraries = installLibraries,
+  host = host, DataFile = DataFile, schedule = schedule,
+  installLibraries = installLibraries,
 }

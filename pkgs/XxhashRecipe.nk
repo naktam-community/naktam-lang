@@ -1,5 +1,5 @@
 !{
-  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
+  A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -44,7 +44,7 @@ files = {
   man = P.dir (P.dir (P.dir P.output "share") "man") "man1";
   [
     Native.Copy { source = P.file P.work "libxxhash.pc", destination = P.file pc "libxxhash.pc" },
-    Native.Copy { source = P.file cli "xxhsum.1", destination = P.file man "xxhsum.1" },
+    Native.Manual { source = P.file cli "xxhsum.1", destination = P.file man "xxhsum.1" },
   ]
 }
 
@@ -56,7 +56,7 @@ plan = {
   products = Lib.Dynamic cc Lib.defaults objects, suites = [suite], files = files,
   exports = [metadata], configure = configure,
   -- The upstream --version path also runs XSUM_sanityCheck.
-  check = names => [Cmd.command (P.tool "env") [B.destination (P.bin P.output program.name), "--version"]],
+  check = names => [A.run (Cmd.command (P.bin P.output program.name) ["--version"])],
 }
 
 { plan = plan }

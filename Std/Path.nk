@@ -14,6 +14,11 @@ at = base => \{ At f => f base; }
 render : {root : Root} -> {kind : Kind} -> Path root kind -> Text
 render = path => at "." path
 
+-- Resolve a command path according to its root, without changing Work,
+-- Store or Search paths when an output base is supplied.
+resolve : {root : Root} -> {kind : Kind} -> Text -> Path root kind -> Text
+resolve = outputBase => path => at ((\{ Output => outputBase; _ => "."; }) root) path
+
 resolveOutput : {kind : Kind} -> Text -> Path Output kind -> Text
 resolveOutput = base => path => at base path
 
@@ -52,6 +57,6 @@ bin = parent => name => executable (dir parent "bin") name
   Root = Root, Store = Store, Work = Work, Output = Output, Search = Search, tool = tool,
   Kind = Kind, Directory = Directory, File = File, Executable = Executable,
   Path = Path, store = store, work = work, output = output,
-  outputFile = outputFile, resolveOutput = resolveOutput,
+  outputFile = outputFile, resolveOutput = resolveOutput, resolve = resolve,
   dir = dir, file = file, executable = executable, bin = bin, render = render,
 }

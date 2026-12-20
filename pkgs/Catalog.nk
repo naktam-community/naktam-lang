@@ -24,7 +24,7 @@ tree = {
     "tree", "unix", "util", "xml", "strverscmp"];
   exe = C.link cc (Path.executable Path.work "tree") (compile "color") rest [];
   man = Path.dir (Path.dir (Path.dir Path.output "share") "man") "man1";
-  S.native Src.tree exe [{
+  S.native Src.tree exe [Native.Manual {
     source = Path.file (Path.dir Path.work "doc") "tree.1",
     destination = Path.file man "tree.1",
   }]
@@ -82,12 +82,13 @@ libvorbis = ogg => override (S.plan Src.libvorbis) {
 
 -- All recipes now use the same two bootstrap tools.
 build = (tools : S.NativeTools) => {
+  runner = S.runner tools;
   lzipPkg = S.build tools lzip;
-  zlibPkg = S.buildLibrary tools zlib;
-  ogg = S.buildLibrary tools libogg;
+  zlibPkg = S.buildLibrary runner zlib;
+  ogg = S.buildLibrary runner libogg;
   {
     hello = S.output (S.build tools hello),
-    tree = S.output (S.buildNative tools tree),
+    tree = S.output (S.buildNative runner tree),
     which = S.output (S.build tools which),
     gnused = S.output (S.build tools gnused),
     gnum4 = S.output (S.build tools (gnum4 tools.bash)),
@@ -97,8 +98,8 @@ build = (tools : S.NativeTools) => {
     libpng = S.output (S.build tools (libpng zlibPkg)),
     libogg = S.output (S.artifact ogg),
     libvorbis = S.output (S.build tools (libvorbis ogg)),
-    libdeflate = S.output (S.artifact (S.buildLibrary tools (Deflate.plan zlibPkg))),
-    xxhash = S.output (S.artifact (S.buildLibrary tools xxhash)),
+    libdeflate = S.output (S.artifact (S.buildLibrary runner (Deflate.plan zlibPkg))),
+    xxhash = S.output (S.artifact (S.buildLibrary runner xxhash)),
   }
 }
 

@@ -246,6 +246,33 @@ fn path_roots_and_kinds_survive_command_and_edit_construction() {
 }
 
 #[test]
+fn actions_check_roots_and_file_kinds_before_encoding() {
+    let program = r#"!{ A = "Std/Action.nk", P = "Std/Path.nk", C = "Std/Process.nk", T = "Std/Task.nk" }
+src = P.file P.work "src"
+dest = P.file P.output "dest"
+tool = P.bin P.work "tool"
+main = EXPR"#;
+    for expr in [
+        "A.Install dest src",
+        "A.Copy src dest",
+        "A.Publish src dest",
+        "A.Alias dest dest",
+        "A.Symlink src dest",
+        r#"A.Write src "text""#,
+        r#"A.Directory P.output P.work "*""#,
+        "A.run (C.command dest [])",
+    ] {
+        reject(&program.replace("EXPR", expr), "Type mismatch");
+    }
+    let plan = r#"A.arguments (T.serial [A.Publish tool (P.bin P.output "tool"),
+        A.Execute (C.command tool ["", "join"]) [A.Set "FLAG" "a b"]])"#;
+    assert_eq!(
+        eval(&program.replace("EXPR", plan)),
+        r#"["naktam-actions-v1", "arg", "./bin/tool", "arg", "./bin/tool", "publish", "set", "FLAG", "a b", "arg", "./bin/tool", "arg", "", "arg", "join", "exec"]"#
+    );
+}
+
+#[test]
 fn direct_process_needs_no_shell_and_keeps_context_in_each_argument() {
     use naktam_eval::{Part, Ref};
     let src = r#"!{ P = "Std/Path.nk", C = "Std/Process.nk", B = "Std/Build.nk" }

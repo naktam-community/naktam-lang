@@ -1,0 +1,26 @@
+!{
+  A = "Std/Action.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
+  P = "Std/Path.nk", T = "Std/Task.nk", L = "Std/List.nk",
+}
+
+-- Executed by tests/runner.py against the bundled native interpreter.
+main = {
+  src = P.file P.work "source";
+  dest = P.file (P.dir P.output "a b") "result";
+  setup = T.serial [
+    A.Rewrite (F.Template src (P.file P.work "generated") [
+      F.Change "@key@" "changed", F.Change "changed" "line\nvalue",
+    ]),
+    A.Install (P.file P.work "generated") dest,
+    A.Symlink dest (P.file P.output "link"),
+    A.Write (P.file P.output "empty") "",
+  ];
+  job = name => A.Execute (Cmd.command (P.tool "python3")
+    ["worker.py", name, "join", "", "arg spawn", "$(literal)"]) [A.Set "WORKER" name];
+  jobs = T.map job (T.parallelBy (x => x) "first" ["second", "third"]);
+  finish = T.serial [
+    A.run (Cmd.command (P.tool "python3") ["worker.py", "link"]),
+    A.Write (P.file P.output "done") "done",
+  ];
+  A.arguments (L.concat [setup, jobs, finish])
+}

@@ -100,61 +100,8 @@ args = json.load(sys.stdin)["nodes"][0]["args"]
 subprocess.run(["bash", *("".join(p["Literal"] for p in arg) for arg in args)], check=True)'
 )
 
-# Exercise the actual native adapter, not a reimplementation of its protocol.
-mkdir "$tmp/task"
-cp pkgs/Native.nk "$tmp/task/"
-cat > "$tmp/task/main.nk" <<'NK'
-!{ Native = "Native.nk", T = "Std/Task.nk", P = "Std/Path.nk",
-   Cmd = "Std/Process.nk", L = "Std/List.nk", B = "Std/Build.nk" }
-main = inputs => {
-  jobs = T.parallelBy (x => x) "first" ["second", "third"];
-  steps = L.append (T.map (x => Cmd.command (P.tool "job") [x, "join", "", "arg spawn"]) jobs)
-    (T.serial [Cmd.command (P.tool "link") []]);
-  command = Native.prepare (P.bin (P.store inputs.tools) "bash") steps;
-  { default = package (B.process "x86_64-linux" "task-test" command) }
-}
-NK
-cat > "$tmp/task/setup" <<'SH'
-set -eu
-runPhase() { echo "$1" >> phases; }
-job() {
-    [[ $# == 4 && $2 == join && -z $3 && $4 == 'arg spawn' ]] || exit 20
-    if [[ $NIX_BUILD_CORES == 1 ]]; then
-        echo "$1" >> order
-    elif [[ $1 == third ]]; then
-        [[ -f first.done || -f second.done ]] || exit 21
-    else
-        # Both workers must be running; the outer timeout catches deadlocks.
-        touch "$1.ready"
-        until [[ -f first.ready && -f second.ready ]]; do sleep 0.01; done
-        if [[ $1 == first && $FAIL == yes ]]; then exit 17; fi
-    fi
-    touch "$1.done"
-}
-link() {
-    [[ -f first.done && -f second.done && -f third.done ]] || exit 22
-    touch linked
-}
-SH
-(
-    cd "$tmp/task"
-    "$cli" graph main.nk tools | stdenv="$PWD" python3 -c '
-import json, os, pathlib, subprocess, sys
-args = json.load(sys.stdin)["nodes"][0]["args"]
-cmd = ["bash", *("".join(p["Literal"] for p in arg) for arg in args)]
-for cores, fail in [(2, "no"), (1, "no"), (2, "yes")]:
-    work = pathlib.Path(f"{cores}-{fail}")
-    work.mkdir()
-    env = dict(os.environ, NIX_BUILD_CORES=str(cores), FAIL=fail)
-    result = subprocess.run(cmd, cwd=work, env=env, timeout=10)
-    assert (work / "second.done").exists()
-    assert (work / "linked").exists() == (fail == "no")
-    assert result.returncode == (17 if fail == "yes" else 0), result
-    phases = (work / "phases").read_text().splitlines()
-    assert phases == (["unpackPhase"] if fail == "yes" else ["unpackPhase", "fixupPhase"])
-    if cores == 1:
-        assert (work / "order").read_text().splitlines() == ["first", "second", "third"]'
-)
+# Compile the same runner the Naktam bootstrap builds, then exercise real actions.
+python3 tests/runner.py "$cli"
 
 # A single store input and no shell: Nix must rewrite the output placeholder
 # in cp's argv. Check it against the evaluator as well as running the result.

@@ -1,0 +1,36 @@
+!{
+  Source = "Std/RunnerSource.nk", Action = "Std/Action.nk", Task = "Std/Task.nk",
+  T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+}
+
+-- The only shell step for native packages. Build one runner and retain just
+-- the pinned tool paths and compiler settings, not the bootstrap environment.
+bootstrap = """
+  source "$stdenv/setup"
+  mkdir -p "$out/bin"
+  printf '%s' "$1" > runner.cc
+  g++ -std=c++17 -O2 -Wall -Wextra runner.cc -o "$out/bin/naktam-run"
+  # The wrappers consult these target markers before applying hardening flags.
+  env | grep -E '^NIX_CC_WRAPPER_TARGET_HOST_[[:alnum:]_]+=1$' > "$out/bin/environment"
+  env | grep -E '^NIX_BINTOOLS_WRAPPER_TARGET_HOST_[[:alnum:]_]+=1$' >> "$out/bin/environment"
+  printf '%s\n' "PATH=$PATH" "NIX_CC=$NIX_CC" "NIX_BINTOOLS=$NIX_BINTOOLS" \
+    "NIX_HARDENING_ENABLE=$NIX_HARDENING_ENABLE" "NIX_ENFORCE_PURITY=$NIX_ENFORCE_PURITY" \
+    "NIX_ENFORCE_NO_NATIVE=$NIX_ENFORCE_NO_NATIVE" "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
+    "TZ=UTC" >> "$out/bin/environment"
+"""
+
+Runner : T.Platform -> Type
+Runner host ::= { Built : P.Path P.Store P.Executable -> Runner host; }
+
+build : (host : T.Platform) -> P.Path P.Store P.Executable -> P.Path P.Store P.Directory -> Runner host
+build = host => bash => stdenv => {
+  compile = Cmd.command bash ["-ec", bootstrap, "naktam-bootstrap", Source.source];
+  env = { stdenv = P.render stdenv, strictDeps = "1" };
+  drvInput = package (B.withEnv env (B.process (T.system host) "naktam-run" compile));
+  Built (P.bin (P.store drvInput) "naktam-run")
+}
+
+prepare : {host : T.Platform} -> Runner host -> Task.Plan Action.Action -> Cmd.Command P.Store
+prepare = \{ Built tool => steps => Cmd.command tool (Action.arguments steps); }
+
+{ Runner = Runner, build = build, prepare = prepare }

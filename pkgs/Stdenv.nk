@@ -1,5 +1,5 @@
 !{
-  Export = "CMakeExport.nk",
+  Export = "CMakeExport.nk", A = "Std/Action.nk", Runner = "Runner.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
   File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", O = "Std/Option.nk",
@@ -96,7 +96,10 @@ nativeTools = inputs => {
   bash = Path.bin (Path.store inputs.bash) "bash", stdenv = Path.store inputs.stdenv,
 }
 
--- Both interpreters share a pinned download and the same unpack policy.
+runner : NativeTools -> Runner.Runner Native.host
+runner = tools => Runner.build Native.host tools.bash tools.stdenv
+
+-- The generic adapter lets stdenv perform unpacking.
 inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) => {
   file = B.fetchurl src.file src.url src.sha256;
   decoder = unpack src.archive;
@@ -104,21 +107,40 @@ inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) =>
     version = src.version, unpackCmd = decoder.command, nativeBuildInputs = decoder.tool }
 }
 
+-- The native tarballs have a single top-level directory. Resolve the decoder
+-- here so no stdenv setup hook or unpack command string reaches the runner.
+extract : Archive -> Text -> A.Action
+extract = archive => src => {
+  compression = (\{
+    TarGz => ["--gzip"]; TarXz => ["--xz"]; TarBz2 => ["--bzip2"];
+    TarLz tool => ["--use-compress-program=${(output tool).out}/bin/lzip"];
+  }) archive;
+  A.run (Process.command (Path.tool "tar") (L.append compression
+    ["--extract", "--strip-components=1", "--mode=+w", "--warning=no-timestamp", "--file", src]))
+}
+
+nativeBuild : Runner.Runner Native.host -> Text -> Release -> Task.Plan A.Action -> Drv
+nativeBuild = runner => name => src => steps => {
+  file = B.fetchurl src.file src.url src.sha256;
+  libdir = B.destination (Path.dir Path.output "lib");
+  env = { src = file.out, pname = name, version = src.version,
+    NIX_CFLAGS_COMPILE = "-frandom-seed=${name}", NIX_LDFLAGS = "-rpath ${libdir}" };
+  plan = L.append (Task.serial [extract src.archive file.out]) steps;
+  recipe = B.process (T.system Native.host) "${name}-${src.version}" (Runner.prepare runner plan);
+  package (B.withEnv env recipe)
+}
+
 NativePlan : Text -> Type
 NativePlan = name => {
-  src : Source Program name, executable : C.Executable Native.host, files : List Native.DataFile,
+  src : Source Program name, executable : C.Executable Native.host, files : List Native.Resource,
 }
 
-native : {name : Text} -> Source Program name -> C.Executable Native.host -> List Native.DataFile -> NativePlan name
+native : {name : Text} -> Source Program name -> C.Executable Native.host -> List Native.Resource -> NativePlan name
 native = src => exe => files => { src = src, executable = exe, files = files }
 
-buildNative : NativeTools -> {name : Text} -> NativePlan name -> Artifact Program name
-buildNative = tools => spec => {
-  env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
-  steps = Native.schedule name spec.executable spec.files;
-  recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
-  Built (package (B.withEnv env recipe))
-}
+buildNative : Runner.Runner Native.host -> {name : Text} -> NativePlan name -> Artifact Program name
+buildNative = engine => spec => Built (nativeBuild engine name (release spec.src)
+  (Native.schedule name spec.executable spec.files))
 
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
@@ -136,7 +158,7 @@ LibraryPlan = name => stem => headers => kind => {
   products : Lib.Plan Native.host kind, files : List Native.Resource,
   exports : List (Export.Package kind),
   configure : Text -> List File.Rewrite,
-  check : Lib.Layout -> List (Process.Command Path.Search),
+  check : Lib.Layout -> List A.Action,
 }
 
 Installed : Text -> Text -> List Text -> Lib.Linkage -> Type
@@ -169,24 +191,21 @@ sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind
               -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
 sharedLibrary = pkg => installedFile Lib.linkName pkg
 
-buildLibrary : NativeTools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+buildLibrary : Runner.Runner Native.host -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
              -> LibraryPlan name stem headers kind -> Installed name stem headers kind
-buildLibrary = tools => spec => {
-  env = merge (inputsFor tools.stdenv (release spec.src)) { pname = name };
-  names = Lib.layout stem spec.abi (spec.binaryVersion env.version);
+buildLibrary = engine => spec => {
+  src = release spec.src;
+  names = Lib.layout stem spec.abi (spec.binaryVersion src.version);
   include = Path.dir Path.output "include";
-  installHeader = file => Native.installData {
-    source = Path.file spec.headerRoot file, destination = Path.file include file,
-  };
-  edits = L.append (spec.configure env.version) (L.map Export.configure spec.exports);
-  resources = L.append spec.files (L.concat (L.map (Export.files env.version names) spec.exports));
-  configure = L.map Native.rewriteFile edits;
+  installHeader = file => A.Install (Path.file spec.headerRoot file) (Path.file include file);
+  edits = L.append (spec.configure src.version) (L.map Export.configure spec.exports);
+  resources = L.append spec.files (L.concat (L.map (Export.files src.version names) spec.exports));
+  configure = L.map A.Rewrite edits;
   install = L.concat [Native.installLibraries kind names, L.map installHeader headers,
     L.concat (L.map Native.installResource resources)];
-  steps = L.concat [Task.serial configure, Lib.schedule names spec.products, Task.serial install,
+  steps = L.concat [Task.serial configure, Task.map A.run (Lib.schedule names spec.products), Task.serial install,
     L.concat (L.map (Native.programs names) spec.suites), Task.serial (spec.check names)];
-  recipe = B.process (T.system Native.host) "${name}-${env.version}" (Native.prepare tools.bash steps);
-  Provided (Built (package (B.withEnv env recipe)))
+  Provided (Built (nativeBuild engine name src steps))
 }
 
 build : NativeTools -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
@@ -219,6 +238,6 @@ build = tools => spec => {
   LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
   NativePlan = NativePlan, native = native, buildNative = buildNative,
-  NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
+  runner = runner, NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,
 }

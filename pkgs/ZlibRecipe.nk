@@ -1,5 +1,5 @@
 !{
-  S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
+  A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
   Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -39,7 +39,7 @@ configure = version => [
 
 -- Exercise both installed products and the 64-bit file-offset variant
 -- with upstream's example and minigzip programs. Compare the round-trip.
-checkVariant : Text -> List Text -> List (Cmd.Command P.Search)
+checkVariant : Text -> List Text -> List A.Action
 checkVariant = filename => flags => {
   include = B.destination (P.dir P.output "include");
   driver = C.compiler Native.host (P.tool "gcc") (override options {
@@ -53,17 +53,16 @@ checkVariant = filename => flags => {
   };
   example = test "example";
   gzip = test "minigzip";
-  run = exe => args => Cmd.command (P.tool "env")
-    (L.append ["LD_LIBRARY_PATH=${libdir}", P.render (C.executable exe)] args);
-  L.concat [C.commands example, C.commands gzip, [
+  run = exe => args => A.Execute (Cmd.command (C.executable exe) args) [A.Set "LD_LIBRARY_PATH" libdir];
+  L.concat [L.map A.run (C.commands example), L.map A.run (C.commands gzip), [
     run example ["example.gz"],
-    Cmd.command (P.tool "cp") ["zlib.h", "sample"],
+    A.Copy (P.file P.work "zlib.h") (P.file P.work "sample"),
     run gzip ["sample"], run gzip ["-d", "sample.gz"],
-    Cmd.command (P.tool "cmp") ["zlib.h", "sample"],
+    A.run (Cmd.command (P.tool "cmp") ["zlib.h", "sample"]),
   ]]
 }
 
-check : Lib.Layout -> List (Cmd.Command P.Search)
+check : Lib.Layout -> List A.Action
 check = names => L.concat [checkVariant names.archive [], checkVariant names.shared [],
   checkVariant names.archive ["-D_FILE_OFFSET_BITS=64"]]
 
@@ -72,14 +71,14 @@ headers = ["zlib.h", "zconf.h"]
 plan : S.LibraryPlan "zlib" "z" headers Lib.Both
 plan = {
   share = P.dir P.output "share";
-  data = name => dir => Native.Copy { source = P.file P.work name, destination = P.file dir name };
+  data = name => dir => { source = P.file P.work name, destination = P.file dir name };
   {
     src = Src.zlib, api = S.interface "z" headers, abi = "1",
     binaryVersion = version => version, headerRoot = P.work,
     suites = [], products = products, configure = configure, check = check,
     exports = [], files = [
-      data "zlib.3" (P.dir (P.dir share "man") "man3"),
-      data "zlib.pc" (P.dir share "pkgconfig")],
+      Native.Manual (data "zlib.3" (P.dir (P.dir share "man") "man3")),
+      Native.Copy (data "zlib.pc" (P.dir share "pkgconfig"))],
   }
 }
 

@@ -61,7 +61,7 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds and 13 fixed-output downloads**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
+[Catalog.nk](pkgs/Catalog.nk) ports 13 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **13 package builds, 13 fixed-output downloads and one shared action runner**. All 13 packages now use just **two external derivation pins**, `bash` and `stdenv`, down from 22. They still have transitive dependencies. This is not a bootstrap from scratch.
 
 [inputs.nix](pkgs/inputs.nix) supplies the tools, not the recipes. [base.nk](pkgs/base.nk) remains a compatibility entry for the same catalog as [main.nk](pkgs/main.nk). `bench.py --verify` compares the resulting derivations and inspects the registered Nix edges, excluding the catalog's own packages and downloads, to check that no other external inputs are present.
 
@@ -77,7 +77,7 @@ libpng = zlib => override (S.plan Src.libpng) {
 
 Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z` and the declared headers must include both files, in any order. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
 
-[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Eight packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `zlib`, `libogg`, `xxhash` and `libdeflate` use the native C plans below. No catalog recipe invokes CMake. Compiler flags and dependency lists still use stdenv's space-separated environment variables.
+[Phases.nk](pkgs/Phases.nk) models configure/make, make-only and CMake builds. It passes configure, Make and CMake options and file edits as individual arguments, so spaces, empty arguments and multiline replacements survive the handoff to stdenv. The catalog contains no shell scripts. Eight packages use a fixed Bash adapter, `stdenv/setup` and `genericBuild`; `tree`, `zlib`, `libogg`, `xxhash` and `libdeflate` use the native C plans below. No catalog recipe invokes CMake. The generic adapter still passes compiler flags and dependency lists in stdenv's space-separated environment variables.
 
 | Exports | What the recipes exercise |
 | --- | --- |
@@ -118,9 +118,9 @@ main = {
 }
 ```
 
-`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native adapter accepts only `Linux X86_64`.
+`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native package builders require `Runner (Linux X86_64)` and plans for that same target.
 
-[Native.nk](pkgs/Native.nk) executes the plan in one derivation. It still uses Bash and the pinned stdenv for tool lookup, unpacking and output fixups. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
+[Native.nk](pkgs/Native.nk) produces a plan of typed actions. A compiled runner executes it in one derivation per package. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
 
 ```sh
 target/release/naktam graph pkgs/tree.nk bash stdenv
@@ -152,11 +152,33 @@ ls -l result/lib
 
 The full benchmark obtains CMake separately from the pinned nixpkgs revision **only for consumer testing**. It checks version selection, runs the exported `xxHash::xxhsum` target, and compiles and runs C clients of `Ogg::ogg`, `xxHash::xxhash` and both libdeflate targets. `--verify` skips this test and does not need a CMake pin.
 
+### Native actions and the bootstrap boundary
+
+[Std.Action](Std/Action.nk) represents effects as data. `Task.Plan A.Action` can combine work-tree edits, process calls, file installation, generated documents and links. For example, save this as `actions.nk` and run `naktam eval actions.nk` to inspect the argument vector without executing it:
+
+```haskell
+!{ A = "Std/Action.nk", T = "Std/Task.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk" }
+main = {
+  src = P.executable P.work "tool";
+  dest = P.bin P.output "tool";
+  A.arguments (T.serial [
+    A.Publish src dest,
+    A.Execute (Cmd.command dest ["--version"]) [A.Set "LC_ALL" "C"],
+  ])
+}
+```
+
+`Publish` requires a working-tree executable and an output executable. `Install` requires files instead. `Set` applies only to its command, including when jobs run concurrently. `A.arguments` preserves argument boundaries and Nix store references. The versioned stream uses separate tags and data slots, so a literal `join` argument cannot end a batch.
+
+[Runner.nk](pkgs/Runner.nk) builds [the C++17 runner](Std/runner.cc) once using the two existing bootstrap pins. The CLI embeds the source as `Std.RunnerSource` so a graph can be evaluated offline. The bootstrap sources `stdenv/setup` to compile the runner and capture the pinned tool paths, compiler-wrapper markers and hardening settings. The five native recipes use the runner directly as their Nix builder, not a Bash command. Their plans specify single-root tar extraction, installation, RPATH cleanup, stripping and manual compression. They do **not** replay the full set of stdenv hooks.
+
+The runner validates instruction framing before starting work, applies literal substitutions in order, and launches processes without interpreting shell strings. It rejects `..` and existing symlink components in built-in file operations. This is not a security boundary: recipes and tools are trusted, filesystem checks can race, and external tools (including compiler wrappers) may themselves use a shell. Nix still provides build isolation. See [tests/actions.nk](tests/actions.nk) and [tests/runner.py](tests/runner.py) for failure and concurrency tests.
+
 ### Scheduling independent work
 
 [Std.Task](Std/Task.nk) represents a `Plan a` as an ordered list of nonempty stages. `Task.serial` makes one stage per action; `Task.parallelBy key first rest` groups independent actions into one stage, falling back to serial order if two keys match. A stage must finish before the next can start. `Task.map` transforms actions without losing these boundaries. `Task.interpret` takes separate handlers for single actions and batches; `Task.flatten` gives a deterministic serial view.
 
-`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Code target mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The native adapter limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
+`C.compilePlan` uses rendered object paths as keys while the actions are still typed `Code target mode` values. `C.schedule` and `Lib.schedule` lower these plans to commands. Directory creation precedes compilation and linking follows the barrier, in source order rather than completion order. The runner limits concurrent jobs to `NIX_BUILD_CORES`, waits for all active workers on failure and skips subsequent stages. Distinct keys are not a proof of independence: callers must account for path aliases and side effects of custom compiler options. This is a staged schedule, not a general dependency solver.
 
 ### Measuring build speed
 
@@ -178,7 +200,7 @@ Example local measurements at `9f18225` (before the typed process adapter) on a 
 | Warm store by derivation path, all 13 | 26 ms | 27 ms |
 | Forced source rebuild, all 13 (one run) | 89.48 s | 91.05 s |
 
-`naktam graph` took 21 ms, including verification. Moving downloads into the graph means registering 26 nodes instead of 13. The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` needs Bash and stdenv in the store, not CMake.
+`naktam graph` took 21 ms, including verification. That revision registered 26 nodes; the current graph also registers the shared runner (27 nodes). The direct backend still starts one `nix derivation add` process per node, up to four concurrently. `build --output` checks all names but inspects and registers only the selected dependency closure. For example, `ed` does not build the native runner.
 
 ## Minimal grammar
 
@@ -314,6 +336,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
+| [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `arguments` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |
 | [Std.File](Std/File.nk) | `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |

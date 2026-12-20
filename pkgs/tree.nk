@@ -1,4 +1,4 @@
 !{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
 
 -- Standalone entry: only Bash and the native stdenv are required.
-main = inputs => { default = S.output (S.buildNative (S.nativeTools inputs) Catalog.tree) }
+main = inputs => { default = S.output (S.buildNative (S.runner (S.nativeTools inputs)) Catalog.tree) }

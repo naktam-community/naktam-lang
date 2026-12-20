@@ -51,9 +51,19 @@ def compare_sources(direct, upstream, pins):
             trees[name] = ('/nix/store/' + fetch, src, pin['outputHash'])
         elif src != pin['path']:
             raise SystemExit(f'{name}: archive differs from the upstream fixed output')
-    # Check actual store edges, not just the arguments supplied to the CLI.
-    external = {Path(dep).name for dep in deps} - set(data) - fetches
-    if external != {Path(pins[name]).name for name in ('bash', 'stdenv')}:
+    # The runner is built inside the graph. Audit its dependencies too, rather
+    # than counting the runner as a pin or hiding extra pins behind it.
+    bootstrap = {Path(pins[name]).name for name in ('bash', 'stdenv')}
+    runner, = (key for key in inputs if key.endswith('-naktam-run.drv'))
+    if set(inputs[runner]['inputs']['drvs']) != bootstrap:
+        raise SystemExit('unexpected runner bootstrap inputs')
+    for name in ('tree', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
+        drv = data[Path(direct[name]).name]
+        expected = inputs[runner]['env']['out'] + '/bin/naktam-run'
+        if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap:
+            raise SystemExit(f'{name}: expected the shared native builder and no direct pins')
+    external = {Path(dep).name for dep in deps} - set(data) - fetches - {runner}
+    if external != bootstrap:
         raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
     return trees
 
@@ -129,6 +139,12 @@ def smoke(drvs, results, cmake_drv):
         run([packages[name] / 'bin' / binary, '-V' if name == 'libdeflate' else '--version'])
     if run(['env', 'LC_ALL=C', packages['hello'] / 'bin/hello']).strip() != 'Hello, world!':
         raise SystemExit('unexpected greeting')
+    # A missing compiler-wrapper target marker silently disables hardening.
+    for name, file in [('tree', 'bin/tree'), ('zlib', 'lib/libz.so'), ('libogg', 'lib/libogg.so'),
+                       ('xxhash', 'bin/xxhsum'), ('libdeflate', 'bin/libdeflate-gzip')]:
+        elf = run(['readelf', '-l', '-d', packages[name] / file])
+        if 'GNU_RELRO' not in elf or 'BIND_NOW' not in elf:
+            raise SystemExit(f'{name}: missing ELF hardening')
     tree_bin = packages['tree'] / 'bin'
     listing = json.loads(run([tree_bin / 'tree', '-J', '--noreport', tree_bin]))
     if listing[0]['contents'] != [{'type': 'file', 'name': 'tree'}]:
