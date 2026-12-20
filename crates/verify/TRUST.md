@@ -54,6 +54,22 @@ erase a bogus ascription) or run evidence search on normalized indices (whose
 original guards were checked in the constructor's scope). This validates the
 generated signatures, not the metatheory of the elimination rule itself.
 
+## Literal representation
+
+The [initial data declarations](src/data.nk) use only the two sorts. They
+pass through both checks before the primitive signatures are installed.
+`check_host_layouts` then verifies that the declared constructors, order and
+types agree with the assumptions of literal storage, comparison and lookup.
+For example, a list with `Nat` heads at every element type is a valid
+declaration but would be an invalid representation for polymorphic literals.
+
+The normalizer exposes one constructor at a time to the ordinary pattern and
+recursor rules. `NatSucc n` computes as `n + 1`; `ListCons x xs` prepends when
+`xs` is concrete. The evaluator uses integer and sequence loops for the same
+iterator and recursor layouts, and erases proposition-valued induction.
+[Conversion and execution tests](../../tests/compact.nk) compare these
+implementations on examples; the optimizations are not formally verified.
+
 ## Remaining trust inventory
 
 This is an inventory of the prototype, not a claim that every row is
@@ -67,7 +83,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, pattern refinement, coverage and structural decrease still use [shared rules](src/inductive.rs). |
 | Equality and pairs | Typed `===`, reflexivity, `transport`, `rewrite`, `cast`, `Sigma`, `Pair`, `fst` and `snd` have special typing or computation rules. `certify` elaborates to a pair with a proof. Sort restrictions distinguish type and proposition motives; a common eliminator would have to preserve them. |
-| Arithmetic, text and lists | Compact `Nat`, `List`, `Text`, literals, `+`, saturating `-`, `*`, `/`, comparison, concatenation, `listCons`, folds and induction. The representations and reduction rules currently stand in for checked inductive specifications. `==` and `!=` compute booleans, not propositions. |
+| Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, `drv` (also spelled `package`), `.out`, allowed attributes and environment keys. The host must preserve output references and reject unsafe attributes. The fixed recipe shape and policy are still coupled to the checker. |

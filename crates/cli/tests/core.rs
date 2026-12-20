@@ -277,3 +277,53 @@ main = size (Mk 8)
     assert_eq!(eval(src), "4");
     assert!(checked(&src.replace("n / 2", "n / 0")).is_err());
 }
+
+#[test]
+fn compact_inductives_match_literals_in_conversion_and_execution() {
+    let src = include_str!("../../../tests/compact.nk");
+    let v = checked(src).unwrap();
+    assert_eq!(
+        naktam_eval::evaluate(&v).unwrap(),
+        "{ answers = [6, 7, 0, 32, 12], count = [2, 1, 0], suffixes = [[2, 3], [3], []] }"
+    );
+    for name in ["foldNat", "foldList", "listCons"] {
+        assert!(v.definitions().contains_key(name));
+    }
+    for name in [
+        "iterNat",
+        "iterList",
+        "recNat",
+        "recList",
+        "inductNat",
+        "inductList",
+    ] {
+        assert!(v.recursors().contains_key(name));
+    }
+    for bad in [
+        src.replace("countdown n)", "countdown (NatSucc n))"),
+        src.replace("x + sum xs", "x + sum (ListCons x xs)"),
+        src.replace("NatZero => 0; ", ""),
+        src.replace("ListNil => 0; ", ""),
+        src.replace("pick [3, 5] === 7", "pick [3, 5] === 0"),
+    ] {
+        assert!(checked(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn compact_elimination_is_stack_safe_and_proof_elimination_is_erased() {
+    assert_eq!(
+        eval(r"main = foldNat 0 (n => acc => acc + 1) 10000"),
+        "10000"
+    );
+    assert_eq!(
+        eval(
+            "main = inductNat (n => n === n) Refl (n => ih => Refl) 1000000000000000000000000000000"
+        ),
+        "<erased>"
+    );
+    assert_eq!(
+        eval(r"main = \{ NatZero => 0; NatSucc n => n; } 1000000000000000000000000000000"),
+        "999999999999999999999999999999"
+    );
+}

@@ -56,12 +56,18 @@ pub struct Analysis {
     pub info: Vec<Info>,
     pub types: BTreeMap<String, String>,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Elimination {
+    Fold,
+    Rec,
+    Induct,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recursor {
     pub branches: Vec<(String, Vec<usize>)>,
     pub implicit: usize,
     pub indices: usize,
-    pub motive: bool,
+    pub kind: Elimination,
 }
 #[derive(Debug)]
 pub struct Verified {
@@ -251,6 +257,16 @@ impl Checker {
         self.builtin = true;
         self.global("Type", c("#Kind"), None);
         self.global("Prop", c("Type"), None);
+        let data = bundled(include_str!("data.nk")).expect("bundled data declarations");
+        assert!(
+            data.items
+                .iter()
+                .all(|item| matches!(item.kind, ItemKind::Data(..))),
+            "data.nk must contain only data declarations"
+        );
+        *self = self.checked_library(&data).expect("invalid bundled data");
+        self.check_host_layouts()
+            .expect("incompatible host representation");
         for item in naktam_syntax::parse(include_str!("primitives.nk"))
             .expect("bundled signatures")
             .items
@@ -269,6 +285,52 @@ impl Checker {
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;
+    }
+    // Literal storage, iterative elimination, comparison and map lookup
+    // assume these constructors. Check this interface once at bootstrap.
+    fn check_host_layouts(&self) -> anyhow::Result<()> {
+        use naktam_core::compact::*;
+        let nat = c("Nat");
+        let id = self.id();
+        let a = Local(id, "a".into());
+        let list = call("List", [a.clone()]);
+        let option = call("Option", [a.clone()]);
+        let generic = |ty: Term| {
+            Pi(
+                Mode::Implicit,
+                id,
+                "a".into(),
+                Box::new(c("Type")),
+                Box::new(ty),
+            )
+        };
+        for (family, ctors) in [
+            ("Nat", [ZERO, SUCC]),
+            ("List", [NIL, CONS]),
+            ("Bool", ["True", "False"]),
+            ("Option", ["None", "Some"]),
+        ] {
+            anyhow::ensure!(
+                self.families.get(family).is_some_and(|cs| cs == &ctors),
+                "invalid {family} layout"
+            );
+        }
+        for (name, expected) in [
+            (ZERO, nat.clone()),
+            (SUCC, arrow(nat.clone(), nat)),
+            (NIL, generic(list.clone())),
+            (CONS, generic(arrow(a.clone(), arrow(list.clone(), list)))),
+            ("True", c("Bool")),
+            ("False", c("Bool")),
+            ("None", generic(option.clone())),
+            ("Some", generic(arrow(a, option))),
+        ] {
+            anyhow::ensure!(
+                self.defeq(&self.globals[name].ty, &expected),
+                "invalid `{name}` layout"
+            );
+        }
+        Ok(())
     }
     fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
         let mut lib = self.prelude_context();

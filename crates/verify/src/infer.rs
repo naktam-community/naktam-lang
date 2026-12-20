@@ -479,7 +479,7 @@ impl Checker {
             (App(f, xs), App(g, ys))
                 if f == g
                     && xs.len() == ys.len()
-                    && matches!(&**f, Const(n) if matches!(n.as_str(), "List" | "Record" | "KnownMap") || self.families.contains_key(n)) =>
+                    && matches!(&**f, Const(n) if matches!(n.as_str(), "Record" | "KnownMap") || self.families.contains_key(n)) =>
             {
                 for (x, y) in xs.iter().zip(ys) {
                     self.guide_result(x, y);

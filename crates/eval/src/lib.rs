@@ -3,10 +3,10 @@ pub use native::executable;
 
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
-    Pattern,
+    Pattern, compact,
     term::{Id, Term as T},
 };
-use naktam_verify::Verified;
+use naktam_verify::{Elimination, Verified};
 use num_bigint::BigUint;
 use serde::Serialize;
 use std::{
@@ -132,6 +132,31 @@ fn matches_pattern<'p>(p: &Pattern, x: &Value<'p>, bindings: &mut Vec<Value<'p>>
         }
         return true;
     }
+    // Inspect one layer of a compact value, exactly as for an ordinary ctor.
+    if let Nat(n) = x {
+        return if *n == BigUint::default() {
+            p.name == compact::ZERO && p.args.is_empty()
+        } else {
+            p.name == compact::SUCC
+                && p.args.len() == 1
+                && matches_pattern(&p.args[0], &Nat(n - 1u8), bindings)
+        };
+    }
+    if let Seq(xs) = x {
+        // The first pattern slot is the erased, uniform element type.
+        return match (p.name.as_str(), &p.args[..], xs.front()) {
+            (compact::NIL, [_], None) => true,
+            (compact::CONS, [_, head, tail], Some(x)) => {
+                matches_pattern(head, x, bindings)
+                    && matches_pattern(
+                        tail,
+                        &Seq(Rc::new(xs.iter().skip(1).cloned().collect())),
+                        bindings,
+                    )
+            }
+            _ => false,
+        };
+    }
     let Ctor(c, 0, args) = x else { return false };
     let mut fields = args
         .iter()
@@ -195,6 +220,40 @@ impl<'p> Machine<'p> {
         handlers: &[Value<'p>],
         value: Value<'p>,
     ) -> Result<Value<'p>> {
+        // Stack-safe implementations of the checked two-branch eliminators.
+        if let [base, step] = handlers {
+            match value {
+                Nat(k) => {
+                    let mut acc = base.clone();
+                    let mut i = BigUint::default();
+                    while i < k {
+                        let mut f = step.clone();
+                        if rec.kind == Elimination::Rec {
+                            f = self.apply(f, Nat(i.clone()))?;
+                        }
+                        acc = self.apply(f, acc)?;
+                        i += 1u8;
+                    }
+                    return Ok(acc);
+                }
+                Seq(xs) => {
+                    let mut acc = base.clone();
+                    let mut tail = Rc::new(VecDeque::new());
+                    for x in xs.iter().rev() {
+                        let mut f = self.apply(step.clone(), x.clone())?;
+                        if rec.kind == Elimination::Rec {
+                            f = self.apply(f, Seq(tail.clone()))?;
+                        }
+                        acc = self.apply(f, acc)?;
+                        if rec.kind == Elimination::Rec {
+                            Rc::make_mut(&mut tail).push_front(x.clone());
+                        }
+                    }
+                    return Ok(acc);
+                }
+                _ => (),
+            }
+        }
         let Ctor(k, 0, fields) = value else {
             bail!("recursor expects a constructor")
         };
@@ -212,7 +271,7 @@ impl<'p> Machine<'p> {
             }
             if recursive.contains(&j) {
                 let child = self.eliminate(rec, handlers, field.clone())?;
-                if rec.motive {
+                if rec.kind == Elimination::Rec {
                     handler = self.apply(handler, field)?;
                     hypotheses.push(child)
                 } else {
@@ -253,20 +312,29 @@ impl<'p> Machine<'p> {
                 _ => bail!("invalid closure"),
             },
             Ctor(c, k, mut args) if k > 0 => {
+                if c == compact::SUCC {
+                    let Nat(i) = x else {
+                        bail!("expected a natural")
+                    };
+                    return Ok(Nat(i + 1u8));
+                }
+                if c == compact::NIL {
+                    return Ok(Seq(Rc::new(VecDeque::new())));
+                }
+                // An iterator often hands the constructor the only reference
+                // to the growing tail. Copy only when that tail is shared.
+                if c == compact::CONS && k == 1 {
+                    let Seq(mut tail) = x else {
+                        bail!("expected list tail")
+                    };
+                    Rc::make_mut(&mut tail).push_front(args.pop().context("missing list head")?);
+                    return Ok(Seq(tail));
+                }
                 let hidden = self.layouts.get(&c).is_some_and(|mask| !mask[args.len()]);
                 args.push(if hidden { Implicit(Box::new(x)) } else { x });
                 Ok(Ctor(c, k - 1, args))
             }
             Builtin(n, mut args) => {
-                // A right fold often hands listCons the only reference to its
-                // growing tail. Prepend in place then, copy only on sharing.
-                if n == "listCons" && args.len() == 2 {
-                    let Seq(mut tail) = x else {
-                        bail!("expected list tail")
-                    };
-                    Rc::make_mut(&mut tail).push_front(args.pop().unwrap());
-                    return Ok(Seq(tail));
-                }
                 args.push(x);
                 if let Some(rec) = self.recursors.get(&n).cloned() {
                     let end = rec.implicit + rec.branches.len();
@@ -347,24 +415,6 @@ impl<'p> Machine<'p> {
                         }
                         Ok(Rec(Rc::new(fields)))
                     }
-                    ("foldList", [_, _, f, z, Seq(xs)]) => {
-                        let mut acc = z.clone();
-                        for v in xs.iter().rev() {
-                            let g = self.apply(f.clone(), v.clone())?;
-                            acc = self.apply(g, acc)?
-                        }
-                        Ok(acc)
-                    }
-                    ("foldNat", [_, z, f, Nat(k)]) => {
-                        let mut acc = z.clone();
-                        let mut i = BigUint::default();
-                        while &i < k {
-                            let g = self.apply(f.clone(), Nat(i.clone()))?;
-                            acc = self.apply(g, acc)?;
-                            i += 1u8
-                        }
-                        Ok(acc)
-                    }
                     _ => Ok(Builtin(n, args)),
                 }
             }
@@ -385,6 +435,8 @@ impl<'p> Machine<'p> {
                 if let Some(value) = self.globals.get(n).cloned() {
                     self.force(&value)
                         .with_context(|| format!("evaluating {n}"))?
+                } else if n == compact::ZERO {
+                    Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
                     Ctor(n.clone(), layout.len(), vec![])
                 } else if n == "Pair" {
@@ -405,9 +457,6 @@ impl<'p> Machine<'p> {
                             | "override"
                             | "linuxX86_64"
                             | "imageChunks"
-                            | "listCons"
-                            | "foldList"
-                            | "foldNat"
                             | "+"
                             | "-"
                             | "*"
@@ -476,7 +525,14 @@ impl<'p> Machine<'p> {
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
         let p = verified.program();
         self.layouts = verified.layouts().clone();
-        self.recursors = verified.recursors().clone();
+        // Proposition-valued eliminators are erased. In particular an
+        // induction proof over a large literal must not iterate at runtime.
+        self.recursors = verified
+            .recursors()
+            .iter()
+            .filter(|(_, rec)| rec.kind != Elimination::Induct)
+            .map(|(n, rec)| (n.clone(), rec.clone()))
+            .collect();
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
             let x = self

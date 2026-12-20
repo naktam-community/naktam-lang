@@ -1,0 +1,5 @@
+-- Checked before primitive signatures, which can then mention these types.
+Nat ::= NatZero | NatSucc Nat
+List a ::= ListNil | ListCons a (List a)
+Bool ::= True | False
+Option a ::= None | Some a

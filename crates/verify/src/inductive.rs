@@ -1,4 +1,6 @@
 use super::*;
+use naktam_core::compact;
+use std::borrow::Cow;
 
 // A telescope carries unique local ids. The same representation drives generated
 // eliminators, coverage checking, and the runtime's recursive-field layout.
@@ -19,11 +21,22 @@ fn bind_all(args: &Telescope, tail: Term) -> Term {
 fn vars(xs: &Telescope) -> Vec<Term> {
     xs.iter().map(|(_, i, n, _)| Local(*i, n.clone())).collect()
 }
-pub(super) fn generated(prefix: &str, n: &str) -> String {
-    if let Some((namespace, base)) = n.rsplit_once('.') {
-        format!("{namespace}.{prefix}{base}")
-    } else {
-        format!("{prefix}{n}")
+impl Elimination {
+    pub(super) const ALL: [Self; 3] = [Self::Fold, Self::Rec, Self::Induct];
+
+    pub(super) fn name(self, n: &str) -> String {
+        let prefix = match self {
+            // The prelude's foldNat/foldList have different calling conventions.
+            Self::Fold if matches!(n, "Nat" | "List") => "iter",
+            Self::Fold => "fold",
+            Self::Rec => "rec",
+            Self::Induct => "induct",
+        };
+        if let Some((namespace, base)) = n.rsplit_once('.') {
+            format!("{namespace}.{prefix}{base}")
+        } else {
+            format!("{prefix}{n}")
+        }
     }
 }
 impl Checker {
@@ -37,7 +50,7 @@ impl Checker {
         let err = |msg: String| Diagnostic::new(span.clone(), msg);
         // A file can repeat a prelude declaration (tests/option.nk), but
         // cannot change its constructors or the order of their handlers.
-        let previous = self.recursors.get(&generated("fold", n));
+        let previous = self.recursors.get(&Elimination::Fold.name(n));
         let existing = previous.is_some();
         if (self.globals.contains_key(n) && !existing) || special(n) {
             return Err(err(format!("reserved type name `{n}`")));
@@ -146,12 +159,12 @@ impl Checker {
         if existing {
             return Ok(());
         }
-        for prefix in ["fold", "rec", "induct"] {
-            let name = generated(prefix, n);
+        for kind in Elimination::ALL {
+            let name = kind.name(n);
             if self.globals.contains_key(&name) {
                 return Err(err(format!("duplicate eliminator {name}")));
             }
-            let dependent = prefix != "fold";
+            let dependent = kind != Elimination::Fold;
             let param_values = vars(&telescope);
             let domain = call(n, param_values.clone().into_iter().chain(vars(&indices)));
             let mut motive_indices = indices.clone();
@@ -165,7 +178,11 @@ impl Checker {
                     &motive_indices,
                     arrow(
                         domain.clone(),
-                        c(if prefix == "induct" { "Prop" } else { "Type" }),
+                        c(if kind == Elimination::Induct {
+                            "Prop"
+                        } else {
+                            "Type"
+                        }),
                     ),
                 )
             } else {
@@ -240,14 +257,46 @@ impl Checker {
                     branches,
                     implicit: telescope.len() + 1,
                     indices: indices.len(),
-                    motive: dependent,
+                    kind,
                 },
             );
         }
         Ok(())
     }
     pub(super) fn is_constructor(&self, v: &Term) -> bool {
-        self.arities.contains_key(v.named().0)
+        matches!(v, Nat(_) | List(_))
+            || successor(v).is_some()
+            || self.arities.contains_key(v.named().0)
+    }
+    // Expose just one constructor. Literal lists carry no type argument;
+    // eliminators know it, and patterns skip the uniform parameter.
+    fn constructor<'a>(
+        &self,
+        v: &'a Term,
+        element: Option<&Term>,
+    ) -> Option<(&'a str, Cow<'a, [Term]>)> {
+        match v {
+            Nat(n) if *n == Default::default() => Some((compact::ZERO, Cow::Borrowed(&[]))),
+            Nat(n) => Some((compact::SUCC, Cow::Owned(vec![Nat(n - 1u8)]))),
+            List(xs) => {
+                let mut fields: Vec<_> = element.cloned().into_iter().collect();
+                if let Some((x, tail)) = xs.split_first() {
+                    fields.extend([x.clone(), List(tail.to_vec())]);
+                    Some((compact::CONS, Cow::Owned(fields)))
+                } else {
+                    Some((compact::NIL, Cow::Owned(fields)))
+                }
+            }
+            _ if let Some(x) = successor(v) => {
+                Some((compact::SUCC, Cow::Borrowed(std::slice::from_ref(x))))
+            }
+            _ => {
+                let (name, args) = v.named();
+                self.arities
+                    .contains_key(name)
+                    .then_some((name, Cow::Borrowed(args)))
+            }
+        }
     }
     // None means the scrutinee is stuck, not that this branch failed. Only
     // distinct canonical constructors justify trying a later alternative.
@@ -258,17 +307,19 @@ impl Checker {
             }
             return Some(true);
         }
-        if !self.is_constructor(v) {
-            return None;
-        }
-        let (k, xs) = v.named();
+        let (k, xs) = self.constructor(v, None)?;
         if k != p.name {
             return Some(false);
         }
-        if p.args.len() != xs.len() {
+        let patterns = if matches!(v, List(_)) {
+            p.args.get(1..)?
+        } else {
+            &p.args
+        };
+        if patterns.len() != xs.len() {
             return None;
         }
-        for (child, x) in p.args.iter().zip(xs) {
+        for (child, x) in patterns.iter().zip(xs.iter()) {
             if !self.destruct(child, x, binds)? {
                 return Some(false);
             }
@@ -287,12 +338,12 @@ impl Checker {
     pub(super) fn reduce_recursor(&self, n: &str, args: &[Term]) -> Option<Term> {
         let rec = self.recursors.get(n)?;
         let value = args.last()?;
-        let (k, xs) = value.named();
-        let (index, (_, recursive)) = rec.branches.iter().enumerate().find(|(_, b)| b.0 == k)?;
         let handlers = rec.implicit + rec.branches.len();
         if args.len() != handlers + rec.indices + 1 {
             return None;
         }
+        let (k, xs) = self.constructor(value, args.first())?;
+        let (index, (_, recursive)) = rec.branches.iter().enumerate().find(|(_, b)| b.0 == k)?;
         let mut handler = args[rec.implicit + index].clone();
         let (fields, _) = peel(self.nf(&self.globals.get(k)?.ty));
         if fields.len() != xs.len() {
@@ -300,7 +351,12 @@ impl Checker {
         }
         let mut explicit = 0;
         let mut ih = vec![];
-        for (i, ((mode, _, _, _), x)) in fields.iter().zip(xs).enumerate().skip(rec.implicit - 1) {
+        for (i, ((mode, _, _, _), x)) in fields
+            .iter()
+            .zip(xs.iter())
+            .enumerate()
+            .skip(rec.implicit - 1)
+        {
             if *mode == Mode::Explicit && recursive.contains(&explicit) {
                 let mut ty = fields[i].3.clone();
                 for (j, (_, id, ..)) in fields[..i].iter().enumerate() {
@@ -314,7 +370,7 @@ impl Checker {
                         .chain(ty.named().1.iter().skip(rec.implicit - 1).cloned()),
                 )
                 .app(x.clone());
-                if rec.motive {
+                if rec.kind != Elimination::Fold {
                     handler = handler.app(x.clone());
                     ih.push(sub)
                 } else {
@@ -326,6 +382,13 @@ impl Checker {
             explicit += usize::from(*mode == Mode::Explicit);
         }
         Some(ih.into_iter().fold(handler, Term::app))
+    }
+}
+
+fn successor(v: &Term) -> Option<&Term> {
+    match v.named() {
+        ("+", [x, Nat(n)]) if *n == 1u8.into() => Some(x),
+        _ => None,
     }
 }
 
@@ -379,7 +442,7 @@ impl Checker {
                         && xs.len() == ys.len()
                         && (self.families.contains_key(f)
                             || self.arities.contains_key(f)
-                            || matches!(f, "List" | "Record" | "KnownMap")) =>
+                            || matches!(f, "Record" | "KnownMap")) =>
                 {
                     xs.iter().zip(ys).all(|(x, y)| self.invert(x, y, first))
                 }
@@ -656,7 +719,9 @@ impl Checker {
                 "missing decreasing parameter",
             ));
         };
-        let rec = self.recursors.get(&generated("fold", domain.named().0));
+        let rec = self
+            .recursors
+            .get(&Elimination::Fold.name(domain.named().0));
         let mut source = source;
         while let Some(E::Lambda(_, _, next)) = source.map(|e| &e.kind) {
             source = Some(next);

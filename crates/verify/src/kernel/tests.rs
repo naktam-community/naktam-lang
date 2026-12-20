@@ -386,3 +386,22 @@ fn indexed_handlers_must_use_the_actual_constructor_and_checked_index() {
         "invalid eliminator `inductD`",
     );
 }
+
+#[test]
+fn literal_bridge_rejects_an_incompatible_checked_family() {
+    // These would all be valid ordinary inductive declarations. The host
+    // representation also needs the right constructor order and field types.
+    let src = include_str!("../data.nk");
+    for changed in [
+        src.replace("NatZero | NatSucc Nat", "NatSucc Nat | NatZero"),
+        src.replace("ListCons a (List a)", "ListCons Nat (List a)"),
+        src.replace("Some a", "Some Nat"),
+    ] {
+        let mut base = Checker::default();
+        base.builtin = true;
+        base.global("Type", c("#Kind"), None);
+        base.global("Prop", c("Type"), None);
+        let data = base.checked_library(&bundled(&changed).unwrap()).unwrap();
+        assert!(data.check_host_layouts().is_err(), "{changed}");
+    }
+}

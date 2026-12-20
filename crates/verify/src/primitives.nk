@@ -1,9 +1,7 @@
 -- Trusted signatures only. Put checked definitions in prelude.nk.
-Nat : Type
 Text : Type
 Drv : Type
 Schema : Type
-List : Type -> Type
 Record : Schema -> Type
 extend : Text -> Type -> Schema -> Schema
 HasField : Schema -> Text -> Type -> Prop
@@ -11,11 +9,6 @@ Missing : Schema -> Text -> Prop
 KnownMap : Type -> List Text -> Type
 Member : Text -> List Text -> Prop
 All : {a : Type} -> (a -> Prop) -> List a -> Prop
-foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
-foldList : {a : Type} -> {b : Type} -> (a -> b -> b) -> b -> List a -> b
-inductNat : (p : Nat -> Prop) -> p 0 -> ((n : Nat) -> p n -> p (n + 1)) -> (n : Nat) -> p n
-listCons : {a : Type} -> a -> List a -> List a
-inductList : {a : Type} -> (p : List a -> Prop) -> p [] -> ((x : a) -> (xs : List a) -> p xs -> p (listCons x xs)) -> (xs : List a) -> p xs
 transport : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Type) -> (x === y) -> p x -> p y
 rewrite : {a : Type} -> {x : a} -> {y : a} -> (p : a -> Prop) -> (x === y) -> p x -> p y
 cast : {a : Type} -> {b : Type} -> (a === b) -> a -> b

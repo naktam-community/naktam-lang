@@ -1,7 +1,7 @@
 !{ Bool = "Std/Bool.nk" }
 
 succ : Nat -> Nat
-succ = n => n + 1
+succ = NatSucc
 
 pred : Nat -> Nat
 pred = n => n - 1

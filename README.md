@@ -289,11 +289,19 @@ The [registration index](crates/nix/src/hints.rs) stores only candidate `.drv` p
 
 ## What belongs in the core?
 
-**A name being available without an import does not make it a primitive.** If a definition can be written and checked in Naktam, put it in `Std` by default. Use the [implicit prelude](crates/verify/src/prelude.nk) for definitions every module needs. For example:
+**A name being available without an import does not make it a primitive.** If a definition can be written and checked in Naktam, put it in `Std` by default. The [initial data declarations](crates/verify/src/data.nk) and [implicit prelude](crates/verify/src/prelude.nk) supply definitions every module needs. For example:
 
 ```haskell
+Nat ::= NatZero | NatSucc Nat
+List a ::= ListNil | ListCons a (List a)
 Bool ::= True | False
 Option a ::= None | Some a
+
+foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
+foldNat = base => step => recNat (n => a) base step
+
+foldList : {a : Type} -> {b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldList = step => base => iterList base step
 
 Packages : List Text -> Type
 Packages = KnownMap Drv
@@ -312,7 +320,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | Layer | Responsibility |
 | --- | --- |
 | Logical core | Sorts, dependent functions and pairs, application, inductive declarations and elimination, equality, conversion and structural recursion checks. Local bindings already elaborate to lambda applications. |
-| Other compiler-supported operations | Compact naturals and lists, arithmetic and folds, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
+| Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
 The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
@@ -419,6 +427,20 @@ main = [sum xs, count]
 ```
 
 Each data declaration generates three eliminators, with handlers in constructor order. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
+
+`Nat` and `List` have the same rules. Their generated folds are called `iterNat` and `iterList` so the ordinary prelude functions `foldNat` and `foldList` can keep their existing argument conventions. `iterNat base step n` passes only the previous result to `step`; `foldNat` also passes the predecessor. `iterList` takes the empty case first, whereas `foldList` takes the step first. Use `recList` when the step needs the original tail as well as its result.
+
+You can match literals directly without expanding a number into a chain of heap objects. See [tests/compact.nk](tests/compact.nk) for structural recursion and nested patterns.
+
+```haskell
+previous : Nat -> Nat
+previous = \{ NatZero => 0; NatSucc n => n; }
+
+first : List Nat -> Nat
+first = \{ ListNil => 0; ListCons x _ => x; }
+
+main = previous (first [8, 9])
+```
 
 Naktam detects self-calls in a top-level definition. Recursive functions need a signature and use the same `=` as any other definition. A local binding named `sum` shadows the function and does not count as a self-call.
 

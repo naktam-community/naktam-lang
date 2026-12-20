@@ -1,4 +1,11 @@
 pub mod term;
+/// Constructor names shared by the literal representation and its two consumers.
+pub mod compact {
+    pub const ZERO: &str = "NatZero";
+    pub const SUCC: &str = "NatSucc";
+    pub const NIL: &str = "ListNil";
+    pub const CONS: &str = "ListCons";
+}
 use ExprKind::*;
 pub use naktam_syntax::{Diagnostic, Expr, ExprKind, Fields, Item, ItemKind, Mode, Pattern, Span};
 use std::collections::BTreeMap;

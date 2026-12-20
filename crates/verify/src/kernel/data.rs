@@ -178,20 +178,20 @@ impl Kernel {
             name.into(),
             branches.iter().map(|(k, _)| k.clone()).collect(),
         );
-        for prefix in ["fold", "rec", "induct"] {
-            let elim = inductive::generated(prefix, name);
+        for kind in Elimination::ALL {
+            let elim = kind.name(name);
             let ty = &core.globals.get(&elim).context("missing eliminator")?.ty;
             ensure!(ty.scoped(0) && !ty.metas(), "open eliminator `{elim}`");
             // The signature contains normalized constructor indices. Their
             // evidence was checked in the original constructor telescope, not
             // under the extra motive and handlers of this derived rule.
-            self.eliminator(&family, prefix, ty.clone())
+            self.eliminator(&family, kind, ty.clone())
                 .with_context(|| format!("invalid eliminator `{elim}`"))?;
             let layout = Recursor {
                 branches: branches.clone(),
                 implicit: nparams + 1,
                 indices: family.indices.len(),
-                motive: prefix != "fold",
+                kind,
             };
             ensure!(
                 core.recursors.get(&elim) == Some(&layout),
@@ -207,9 +207,9 @@ impl Kernel {
         Ok(())
     }
 
-    fn eliminator(&self, family: &Family, prefix: &str, mut ty: Term) -> Checked<()> {
+    fn eliminator(&self, family: &Family, rule: Elimination, mut ty: Term) -> Checked<()> {
         let fresh = || Local(self.env.id(), String::new());
-        let dependent = prefix != "fold";
+        let dependent = rule != Elimination::Fold;
         let domain = family.apply(family.name, &family.indices);
         self.consume(&mut ty, &Implicit, &family.params)?;
         let motive = fresh();
@@ -217,7 +217,14 @@ impl Kernel {
             let mut kind = self.take(&mut ty, &Explicit, &motive)?;
             self.consume(&mut kind, &Explicit, &family.indices)?;
             exact(&self.take(&mut kind, &Explicit, &fresh())?, &domain)?;
-            exact(&kind, &c(if prefix == "induct" { "Prop" } else { "Type" }))?;
+            exact(
+                &kind,
+                &c(if rule == Elimination::Induct {
+                    "Prop"
+                } else {
+                    "Type"
+                }),
+            )?;
         } else {
             exact(&self.take(&mut ty, &Implicit, &motive)?, &c("Type"))?;
         }

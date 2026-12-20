@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(kinds, [8, 0, 8, 7, 4, 8, 6, 4, 8, 0, 8, 5, 4, 8, 4]);
     }
     #[test]
-    fn completion_includes_checked_equality_lemmas() {
+    fn completion_includes_checked_prelude_and_generated_eliminators() {
         let text = "main = con";
         let suggestions = answer(
             "textDocument/completion",
@@ -716,6 +716,14 @@ mod tests {
             "congType",
             "sym",
             "trans",
+            "NatZero",
+            "NatSucc",
+            "ListNil",
+            "ListCons",
+            "iterNat",
+            "recList",
+            "inductNat",
+            "foldList",
         ] {
             assert!(
                 suggestions

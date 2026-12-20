@@ -1,5 +1,6 @@
 use super::*;
 use Term::*;
+use naktam_core::compact;
 use num_bigint::BigUint;
 
 impl Checker {
@@ -36,6 +37,7 @@ impl Checker {
                     return next(v);
                 }
             }
+            Const(n) if n == compact::ZERO => return Nat(0u8.into()),
             Const(n) => {
                 if !self.recursive.contains_key(n)
                     && let Some(v) = self.defs.get(n)
@@ -124,8 +126,6 @@ impl Checker {
         // function; reduce its saturated prefix before applying the rest.
         let arity = match op {
             "fst" | "snd" => 1,
-            "foldNat" => 4,
-            "foldList" => 5,
             "transport" | "rewrite" => 6,
             "cast" => 4,
             _ => self.recursors.get(op).map_or(args.len(), |r| {
@@ -195,34 +195,10 @@ impl Checker {
                 a.extend(b.clone());
                 Record(a)
             }
-            ("listCons", [_, v, List(xs)]) => {
+            (compact::SUCC, [n]) => call("+", [n.clone(), Nat(1u8.into())]),
+            (compact::NIL, [_]) => List(vec![]),
+            (compact::CONS, [_, v, List(xs)]) => {
                 List(std::iter::once(v.clone()).chain(xs.clone()).collect())
-            }
-            ("foldNat", [a, z, f, Nat(n)]) => {
-                if n == &zero {
-                    z.clone()
-                } else {
-                    let pred = Nat(n - 1u8);
-                    f.clone()
-                        .app(pred.clone())
-                        .app(call(op, [a.clone(), z.clone(), f.clone(), pred]))
-                }
-            }
-            ("foldList", [a, b, f, z, List(xs)]) => {
-                if let Some((x, rest)) = xs.split_first() {
-                    f.clone().app(x.clone()).app(call(
-                        op,
-                        [
-                            a.clone(),
-                            b.clone(),
-                            f.clone(),
-                            z.clone(),
-                            List(rest.to_vec()),
-                        ],
-                    ))
-                } else {
-                    z.clone()
-                }
             }
             _ => return self.reduce_recursor(op, args),
         })

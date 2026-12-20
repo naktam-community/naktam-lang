@@ -1,0 +1,47 @@
+-- The literal representations and ordinary inductive rules must agree.
+previous : Nat -> Nat
+previous = \{ NatZero => 0; NatSucc n => n; }
+
+previousSucc : (n : Nat) -> previous (n + 1) === n
+previousSucc = n => Refl
+
+-- These fold equations hold on open terms, not just on small literals.
+count : Nat -> Nat
+count = foldNat 0 (i => acc => i + acc)
+step : (n : Nat) -> count (NatSucc n) === (n + count n)
+step = n => Refl
+
+len : {a : Type} -> List a -> Nat
+len = foldList (x => acc => acc + 1) 0
+cons : {a : Type} -> (x : a) -> (xs : List a) -> len (listCons x xs) === NatSucc (len xs)
+cons = x => xs => Refl
+
+countdown : Nat -> List Nat
+countdown = \{ NatZero => ListNil; NatSucc n => ListCons n (countdown n); }
+
+sum : List Nat -> Nat
+sum = \{ ListNil => 0; ListCons x xs => x + sum xs; }
+
+tails : List Nat -> List (List Nat)
+tails = recList (xs => List (List Nat)) [] (x => xs => ih => listCons xs ih)
+
+pick : List Nat -> Nat
+pick = \{ ListCons (NatSucc x) (ListCons y ListNil) => x + y; _ => 0; }
+
+listProof : (xs : List Nat) -> xs === xs
+listProof = inductList (xs => xs === xs) Refl (x => xs => ih => Refl)
+
+p : countdown (NatSucc 2) === [2, 1, 0]
+p = Refl
+q : tails [1, 2, 3] === [[2, 3], [3], []]
+q = Refl
+r : sum (countdown 4) === 6
+r = Refl
+s : pick [3, 5] === 7
+s = Refl
+
+main = {
+  count = countdown 3, suffixes = tails [1, 2, 3],
+  answers = [sum (countdown 4), pick [3, 5], pick [0, 5],
+             iterNat 1 (x => x * 2) 5, iterList 0 (x => rest => x + rest) [4, 8]],
+}
