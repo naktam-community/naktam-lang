@@ -6,7 +6,7 @@ use super::*;
 pub(super) enum Proof {
     Refl,
     Local(usize),
-    Chain(Vec<usize>),
+    Equality(Equality),
     Element { local: usize, index: usize },
     All(Vec<Proof>),
     Member(usize),
@@ -47,7 +47,10 @@ enum Arg<'a> {
 use Arg::*;
 
 fn apply(env: &Checker, name: &str, args: &[Arg<'_>]) -> Option<Term> {
-    let mut ty = env.globals.get(name)?.ty.clone();
+    instantiate(env, env.globals.get(name)?.ty.clone(), args)
+}
+
+fn instantiate(env: &Checker, mut ty: Term, args: &[Arg<'_>]) -> Option<Term> {
     for arg in args {
         let Pi(_, i, _, domain, body) = ty else {
             return None;
@@ -63,6 +66,103 @@ fn apply(env: &Checker, name: &str, args: &[Arg<'_>]) -> Option<Term> {
         };
     }
     Some(ty)
+}
+
+// Search chooses the orientation and parenthesization. Replay synthesizes a
+// proposition bottom up, without seeing either endpoint of the requested goal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Equality {
+    Hyp(usize),
+    Sym(Box<Self>),
+    Trans(Box<Self>, Box<Self>),
+}
+
+fn premise(env: &Checker, slot: usize) -> Option<Term> {
+    let b = env.locals.get(slot)?;
+    b.evidence.then(|| env.nf(&b.ty))
+}
+
+impl Equality {
+    fn infer(&self, env: &Checker) -> Option<Term> {
+        match self {
+            Self::Hyp(slot) => {
+                let p = premise(env, *slot)?;
+                matches!(p.named(), ("=", [_, _, _])).then_some(p)
+            }
+            Self::Sym(eq) => step(env, "sym", &eq.infer(env)?, None),
+            Self::Trans(left, right) => {
+                step(env, "trans", &left.infer(env)?, Some(&right.infer(env)?))
+            }
+        }
+    }
+}
+
+// Instantiate only the equality fragment of the Naktam proof. In particular
+// we never claim that the carrier of an arbitrary equation inhabits Type:
+// it may itself be a proposition, Type, or even a large function space.
+fn step(env: &Checker, name: &str, p: &Term, q: Option<&Term>) -> Option<Term> {
+    let ("=", [a, x, y]) = p.named() else {
+        return None;
+    };
+    let z = match q {
+        Some(q) => {
+            let ("=", [carrier, _, z]) = q.named() else {
+                return None;
+            };
+            if !env.defeq(carrier, a) {
+                return None;
+            }
+            Some(z)
+        }
+        None => None,
+    };
+    let ("#subst", [carrier, from, to, sort, Lam(i, _, body), witness, payload]) =
+        env.equality_steps.get(name)?.named()
+    else {
+        return None;
+    };
+    let ("=", [domain, lhs, rhs]) = body.named() else {
+        return None;
+    };
+    if carrier != &c("#a") || domain != carrier || sort != &c("Prop") {
+        return None;
+    }
+    let point = |t: &Term| match t.named() {
+        ("#x", []) => Some(x),
+        ("#y", []) => Some(y),
+        ("#z", []) => z,
+        _ => None,
+    };
+    let proof = |t: &Term| match t.named() {
+        ("#p", []) => Some(p),
+        ("#q", []) => q,
+        _ => None,
+    };
+    let j = env.id();
+    let endpoint = |t: &Term| match t {
+        Local(k, _) if k == i => Some(Local(j, "w".into())),
+        _ => point(t).cloned(),
+    };
+    let motive = call("=", [a.clone(), endpoint(lhs)?, endpoint(rhs)?]);
+    let family = Lam(j, "w".into(), Box::new(motive));
+    let from = point(from)?;
+    let ty = kernel::substitution(env, a, from, point(to)?, sort.clone());
+    let value = if payload == &c("#proof") {
+        let goal = family.clone().app(from.clone());
+        Proof::Refl.checks(env, &goal).then_some(goal)?
+    } else {
+        proof(payload)?.clone()
+    };
+    let result = instantiate(
+        env,
+        ty,
+        &[
+            Value(&family, arrow(a.clone(), sort.clone())),
+            Fact(proof(witness)?.clone()),
+            Fact(value),
+        ],
+    )?;
+    Some(env.nf(&result))
 }
 
 fn member(env: &Checker, xs: &[Term], index: usize) -> Option<Term> {
@@ -159,37 +259,12 @@ impl Proof {
         if goal.metas() {
             return false;
         }
-        let premise = |i: usize| {
-            env.locals
-                .get(i)
-                .filter(|b| b.evidence)
-                .map(|b| env.nf(&b.ty))
-        };
         match (self, goal.named()) {
             (Self::Compute, _) => computes(env, &goal),
             (Self::Refl, ("=", [_, x, y])) => env.defeq(x, y),
-            (Self::Local(i), _) => premise(*i).is_some_and(|p| env.defeq(&p, &goal)),
-            (Self::Chain(path), ("=", [ty, x, y])) => {
-                let mut here = x.clone();
-                for &i in path {
-                    let Some(edge) = premise(i) else { return false };
-                    let ("=", [carrier, a, b]) = edge.named() else {
-                        return false;
-                    };
-                    if !env.defeq(carrier, ty) {
-                        return false;
-                    }
-                    here = if env.defeq(&here, a) {
-                        b.clone()
-                    } else if env.defeq(&here, b) {
-                        a.clone()
-                    } else {
-                        return false;
-                    };
-                }
-                env.defeq(&here, y)
-            }
-            (Self::Element { local, index }, _) => premise(*local)
+            (Self::Local(i), _) => premise(env, *i).is_some_and(|p| env.defeq(&p, &goal)),
+            (Self::Equality(eq), _) => eq.infer(env).is_some_and(|p| env.defeq(&p, &goal)),
+            (Self::Element { local, index }, _) => premise(env, *local)
                 .and_then(|fact| All::view(&fact)?.project(env, &fact, *index))
                 .is_some_and(|p| env.defeq(&p, &goal)),
             (Self::All(ps), _) => All::view(&goal)

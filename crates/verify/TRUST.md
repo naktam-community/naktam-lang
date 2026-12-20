@@ -17,9 +17,10 @@ rule. For example:
 - For `p.cc`, where `p : KnownMap Drv ks`, the goal is `Member "cc" ks`.
   A position selects a proof built from `here` and `there` using the **actual**
   element. A wrong position cannot prove an unrelated key.
-- An equality chain cites local slots in order. The checker follows each edge
-  from the current endpoint, checks its carrier, and checks the final endpoint.
-  A local equation never becomes a conversion rule.
+- An equality certificate gives a directed tree of hypotheses, symmetry and
+  composition. Replay synthesizes its conclusion from the leaves, then checks
+  that conclusion against the goal. A local equation never becomes a conversion
+  rule, and replay never chooses which way to orient it.
 - For `x / y`, the goal is `y > 0`. A positive product needs two proofs; a
   positive sum needs a proof for the indicated summand. For an abstract
   record projection the cited `HasField` must name the actual schema and key.
@@ -109,6 +110,21 @@ families. The evaluator recognizes a checked wrapper returning its last
 argument through substitution and skips the erased prefix, including when
 partially applied. The public function names have no operational rules.
 
+For automatic evidence, bootstrap opens the checked [symmetry and transitivity
+proofs](src/lemmas.nk) on distinct symbolic arguments. This exposes the
+substitution, motive and premises without reducing the substitution away.
+Replay treats the resulting bodies as **untrusted templates**. It accepts
+only proposition-valued substitution with an equality motive built from the
+bound variable and endpoints at the same carrier. The witness and payload
+must check against the substitution telescope used for `#subst`; a reflexive
+payload still needs conversion. The marker names never enter the user context.
+
+This restricted erased use of substitution can also relate proofs, types or
+large families. Their carrier comes from the checked hypotheses. Replay does
+not apply `{a : Type}` to a proposition or large type, or expose an operation
+for transporting runtime data at those sorts. Inversion and specialization
+of this fragment are trusted, not a new universe-polymorphism principle.
+
 ## Literal representation
 
 The [initial data declarations](src/data.nk) use only the two sorts. They
@@ -160,7 +176,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
-| [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `Missing`, `HasField` and compact theorem application as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
+| [Evidence rules](src/proof.rs) | Reflexivity, assumptions, natural order and positivity, `Missing`, `HasField`, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

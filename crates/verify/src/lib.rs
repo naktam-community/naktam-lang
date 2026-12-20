@@ -162,6 +162,7 @@ struct Checker {
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     certificates: BTreeMap<Id, proof::Proof>,
+    equality_steps: BTreeMap<String, Term>,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     arities: BTreeMap<String, usize>,
@@ -278,6 +279,7 @@ impl Checker {
             recursors: self.recursors.clone(),
             families: self.families.clone(),
             arities: self.arities.clone(),
+            equality_steps: self.equality_steps.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
             ..Self::default()
@@ -418,9 +420,19 @@ impl Checker {
         Ok(())
     }
     fn lemmas(&mut self) -> anyhow::Result<()> {
-        self.seal(&bundled(include_str!("lemmas.nk"))?)
+        let checked = self.seal(&bundled(include_str!("lemmas.nk"))?)?;
+        // Open the checked proofs on distinct markers so substitution stays
+        // neutral. The resulting recipes are proposals, not new typing rules.
+        for (name, params) in [
+            ("sym", &["#a", "#x", "#y", "#p"][..]),
+            ("trans", &["#a", "#x", "#y", "#z", "#p", "#q"][..]),
+        ] {
+            let step = checked.nf(&call(name, params.iter().copied().map(c)));
+            self.equality_steps.insert(name.into(), step);
+        }
+        Ok(())
     }
-    fn seal(&mut self, p: &Program) -> anyhow::Result<()> {
+    fn seal(&mut self, p: &Program) -> anyhow::Result<Self> {
         let checked = self.checked_library(p)?;
         let mut interface = kernel::Kernel::new(self);
         self.fresh.set(checked.fresh.get());
@@ -436,7 +448,7 @@ impl Checker {
             );
             self.global(name, ty.clone(), None);
         }
-        Ok(())
+        Ok(checked)
     }
     fn run(p: &Program) -> (Analysis, Option<kernel::Executable>) {
         let mut s = PRELUDE.with(Self::prelude_context);

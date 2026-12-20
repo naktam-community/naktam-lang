@@ -149,6 +149,22 @@ main = 1"#;
 }
 
 #[test]
+fn equality_replay_does_not_resize_types_proofs_or_large_families() {
+    let src = r#"types : (x : Type) -> (y : Type) -> (z : Type) -> (x === y) -> (z === y) -> x === z
+types = x => y => z => xy => zy => evidence
+proofs : (p : Prop) -> (x : p) -> (y : p) -> (z : p) -> (x === y) -> (z === y) -> x === z
+proofs = p => x => y => z => xy => zy => evidence
+large : (x : Nat -> Type) -> (y : Nat -> Type) -> (z : Nat -> Type) -> (x === y) -> (z === y) -> x === z
+large = x => y => z => xy => zy => evidence
+main = cast (types Nat Nat Nat Refl Refl) 9"#;
+    assert_eq!(eval(src), "9");
+    reject(
+        &src.replace("(z === y)", "(x === y)"),
+        "cannot establish evidence",
+    );
+}
+
+#[test]
 fn equality_chains_are_local_and_do_not_change_conversion() {
     let src = include_str!("../../../tests/equality.nk");
     assert_eq!(eval(src), "True");

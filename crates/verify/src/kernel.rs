@@ -12,6 +12,26 @@ pub(super) struct Kernel {
     entry_type: Option<Term>,
 }
 
+// Residual type of substitution at checked endpoints x,y : A. In the
+// computational fragment A must be small or Type. In erased equality
+// derivations A is recovered from an already formed equality, never passed
+// as a universe argument. The family and both premises still have to check.
+pub(super) fn substitution(env: &Checker, a: &Term, x: &Term, y: &Term, sort: Term) -> Term {
+    let i = env.id();
+    let family = Local(i, "p".into());
+    let equality = call("=", [a.clone(), x.clone(), y.clone()]);
+    Pi(
+        Mode::Explicit,
+        i,
+        "p".into(),
+        Box::new(arrow(a.clone(), sort)),
+        Box::new(arrow(
+            equality,
+            arrow(family.clone().app(x.clone()), family.app(y.clone())),
+        )),
+    )
+}
+
 #[derive(Debug)]
 pub(super) struct Executable {
     pub(super) definitions: BTreeMap<String, Term>,
@@ -409,7 +429,7 @@ impl Kernel {
                 }
             }
             App(f, xs) => {
-                let (mut ty, args) = match (&**f, xs.as_slice()) {
+                let (ty, args) = match (&**f, xs.as_slice()) {
                     (_, []) => bail!("empty application"),
                     (Lam(i, name, body), [v, rest @ ..]) => {
                         (self.let_body(*i, name, body, v, None)?, rest)
@@ -419,17 +439,21 @@ impl Kernel {
                     }
                     _ => (self.infer(f)?, xs.as_slice()),
                 };
-                for arg in args {
-                    let Pi(_, i, _, a, b) = self.env.nf(&ty) else {
-                        bail!("not a function: {ty}")
-                    };
-                    self.check(arg, &a)?;
-                    ty = b.subst(i, arg);
-                }
-                ty
+                self.application(ty, args)?
             }
             Meta(_) | Case(_) | Lam(..) => bail!("cannot synthesize type of {t}"),
         })
+    }
+
+    fn application(&mut self, mut ty: Term, args: &[Term]) -> Checked<Term> {
+        for arg in args {
+            let Pi(_, i, _, a, b) = self.env.nf(&ty) else {
+                bail!("not a function: {ty}")
+            };
+            self.check(arg, &a)?;
+            ty = b.subst(i, arg);
+        }
+        Ok(ty)
     }
 
     fn record_type(&mut self, fs: &Fields) -> Checked<Term> {
@@ -455,7 +479,7 @@ impl Kernel {
                 self.check(y, a)?;
                 c("Prop")
             }
-            ("#subst", [a, x, y, sort, family, witness, value]) => {
+            ("#subst", [a, x, y, sort, _, _, _]) => {
                 // Type itself may be the carrier (cast), not the result
                 // sort of an arbitrary large family. In particular #Kind
                 // cannot be passed as either a carrier or a motive sort.
@@ -468,10 +492,7 @@ impl Kernel {
                     matches!(sort, Const(s) if s == "Type" || s == "Prop"),
                     "invalid substitution sort"
                 );
-                self.check(family, &arrow(a.clone(), sort.clone()))?;
-                self.check(witness, &call("=", [a.clone(), x.clone(), y.clone()]))?;
-                self.check(value, &family.clone().app(x.clone()))?;
-                family.clone().app(y.clone())
+                self.application(substitution(&self.env, a, x, y, sort.clone()), &args[4..])?
             }
             ("==" | "!=", [x, y]) => {
                 let a = self.infer(x)?;

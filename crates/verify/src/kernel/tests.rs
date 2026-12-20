@@ -335,7 +335,7 @@ f = r => r.x"#,
     );
     wrong(
         "f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (y === z) -> x === z\nf = x => y => z => xy => yz => evidence",
-        Proof::Chain(vec![3]),
+        Proof::Equality(proof::Equality::Hyp(3)),
         failure,
     );
 }
@@ -357,6 +357,62 @@ fn missing_and_extra_guards_are_rejected_even_for_true_goals() {
         Nat(1u8.into()).guarded(vec![999]),
         "unused proof certificate",
     );
+}
+
+#[test]
+fn equality_replay_never_reorients_or_reorders_submitted_proofs() {
+    use proof::{Equality::*, Proof};
+    let src = "join : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (z === y) -> x === z\njoin = x => y => z => xy => zy => evidence";
+    for step in [
+        Trans(Box::new(Hyp(3)), Box::new(Hyp(4))),
+        Trans(Box::new(Sym(Box::new(Hyp(4)))), Box::new(Hyp(3))),
+        Sym(Box::new(Hyp(0))),
+    ] {
+        reject(
+            src,
+            |core| {
+                *core.certificates.values_mut().next().unwrap() = Proof::Equality(step);
+            },
+            "cannot establish evidence",
+        );
+    }
+}
+
+#[test]
+fn equality_replay_checks_the_specialized_naktam_bodies() {
+    let p = bundled(include_str!("../../../../tests/equality.nk")).unwrap();
+    let mut core = Checker::default();
+    core.prelude();
+    let prelude = core.prelude_context();
+    core.elaborate(&p);
+    Kernel::new(&prelude).recheck(&p, &core).unwrap();
+    for (lemma, slot, bad) in [
+        ("sym", 1, c("#y")),
+        ("sym", 3, c("Type")),
+        (
+            "sym",
+            4,
+            Lam(
+                1,
+                "w".into(),
+                Box::new(call("=", [c("#a"), c("#x"), c("#y")])),
+            ),
+        ),
+        ("sym", 6, c("#p")),
+        ("trans", 5, c("#p")),
+        ("trans", 6, c("#proof")),
+    ] {
+        let mut kernel = Kernel::new(&prelude);
+        let App(_, args) = kernel.env.equality_steps.get_mut(lemma).unwrap() else {
+            panic!()
+        };
+        args[slot] = bad;
+        let d = kernel.recheck(&p, &core).expect_err(lemma);
+        assert!(
+            d.message.contains("cannot establish evidence"),
+            "{lemma}: {d:?}"
+        );
+    }
 }
 
 fn binder(ty: &mut Term, position: usize) -> (&mut Term, &mut Term) {

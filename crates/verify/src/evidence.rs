@@ -118,9 +118,10 @@ impl Checker {
             _ => None,
         })
     }
-    // Equality hypotheses form undirected edges. Return only the path used,
-    // not a claim that the endpoints are convertible.
+    // Only search treats equality hypotheses as undirected edges. Submit a
+    // directed proof, not a claim that the endpoints are convertible.
     fn equality_chain(&self, ty: &Term, start: &Term, end: &Term, limit: usize) -> Option<Proof> {
+        use proof::Equality::*;
         let mut edges: Vec<_> = self
             .locals
             .iter()
@@ -136,26 +137,28 @@ impl Checker {
             })
             .take(limit)
             .collect();
-        let mut frontier = vec![(start.clone(), vec![])];
+        let mut frontier = vec![(start.clone(), None::<proof::Equality>)];
         while let Some((here, path)) = frontier.pop() {
             let mut i = 0;
             while i < edges.len() {
                 let (slot, x, y) = &edges[i];
                 let slot = *slot;
-                let next = if self.defeq(&here, x) {
-                    edges.swap_remove(i).2
+                let (next, step) = if self.defeq(&here, x) {
+                    (edges.swap_remove(i).2, Hyp(slot))
                 } else if self.defeq(&here, y) {
-                    edges.swap_remove(i).1
+                    (edges.swap_remove(i).1, Sym(Box::new(Hyp(slot))))
                 } else {
                     i += 1;
                     continue;
                 };
-                let mut extended = path.clone();
-                extended.push(slot);
+                let extended = match &path {
+                    Some(prefix) => Trans(Box::new(prefix.clone()), Box::new(step)),
+                    None => step,
+                };
                 if self.defeq(&next, end) {
-                    return Some(Proof::Chain(extended));
+                    return Some(Proof::Equality(extended));
                 }
-                frontier.push((next, extended));
+                frontier.push((next, Some(extended)));
             }
         }
         None
