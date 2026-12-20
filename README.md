@@ -208,7 +208,9 @@ When the steps have different budgets, `I.bindWith (I.read r src) (I.write w des
 
 ### From staged operations to Linux machine code
 
-[Std.Machine](Std/Machine.nk) separates word expressions, statements and functions. During evaluation, `linuxX86_64` lowers the resulting program to an opaque `NativeImage`. The [native backend](crates/native/src/lib.rs) validates the operation stream, call arities, operand stack, structured branches and argv reservations. It emits [x86-64 instructions](crates/native/src/x86_64.rs) and a [position-independent ELF](crates/native/src/elf.rs) with a read/execute segment and non-executable stack. Only reachable functions are emitted. There is no code interpreter, runtime compiler, libc or dynamic loader in the generated builder.
+[Std.Machine](Std/Machine.nk) separates word expressions, statements and functions. During evaluation, `linuxX86_64` lowers the resulting program to an opaque `NativeImage`. The [native backend](crates/native/src/lib.rs) validates the operation stream, call arities, operand stack, structured branches and argv reservations. It [lowers the validated program](crates/native/src/lower.rs) to Cranelift SSA. Cranelift optimizes for speed, allocates registers and generates machine code for a fixed Linux x86-64 target, independent of the evaluator's CPU features.
+
+The [static linker](crates/native/src/x86_64.rs) resolves local calls and literals using PC-relative relocations. It includes only reachable functions and small fixed routines for process entry, system calls and bulk copying. The resulting [position-independent ELF](crates/native/src/elf.rs) has a read/execute segment and a non-executable stack. Cranelift runs during evaluation, not inside the generated builder. The builder needs no interpreter, libc or dynamic loader.
 
 The operating-system routines are staged Naktam functions, not package-specific compiler primitives:
 

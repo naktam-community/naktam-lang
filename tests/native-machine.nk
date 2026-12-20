@@ -1,0 +1,22 @@
+!{ _ = "Std/Machine.nk", _ = "Std/Memory.nk" }
+
+-- Recursive calls use both argument registers and stack arguments. Check
+-- access to the original process stack even at the bottom of the recursion.
+step = function "step" ["depth", "a", "b", "c", "d", "e", "f"] [
+  when (eq (v "depth") zero) [
+    require (equal (load env) (string "KEY=value") (n 10)) "lost environment",
+    ret (v "f"),
+  ],
+  set "depth" (sub (v "depth") one),
+  ret (call "step" [v "depth", v "f", v "a", v "b", v "c", v "d", v "e"]),
+]
+
+main = compile (listCons step functions) ["skip", "use"] [
+  when (eq (load env) zero) [set "x" (byte arg), ret one],
+  require (eq (v "x") zero) "uninitialized local",
+  require (equal arg (string "use") (n 4)) "wrong argv slot",
+  require (equal zero zero zero) "empty comparison",
+  set "max" (n 18446744073709551615),
+  require (and (lt (v "max") zero) (eq (add (v "max") one) zero)) "word arithmetic",
+  ret (call "step" [n 8, n 11, n 22, n 33, n 44, n 55, n 66]),
+]

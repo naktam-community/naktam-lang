@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 anyhow.workspace = true
+cranelift-codegen = { version = "0.138", default-features = false, features = ["std", "x86"] }
+cranelift-frontend = "0.138"

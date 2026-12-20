@@ -106,6 +106,15 @@ def check_files(cli, root):
         assert sorted(f.name for f in (out / 'docs').iterdir()) == ['empty', 'keep me']
 
 
+def check_machine(cli, root):
+    program = root / 'machine'
+    command = [cli, 'native', 'tests/native-machine.nk', '--output', program]
+    args = json.loads(subprocess.check_output(command, env={'PATH': ''}))
+    assert args == ['skip', 'use']
+    # Eight right rotations move the fourth argument to the last slot.
+    assert subprocess.run([program, *args], env={'KEY': 'value'}, timeout=5).returncode == 44
+
+
 def check_standalone(cli, root):
     program = root / 'standalone'
     command = [cli, 'native', 'examples/native.nk', '--output', program]
@@ -125,4 +134,5 @@ if __name__ == '__main__':
         with TemporaryDirectory() as tmp:
             test(sys.argv[1], Path(tmp))
             check_standalone(sys.argv[1], Path(tmp))
+            check_machine(sys.argv[1], Path(tmp))
             check_files(sys.argv[1], Path(tmp))

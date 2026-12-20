@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 
 mod elf;
+mod lower;
 mod x86_64;
 
 pub struct Function {
@@ -165,6 +166,9 @@ fn validate(f: &Function, functions: &BTreeMap<&str, &Function>, arity: u32) -> 
             ensure!(depth == 0, "unused operands at statement boundary");
         }
     }
+    // Cranelift uses 16-bit block parameter indices. Leave one slot for
+    // the process stack at entry or an explicit loop/merge value.
+    ensure!(locals.len() < u16::MAX as usize, "too many native locals");
     ensure!(
         depth == 0 && blocks.is_empty(),
         "unfinished native expression or block"
