@@ -1,0 +1,178 @@
+//! Qualify module-local references without capturing explicit or inferred binders.
+use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Pattern, Span, body_type};
+use naktam_syntax::File;
+use std::collections::BTreeMap;
+
+// Public spelling -> canonical name, including across re-exports.
+pub type Exports = BTreeMap<String, String>;
+pub fn shift(s: &mut Span, by: usize) {
+    s.start += by;
+    s.end += by;
+}
+pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
+    let mut result = Exports::new();
+    let mut add = |n: &str| {
+        let qualified = namespace.map_or_else(|| n.to_owned(), |ns| format!("{ns}.{n}"));
+        result.insert(n.to_owned(), qualified);
+    };
+    for item in &file.items {
+        match &item.kind {
+            ItemKind::Signature(n, _) | ItemKind::Def(n, _) => {
+                add(n);
+            }
+            ItemKind::Data(n, _, cs) => {
+                add(n);
+                for (k, _) in cs {
+                    add(k);
+                }
+                for prefix in ["fold", "rec", "induct"] {
+                    add(&format!("{prefix}{n}"));
+                }
+            }
+        }
+    }
+    result
+}
+pub struct Resolver {
+    base: usize,
+    pub names: Exports,
+    imports: BTreeMap<String, Exports>,
+    locals: Vec<String>,
+}
+impl Resolver {
+    pub fn new(base: usize, names: Exports, imports: BTreeMap<String, Exports>) -> Self {
+        Self {
+            base,
+            names,
+            imports,
+            locals: vec![],
+        }
+    }
+    pub fn items(&mut self, file: &mut File) -> Result<(), Diagnostic> {
+        let mut signatures = BTreeMap::new();
+        for item in &mut file.items {
+            shift(&mut item.name_span, self.base);
+            match &mut item.kind {
+                ItemKind::Signature(n, x) => {
+                    self.qualify(n);
+                    self.expr(x)?;
+                    signatures.insert(n.clone(), &*x);
+                }
+                ItemKind::Def(n, x) => {
+                    self.qualify(n);
+                    self.typed_expr(x, signatures.get(n).copied())?;
+                }
+                ItemKind::Data(n, params, ctors) => {
+                    self.qualify(n);
+                    self.locals.extend(params.clone());
+                    for (k, t) in ctors {
+                        self.qualify(k);
+                        self.expr(t)?;
+                    }
+                    self.locals.clear();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn qualify(&self, n: &mut String) {
+        if let Some(target) = self.names.get(n) {
+            *n = target.clone();
+        }
+    }
+    fn imported(&self, alias: &str, n: &str, span: Option<Span>) -> Result<String, Diagnostic> {
+        let Some(names) = self.imports.get(alias) else {
+            return Err(Diagnostic::new(span, format!("unknown module `{alias}`")));
+        };
+        names
+            .get(n)
+            .cloned()
+            .ok_or_else(|| Diagnostic::new(span, format!("{alias} does not export `{n}`")))
+    }
+    fn pattern(&self, p: &mut Pattern) -> Result<(), Diagnostic> {
+        shift(&mut p.span, self.base);
+        if p.constructor {
+            if let Some((alias, n)) = p.name.split_once('.') {
+                p.name = self.imported(alias, n, Some(p.span.clone()))?
+            } else {
+                self.qualify(&mut p.name)
+            }
+        }
+        for child in &mut p.args {
+            self.pattern(child)?;
+        }
+        Ok(())
+    }
+    pub fn expr(&mut self, e: &mut Expr) -> Result<(), Diagnostic> {
+        self.typed_expr(e, None)
+    }
+    fn typed_expr(&mut self, e: &mut Expr, ty: Option<&Expr>) -> Result<(), Diagnostic> {
+        for s in [&mut e.span, &mut e.binder, &mut e.binding]
+            .into_iter()
+            .flatten()
+        {
+            shift(s, self.base)
+        }
+        let mark = self.locals.len();
+        let result = body_type(e, ty, |n| self.locals.push(n.into()));
+        match &mut e.kind {
+            Var(n) if !self.locals.contains(n) => self.qualify(n),
+            Field(x, k) if matches!(&x.kind,Var(n) if self.imports.contains_key(n) && !self.locals.contains(n)) =>
+            {
+                let Var(alias) = &x.kind else { unreachable!() };
+                e.kind = Var(self.imported(alias, k, e.span.clone())?);
+            }
+            Pi(_, n, a, b) => {
+                self.expr(a)?;
+                self.locals.push(n.clone());
+                self.expr(b)?;
+            }
+            Lambda(n, a, b) => {
+                if let Some(t) = a {
+                    self.expr(t)?
+                }
+                self.locals.push(n.clone());
+                self.typed_expr(b, result)?;
+            }
+            Match(arms) => {
+                let arm_mark = self.locals.len();
+                for (p, b) in arms {
+                    self.pattern(p)?;
+                    p.bindings(&mut self.locals);
+                    self.typed_expr(b, result)?;
+                    self.locals.truncate(arm_mark)
+                }
+            }
+            Block(fs, b) => {
+                for (k, v) in fs {
+                    self.expr(v)?;
+                    self.locals.push(k.clone())
+                }
+                self.typed_expr(b, result)?;
+            }
+            Record(_, fs) => {
+                for (_, x) in fs {
+                    self.expr(x)?
+                }
+            }
+            List(xs) | Concat(xs) => {
+                for x in xs {
+                    self.expr(x)?
+                }
+            }
+            Field(x, _) => self.expr(x)?,
+            Annotated(t, x) => {
+                self.expr(t)?;
+                self.typed_expr(x, Some(t))?;
+            }
+            App(x, y) | Lookup(x, y) | Binary(_, x, y) => {
+                self.expr(x)?;
+                self.expr(y)?;
+            }
+            _ => (),
+        }
+        self.locals.truncate(mark);
+        Ok(())
+    }
+}
