@@ -57,9 +57,19 @@ def compare_sources(direct, upstream, pins):
     runner, = (key for key in inputs if key.endswith('-naktam-run.drv'))
     if set(inputs[runner]['inputs']['drvs']) != bootstrap:
         raise SystemExit('unexpected runner bootstrap inputs')
+    tools = inputs[runner]['args'][4:]
+    expected_tools = {'cc', 'gcc', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz', 'bzip2'}
+    if len(tools) != len(expected_tools) or set(tools) != expected_tools:
+        raise SystemExit(f'unexpected native tool manifest: {tools}')
     for name in ('tree', 'zlib', 'libogg', 'xxhash', 'libdeflate'):
         drv = data[Path(direct[name]).name]
-        expected = inputs[runner]['env']['out'] + '/bin/naktam-run'
+        root = inputs[runner]['env']['out']
+        expected = root + '/bin/naktam-run'
+        if drv['env']['PATH'] != root + '/tools' or drv['env']['SOURCE_DATE_EPOCH'] != '315532800':
+            raise SystemExit(f'{name}: unexpected native build environment')
+        for wrapper in ('CC', 'BINTOOLS'):
+            if drv['env'][f'NIX_{wrapper}_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu'] != '1':
+                raise SystemExit(f'{name}: missing host marker for {wrapper}')
         if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap:
             raise SystemExit(f'{name}: expected the shared native builder and no direct pins')
     external = {Path(dep).name for dep in deps} - set(data) - fetches - {runner}

@@ -109,16 +109,19 @@ The port uses one `out` per recipe rather than splitting headers, manuals and li
 
 ```haskell
 !{ C = "Std/C.nk", T = "Std/Platform.nk", P = "Std/Path.nk",
-   L = "Std/List.nk", Process = "Std/Process.nk" }
+   TC = "Std/Toolchain.nk", L = "Std/List.nk", Process = "Std/Process.nk" }
 main = {
-  cc = C.compiler (T.Linux T.X86_64) (P.tool "cc") C.defaults;
+  kit = TC.kit (T.Linux T.X86_64) ["cc", "mkdir"];
+  cc = TC.compiler kit TC.CC C.defaults;
   obj = C.compile cc (C.Unit P.work "main");
   exe = C.link cc (P.executable P.work "app") obj [] [];
   L.map Process.argv (C.commands exe)
 }
 ```
 
-`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native package builders require `Runner (Linux X86_64)` and plans for that same target.
+`C.link` requires a first object, then a list of additional objects and a list of libraries. `Compiler target`, `Object target`, `Library target` and `Executable target` must agree on the target. A mismatched AArch64 object or library fails checking before any command runs. This checks declarations, not compiler binaries, custom flags, ABI compatibility or the contents of external libraries. The native package builders require `Runner (Linux X86_64) tools` and plans for that same target.
+
+[Std.Toolchain](Std/Toolchain.nk) checks both the tool role and the declared search path. In the example, `TC.Ar` is not a C driver and `TC.GCC` is not in the manifest. Either substitution fails before execution. The compiler requires `mkdir` because its PIC plans can create object directories. `TC.manifest kit` returns the very list used in membership proofs. The lower-level `C.compiler` is still available for custom drivers.
 
 [Native.nk](pkgs/Native.nk) produces a plan of typed actions. A compiled runner executes it in one derivation per package. Object files are not separately cached. [tree.nk](pkgs/tree.nk) can build the same package as the catalog without assembling the full graph. After provisioning the pins above:
 
@@ -170,7 +173,9 @@ main = {
 
 `Publish` requires a working-tree executable and an output executable. `Install` requires files instead. `Set` applies only to its command, including when jobs run concurrently. `A.arguments` preserves argument boundaries and Nix store references. The versioned stream uses separate tags and data slots, so a literal `join` argument cannot end a batch.
 
-[Runner.nk](pkgs/Runner.nk) builds [the C++17 runner](Std/runner.cc) once using the two existing bootstrap pins. The CLI embeds the source as `Std.RunnerSource` so a graph can be evaluated offline. The bootstrap sources `stdenv/setup` to compile the runner and capture the pinned tool paths, compiler-wrapper markers and hardening settings. The five native recipes use the runner directly as their Nix builder, not a Bash command. Their plans specify single-root tar extraction, installation, RPATH cleanup, stripping and manual compression. They do **not** replay the full set of stdenv hooks.
+[Runner.nk](pkgs/Runner.nk) builds [the C++17 runner](Std/runner.cc) once using the two existing bootstrap pins. The CLI embeds the source as `Std.RunnerSource` so a graph can be evaluated offline. The bootstrap sources `stdenv/setup` to compile the runner and symlink only the declared executables into its `tools` directory. Missing tools fail the bootstrap. The five native recipes use the runner directly as their Nix builder, not a Bash command. Their plans specify single-root tar extraction, installation, RPATH cleanup, stripping and manual compression. They do **not** replay the full set of stdenv hooks.
+
+[Linux.nk](pkgs/Linux.nk) declares the manifest, compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the single `PATH` directory are explicit in each native derivation; the runner reads no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
 
 The runner validates instruction framing before starting work, applies literal substitutions in order, and launches processes without interpreting shell strings. It rejects `..` and existing symlink components in built-in file operations. This is not a security boundary: recipes and tools are trusted, filesystem checks can race, and external tools (including compiler wrappers) may themselves use a shell. Nix still provides build isolation. See [tests/actions.nk](tests/actions.nk) and [tests/runner.py](tests/runner.py) for failure and concurrency tests.
 
@@ -337,6 +342,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `arguments` |
+| [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |
 | [Std.File](Std/File.nk) | `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |

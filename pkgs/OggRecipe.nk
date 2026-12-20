@@ -1,4 +1,5 @@
 !{
+  Linux = "Linux.nk",
   A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
@@ -9,7 +10,7 @@ source = stem => C.Unit (P.dir P.work "src") stem
 options = override C.defaults {
   standard = C.GNU17, flags = ["-O3", "-I./include"], definitions = [C.Define "NDEBUG"],
 }
-cc = C.compiler Native.host (P.tool "gcc") options
+cc = Linux.gcc options
 compile = stem => C.compilePIC cc (source stem)
 objects = Lib.Inputs (compile "bitwise") [compile "framing"]
 
@@ -53,7 +54,7 @@ files = {
 -- Upstream embeds a standalone test driver in each translation unit.
 selfTest : Text -> List A.Action
 selfTest = stem => {
-  driver = C.compiler Native.host (P.tool "gcc") (override options {
+  driver = Linux.gcc (override options {
     definitions = [C.Define "_V_SELFTEST"],
   });
   obj = C.compile driver (source stem);

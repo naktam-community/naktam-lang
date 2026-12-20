@@ -1,0 +1,82 @@
+!{
+  T = "Std/Platform.nk", P = "Std/Path.nk", C = "Std/C.nk", Lib = "Std/Library.nk",
+  B = "Std/Bool.nk", L = "Std/List.nk",
+}
+
+-- A tool's role determines where it can be used. Membership is separate:
+-- even a valid driver must be supplied by this target's tool search path.
+Role ::= { Driver : Role; Librarian : Role; Utility : Role; }
+Tool : Role -> Type
+Tool ::= {
+  CC : Tool Driver; GCC : Tool Driver; Ar : Tool Librarian;
+  Strip : Tool Utility; PatchElf : Tool Utility; Compare : Tool Utility;
+  Tar : Tool Utility; Gzip : Tool Utility; Xz : Tool Utility; Bzip2 : Tool Utility;
+}
+
+name : {role : Role} -> Tool role -> Text
+name = \{
+  CC => "cc"; GCC => "gcc"; Ar => "ar";
+  Strip => "strip"; PatchElf => "patchelf"; Compare => "cmp";
+  Tar => "tar"; Gzip => "gzip"; Xz => "xz"; Bzip2 => "bzip2";
+}
+
+Kit : T.Platform -> List Text -> Type
+Kit target tools ::= { Supplied : Kit target tools; }
+
+kit : (target : T.Platform) -> (tools : List Text) -> Kit target tools
+kit = target => tools => Supplied
+
+manifest : {target : T.Platform} -> {tools : List Text} -> Kit target tools -> List Text
+manifest = k => tools
+
+resolve : {target : T.Platform} -> {tools : List Text} -> Kit target tools
+        -> {role : Role} -> (tool : Tool role) -> ?{Member (name tool) tools} -> P.Path P.Search P.Executable
+resolve = k => tool => P.tool (name tool)
+
+-- Std.C also uses mkdir to prepare PIC object directories.
+compiler : {target : T.Platform} -> {tools : List Text} -> Kit target tools
+         -> (driver : Tool Driver) -> ?{Member (name driver) tools} -> ?{Member "mkdir" tools}
+         -> C.Options -> C.Compiler target
+compiler = k => driver => C.compiler target (resolve k driver)
+
+archiver : {target : T.Platform} -> {tools : List Text} -> Kit target tools
+         -> (ar : Tool Librarian) -> ?{Member (name ar) tools} -> Lib.Archiver target
+archiver = k => ar => Lib.archiver target (resolve k ar)
+
+-- One choice per protection, not a bag of potentially conflicting switches.
+Fortify ::= { Unfortified : Fortify; Fortify2 : Fortify; Fortify3 : Fortify; }
+Hardening : Type
+Hardening = {
+  bindNow : Bool, format : Bool, fortify : Fortify, libcxxFast : Bool, pic : Bool,
+  relro : Bool, stackClash : Bool, stackProtector : Bool, strictFlexArrays : Bool,
+  strictOverflow : Bool, zeroCallUsedRegs : Bool,
+}
+
+hardened : Hardening
+hardened = {
+  bindNow = True, format = True, fortify = Fortify3, libcxxFast = True, pic = True,
+  relro = True, stackClash = True, stackProtector = True, strictFlexArrays = True,
+  strictOverflow = True, zeroCallUsedRegs = True,
+}
+
+-- The Nix wrappers need the base fortify switch as well as the level-3 flag.
+nixHardening : Hardening -> Text
+nixHardening = h => {
+  flag = enabled => word => B.choose enabled [word] [];
+  fortify = (\{ Unfortified => []; Fortify2 => ["fortify"]; Fortify3 => ["fortify", "fortify3"]; }) h.fortify;
+  flags = L.concat [flag h.bindNow "bindnow", flag h.format "format", fortify,
+    flag h.libcxxFast "libcxxhardeningfast", flag h.pic "pic", flag h.relro "relro",
+    flag h.stackClash "stackclashprotection", flag h.stackProtector "stackprotector",
+    flag h.strictFlexArrays "strictflexarrays1", flag h.strictOverflow "strictoverflow",
+    flag h.zeroCallUsedRegs "zerocallusedregs"];
+  foldList (word => rest => B.choose (rest == "") word "${word} ${rest}") "" flags
+}
+
+{
+  Role = Role, Driver = Driver, Librarian = Librarian, Utility = Utility, Tool = Tool,
+  CC = CC, GCC = GCC, Ar = Ar, Strip = Strip, PatchElf = PatchElf, Compare = Compare,
+  Tar = Tar, Gzip = Gzip, Xz = Xz, Bzip2 = Bzip2, name = name,
+  Kit = Kit, kit = kit, manifest = manifest, resolve = resolve, compiler = compiler, archiver = archiver,
+  Hardening = Hardening, Fortify = Fortify, Unfortified = Unfortified, Fortify2 = Fortify2,
+  Fortify3 = Fortify3, hardened = hardened, nixHardening = nixHardening,
+}

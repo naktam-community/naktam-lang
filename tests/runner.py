@@ -36,7 +36,6 @@ def worker(name, *args):
 def test(cli, root):
     runner = root / 'runner'
     subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', 'Std/runner.cc', '-o', runner], check=True)
-    (root / 'environment').write_text(f"PATH={os.environ['PATH']}\n")
     args = json.loads(subprocess.check_output([cli, 'eval', 'tests/actions.nk']))
     for cores, fail in [(2, 'no'), (1, 'no'), (2, 'yes')]:
         work = root / f'{cores}-{fail}'
@@ -44,7 +43,7 @@ def test(cli, root):
         out = work / 'output'
         (work / 'worker.py').symlink_to(Path(__file__).resolve())
         (work / 'source').write_text('@key@:@key@')
-        env = dict(os.environ, PATH='', WORKER='parent', NIX_BUILD_CORES=str(cores), FAIL=fail, out=str(out))
+        env = dict(os.environ, WORKER='parent', NIX_BUILD_CORES=str(cores), FAIL=fail, out=str(out))
         result = subprocess.run([runner, *args], cwd=work, env=env, timeout=10)
         assert result.returncode == (17 if fail == 'yes' else 0)
         assert (work / 'second.done').exists()

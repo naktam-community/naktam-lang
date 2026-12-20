@@ -1,36 +1,40 @@
 !{
   Source = "Std/RunnerSource.nk", Action = "Std/Action.nk", Task = "Std/Task.nk",
   T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  TC = "Std/Toolchain.nk",
 }
 
--- The only shell step for native packages. Build one runner and retain just
--- the pinned tool paths and compiler settings, not the bootstrap environment.
+-- The only shell step for native packages. Resolve the requested executables
+-- here; the runner never imports the bootstrap PATH or evaluates setup hooks.
 bootstrap = """
   source "$stdenv/setup"
-  mkdir -p "$out/bin"
+  mkdir -p "$out/bin" "$out/tools"
   printf '%s' "$1" > runner.cc
+  shift
   g++ -std=c++17 -O2 -Wall -Wextra runner.cc -o "$out/bin/naktam-run"
-  # The wrappers consult these target markers before applying hardening flags.
-  env | grep -E '^NIX_CC_WRAPPER_TARGET_HOST_[[:alnum:]_]+=1$' > "$out/bin/environment"
-  env | grep -E '^NIX_BINTOOLS_WRAPPER_TARGET_HOST_[[:alnum:]_]+=1$' >> "$out/bin/environment"
-  printf '%s\n' "PATH=$PATH" "NIX_CC=$NIX_CC" "NIX_BINTOOLS=$NIX_BINTOOLS" \
-    "NIX_HARDENING_ENABLE=$NIX_HARDENING_ENABLE" "NIX_ENFORCE_PURITY=$NIX_ENFORCE_PURITY" \
-    "NIX_ENFORCE_NO_NATIVE=$NIX_ENFORCE_NO_NATIVE" "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
-    "TZ=UTC" >> "$out/bin/environment"
+  for tool in "$@"; do
+    [[ $tool =~ ^[[:alnum:]_][[:alnum:]_.+-]*$ ]] || exit 1
+    exe=$(type -P -- "$tool") || { echo "missing tool: $tool" >&2; exit 1; }
+    ln -s "$exe" "$out/tools/$tool"
+  done
 """
 
-Runner : T.Platform -> Type
-Runner host ::= { Built : P.Path P.Store P.Executable -> Runner host; }
+Runner : T.Platform -> List Text -> Type
+Runner host tools ::= { Built : P.Path P.Store P.Directory -> Runner host tools; }
 
-build : (host : T.Platform) -> P.Path P.Store P.Executable -> P.Path P.Store P.Directory -> Runner host
-build = host => bash => stdenv => {
-  compile = Cmd.command bash ["-ec", bootstrap, "naktam-bootstrap", Source.source];
+build : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools
+      -> P.Path P.Store P.Executable -> P.Path P.Store P.Directory -> Runner host tools
+build = kit => bash => stdenv => {
+  compile = Cmd.append (Cmd.command bash ["-ec", bootstrap, "naktam-bootstrap", Source.source]) (TC.manifest kit);
   env = { stdenv = P.render stdenv, strictDeps = "1" };
   drvInput = package (B.withEnv env (B.process (T.system host) "naktam-run" compile));
-  Built (P.bin (P.store drvInput) "naktam-run")
+  Built (P.store drvInput)
 }
 
-prepare : {host : T.Platform} -> Runner host -> Task.Plan Action.Action -> Cmd.Command P.Store
-prepare = \{ Built tool => steps => Cmd.command tool (Action.arguments steps); }
+searchPath : {host : T.Platform} -> {tools : List Text} -> Runner host tools -> P.Path P.Store P.Directory
+searchPath = \{ Built root => P.dir root "tools"; }
 
-{ Runner = Runner, build = build, prepare = prepare }
+prepare : {host : T.Platform} -> {tools : List Text} -> Runner host tools -> Task.Plan Action.Action -> Cmd.Command P.Store
+prepare = \{ Built root => steps => Cmd.command (P.bin root "naktam-run") (Action.arguments steps); }
+
+{ Runner = Runner, build = build, prepare = prepare, searchPath = searchPath }

@@ -1,4 +1,5 @@
 !{
+  Linux = "Linux.nk",
   Export = "CMakeExport.nk", A = "Std/Action.nk", Runner = "Runner.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
@@ -96,8 +97,8 @@ nativeTools = inputs => {
   bash = Path.bin (Path.store inputs.bash) "bash", stdenv = Path.store inputs.stdenv,
 }
 
-runner : NativeTools -> Runner.Runner Native.host
-runner = tools => Runner.build Native.host tools.bash tools.stdenv
+runner : NativeTools -> Runner.Runner Native.host Linux.tools
+runner = tools => Runner.build Linux.kit tools.bash tools.stdenv
 
 -- The generic adapter lets stdenv perform unpacking.
 inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) => {
@@ -115,16 +116,16 @@ extract = archive => src => {
     TarGz => ["--gzip"]; TarXz => ["--xz"]; TarBz2 => ["--bzip2"];
     TarLz tool => ["--use-compress-program=${(output tool).out}/bin/lzip"];
   }) archive;
-  A.run (Process.command (Path.tool "tar") (L.append compression
+  A.run (Process.command Linux.tar (L.append compression
     ["--extract", "--strip-components=1", "--mode=+w", "--warning=no-timestamp", "--file", src]))
 }
 
-nativeBuild : Runner.Runner Native.host -> Text -> Release -> Task.Plan A.Action -> Drv
+nativeBuild : Runner.Runner Native.host Linux.tools -> Text -> Release -> Task.Plan A.Action -> Drv
 nativeBuild = runner => name => src => steps => {
   file = B.fetchurl src.file src.url src.sha256;
-  libdir = B.destination (Path.dir Path.output "lib");
-  env = { src = file.out, pname = name, version = src.version,
-    NIX_CFLAGS_COMPILE = "-frandom-seed=${name}", NIX_LDFLAGS = "-rpath ${libdir}" };
+  env = merge (Linux.environment runner name) {
+    src = file.out, pname = name, version = src.version,
+  };
   plan = L.append (Task.serial [extract src.archive file.out]) steps;
   recipe = B.process (T.system Native.host) "${name}-${src.version}" (Runner.prepare runner plan);
   package (B.withEnv env recipe)
@@ -138,7 +139,7 @@ NativePlan = name => {
 native : {name : Text} -> Source Program name -> C.Executable Native.host -> List Native.Resource -> NativePlan name
 native = src => exe => files => { src = src, executable = exe, files = files }
 
-buildNative : Runner.Runner Native.host -> {name : Text} -> NativePlan name -> Artifact Program name
+buildNative : Runner.Runner Native.host Linux.tools -> {name : Text} -> NativePlan name -> Artifact Program name
 buildNative = engine => spec => Built (nativeBuild engine name (release spec.src)
   (Native.schedule name spec.executable spec.files))
 
@@ -191,7 +192,7 @@ sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind
               -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
 sharedLibrary = pkg => installedFile Lib.linkName pkg
 
-buildLibrary : Runner.Runner Native.host -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+buildLibrary : Runner.Runner Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
              -> LibraryPlan name stem headers kind -> Installed name stem headers kind
 buildLibrary = engine => spec => {
   src = release spec.src;

@@ -1,0 +1,32 @@
+!{
+  Runner = "Runner.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk",
+}
+
+-- This is the entire search path for native builds, not the bootstrap PATH.
+-- Include indirect helpers (PIC directories and tar's compression programs).
+host = T.Linux T.X86_64
+tools = ["cc", "gcc", "ar", "mkdir", "strip", "patchelf", "cmp", "tar", "gzip", "xz", "bzip2"]
+kit = TC.kit host tools
+
+-- These markers select the host wrapper flags on the pinned GNU toolchain.
+-- A different target needs its own adapter, not just a different system name.
+libdir = B.destination (P.dir P.output "lib")
+environment = (policy : TC.Hardening) => (runner : Runner.Runner (T.Linux T.X86_64) tools) =>
+  (seed : Text) => {
+    PATH = P.render (Runner.searchPath runner),
+    NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
+    NIX_BINTOOLS_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
+    NIX_HARDENING_ENABLE = TC.nixHardening policy,
+    NIX_ENFORCE_PURITY = "1", NIX_ENFORCE_NO_NATIVE = "1",
+    SOURCE_DATE_EPOCH = "315532800", TZ = "UTC",
+    NIX_CFLAGS_COMPILE = "-frandom-seed=${seed}",
+    NIX_LDFLAGS = "-rpath ${libdir}",
+  }
+
+{
+  host = host, tools = tools, kit = kit, environment = environment TC.hardened,
+  cc = TC.compiler kit TC.CC, gcc = TC.compiler kit TC.GCC, ar = TC.archiver kit TC.Ar,
+  strip = TC.resolve kit TC.Strip, patchelf = TC.resolve kit TC.PatchElf,
+  cmp = TC.resolve kit TC.Compare, tar = TC.resolve kit TC.Tar, gzip = TC.resolve kit TC.Gzip,
+  xz = TC.resolve kit TC.Xz, bzip2 = TC.resolve kit TC.Bzip2,
+}

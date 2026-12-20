@@ -1,4 +1,5 @@
 !{
+  Linux = "Linux.nk",
   A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
   Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
@@ -9,8 +10,8 @@ options = override C.defaults {
   standard = C.GNU17, flags = ["-O3", "-static-libgcc"],
   definitions = [C.DefineAs "_LARGEFILE64_SOURCE" "1", C.Define "HAVE_HIDDEN"],
 }
-cc = C.compiler Native.host (P.tool "gcc") options
-ar = Lib.archiver Native.host (P.tool "ar")
+cc = Linux.gcc options
+ar = Linux.ar
 compile = stem => C.compilePIC cc (C.Unit P.work stem)
 objects = Lib.Inputs (compile "adler32") (L.map compile [
   "crc32", "deflate", "infback", "inffast", "inflate", "inftrees", "trees", "zutil",
@@ -42,7 +43,7 @@ configure = version => [
 checkVariant : Text -> List Text -> List A.Action
 checkVariant = filename => flags => {
   include = B.destination (P.dir P.output "include");
-  driver = C.compiler Native.host (P.tool "gcc") (override options {
+  driver = Linux.gcc (override options {
     flags = L.append ["-O3", "-I${include}"] flags,
   });
   libdir = B.destination (P.dir P.output "lib");
@@ -58,7 +59,7 @@ checkVariant = filename => flags => {
     run example ["example.gz"],
     A.Copy (P.file P.work "zlib.h") (P.file P.work "sample"),
     run gzip ["sample"], run gzip ["-d", "sample.gz"],
-    A.run (Cmd.command (P.tool "cmp") ["zlib.h", "sample"]),
+    A.run (Cmd.command Linux.cmp ["zlib.h", "sample"]),
   ]]
 }
 

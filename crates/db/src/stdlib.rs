@@ -26,8 +26,23 @@ macro_rules! modules {
 }
 
 modules!(
-    "Action", "Bool", "Build", "C", "Equality", "File", "Library", "List", "Nat", "Option", "Path",
-    "Platform", "Process", "Record", "Task", "Vec"
+    "Action",
+    "Bool",
+    "Build",
+    "C",
+    "Equality",
+    "File",
+    "Library",
+    "List",
+    "Nat",
+    "Option",
+    "Path",
+    "Platform",
+    "Process",
+    "Record",
+    "Task",
+    "Toolchain",
+    "Vec"
 );
 
 pub fn standard_module(name: &str) -> Option<&'static StandardModule> {

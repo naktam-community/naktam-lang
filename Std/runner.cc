@@ -222,17 +222,6 @@ static int stage(const Stage &jobs, size_t limit) {
 
 int main(int argc, char **argv) try {
     auto plan = decode(argc, argv);
-    // The bootstrap writes only the toolchain settings alongside the runner.
-    // Never inherit a bootstrap build directory, output name or job count.
-    auto config = fs::canonical("/proc/self/exe").parent_path() / "environment";
-    std::ifstream env(config);
-    if (!env) throw runtime_error("cannot read " + config.string());
-    for (string line; std::getline(env, line); ) {
-        auto sep = line.find('=');
-        if (sep == string::npos) throw runtime_error("invalid toolchain setting");
-        set(line.substr(0, sep), line.substr(sep + 1));
-    }
-    if (env.bad()) throw runtime_error("unreadable toolchain settings");
     size_t cores = 1;
     if (const char *raw = getenv("NIX_BUILD_CORES")) {
         auto end = raw + std::char_traits<char>::length(raw);

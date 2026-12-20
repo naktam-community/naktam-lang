@@ -1,11 +1,12 @@
 !{
+  Linux = "Linux.nk",
   A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
 
 cli = P.dir P.work "cli"
-cc = C.compiler Native.host (P.tool "gcc") (override C.defaults {
+cc = Linux.gcc (override C.defaults {
   standard = C.GNU17, flags = ["-O3", "-I."], definitions = [C.Define "NDEBUG", C.Define "XXH_EXPORT"],
 })
 objects = Lib.Inputs (C.compilePIC cc (C.Unit P.work "xxhash")) []

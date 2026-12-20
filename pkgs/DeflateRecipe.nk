@@ -1,4 +1,5 @@
 !{
+  Linux = "Linux.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
@@ -7,8 +8,8 @@
 options = override C.defaults {
   standard = C.GNU11, flags = ["-O2", "-I."], definitions = [C.Define "NDEBUG"],
 }
-cc = C.compiler Native.host (P.tool "gcc") options
-shared = C.compiler Native.host (P.tool "gcc") (override options {
+cc = Linux.gcc options
+shared = Linux.gcc (override options {
   flags = listCons "-fvisibility=hidden" options.flags,
   definitions = listCons (C.Define "LIBDEFLATE_DLL") options.definitions,
 })
@@ -25,18 +26,18 @@ rest = listCons features (L.map (C.Unit lib) [
 ])
 plain = Lib.Inputs (C.compile cc first) (L.map (C.compile cc) rest)
 pic = Lib.Inputs (C.compilePIC shared first) (L.map (C.compilePIC shared) rest)
-products = Lib.Separate (Lib.archiver Native.host (P.tool "ar")) shared Lib.defaults plain pic
+products = Lib.Separate Linux.ar shared Lib.defaults plain pic
 
 programs = P.dir P.work "programs"
 programOptions = override options { definitions = listCons (C.Define "HAVE_CONFIG_H") options.definitions }
-driver = C.compiler Native.host (P.tool "gcc") programOptions
+driver = Linux.gcc programOptions
 compile : C.Compiler Native.host -> Text -> C.Object Native.host
 compile = compiler => stem => C.compile compiler (C.Unit programs stem)
 
 -- Only the test objects see zlib headers and only their links receive libz.a.
 suite : P.Path P.Store P.Directory -> C.Library Native.host -> Native.Suite Lib.Both
 suite = include => zlib => {
-  tester = C.compiler Native.host (P.tool "gcc") (override programOptions {
+  tester = Linux.gcc (override programOptions {
     flags = listCons "-I${P.render include}" programOptions.flags,
   });
   entry = purpose => stem => { name = stem, main = compile tester stem, purpose = purpose };

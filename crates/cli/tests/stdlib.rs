@@ -448,3 +448,56 @@ main = EXPR"#;
         "Type mismatch",
     );
 }
+
+#[test]
+fn toolchain_resolution_checks_roles_manifest_and_target() {
+    let src = |expr: &str| {
+        format!(
+            r#"!{{ TC = "Std/Toolchain.nk", T = "Std/Platform.nk", C = "Std/C.nk", P = "Std/Path.nk" }}
+x86 = T.Linux T.X86_64
+kit = TC.kit x86 ["gcc", "mkdir", "ar"]
+cc = TC.compiler kit TC.GCC C.defaults
+main = {expr}"#
+        )
+    };
+    assert_eq!(eval(&src("P.render (C.tool cc)")), r#""gcc""#);
+    assert_eq!(eval(&src("TC.manifest kit")), r#"["gcc", "mkdir", "ar"]"#);
+    for (expr, message) in [
+        ("TC.compiler kit TC.Ar C.defaults", "Type mismatch"),
+        ("TC.archiver kit TC.GCC", "Type mismatch"),
+        ("TC.compiler kit TC.CC C.defaults", r#"Member "cc""#),
+        (
+            r#"TC.compiler (TC.kit x86 ["gcc"]) TC.GCC C.defaults"#,
+            r#"Member "mkdir""#,
+        ),
+        ("TC.resolve kit TC.PatchElf", r#"Member "patchelf""#),
+        (
+            "{ arm : C.Compiler (T.Linux T.AArch64) = cc; arm }",
+            "Type mismatch",
+        ),
+    ] {
+        reject(&src(expr), message);
+    }
+}
+
+#[test]
+fn wrapper_flags_are_canonical_and_fortify_levels_are_exclusive() {
+    let flags = |level: &str| {
+        eval(&format!(
+            r#"!{{ TC = "Std/Toolchain.nk" }}
+main = TC.nixHardening (override TC.hardened {{ bindNow = False, fortify = TC.{level}, zeroCallUsedRegs = False }})"#
+        ))
+    };
+    for (level, switches) in [
+        ("Unfortified", ""),
+        ("Fortify2", "fortify "),
+        ("Fortify3", "fortify fortify3 "),
+    ] {
+        assert_eq!(
+            flags(level),
+            format!(
+                r#""format {switches}libcxxhardeningfast pic relro stackclashprotection stackprotector strictflexarrays1 strictoverflow""#
+            )
+        );
+    }
+}

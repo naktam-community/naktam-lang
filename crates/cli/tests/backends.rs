@@ -375,6 +375,7 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
         "Sources.nk",
         "Phases.nk",
         "Native.nk",
+        "Linux.nk",
         "Runner.nk",
         "ZlibRecipe.nk",
         "OggRecipe.nk",
@@ -403,8 +404,12 @@ main = inputs => {
     for (expr, expected) in [
         ("S.buildNative tools.bash C.tree", "Runner.Runner"),
         (
-            "(r : R.Runner (T.Linux T.AArch64)) => S.buildLibrary r C.zlib",
+            "(r : R.Runner (T.Linux T.AArch64) []) => S.buildLibrary r C.zlib",
             "AArch64",
+        ),
+        (
+            "(r : R.Runner (T.Linux T.X86_64) []) => S.buildNative r C.tree",
+            "Runner.Runner",
         ),
         ("override C.tree { executable = arm }", "AArch64"),
         ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),

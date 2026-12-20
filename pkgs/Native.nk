@@ -1,10 +1,10 @@
 !{
+  Linux = "Linux.nk",
   A = "Std/Action.nk", Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk",
   L = "Std/List.nk", P = "Std/Path.nk", Task = "Std/Task.nk", Process = "Std/Process.nk",
-  T = "Std/Platform.nk",
 }
 
-host = T.Linux T.X86_64
+host = Linux.host
 
 DataFile : Type
 DataFile = { source : P.Path P.Work P.File, destination : P.Path P.Output P.File }
@@ -16,20 +16,21 @@ Resource ::= {
   Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Resource;
 }
 
-tool = name => args => A.run (Process.command (P.tool name) args)
+tool : P.Path P.Search P.Executable -> List Text -> A.Action
+tool = exe => args => A.run (Process.command exe args)
 
 installResource : Resource -> List A.Action
 installResource = \{
   Copy file => [A.Install file.source file.destination];
   Manual file => [A.Install file.source file.destination,
-    tool "gzip" ["-n", "-f", "--", B.destination file.destination]];
+    tool Linux.gzip ["-n", "-f", "--", B.destination file.destination]];
   Document dest text => [A.Write dest text];
   Directory src dest exclude => [A.Directory src dest exclude];
 }
 
 -- Linux-specific output policy is part of the plan, not the interpreter.
-strip = file => tool "strip" ["-S", "-p", file]
-fixElf = file => [tool "patchelf" ["--shrink-rpath", file], strip file]
+strip = file => tool Linux.strip ["-S", "-p", file]
+fixElf = file => [tool Linux.patchelf ["--shrink-rpath", file], strip file]
 
 publish = name => src => {
   dest = P.bin P.output name;
