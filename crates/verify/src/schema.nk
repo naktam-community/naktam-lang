@@ -4,8 +4,18 @@
 schemaOf : {s : Schema} -> Record s -> Schema
 schemaOf = r => s
 
+-- Infer the schema from a field type without requiring a value of that type.
+shape : {s : Schema} -> (Record s -> Record s) -> Schema
+shape = identity => s
+
+field : Text -> Type -> Schema
+field = k => a => relabel k (shape ((r : { value : a }) => r)) Refl
+
+extend : Text -> Type -> Schema -> Schema
+extend = k => a => s => union s (field k a)
+
 HasField : Schema -> Text -> Type -> Prop
-HasField = s => k => a => select s k === extend k a (schemaOf {})
+HasField = s => k => a => select s k === field k a
 
 Missing : Schema -> Text -> Prop
 Missing = s => k => select s k === schemaOf {}

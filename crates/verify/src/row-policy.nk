@@ -7,3 +7,9 @@ merge = left => right => overlay left right
 override : {s : Schema} -> {t : Schema} -> ?{same : union s t === s}
         -> Record s -> Record t -> Record s
 override = left => right => transport Record same (overlay left right)
+
+-- The single-field patch preserves the sort of its field. Its new key
+-- must be absent from the base, just as in any other disjoint merge.
+insert : {s : Schema} -> {t : Schema} -> (k : Text) -> ?{one : schemaKeys t === ["value"]}
+      -> ?{Missing s k} -> Record t -> Record s -> Record (union s (relabel k t one))
+insert = k => patch => base => merge base (label k one patch)

@@ -160,6 +160,21 @@ impl Term {
     pub fn metas(&self) -> bool {
         self.any(&|x| matches!(x, Meta(_)))
     }
+    // Recover the public spelling for display, even with an unknown label.
+    fn singleton(&self) -> Option<(Term, &Term)> {
+        if let Row(fs) = self
+            && fs.len() == 1
+        {
+            let (key, ty) = fs.first_key_value()?;
+            return Some((Text(key.clone()), ty));
+        }
+        if let ("#row.relabel", [key, Row(fs), _]) = self.named()
+            && fs.len() == 1
+        {
+            return Some((key.clone(), fs.get("value")?));
+        }
+        None
+    }
 }
 impl fmt::Display for Term {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -187,6 +202,14 @@ impl fmt::Display for Term {
             Ann(x, _) | Guard(x, _) => x.fmt(f),
             App(g, xs) => {
                 match self.named() {
+                    ("#row.insert", [_, _, k, _, _, Record(patch), base])
+                        if let Some(x) = patch.get("value") =>
+                    {
+                        return write!(f, "insert {k} {x} {base}");
+                    }
+                    ("#row.union", [s, patch]) if let Some((k, a)) = patch.singleton() => {
+                        return call("extend", [k, a.clone(), s.clone()]).fmt(f);
+                    }
                     ("#row.overlay", [_, _, l, r]) => return write!(f, "overlay {l} {r}"),
                     ("#row.merge", [_, _, _, l, r]) => return write!(f, "merge {l} {r}"),
                     ("#row.override", [_, _, _, l, r]) => return write!(f, "override {l} {r}"),
@@ -201,24 +224,13 @@ impl fmt::Display for Term {
                     // Keep the public schema predicate in goals and hovers
                     // when conversion leaves an abstract selection stuck.
                     if let ("#row.select", [s, k]) = a.named() {
-                        match b {
-                            Row(fs) if fs.is_empty() => {
-                                return call("Missing", [s.clone(), k.clone()]).fmt(f);
-                            }
-                            Row(fs)
-                                if fs.len() == 1
-                                    && let Text(key) = k
-                                    && let Some(ty) = fs.get(key) =>
-                            {
-                                return call("HasField", [s.clone(), k.clone(), ty.clone()]).fmt(f);
-                            }
-                            _ if let ("extend", [key, ty, Row(fs)]) = b.named()
-                                && key == k
-                                && fs.is_empty() =>
-                            {
-                                return call("HasField", [s.clone(), k.clone(), ty.clone()]).fmt(f);
-                            }
-                            _ => (),
+                        if matches!(b, Row(fs) if fs.is_empty()) {
+                            return call("Missing", [s.clone(), k.clone()]).fmt(f);
+                        }
+                        if let Some((key, ty)) = b.singleton()
+                            && &key == k
+                        {
+                            return call("HasField", [s.clone(), key, ty.clone()]).fmt(f);
                         }
                     }
                     return write!(f, "{a} = {b}");

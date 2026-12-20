@@ -21,7 +21,7 @@ or linking preserved the programmer's intent.
 ## Evidence boundary
 
 [Search](src/evidence.rs) proposes a [derivation](src/proof.rs). A `Guard` on
-an erased proof or primitive operation references its derivations by ID. The
+an erased proof or abstract projection references its derivation by ID. The
 ID does not identify a proposition. For each use, replay reconstructs the
 expected proposition from the types and operands, then checks the proposed
 rule. For example:
@@ -108,6 +108,15 @@ union with the original schema and transports the overlay along that
 equality. Contextual typing for patch literals and diagnostics remain in
 the elaborator. Replay checks both wrappers as applications; neither has a
 special kernel, conversion or evaluator rule.
+
+`extend` is union with a singleton. `insert` merges a relabeled singleton
+into the base. The elaborator packages its operand as `{ value = x }`, so
+the field can have either a small type or a proposition without conflating
+their sorts. Both schema and value relabeling require proof that the original
+keys are exactly `["value"]`. Hence key enumeration after relabeling yields
+`[k]` even for a variable label; the `Missing` premise suffices for the
+one-element `All` required by `merge`. The evaluator reuses the existing
+field binding rather than forcing an unused recipe.
 
 ## Inductive declarations
 
@@ -255,7 +264,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, the [integer interface](src/arithmetic.nk) and its reductions, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `divide`, `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
-| [Rows](src/records.rs) | `Schema`, `Record`, `extend`, selection and key enumeration, projection, `insert`, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
+| [Rows](src/records.rs) | `Schema`, `Record`, selection and key enumeration, projection, singleton relabeling, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the three host operations described above. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

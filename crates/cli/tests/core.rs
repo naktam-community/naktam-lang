@@ -104,6 +104,27 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
 }
 
 #[test]
+fn insert_relabels_a_singleton_without_resizing_its_field() {
+    let src = r#"put : {s : Schema} -> (key : Text) -> ?{Missing s key} -> Record s -> Record (extend key Nat s)
+put = key => r => insert key 7 r
+ok : 2 === 2
+ok = Refl
+base = insert "proof" ok { value = 4 }
+proof : 2 === 2
+proof = base.proof
+result = put "count" base
+same : result.count === 7
+same = Refl
+main = result.count + result.value"#;
+    let v = checked(src).unwrap();
+    assert!(v.definitions()["extend"].references_global("#row.union"));
+    assert!(v.definitions()["#row.insert"].references_global("#row.merge"));
+    assert!(v.definitions()["#row.insert"].references_global("#row.label"));
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "11");
+    assert!(checked(&src.replace("put \"count\" base", "put \"value\" base")).is_err());
+}
+
+#[test]
 fn record_policy_uses_one_overlay_in_conversion_and_execution() {
     let src = r#"base = { a = 1, b = "text" }
 more = merge base { c = 2 }

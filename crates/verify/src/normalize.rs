@@ -182,6 +182,9 @@ impl Checker {
                     })
                     .collect(),
             ),
+            ("#row.schemaKeys", [s]) if let ("#row.relabel", [k, _, _]) = s.named() => {
+                List(vec![k.clone()])
+            }
             ("#row.schemaKeys", [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
             ("#row.select", [s, Text(k)]) => select_field(s, k)?,
             ("#nix.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
@@ -189,15 +192,11 @@ impl Checker {
             } else {
                 "False"
             }),
-            ("extend", [Text(k), v, Row(r)]) => {
-                let mut r = r.clone();
-                r.insert(k.clone(), v.clone());
-                Row(r)
+            ("#row.relabel", [Text(k), Row(s), _]) if s.len() == 1 => {
+                Row(BTreeMap::from([(k.clone(), s.get("value")?.clone())]))
             }
-            ("insert", [Text(k), v, Record(r)]) => {
-                let mut r = r.clone();
-                r.insert(k.clone(), v.clone());
-                Record(r)
+            ("#row.label", [_, Text(k), _, Record(s)]) if s.len() == 1 => {
+                Record(BTreeMap::from([(k.clone(), s.get("value")?.clone())]))
             }
             ("#row.union", [Row(a), Row(b)]) => {
                 let mut a = a.clone();
@@ -277,8 +276,8 @@ impl Checker {
 fn select_field(mut row: &Term, key: &str) -> Option<Term> {
     let original = row;
     let singleton = |a: &Term| Row(BTreeMap::from([(key.to_owned(), a.clone())]));
-    while let ("extend", [Text(k), a, rest]) = row.named() {
-        if k == key {
+    while let ("#row.union", [rest, Row(patch)]) = row.named() {
+        if let Some(a) = patch.get(key) {
             return Some(singleton(a));
         }
         row = rest;

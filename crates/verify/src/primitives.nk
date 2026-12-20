@@ -3,7 +3,6 @@ Text : Type
 Drv : Type
 Schema : Type
 Record : Schema -> Type
-extend : Text -> Type -> Schema -> Schema
 KnownMap : Type -> List Text -> Type
 NativeImage : Type
 linuxX86_64 : Nat -> List { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } } -> NativeImage

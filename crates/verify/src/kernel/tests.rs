@@ -854,16 +854,46 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 #[test]
 fn schema_replay_checks_the_observation_not_the_predicate_name() {
     let src = r#"main = insert "new" 2 { old = 1 }"#;
-    reject(
-        src,
-        |core| {
-            let Guard(op, _) = core.defs.get_mut("main").unwrap() else {
-                panic!()
-            };
-            let App(_, args) = &mut **op else { panic!() };
-            args[0] = Text("old".into());
-        },
-        "cannot establish evidence",
+    for (slot, bad, error) in [
+        (2, Text("old".into()), "cannot establish evidence"),
+        (
+            1,
+            Row(Fields::from([("other".into(), c("Nat"))])),
+            "cannot establish evidence",
+        ),
+        (
+            1,
+            Row(Fields::from([
+                ("value".into(), c("Nat")),
+                ("extra".into(), c("Nat")),
+            ])),
+            "cannot establish evidence",
+        ),
+        (
+            5,
+            Record(Fields::from([("value".into(), c("True"))])),
+            "expected Nat",
+        ),
+    ] {
+        reject(
+            src,
+            |core| {
+                let App(f, args) = core.defs.get_mut("main").unwrap() else {
+                    panic!()
+                };
+                assert_eq!(**f, c("#row.insert"));
+                args[slot] = bad;
+            },
+            error,
+        );
+    }
+    replace(
+        "main = {}",
+        call(
+            "insert",
+            [Text("x".into()), Nat(1u8.into()), Record(Fields::new())],
+        ),
+        "unknown or malformed primitive",
     );
 
     // Both records have a field called x, but the local proof is for s, not t.

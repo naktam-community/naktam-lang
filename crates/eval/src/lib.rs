@@ -418,13 +418,9 @@ impl<'p> Machine<'p> {
                         ensure!(*b != BigUint::default(), "division by zero");
                         Ok(Nat(a / b))
                     }
-                    ("insert", [k, v, Rec(r)]) => {
-                        let mut t = r.as_ref().clone();
-                        ensure!(
-                            t.insert(k.plain()?, Rc::new(v.clone())).is_none(),
-                            "field already exists"
-                        );
-                        Ok(Rec(Rc::new(t)))
+                    ("#row.label", [_, k, _, Rec(r)]) => {
+                        let v = r.get("value").context("expected singleton field")?;
+                        Ok(Rec(Rc::new(BTreeMap::from([(k.plain()?, v.clone())]))))
                     }
                     ("#row.overlay", [_, _, Rec(a), Rec(b)])
                     | ("#map.replace", [_, _, _, _, _, Rec(a), Rec(b)]) => {
@@ -463,7 +459,7 @@ impl<'p> Machine<'p> {
                         n.as_str(),
                         "#nix.node"
                             | "#nix.output"
-                            | "insert"
+                            | "#row.label"
                             | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"
@@ -504,12 +500,8 @@ impl<'p> Machine<'p> {
                             .and_then(|layout| layout.get(args.len())) == Some(&false))
                     {
                         Erased
-                    } else if self.demand
-                        && (matches!(value, Closure(_, T::Lam(..)))
-                            || matches!(&value, Builtin(n, args) if n == "insert" && args.len() == 1))
-                    {
-                        // Semicolon blocks elaborate to lambda applications. The
-                        // payload of insert is a field, just like a record literal.
+                    } else if self.demand && matches!(value, Closure(_, T::Lam(..))) {
+                        // Semicolon blocks elaborate to lambda applications.
                         self.bind(env, x)?
                     } else {
                         self.eval(env, x)?

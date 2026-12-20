@@ -21,7 +21,7 @@ fn row_files() -> anyhow::Result<Rows> {
     let mut names = declarations(&operations, Some("#row"));
     names.extend(declarations(&library, Some("#row")));
     names.extend(declarations(&maps, Some("#map")));
-    for name in ["HasField", "Missing"] {
+    for name in ["HasField", "Missing", "extend"] {
         names.remove(name);
     }
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
@@ -143,16 +143,15 @@ impl Checker {
                 if self.large(&a) {
                     return Err(self.error(x, "record fields must have small types"));
                 }
-                let (record, t) = self.judge(r, None)?;
-                let t = self.nf(&t);
-                let ("Record", [s]) = t.named() else {
+                let record = self.judge(r, None)?;
+                if self.nf(&record.1).named().0 != "Record" {
                     return Err(err("insert expects a record"));
-                };
-                let id = self.require(&call("Missing", [s.clone(), key.clone()]), false, e)?;
-                (
-                    call(n, [key.clone(), v, record]).guarded(vec![id]),
-                    call("Record", [self.nf(&call("extend", [key, a, s.clone()]))]),
-                )
+                }
+                let patch = Record(Fields::from([("value".into(), v)]));
+                let ty = call("Record", [Row(Fields::from([("value".into(), a)]))]);
+                let (value, result) =
+                    self.operation(e, "#row.insert", [(key, c("Text")), (patch, ty), record])?;
+                (value, self.nf(&result))
             }
             ("merge" | "overlay" | "override", [x, y]) => {
                 let (l, left_type) = self.judge(x, None)?;

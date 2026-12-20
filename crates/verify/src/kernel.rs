@@ -487,7 +487,7 @@ impl Kernel {
                         (self.let_body(*i, name, body, v, None)?, rest)
                     }
                     (Const(n), args) if !self.env.globals.contains_key(n) => {
-                        return self.primitive(n, args, guards);
+                        return self.primitive(n, args);
                     }
                     _ => (self.infer(f)?, xs.as_slice()),
                 };
@@ -518,12 +518,7 @@ impl Kernel {
         Ok(call("Record", [Row(types)]))
     }
 
-    fn primitive(
-        &mut self,
-        n: &str,
-        args: &[Term],
-        guards: &mut std::slice::Iter<'_, Id>,
-    ) -> Checked<Term> {
+    fn primitive(&mut self, n: &str, args: &[Term]) -> Checked<Term> {
         Ok(match (n, args) {
             ("=", [a, x, y]) => {
                 self.classifier(a)?;
@@ -557,22 +552,6 @@ impl Kernel {
                     self.check(x, &c("Text"))?;
                 }
                 c("Text")
-            }
-            ("insert", [key, x, r]) => {
-                self.check(key, &c("Text"))?;
-                let a = self.infer(x)?;
-                ensure!(!self.env.large(&a), "large inserted field");
-                let ty = self.infer(r)?;
-                let ty = self.env.nf(&ty);
-                let ("Record", [s]) = ty.named() else {
-                    bail!("expected a record")
-                };
-                let selection = call("#row.select", [s.clone(), key.clone()]);
-                self.prove(
-                    &call("=", [c("Schema"), selection, Row(Fields::new())]),
-                    guards,
-                )?;
-                call("Record", [call("extend", [key.clone(), a, s.clone()])])
             }
             _ => bail!("unknown or malformed primitive `{n}`"),
         })

@@ -555,7 +555,7 @@ main = pkgs => {
 }
 ```
 
-`main` may be a value or a function of package inputs. The checker verifies a function entry against the **actual input names**, even for unused requirements. `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](crates/verify/src/row-policy.nk) defines `merge` and `override` in terms of `overlay`, which prefers the right record. `merge` requires disjoint records.
+`main` may be a value or a function of package inputs. The checker verifies a function entry against the **actual input names**, even for unused requirements. `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](crates/verify/src/row-policy.nk) defines `merge` and `override` in terms of `overlay`, which prefers the right record. `merge` requires disjoint records. `insert` merges a one-field record, requiring evidence that its label is absent.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. A build returns a record of derivations.
 

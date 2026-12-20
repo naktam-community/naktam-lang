@@ -5,3 +5,9 @@ schemaKeys : Schema -> List Text
 -- Right-biased union on schemas and its implementation on record values.
 union : Schema -> Schema -> Schema
 overlay : {s : Schema} -> {t : Schema} -> Record s -> Record t -> Record (union s t)
+
+-- Relabel a singleton. The field stays inside the record so the same
+-- operation works for ordinary values and for proof-valued fields.
+relabel : Text -> (s : Schema) -> (schemaKeys s === ["value"]) -> Schema
+label : {s : Schema} -> (k : Text) -> (one : schemaKeys s === ["value"])
+     -> Record s -> Record (relabel k s one)
