@@ -17,12 +17,21 @@ use naktam_core::{
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
 };
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 type Judgment = (Term, Term); // value, type
 
-// Don't elaborate and recheck the bundled lemmas on every editor change.
+fn bundled(source: &str) -> anyhow::Result<Program> {
+    let file = naktam_syntax::parse(source)?;
+    Ok(naktam_elab::elaborate(&file, vec![])?)
+}
+
+static LIBRARY: LazyLock<Program> =
+    LazyLock::new(|| bundled(include_str!("prelude.nk")).expect("bundled prelude"));
+
+// Don't elaborate and recheck the bundled library on every editor change.
 // Each pass still gets its own fresh-ID counter and isolated solver state.
 thread_local! {
     static PRELUDE: Checker = {
@@ -75,6 +84,20 @@ impl Verified {
     }
     pub fn definitions(&self) -> &BTreeMap<String, Term> {
         &self.core.definitions
+    }
+    /// Bind checked bodies in source order, including the implicit prelude.
+    pub fn ordered_definitions(&self) -> impl Iterator<Item = (&str, &Term)> {
+        LIBRARY
+            .items
+            .iter()
+            .chain(&self.program.items)
+            .filter_map(|item| {
+                if let ItemKind::Def(name, _) = &item.kind {
+                    Some((name.as_str(), &self.core.definitions[name]))
+                } else {
+                    None
+                }
+            })
     }
     pub fn layouts(&self) -> &BTreeMap<String, Vec<bool>> {
         &self.core.layouts
@@ -188,12 +211,11 @@ impl Checker {
         }
         // Keep the alias on hover, but expose its fields for completion.
         let head = ty.named().0;
-        let shape = (self.defs.contains_key(head)
-            || matches!(head, "Record" | "Packages" | "KnownMap"))
-        .then(|| self.nf(&ty));
+        let shape = (self.defs.contains_key(head) || matches!(head, "Record" | "KnownMap"))
+            .then(|| self.nf(&ty));
         let fields = match shape.as_ref().unwrap_or(&ty).named() {
             ("Record", [Row(fs)]) => fs.keys().cloned().collect(),
-            ("Packages", [List(xs)]) | ("KnownMap", [_, List(xs)]) => xs
+            ("KnownMap", [_, List(xs)]) => xs
                 .iter()
                 .filter_map(|x| {
                     if let Text(s) = x {
@@ -221,6 +243,9 @@ impl Checker {
     fn prelude_context(&self) -> Self {
         Self {
             globals: self.globals.clone(),
+            defs: self.defs.clone(),
+            recursive: self.recursive.clone(),
+            recursors: self.recursors.clone(),
             families: self.families.clone(),
             arities: self.arities.clone(),
             fresh: self.fresh.clone(),
@@ -232,45 +257,44 @@ impl Checker {
         self.builtin = true;
         self.global("Type", c("#Kind"), None);
         self.global("Prop", c("Type"), None);
-        for item in naktam_syntax::parse(include_str!("prelude.nk"))
+        for item in naktam_syntax::parse(include_str!("primitives.nk"))
             .expect("bundled signatures")
             .items
         {
-            if let ItemKind::Signature(n, t) = item.kind {
-                let ty = self
-                    .form(&t)
-                    .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
-                self.global(&n, ty, None);
-            }
+            let ItemKind::Signature(n, t) = item.kind else {
+                panic!("only signatures belong in primitives.nk");
+            };
+            let ty = self
+                .form(&t)
+                .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
+            self.global(&n, ty, None);
         }
-        for (name, cs) in [
-            ("Bool", [("True", 0), ("False", 0)]),
-            ("Option", [("None", 0), ("Some", 1)]),
-        ] {
-            self.families
-                .insert(name.into(), cs.iter().map(|(n, _)| n.to_string()).collect());
-            for (n, a) in cs {
-                self.arities.insert(n.into(), a);
-            }
-        }
+        *self = self
+            .checked_library(&LIBRARY)
+            .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;
     }
-    // Publish only opaque, erased theorems. Neither their local bindings nor
-    // their source spans should leak into a user's editor session.
-    fn lemmas(&mut self) -> anyhow::Result<()> {
-        let file = naktam_syntax::parse(include_str!("lemmas.nk"))?;
-        let p = naktam_elab::elaborate(&file, vec![])?;
+    fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
         let mut lib = self.prelude_context();
-        lib.elaborate(&p);
+        lib.elaborate(p);
         if !lib.report.errors.is_empty() {
             return Err(diagnostics::Errors(lib.report.errors).into());
         }
-        let checked = kernel::Kernel::new(self).recheck(&p, &lib)?;
-        self.fresh.set(lib.fresh.get());
-        for name in checked.definitions.keys() {
-            let ty = &lib.signatures[name];
+        // Keep only the replayed environment, never elaborator state or spans.
+        Ok(kernel::Kernel::new(self).recheck_library(p, &lib)?)
+    }
+    // Publish only opaque, erased theorems.
+    fn lemmas(&mut self) -> anyhow::Result<()> {
+        let p = bundled(include_str!("lemmas.nk"))?;
+        let checked = self.checked_library(&p)?;
+        self.fresh.set(checked.fresh.get());
+        for item in &p.items {
+            let ItemKind::Def(name, _) = &item.kind else {
+                continue;
+            };
+            let ty = &checked.signatures[name];
             let (_, result) = inductive::peel(ty.clone());
             anyhow::ensure!(result.named().0 == "=", "{name} is not an equality lemma");
             self.global(name, ty.clone(), None);

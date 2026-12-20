@@ -149,7 +149,7 @@ impl Checker {
             ("+", [Nat(a), Nat(b)]) => Nat(a + b),
             ("*", [Nat(a), Nat(b)]) => Nat(a * b),
             ("-", [Nat(a), Nat(b)]) => Nat(if a > b { a - b } else { zero }),
-            ("/", [Nat(a), Nat(b)]) | ("divide", [Nat(a), Nat(b), _]) if b != &zero => Nat(a / b),
+            ("/", [Nat(a), Nat(b)]) if b != &zero => Nat(a / b),
             ("+" | "-", [x, Nat(n)]) if n == &zero => x.clone(),
             ("+", [Nat(n), x]) if n == &zero => x.clone(),
             ("*", [_, Nat(n)]) | ("*", [Nat(n), _]) if n == &zero => Nat(zero),

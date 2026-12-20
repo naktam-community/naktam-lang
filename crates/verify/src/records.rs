@@ -66,13 +66,9 @@ impl Checker {
             ("Record", [s]) => self
                 .field_type(s, k)
                 .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))?,
-            ("Packages", [keys]) | ("KnownMap", [_, keys]) => {
+            ("KnownMap", [item, keys]) => {
                 self.discharge(&[call("Member", [Text(k.into()), keys.clone()])], e)?;
-                if let ("KnownMap", [a, _]) = ty.named() {
-                    a.clone()
-                } else {
-                    c("Drv")
-                }
+                item.clone()
             }
             _ => return Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
         };
@@ -127,11 +123,14 @@ impl Checker {
                     return Err(err("expected a concrete override record"));
                 };
                 let result = match lt.named() {
-                    ("Packages", [keys]) if n == "override" => {
+                    ("KnownMap", [item, keys]) if n == "override" => {
                         for (k, v) in right {
                             self.discharge(&[call("Member", [Text(k.clone()), keys.clone()])], y)?;
-                            if v != &c("Drv") {
-                                return Err(err("package replacements must be derivations"));
+                            if !self.defeq(v, item) {
+                                return Err(self.error(
+                                    y,
+                                    format!("override must preserve field `{k}` of type {item}"),
+                                ));
                             }
                         }
                         lt.clone()

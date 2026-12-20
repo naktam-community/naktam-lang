@@ -35,8 +35,10 @@ impl Checker {
         span: &Span,
     ) -> Result<()> {
         let err = |msg: String| Diagnostic::new(span.clone(), msg);
-        // The surface Option example may redeclare the exact built-in family.
-        let existing = n == "Option";
+        // A file can repeat a prelude declaration (tests/option.nk), but
+        // cannot change its constructors or the order of their handlers.
+        let previous = self.recursors.get(&generated("fold", n));
+        let existing = previous.is_some();
         if (self.globals.contains_key(n) && !existing) || special(n) {
             return Err(err(format!("reserved type name `{n}`")));
         }
@@ -52,13 +54,12 @@ impl Checker {
         {
             return Err(err(format!("{n} must be a family ending in Type")));
         }
-        if existing
-            && (params.len() != 1
-                || ctors.len() != 2
-                || !ctors.iter().any(|(k, _)| k == "None")
-                || !ctors.iter().any(|(k, _)| k == "Some"))
+        if let Some(fold) = previous
+            && (!self.defeq(&sig, &self.globals[n].ty)
+                || self.families[n].iter().ne(ctors.iter().map(|(k, _)| k))
+                || fold.implicit != params.len() + 1)
         {
-            return Err(err("incompatible Option declaration".into()));
+            return Err(err(format!("incompatible {n} declaration")));
         }
         self.global(n, sig, Some(span.clone()));
         for (j, (_, i, x, a)) in telescope.iter_mut().enumerate() {
@@ -132,8 +133,8 @@ impl Checker {
                 }
             }
             let full = bind_all(&telescope, ty);
-            if existing && !self.unify(&full, &self.globals[ctor].ty.clone()) {
-                return Err(err("incompatible Option constructor".into()));
+            if existing && !self.defeq(&full, &self.globals[ctor].ty) {
+                return Err(err(format!("incompatible {n} constructor")));
             }
             self.global(ctor, full, expr.binding.clone());
             self.arities.insert(ctor.clone(), arity);
@@ -142,6 +143,9 @@ impl Checker {
         self.families
             .insert(n.into(), ctors.iter().map(|x| x.0.clone()).collect());
         self.locals.clear();
+        if existing {
+            return Ok(());
+        }
         for prefix in ["fold", "rec", "induct"] {
             let name = generated(prefix, n);
             if self.globals.contains_key(&name) {
@@ -375,7 +379,7 @@ impl Checker {
                         && xs.len() == ys.len()
                         && (self.families.contains_key(f)
                             || self.arities.contains_key(f)
-                            || matches!(f, "List" | "Record" | "Packages" | "KnownMap")) =>
+                            || matches!(f, "List" | "Record" | "KnownMap")) =>
                 {
                     xs.iter().zip(ys).all(|(x, y)| self.invert(x, y, first))
                 }

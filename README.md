@@ -287,6 +287,33 @@ On an empty index the direct backend starts one `nix derivation add` process per
 
 The [registration index](crates/nix/src/hints.rs) stores only candidate `.drv` paths under `$XDG_CACHE_HOME/naktam` (default `~/.cache/naktam`). It is not a lockfile or a GC root. `add` and `build` still check and evaluate the graph, ask Nix for the candidate records in one batch, then compare every field with the newly rendered specifications in dependency order, accounting for output paths filled by Nix. Only exact matches skip registration. Even if a fixed-output download keeps its output path, a changed source URL changes its derivation and the downstream dependency edges. Missing, malformed or unavailable indexes fall back to normal registration. Removing the index is safe. `graph` and `emit` do not use it.
 
+## What belongs in the core?
+
+**A name being available without an import does not make it a primitive.** If a definition can be written and checked in Naktam, put it in `Std` by default. Use the [implicit prelude](crates/verify/src/prelude.nk) for definitions every module needs. For example:
+
+```haskell
+Bool ::= True | False
+Option a ::= None | Some a
+
+Packages : List Text -> Type
+Packages = KnownMap Drv
+
+divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
+divide = x => n => x / n
+```
+
+These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias, so lookup and override need only the rules for `KnownMap`. `divide` uses its local evidence to justify `/`; the evaluator implements just one division operation.
+
+The design target is a small **logical core**, separate from the **host interface**. The prototype still does more in Rust than that target:
+
+| Layer | Responsibility |
+| --- | --- |
+| Logical core | Sorts, dependent functions and pairs, application, inductive declarations and elimination, equality, conversion and structural recursion checks. Local bindings already elaborate to lambda applications. |
+| Other compiler-supported operations | Compact naturals and lists, arithmetic and folds, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
+| Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
+
+The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). A useful next step is to express `Requires` in terms of `All` and `Member`. That also needs a way to recover individual membership proofs from a symbolic `All` hypothesis; replacing just the signature would lose that behavior.
+
 ## Minimal grammar
 
 The parser has no keywords, including contextual declaration words. `module`, `import`, `as`, `export` and `rec` are ordinary identifiers. Files define modules, records describe their public interfaces, and the checker detects recursion. Prelude names and special operations still have their own binding rules.
@@ -369,7 +396,7 @@ reindex = eq => xs => transport (Vec a) eq xs
 
 `sym xy` reverses the direction. `trans xy yz` joins two proofs. `cong f xy` proves `f x === f y` for a function with a fixed small result type. Use `congType` for a type-valued family. For example, `congType (Vec a) eq` proves `Vec a m === Vec a n`, so `cast (congType (Vec a) eq) xs` is another way to implement `reindex`. `cast` takes an equality between small types, not a runtime type tag.
 
-The [primitive signatures](crates/verify/src/prelude.nk) for `rewrite`, `transport` and `cast` are trusted. The four [equality lemmas](crates/verify/src/lemmas.nk) are written in Naktam and pass both verification stages before becoming available as opaque proofs. The checker reduces an elimination to its payload only when the endpoints are definitionally equal. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
+The [primitive signatures](crates/verify/src/primitives.nk) for `rewrite`, `transport` and `cast` are trusted. The four [equality lemmas](crates/verify/src/lemmas.nk) are written in Naktam and pass both verification stages before becoming available as opaque proofs. The checker reduces an elimination to its payload only when the endpoints are definitionally equal. A local equality does not change conversion. At runtime the evaluator skips the indices, family and witness, and returns the original payload. See [tests/transport.nk](tests/transport.nk) and the [regression suite](crates/cli/tests/transport.rs).
 
 ### Inductives and recursion
 
@@ -579,7 +606,7 @@ Both backends lower the same verified core; `build` can request a single export.
 
 The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs pattern bindings and recursor layouts, and validates the entry application against the supplied package names. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
 
-This is a separate typing pass, **not an independently audited proof kernel**. Both passes trust the Rust prelude, conversion, evidence search, indexed-pattern rules, coverage, structural recursion and derivation policy. The inductive declaration checker and generated eliminator types are still trusted; checking that those types are well formed does not prove the eliminators correct. The checker and evaluator have not been formally proved equivalent.
+This is a separate typing pass, **not an independently audited proof kernel**. Both passes trust the primitive signatures and rules, conversion, evidence search, indexed-pattern rules, coverage, structural recursion and derivation policy. The inductive declaration checker and generated eliminator types are still trusted; checking that those types are well formed does not prove the eliminators correct. The checker and evaluator have not been formally proved equivalent.
 
 The [core mutation tests](crates/verify/src/kernel/tests.rs) change terms, types or runtime layouts after successful elaboration and require replay to reject them. Run `cargo test --locked -p naktam-verify kernel::tests`.
 

@@ -9,6 +9,50 @@ fn eval(s: &str) -> String {
 }
 
 #[test]
+fn prelude_definitions_compute_in_conversion_and_at_runtime() {
+    let src = r#"
+same : (x : Nat) -> (n : Nat) -> ?{n > 0} -> divide x n === (x / n)
+same = x => n => Refl
+quotient = divide 21
+get : Option Nat -> Nat
+get = foldOption 0 (x => x)
+p : get (Some (quotient 3)) === foldBool 8 7 False
+p = Refl
+q : (b : Bool) -> b === b
+q = inductBool (b => b === b) Refl Refl
+main = [get None, get (Some (quotient 3)), recBool (b => Nat) 8 7 True]
+"#;
+    let v = checked(src).unwrap();
+    assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[0, 7, 8]");
+    assert!(v.definitions().contains_key("divide"));
+    assert!(!v.definitions().contains_key("sym"));
+    assert!(!v.types.contains_key("divide"));
+    assert!(checked("quotient = divide 21\nmain = quotient 0").is_err());
+    assert!(checked("Option a ::= None | Some Nat").is_err());
+    assert!(checked("Bool ::= True | False | Other").is_err());
+}
+
+#[test]
+fn packages_are_known_maps_with_checked_keys_and_values() {
+    let src = r#"
+replace : Packages ["cc"] -> KnownMap Drv ["cc"]
+replace = p => override p { cc = p.cc }
+main : KnownMap Drv ["cc"] -> Nat
+main = p => foldOption 0 (d => 1) ((replace p)["cc"])
+"#;
+    let run = |s: &str| verify(naktam_db::compile(s.into(), vec!["cc".into()])?);
+    assert_eq!(naktam_eval::evaluate(&run(src).unwrap()).unwrap(), "1");
+    assert!(checked(src).is_err());
+    assert!(run(&src.replace("cc =", "missing =")).is_err());
+    assert!(run(&src.replace("p.cc", "1")).is_err());
+    assert!(
+        run(r#"main : KnownMap Nat ["cc"] -> Nat
+main = p => p.cc"#)
+        .is_err()
+    );
+}
+
+#[test]
 fn beta_delta_iota_zeta_and_alpha_conversion() {
     let src = r#"
 Alias : Type

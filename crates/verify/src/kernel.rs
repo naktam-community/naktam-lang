@@ -27,7 +27,7 @@ impl Kernel {
         }
     }
 
-    pub(super) fn recheck(mut self, p: &Program, core: &Checker) -> Result<Executable> {
+    fn replay(&mut self, p: &Program, core: &Checker) -> Result<()> {
         // Fresh rigid variables must also be distinct from IDs in later terms.
         self.env.fresh.set(core.fresh.get());
         for item in &p.items {
@@ -38,6 +38,16 @@ impl Kernel {
                 ));
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn recheck_library(mut self, p: &Program, core: &Checker) -> Result<Checker> {
+        self.replay(p, core)?;
+        Ok(self.env)
+    }
+
+    pub(super) fn recheck(mut self, p: &Program, core: &Checker) -> Result<Executable> {
+        self.replay(p, core)?;
         // Export only what was admitted here, not the elaborator's maps.
         let mut layouts = BTreeMap::new();
         for name in self.env.arities.keys() {
@@ -168,7 +178,11 @@ impl Kernel {
         }
         let (head, args) = entry.context("missing entry application")?.named();
         ensure!(head == "main", "wrong entry function");
-        let packages = call("Packages", [List(keys.iter().cloned().map(Text).collect())]);
+        // Check the actual host input representation, not the prelude alias.
+        let packages = call(
+            "KnownMap",
+            [c("Drv"), List(keys.iter().cloned().map(Text).collect())],
+        );
         let mut supplied = false;
         for arg in args {
             let Pi(mode, i, _, a, b) = ty else {
@@ -374,9 +388,9 @@ impl Kernel {
                 match self.env.nf(&ty).named() {
                     ("Drv", []) if k == "out" => c("Text"),
                     ("Record", [row]) => self.env.field_type(row, k).context("missing field")?,
-                    ("Packages", [keys]) | ("KnownMap", [_, keys]) => {
+                    ("KnownMap", [item, keys]) => {
                         self.prove(&call("Member", [Text(k.clone()), keys.clone()]))?;
-                        self.map_item(&ty)?
+                        item.clone()
                     }
                     _ => bail!("invalid projection {t}"),
                 }
@@ -418,14 +432,6 @@ impl Kernel {
             types.insert(key.clone(), ty);
         }
         Ok(call("Record", [Row(types)]))
-    }
-
-    fn map_item(&self, ty: &Term) -> Checked<Term> {
-        Ok(match self.env.nf(ty).named() {
-            ("Packages", [_]) => c("Drv"),
-            ("KnownMap", [a, _]) => a.clone(),
-            _ => bail!("expected package set or known map"),
-        })
     }
 
     fn primitive(&mut self, n: &str, args: &[Term]) -> Checked<Term> {
@@ -482,7 +488,11 @@ impl Kernel {
             ("#lookup", [r, k]) => {
                 self.check(k, &c("Text"))?;
                 let ty = self.infer(r)?;
-                call("Option", [self.map_item(&ty)?])
+                let ty = self.env.nf(&ty);
+                let ("KnownMap", [item, _]) = ty.named() else {
+                    bail!("expected package set or known map")
+                };
+                call("Option", [item.clone()])
             }
             ("insert", [key, x, r]) => {
                 self.check(key, &c("Text"))?;
@@ -504,9 +514,9 @@ impl Kernel {
                     bail!("expected a record")
                 };
                 match lt.named() {
-                    ("Packages", [keys]) if n == "override" => {
+                    ("KnownMap", [item, keys]) if n == "override" => {
                         for (key, ty) in right {
-                            self.convert(ty, &c("Drv"))?;
+                            self.convert(ty, item)?;
                             self.prove(&call("Member", [Text(key.clone()), keys.clone()]))?;
                         }
                         lt

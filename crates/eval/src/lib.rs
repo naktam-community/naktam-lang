@@ -3,7 +3,7 @@ pub use native::executable;
 
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
-    ItemKind, Pattern,
+    Pattern,
     term::{Id, Term as T},
 };
 use naktam_verify::Verified;
@@ -327,7 +327,7 @@ impl<'p> Machine<'p> {
                     ("fst" | "snd", [Ctor(c, 0, parts)]) if c == "Pair" && parts.len() == 2 => {
                         Ok(parts[usize::from(n == "snd")].clone())
                     }
-                    ("divide", [Nat(a), Nat(b), _]) | ("/", [Nat(a), Nat(b)]) => {
+                    ("/", [Nat(a), Nat(b)]) => {
                         ensure!(*b != BigUint::default(), "division by zero");
                         Ok(Nat(a / b))
                     }
@@ -406,7 +406,6 @@ impl<'p> Machine<'p> {
                             | "linuxX86_64"
                             | "imageChunks"
                             | "listCons"
-                            | "divide"
                             | "foldList"
                             | "foldNat"
                             | "+"
@@ -479,13 +478,11 @@ impl<'p> Machine<'p> {
         self.layouts = verified.layouts().clone();
         self.recursors = verified.recursors().clone();
         let env = Rc::new(Locals::new());
-        for item in &p.items {
-            if let ItemKind::Def(n, _) = &item.kind {
-                let x = self
-                    .bind(&env, &verified.definitions()[n])
-                    .with_context(|| format!("evaluating {n}"))?;
-                self.globals.insert(n.clone(), Rc::new(x));
-            }
+        for (name, body) in verified.ordered_definitions() {
+            let x = self
+                .bind(&env, body)
+                .with_context(|| format!("evaluating {name}"))?;
+            self.globals.insert(name.into(), Rc::new(x));
         }
         if let Some(entry) = verified.entry() {
             let inputs = Rec(Rc::new(
@@ -576,7 +573,6 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
 
 fn known_derivation(program: &Verified, key: &str) -> bool {
     match program.entry_type().map(T::named) {
-        Some(("Packages", [_])) => true,
         Some(("KnownMap", [ty, _])) => ty.named() == ("Drv", &[]),
         Some(("Record", [T::Row(fields)])) => {
             fields.get(key).is_some_and(|ty| ty.named() == ("Drv", &[]))

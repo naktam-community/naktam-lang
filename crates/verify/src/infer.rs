@@ -270,7 +270,6 @@ impl Checker {
             E::Lookup(r, k) => {
                 let (value, ty) = self.judge(r, None)?;
                 let item = match self.nf(&ty).named() {
-                    ("Packages", [_]) => c("Drv"),
                     ("KnownMap", [a, _]) => a.clone(),
                     _ => return Err(self.error(r, "lookup expects a package set or known map")),
                 };
