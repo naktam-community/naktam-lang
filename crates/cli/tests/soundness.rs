@@ -149,6 +149,36 @@ main = 1"#;
 }
 
 #[test]
+fn order_evidence_and_symbolic_successor_equations_agree_with_execution() {
+    let src = r#"plus : (x : Nat) -> (y : Nat) -> x + NatSucc y === NatSucc (x + y)
+plus = x => y => Refl
+times : (x : Nat) -> (y : Nat) -> x * NatSucc y === x * y + x
+times = x => y => Refl
+sub : (x : Nat) -> x - x === 0
+sub = x => Refl
+le : 3 <= 5
+le = evidence
+ge : 5 >= 3
+ge = evidence
+lt : 0 < 123456789012345678901234567890
+lt = evidence
+div : (x : Nat) -> (y : Nat) -> ?{x > 0} -> ?{y > 0} -> Nat
+div = x => y => 120 / ((x + y) * y)
+main = [div 2 3, 2 * NatSucc 3, 2 * 3 + 2, 2 + NatSucc 3, NatSucc (2 + 3), 3 - 3]"#;
+    assert_eq!(eval(src), "[8, 8, 8, 6, 6, 0]");
+    for bad in [
+        src.replace("3 <= 5", "5 <= 3"),
+        src.replace("5 >= 3", "3 >= 5"),
+        src.replace("0 < 123456789012345678901234567890", "1 < 1"),
+        src.replace("div 2 3", "div 2 0"),
+        src.replace("?{y > 0} -> ", ""),
+        src.replace("x * y + x", "x * y + y"),
+    ] {
+        reject(&bad, "cannot establish evidence");
+    }
+}
+
+#[test]
 fn equality_replay_does_not_resize_types_proofs_or_large_families() {
     let src = r#"types : (x : Type) -> (y : Type) -> (z : Type) -> (x === y) -> (z === y) -> x === z
 types = x => y => z => xy => zy => evidence

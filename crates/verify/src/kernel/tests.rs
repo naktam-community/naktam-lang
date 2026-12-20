@@ -340,6 +340,57 @@ pick = p => all => evidence"#,
 }
 
 #[test]
+fn comparison_and_positivity_require_the_checked_order_lemmas() {
+    requires_lemmas(
+        r#"gt : 5 > 2
+gt = evidence
+lt : 2 < 5
+lt = evidence
+ge : (x : Nat) -> x >= 0
+ge = x => evidence
+le : (x : Nat) -> x <= x
+le = x => evidence
+left : (x : Nat) -> (y : Nat) -> (x > 0) -> x + y > 0
+left = x => y => hx => evidence
+right : (x : Nat) -> (y : Nat) -> (y > 0) -> x + y > 0
+right = x => y => hy => evidence
+both : (x : Nat) -> (y : Nat) -> (x > 0) -> (y > 0) -> Nat
+both = x => y => hx => hy => 42 / (x * y)"#,
+        &[
+            "#order.greater",
+            "#order.less",
+            "#order.atLeast",
+            "#order.atMost",
+            "#order.addLeft",
+            "#order.addRight",
+            "#order.product",
+        ],
+    );
+}
+
+#[test]
+fn order_replay_rejects_forged_differences_and_mismatched_premises() {
+    use proof::Proof::*;
+    for bad in [Strict(1u8.into()), NonStrict, Compute] {
+        reject(
+            "main = 12 / 3",
+            |core| {
+                *core.certificates.values_mut().next().unwrap() = bad;
+            },
+            "cannot establish evidence",
+        );
+    }
+    reject(
+        "both : (x : Nat) -> (y : Nat) -> (x > 0) -> (y > 0) -> Nat\nboth = x => y => hx => hy => 42 / (x * y)",
+        |core| {
+            *core.certificates.values_mut().next().unwrap() =
+                Product(Box::new(Local(2)), Box::new(Local(2)));
+        },
+        "cannot establish evidence",
+    );
+}
+
+#[test]
 fn list_replay_checks_each_theorem_domain_and_conclusion() {
     use proof::Proof;
     let mut env = Checker::default();

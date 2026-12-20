@@ -534,7 +534,7 @@ impl Checker {
             _ => (),
         }
     }
-    // Only equality.nk imports this rule. Infer the carrier and endpoints
+    // Only bundled libraries import this rule. Infer the carrier and endpoints
     // from the witness and the target sort from the family, never from a
     // requested conclusion. Replay checks all seven operands independently.
     fn substitution(&mut self, e: &Expr, args: &[&Expr]) -> Result<Judgment> {

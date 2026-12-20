@@ -148,6 +148,24 @@ impl Checker {
             ("+", [Nat(n), x]) if n == &zero => x.clone(),
             ("*", [_, Nat(n)]) | ("*", [Nat(n), _]) if n == &zero => Nat(zero),
             ("*", [x, Nat(n)]) if n == &BigUint::from(1u8) => x.clone(),
+            ("-", [Nat(n), _]) if n == &zero => Nat(zero),
+            ("-", [x, y]) if x == y => Nat(zero),
+            // The defining equations at a symbolic successor. Never expand
+            // a BigUint literal to a chain of successors.
+            ("+", [x, y]) => call(
+                "+",
+                [
+                    call("+", [x.clone(), inductive::successor(y)?.clone()]),
+                    Nat(1u8.into()),
+                ],
+            ),
+            ("*", [x, y]) => call(
+                "+",
+                [
+                    call("*", [x.clone(), inductive::successor(y)?.clone()]),
+                    x.clone(),
+                ],
+            ),
             ("==" | "!=", [a, b]) => c(if equal_values(a, b)? == (op == "==") {
                 "True"
             } else {

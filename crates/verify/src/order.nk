@@ -1,0 +1,50 @@
+-- Strict order means the truncated difference has a predecessor. Match the
+-- difference once, including when its literal representation is very large.
+positive : Nat -> Prop
+positive = \{
+  NatZero => (r : Prop) -> r;
+  NatSucc n => 0 === 0;
+}
+
+Greater : Nat -> Nat -> Prop
+Greater = x => y => positive (x - y)
+
+Less : Nat -> Nat -> Prop
+Less = x => y => Greater y x
+
+AtLeast : Nat -> Nat -> Prop
+AtLeast = x => y => (y - x) === 0
+
+AtMost : Nat -> Nat -> Prop
+AtMost = x => y => AtLeast y x
+
+-- The caller proposes a predecessor, not a trusted comparison result.
+greater : (x : Nat) -> (y : Nat) -> (d : Nat) -> (NatSucc d === (x - y)) -> Greater x y
+greater = x => y => d => h => subst h positive Refl
+
+less : (x : Nat) -> (y : Nat) -> (d : Nat) -> (NatSucc d === (y - x)) -> Less x y
+less = x => y => greater y x
+
+atLeast : (x : Nat) -> (y : Nat) -> ((y - x) === 0) -> AtLeast x y
+atLeast = x => y => h => h
+
+atMost : (x : Nat) -> (y : Nat) -> ((x - y) === 0) -> AtMost x y
+atMost = x => y => atLeast y x
+
+addLeft : (x : Nat) -> (y : Nat) -> Greater x 0 -> Greater (x + y) 0
+addLeft = x => \{
+  NatZero => hx => hx;
+  NatSucc n => hx => Refl;
+}
+
+addRight : (x : Nat) -> (y : Nat) -> Greater y 0 -> Greater (x + y) 0
+addRight = x => \{
+  NatZero => impossible => impossible (Greater x 0);
+  NatSucc n => hy => Refl;
+}
+
+product : (x : Nat) -> (y : Nat) -> Greater x 0 -> Greater y 0 -> Greater (x * y) 0
+product = x => \{
+  NatZero => hx => hy => hy;
+  NatSucc n => hx => hy => addRight (x * n) x hx;
+}

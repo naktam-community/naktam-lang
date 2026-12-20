@@ -1,5 +1,5 @@
-//! Small evidence derivations. Certificates carry no asserted types or terms:
-//! the checker recovers every premise from the goal and the current telescope.
+//! Small evidence derivations. Certificates carry no asserted types. Replay
+//! recovers every premise from the goal and the current telescope.
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,6 +10,8 @@ pub(super) enum Proof {
     Element { local: usize, index: usize },
     All(Vec<Proof>),
     Member(usize),
+    Strict(num_bigint::BigUint),
+    NonStrict,
     AddLeft(Box<Proof>),
     AddRight(Box<Proof>),
     Product(Box<Proof>, Box<Proof>),
@@ -20,12 +22,6 @@ pub(super) enum Proof {
 // Trusted decisions on a normalized goal. No hypotheses or search here.
 pub(super) fn computes(env: &Checker, goal: &Term) -> bool {
     match goal.named() {
-        ("<", [Nat(a), Nat(b)]) => a < b,
-        ("<=", [Nat(a), Nat(b)]) => a <= b,
-        (">", [Nat(a), Nat(b)]) => a > b,
-        (">=", [Nat(a), Nat(b)]) => a >= b,
-        (">=" | "<=", [a, b]) if a == b => true,
-        (">=", [_, Nat(n)]) if *n == Default::default() => true,
         ("Missing", [Row(fs), Text(k)]) => !fs.contains_key(k),
         ("HasField", [Row(fs), Text(k), t]) => fs.get(k).is_some_and(|v| env.defeq(v, t)),
         ("HasField", [row, Text(k), t]) => {
@@ -43,6 +39,7 @@ pub(super) fn computes(env: &Checker, goal: &Term) -> bool {
 enum Arg<'a> {
     Value(&'a Term, Term),
     Fact(Term),
+    Derive(&'a Proof),
 }
 use Arg::*;
 
@@ -57,11 +54,10 @@ fn instantiate(env: &Checker, mut ty: Term, args: &[Arg<'_>]) -> Option<Term> {
         };
         ty = match arg {
             Value(x, a) if env.defeq(a, &domain) => body.subst(i, x),
-            Fact(p)
-                if env.defeq(p, &domain) && !body.any(&|t| matches!(t, Local(j, _) if *j == i)) =>
-            {
-                *body
-            }
+            Value(..) => return None,
+            _ if body.any(&|t| matches!(t, Local(j, _) if *j == i)) => return None,
+            Fact(p) if env.defeq(p, &domain) => *body,
+            Derive(proof) if proof.checks(env, &domain) => *body,
             _ => return None,
         };
     }
@@ -216,14 +212,14 @@ impl<'a> All<'a> {
         env: &Checker,
         name: &str,
         i: usize,
-        head: Option<Term>,
+        head: Option<&Proof>,
         fact: Term,
     ) -> Option<Term> {
         let tail = List(self.xs[i + 1..].to_vec());
         let mut args = Vec::from(self.parameters());
         args.push(Value(&self.xs[i], self.a.clone()));
         args.push(Value(&tail, call("List", [self.a.clone()])));
-        args.extend(head.map(Fact));
+        args.extend(head.map(Derive));
         args.push(Fact(fact));
         apply(env, name, &args)
     }
@@ -234,11 +230,7 @@ impl<'a> All<'a> {
         }
         let mut fact = apply(env, "#list.empty", &self.parameters())?;
         for (i, proof) in proofs.iter().enumerate().rev() {
-            let head = self.p.clone().app(self.xs[i].clone());
-            if !proof.checks(env, &head) {
-                return None;
-            }
-            fact = self.step(env, "#list.prepend", i, Some(head), fact)?;
+            fact = self.step(env, "#list.prepend", i, Some(proof), fact)?;
         }
         Some(fact)
     }
@@ -273,16 +265,31 @@ impl Proof {
             (Self::Member(i), ("Member", [_, List(xs)])) => {
                 member(env, xs, *i).is_some_and(|p| env.defeq(&p, &goal))
             }
-            (_, (">", [x, Nat(n)])) if *n == Default::default() => {
-                let positive = |proof: &Proof, v: &Term| {
-                    proof.checks(env, &call(">", [v.clone(), Nat(n.clone())]))
+            (_, (op, [x, y])) if let Some(intro) = order_intro(op) => {
+                let nat = |n| Value(n, c("Nat"));
+                let result = match (self, x.named()) {
+                    (Self::Strict(d), _) => apply(
+                        env,
+                        intro,
+                        &[nat(x), nat(y), nat(&Nat(d.clone())), Derive(&Proof::Refl)],
+                    ),
+                    (Self::NonStrict, _) => {
+                        apply(env, intro, &[nat(x), nat(y), Derive(&Proof::Refl)])
+                    }
+                    (Self::AddLeft(p), ("+", [a, b])) => {
+                        apply(env, "#order.addLeft", &[nat(a), nat(b), Derive(p)])
+                    }
+                    (Self::AddRight(p), ("+", [a, b])) => {
+                        apply(env, "#order.addRight", &[nat(a), nat(b), Derive(p)])
+                    }
+                    (Self::Product(p, q), ("*", [a, b])) => apply(
+                        env,
+                        "#order.product",
+                        &[nat(a), nat(b), Derive(p), Derive(q)],
+                    ),
+                    _ => None,
                 };
-                match (self, x.named()) {
-                    (Self::AddLeft(p), ("+", [a, _])) => positive(p, a),
-                    (Self::AddRight(p), ("+", [_, b])) => positive(p, b),
-                    (Self::Product(p, q), ("*", [a, b])) => positive(p, a) && positive(q, b),
-                    _ => false,
-                }
+                result.is_some_and(|p| env.defeq(&p, &goal))
             }
             (Self::Tail(proof), ("HasField", [row, Text(k), t])) => {
                 let ("extend", [Text(key), _, rest]) = row.named() else {

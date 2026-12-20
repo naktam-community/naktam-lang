@@ -62,6 +62,21 @@ fn library() -> anyhow::Result<Program> {
 
 static LIBRARY: LazyLock<Program> = LazyLock::new(|| library().expect("bundled prelude"));
 
+// Predicate name, infix spelling in core and source, introduction theorem.
+const ORDER: [(&str, &str, &str); 4] = [
+    ("Greater", ">", "#order.greater"),
+    ("Less", "<", "#order.less"),
+    ("AtLeast", ">=", "#order.atLeast"),
+    ("AtMost", "<=", "#order.atMost"),
+];
+
+fn order_intro(name: &str) -> Option<&'static str> {
+    ORDER
+        .into_iter()
+        .find(|(_, op, _)| *op == name)
+        .map(|(_, _, intro)| intro)
+}
+
 // Don't elaborate and recheck the bundled library on every editor change.
 // Each pass still gets its own fresh-ID counter and isolated solver state.
 thread_local! {
@@ -303,6 +318,8 @@ impl Checker {
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );
         self.assume(&host::BUILD.inspection);
+        self.order()
+            .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
         self.list_proofs()
             .unwrap_or_else(|e| panic!("invalid bundled list proofs: {e:#}"));
         *self = self
@@ -419,6 +436,25 @@ impl Checker {
         );
         Ok(())
     }
+    fn order(&mut self) -> anyhow::Result<()> {
+        use naktam_elab::resolve::{Resolver, declarations};
+        let mut file = naktam_syntax::parse(include_str!("order.nk"))?;
+        let mut names = declarations(&file, Some("#order"));
+        names.insert("subst".into(), "#subst".into());
+        for (name, op, _) in ORDER {
+            names.insert(name.into(), op.into());
+        }
+        Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
+        self.seal(&naktam_elab::elaborate(&file, vec![])?)?;
+        let binary = arrow(c("Nat"), arrow(c("Nat"), c("Prop")));
+        for (_, op, _) in ORDER {
+            anyhow::ensure!(
+                self.defeq(&self.globals[op].ty, &binary),
+                "invalid {op} interface"
+            );
+        }
+        Ok(())
+    }
     fn lemmas(&mut self) -> anyhow::Result<()> {
         let checked = self.seal(&bundled(include_str!("lemmas.nk"))?)?;
         // Open the checked proofs on distinct markers so substitution stays
@@ -443,8 +479,8 @@ impl Checker {
             let ty = &checked.signatures[name];
             let sort = interface.opaque(name, ty)?;
             anyhow::ensure!(
-                sort == c("Prop") || matches!(name.as_str(), "All" | "Member"),
-                "{name} is not a proof"
+                sort == c("Prop") || inductive::peel(ty.clone()).1 == c("Prop"),
+                "{name} is not a proof or predicate"
             );
             self.global(name, ty.clone(), None);
         }
@@ -618,7 +654,7 @@ pub fn prelude_names() -> Vec<String> {
     PRELUDE.with(|p| {
         p.globals
             .keys()
-            .filter(|n| !n.starts_with('#'))
+            .filter(|n| !n.starts_with('#') && order_intro(n).is_none())
             .cloned()
             .chain(SPECIAL.iter().map(|s| s.to_string()))
             .collect()

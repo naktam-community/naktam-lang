@@ -61,6 +61,23 @@ This compact application checker trusts inversion of the checked predicate
 interfaces for types of normalized arguments, not an asserted type from search.
 An erased proof can fill only a binder unused by the rest of the telescope.
 
+### Natural order
+
+The four infix relations are [sealed predicates](src/order.nk) of type
+`Nat -> Nat -> Prop`. Strict order matches on the truncated difference:
+zero gives falsity and a successor gives a reflexive equality. Non-strict
+order requires a zero difference in the opposite direction. For `5 > 2`
+search proposes `2`; the introduction theorem requires `NatSucc 2 === 5 - 2`.
+Replay checks that equality by conversion. It never accepts a comparison
+result from search. Positive sums and products use checked proofs by cases,
+with subproofs checked against the actual theorem domains.
+
+The arithmetic dependency has not disappeared: the normalizer computes on
+compact integers, reduces `0 - x` and `x - x`, and implements right-successor
+equations for addition and multiplication. Those equations and agreement
+with the evaluator remain trusted. The division primitive requires evidence
+of `n > 0` for its denominator.
+
 ## Inductive declarations
 
 The [elaborator](src/inductive.rs) generates eliminators. The
@@ -113,7 +130,7 @@ There is no pair-specific rule for checking, reduction or evaluation.
 
 ### Equality elimination
 
-[The equality library](src/equality.nk) alone imports `subst`. The core
+[The equality library](src/equality.nk) and the order proofs import `subst`. The core
 rule checks a carrier `A` (a small type or `Type` itself), `x, y : A`, a
 sort `S` (`Type` or `Prop`), `P : A -> S`, a witness of `x === y` and a
 payload of type `P x`. The result has type `P y`. Conversion reduces this
@@ -188,7 +205,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
-| [Evidence rules](src/proof.rs) | Reflexivity, assumptions, natural order and positivity, `Missing`, `HasField`, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
+| [Evidence rules](src/proof.rs) | Reflexivity, assumptions, `Missing`, `HasField`, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

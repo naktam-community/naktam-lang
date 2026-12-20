@@ -32,9 +32,10 @@ fn declarations(p: &Program) -> Result<()> {
         };
         for n in std::iter::once(name).chain(fields.iter().map(|(k, _)| k)) {
             // Qualified names are used by the linker and private libraries.
-            // Unqualified operators and internal markers are not globals.
+            // Only the checked order predicates have operator names.
             if special(n)
                 || (!n.contains('.')
+                    && order_intro(n).is_none()
                     && !n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             {
                 return Err(error("reserved core name", n));
@@ -553,17 +554,13 @@ impl Kernel {
                 self.check(y, &a)?;
                 c("Bool")
             }
-            ("+" | "-" | "*" | "/" | "<" | "<=" | ">" | ">=", [x, y]) => {
+            ("+" | "-" | "*" | "/", [x, y]) => {
                 self.check(x, &c("Nat"))?;
                 self.check(y, &c("Nat"))?;
                 if n == "/" {
                     self.prove(&call(">", [y.clone(), Nat(0u8.into())]), guards)?;
                 }
-                c(if matches!(n, "+" | "-" | "*" | "/") {
-                    "Nat"
-                } else {
-                    "Prop"
-                })
+                c("Nat")
             }
             ("#concat", xs) => {
                 for x in xs {

@@ -183,6 +183,19 @@ impl Checker {
         if proof::computes(self, &goal) {
             return Some(Proof::Compute);
         }
+        // A comparison proposes a witness for a checked order lemma. None
+        // of these BigUint decisions is used by replay to establish a goal.
+        match goal.named() {
+            (">", [Nat(a), Nat(b)]) | ("<", [Nat(b), Nat(a)]) if a > b => {
+                return Some(Proof::Strict(a - b - 1u8));
+            }
+            (">=", [Nat(a), Nat(b)]) | ("<=", [Nat(b), Nat(a)]) if a >= b => {
+                return Some(Proof::NonStrict);
+            }
+            (">=" | "<=", [a, b]) if a == b => return Some(Proof::NonStrict),
+            (">=", [_, Nat(n)]) if *n == Default::default() => return Some(Proof::NonStrict),
+            _ => (),
+        }
         if let ("Member", [key, List(keys)]) = goal.named()
             && let Some(i) = keys.iter().position(|k| k == key)
         {

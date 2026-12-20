@@ -385,7 +385,7 @@ impl Checker {
     }
 }
 
-fn successor(v: &Term) -> Option<&Term> {
+pub(super) fn successor(v: &Term) -> Option<&Term> {
     match v.named() {
         ("+", [x, Nat(n)]) if *n == 1u8.into() => Some(x),
         _ => None,
