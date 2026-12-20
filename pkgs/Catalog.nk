@@ -25,7 +25,7 @@ tree = {
     "tree", "unix", "util", "xml", "strverscmp"];
   exe = C.link cc (Path.executable Path.work "tree") (compile "color") rest [];
   man = Path.dir (Path.dir (Path.dir Path.output "share") "man") "man1";
-  S.native Src.tree exe [Native.Manual {
+  S.native (S.nativeSource Src.tree) exe [Native.Manual {
     source = Path.file (Path.dir Path.work "doc") "tree.1",
     destination = Path.file man "tree.1",
   }]

@@ -58,7 +58,7 @@ def compare_sources(direct, upstream, pins):
     if set(inputs[runner]['inputs']['drvs']) != bootstrap:
         raise SystemExit('unexpected runner bootstrap inputs')
     tools = inputs[runner]['args'][4:]
-    expected_tools = {'cc', 'gcc', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz', 'bzip2'}
+    expected_tools = {'cc', 'gcc', 'ar', 'mkdir', 'strip', 'patchelf', 'cmp', 'tar', 'gzip', 'xz'}
     if len(tools) != len(expected_tools) or set(tools) != expected_tools:
         raise SystemExit(f'unexpected native tool manifest: {tools}')
     for name in ('tree', 'zlib', 'libogg', 'xxhash', 'libdeflate'):

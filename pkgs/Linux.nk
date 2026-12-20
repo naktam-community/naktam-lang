@@ -5,7 +5,7 @@
 -- This is the entire search path for native builds, not the bootstrap PATH.
 -- Include indirect helpers (PIC directories and tar's compression programs).
 host = T.Linux T.X86_64
-tools = ["cc", "gcc", "ar", "mkdir", "strip", "patchelf", "cmp", "tar", "gzip", "xz", "bzip2"]
+tools = ["cc", "gcc", "ar", "mkdir", "strip", "patchelf", "cmp", "tar", "gzip", "xz"]
 kit = TC.kit host tools
 
 -- These markers select the host wrapper flags on the pinned GNU toolchain.
@@ -27,6 +27,5 @@ environment = (policy : TC.Hardening) => (runner : Runner.Runner (T.Linux T.X86_
   host = host, tools = tools, kit = kit, environment = environment TC.hardened,
   cc = TC.compiler kit TC.CC, gcc = TC.compiler kit TC.GCC, ar = TC.archiver kit TC.Ar,
   strip = TC.resolve kit TC.Strip, patchelf = TC.resolve kit TC.PatchElf,
-  cmp = TC.resolve kit TC.Compare, tar = TC.resolve kit TC.Tar, gzip = TC.resolve kit TC.Gzip,
-  xz = TC.resolve kit TC.Xz, bzip2 = TC.resolve kit TC.Bzip2,
+  cmp = TC.resolve kit TC.Compare, gzip = TC.resolve kit TC.Gzip,
 }

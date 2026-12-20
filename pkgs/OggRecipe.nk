@@ -65,7 +65,7 @@ selfTest = stem => {
 headers = ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"]
 plan : S.LibraryPlan "libogg" "ogg" headers Lib.Shared
 plan = {
-  src = Src.libogg, api = S.interface "ogg" headers, headerRoot = include,
+  src = S.nativeSource Src.libogg, api = S.interface "ogg" headers, headerRoot = include,
   -- libtool current:revision:age = 8:6:8, independent of the source version.
   abi = "0", binaryVersion = version => "0.8.6",
   suites = [], products = Lib.Dynamic cc Lib.defaults objects, files = files, exports = [metadata], configure = configure,

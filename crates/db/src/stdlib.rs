@@ -27,6 +27,7 @@ macro_rules! modules {
 
 modules!(
     "Action",
+    "Archive",
     "Bool",
     "Build",
     "C",

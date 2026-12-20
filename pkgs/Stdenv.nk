@@ -1,5 +1,5 @@
 !{
-  Linux = "Linux.nk",
+  Linux = "Linux.nk", Tar = "Std/Archive.nk",
   Export = "CMakeExport.nk", A = "Std/Action.nk", Runner = "Runner.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
@@ -21,19 +21,24 @@ LibraryInput ::= { Link : {name : Text} -> Artifact Library name -> LibraryInput
 libPath : LibraryInput -> Text
 libPath = \{ Link lib => (output lib).out; }
 
-Archive ::= {
-  TarGz : Archive;
-  TarXz : Archive;
-  TarBz2 : Archive;
-  TarLz : Artifact Program "lzip" -> Archive;
-}
+Archive : Type
+Archive = Tar.Tar (Artifact Program "lzip")
 
-suffix : Archive -> Text
-suffix = \{ TarGz => "tar.gz"; TarXz => "tar.xz"; TarBz2 => "tar.bz2"; TarLz tool => "tar.lz"; }
+tarGz : Archive
+tarGz = Tar.Gzip
+
+tarXz : Archive
+tarXz = Tar.Xz
+
+tarBz2 : Archive
+tarBz2 = Tar.Bzip2
+
+tarLz : Artifact Program "lzip" -> Archive
+tarLz = tool => Tar.Lzip tool
 
 unpack : Archive -> { tool : Text, command : Text }
 unpack = \{
-  TarLz tool => { tool = (output tool).out, command = "tar --lzip -xf \"$curSrc\"" };
+  Tar.Lzip tool => { tool = (output tool).out, command = "tar --lzip -xf \"$curSrc\"" };
   _ => { tool = "", command = "" };
 }
 
@@ -51,7 +56,7 @@ release = \{ Pinned src => src; }
 namedSource : (role : Role) -> (name : Text) -> Text -> Text -> Archive
             -> (Text -> Text) -> Text -> Source role name
 namedSource = role => name => stem => version => archive => locate => sha256 => {
-  ext = suffix archive;
+  ext = Tar.suffix archive;
   file = "${stem}-${version}.${ext}";
   Pinned { version = version, file = file, archive = archive, url = locate file, sha256 = sha256 }
 }
@@ -108,39 +113,48 @@ inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) =>
     version = src.version, unpackCmd = decoder.command, nativeBuildInputs = decoder.tool }
 }
 
--- The native tarballs have a single top-level directory. Resolve the decoder
--- here so no stdenv setup hook or unpack command string reaches the runner.
-extract : Archive -> Text -> A.Action
-extract = archive => src => {
-  compression = (\{
-    TarGz => ["--gzip"]; TarXz => ["--xz"]; TarBz2 => ["--bzip2"];
-    TarLz tool => ["--use-compress-program=${(output tool).out}/bin/lzip"];
-  }) archive;
-  A.run (Process.command Linux.tar (L.append compression
-    ["--extract", "--strip-components=1", "--mode=+w", "--warning=no-timestamp", "--file", src]))
+lzip : Artifact Program "lzip" -> Path.Path Path.Store Path.Executable
+lzip = tool => Path.bin (Path.store (output tool)) "lzip"
+
+-- Discharge decoder requirements when selecting the source. Carry the
+-- extraction function with that source, but only fetch it at build time.
+NativeSource : Role -> Text -> Type
+NativeSource role name ::= {
+  Prepared : Release -> (Path.Path Path.Store Path.File -> Process.Command Path.Search) -> NativeSource role name;
 }
 
-nativeBuild : Runner.Runner Native.host Linux.tools -> Text -> Release -> Task.Plan A.Action -> Drv
-nativeBuild = runner => name => src => steps => {
+nativeSource : {role : Role} -> {name : Text} -> (source : Source role name)
+             -> ?{Requires (Tar.needs (release source).archive) Linux.tools} -> NativeSource role name
+nativeSource = source => {
+  src = release source;
+  Prepared src (Tar.extract Linux.kit src.archive lzip Tar.SingleRoot)
+}
+
+version : {role : Role} -> {name : Text} -> NativeSource role name -> Text
+version = \{ Prepared src _ => src.version; }
+
+nativeBuild : Runner.Runner Native.host Linux.tools -> {role : Role} -> {name : Text}
+            -> NativeSource role name -> Task.Plan A.Action -> Drv
+nativeBuild = runner => \{ Prepared src extract => steps => {
   file = B.fetchurl src.file src.url src.sha256;
   env = merge (Linux.environment runner name) {
     src = file.out, pname = name, version = src.version,
   };
-  plan = L.append (Task.serial [extract src.archive file.out]) steps;
+  plan = L.append (Task.serial [A.run (extract (Path.storeFile file))]) steps;
   recipe = B.process (T.system Native.host) "${name}-${src.version}" (Runner.prepare runner plan);
   package (B.withEnv env recipe)
-}
+}; }
 
 NativePlan : Text -> Type
 NativePlan = name => {
-  src : Source Program name, executable : C.Executable Native.host, files : List Native.Resource,
+  src : NativeSource Program name, executable : C.Executable Native.host, files : List Native.Resource,
 }
 
-native : {name : Text} -> Source Program name -> C.Executable Native.host -> List Native.Resource -> NativePlan name
+native : {name : Text} -> NativeSource Program name -> C.Executable Native.host -> List Native.Resource -> NativePlan name
 native = src => exe => files => { src = src, executable = exe, files = files }
 
 buildNative : Runner.Runner Native.host Linux.tools -> {name : Text} -> NativePlan name -> Artifact Program name
-buildNative = engine => spec => Built (nativeBuild engine name (release spec.src)
+buildNative = engine => spec => Built (nativeBuild engine spec.src
   (Native.schedule name spec.executable spec.files))
 
 -- These indices drive installation as well as type checking. One interface
@@ -153,7 +167,7 @@ interface = stem => headers => Exports
 
 LibraryPlan : Text -> Text -> List Text -> Lib.Linkage -> Type
 LibraryPlan = name => stem => headers => kind => {
-  src : Source Library name, api : Interface stem headers, abi : Text,
+  src : NativeSource Library name, api : Interface stem headers, abi : Text,
   binaryVersion : Text -> Text, headerRoot : Path.Path Path.Work Path.Directory,
   suites : List (Native.Suite kind),
   products : Lib.Plan Native.host kind, files : List Native.Resource,
@@ -195,18 +209,18 @@ sharedLibrary = pkg => installedFile Lib.linkName pkg
 buildLibrary : Runner.Runner Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
              -> LibraryPlan name stem headers kind -> Installed name stem headers kind
 buildLibrary = engine => spec => {
-  src = release spec.src;
-  names = Lib.layout stem spec.abi (spec.binaryVersion src.version);
+  v = version spec.src;
+  names = Lib.layout stem spec.abi (spec.binaryVersion v);
   include = Path.dir Path.output "include";
   installHeader = file => A.Install (Path.file spec.headerRoot file) (Path.file include file);
-  edits = L.append (spec.configure src.version) (L.map Export.configure spec.exports);
-  resources = L.append spec.files (L.concat (L.map (Export.files src.version names) spec.exports));
+  edits = L.append (spec.configure v) (L.map Export.configure spec.exports);
+  resources = L.append spec.files (L.concat (L.map (Export.files v names) spec.exports));
   configure = L.map A.Rewrite edits;
   install = L.concat [Native.installLibraries kind names, L.map installHeader headers,
     L.concat (L.map Native.installResource resources)];
   steps = L.concat [Task.serial configure, Task.map A.run (Lib.schedule names spec.products), Task.serial install,
     L.concat (L.map (Native.programs names) spec.suites), Task.serial (spec.check names)];
-  Provided (Built (nativeBuild engine name src steps))
+  Provided (Built (nativeBuild engine spec.src steps))
 }
 
 build : NativeTools -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
@@ -232,12 +246,13 @@ build = tools => spec => {
 
 {
   Program = Program, Library = Library, Artifact = Artifact, Link = Link, output = output,
-  TarGz = TarGz, TarXz = TarXz, TarBz2 = TarBz2, TarLz = TarLz,
+  TarGz = tarGz, TarXz = tarXz, TarBz2 = tarBz2, TarLz = tarLz,
   Source = Source, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
   Interface = Interface, interface = interface, header = header,
   LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
   staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
+  NativeSource = NativeSource, nativeSource = nativeSource,
   NativePlan = NativePlan, native = native, buildNative = buildNative,
   runner = runner, NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,

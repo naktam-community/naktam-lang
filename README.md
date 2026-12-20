@@ -177,6 +177,8 @@ main = {
 
 [Linux.nk](pkgs/Linux.nk) declares the manifest, compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the single `PATH` directory are explicit in each native derivation; the runner reads no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
 
+[Std.Archive](Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest; a `.tar.bz2` source would fail that check because only the generic builds use bzip2. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have just three nodes (runner, archive and build).
+
 The runner validates instruction framing before starting work, applies literal substitutions in order, and launches processes without interpreting shell strings. It rejects `..` and existing symlink components in built-in file operations. This is not a security boundary: recipes and tools are trusted, filesystem checks can race, and external tools (including compiler wrappers) may themselves use a shell. Nix still provides build isolation. See [tests/actions.nk](tests/actions.nk) and [tests/runner.py](tests/runner.py) for failure and concurrency tests.
 
 ### Scheduling independent work
@@ -340,7 +342,8 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.C](Std/C.nk) | `compiler`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
-| [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
+| [Std.Path](Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
+| [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
 | [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `Publish`, `Write`, `Directory`, `Symlink`, `Alias`, `arguments` |
 | [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |

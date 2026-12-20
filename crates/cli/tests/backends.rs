@@ -357,6 +357,12 @@ fn entire_catalog_needs_only_bash_and_stdenv() {
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(full["nodes"].as_array().unwrap().len(), 27);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 14);
+    for entry in ["tree.nk", "zlib.nk"] {
+        let selected = graph(entry, &["bash", "stdenv"]);
+        let graph: serde_json::Value = serde_json::from_slice(&selected.stdout).unwrap();
+        // Importing the catalog must not force unrelated sources.
+        assert_eq!(graph["nodes"].as_array().unwrap().len(), 3);
+    }
     assert_eq!(graph("base.nk", &["bash", "stdenv"]).stdout, result.stdout);
     for only in ["bash", "stdenv"] {
         let result = graph("main.nk", &[only]);
@@ -413,6 +419,10 @@ main = inputs => {
         ),
         ("override C.tree { executable = arm }", "AArch64"),
         ("S.native C.zlib.src C.tree.executable []", "Stdenv.Program"),
+        (
+            "S.nativeSource (C.gnum4 tools.bash).src",
+            r#"Requires ["bzip2"]"#,
+        ),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
         ("C.libpng ogg", r#"Installed "zlib" "z""#),
         ("C.libdeflate (S.artifact z)", r#"Installed "zlib" "z""#),

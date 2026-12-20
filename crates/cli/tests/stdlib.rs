@@ -501,3 +501,27 @@ main = TC.nixHardening (override TC.hardened {{ bindNow = False, fortify = TC.{l
         );
     }
 }
+
+#[test]
+fn archives_require_tar_and_only_the_selected_decoder() {
+    let src = |tools: &str, format: &str, extra: &str| {
+        format!(
+            r#"!{{ Ar = "Std/Archive.nk", T = "Std/Platform.nk", TC = "Std/Toolchain.nk", P = "Std/Path.nk" }}
+kit = TC.kit (T.Linux T.X86_64) [{tools}]
+plan = (exe : P.Path P.Store P.Executable) => {{
+  format : Ar.Tar (P.Path P.Store P.Executable) = {format};
+  Ar.extract kit format (tool => tool) Ar.SingleRoot {extra}
+}}
+main = True"#
+        )
+    };
+    let tools = r#""tar", "xz""#;
+    check(&src(tools, "Ar.Xz", "")).unwrap();
+    check(&src(r#""tar""#, "Ar.Lzip exe", "")).unwrap();
+    reject(&src(tools, "Ar.Gzip", ""), r#"Requires ["gzip"]"#);
+    reject(&src(r#""xz""#, "Ar.Xz", ""), r#"Member "tar""#);
+    reject(
+        &src(tools, "Ar.Xz", r#"(P.file P.work "src")"#),
+        "Type mismatch",
+    );
+}

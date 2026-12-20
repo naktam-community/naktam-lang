@@ -52,7 +52,7 @@ files = {
 headers = ["xxhash.h", "xxh3.h"]
 plan : S.LibraryPlan "xxhash" "xxhash" headers Lib.Shared
 plan = {
-  src = Src.xxhash, api = S.interface "xxhash" headers, headerRoot = P.work,
+  src = S.nativeSource Src.xxhash, api = S.interface "xxhash" headers, headerRoot = P.work,
   abi = "0", binaryVersion = version => version,
   products = Lib.Dynamic cc Lib.defaults objects, suites = [suite], files = files,
   exports = [metadata], configure = configure,
