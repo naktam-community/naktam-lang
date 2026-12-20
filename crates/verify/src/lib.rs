@@ -359,7 +359,6 @@ impl Checker {
         );
         self.assume(&records::ROWS.operations);
         self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"));
-        self.assume(&host::BUILD.inspection);
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
         self.list_proofs()

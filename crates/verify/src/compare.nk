@@ -3,6 +3,10 @@
 nat : Nat -> Nat -> Bool
 nat = x => y => \{ NatZero => True; NatSucc n => False; } ((x - y) + (y - x))
 
+-- A proper prefix matches in one direction only.
+text : (Text -> Text -> Bool) -> Text -> Text -> Bool
+text = prefix => x => y => \{ False => False; True => prefix y x; } (prefix x y)
+
 not : Bool -> Bool
 not = \{ True => False; False => True; }
 

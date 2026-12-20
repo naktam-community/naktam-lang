@@ -4,7 +4,6 @@ use super::*;
 use naktam_syntax::File;
 
 pub(super) struct Interface {
-    pub inspection: File,
     pub policy: File,
     pub operations: File,
 }
@@ -14,7 +13,6 @@ pub(super) struct Interface {
 fn build_files() -> anyhow::Result<Interface> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut files = [
-        naktam_syntax::parse(include_str!("inspect.nk"))?,
         naktam_syntax::parse(include_str!("build.nk"))?,
         naktam_syntax::parse(include_str!("host.nk"))?,
     ];
@@ -25,16 +23,13 @@ fn build_files() -> anyhow::Result<Interface> {
     for n in ["schemaOf", "schemaKeys"] {
         names.insert(n.into(), format!("#row.{n}"));
     }
+    names.insert("hasPrefix".into(), "#cmp.hasPrefix".into());
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
     for file in &mut files {
         resolver.items(file)?;
     }
-    let [inspection, policy, operations] = files;
-    Ok(Interface {
-        inspection,
-        policy,
-        operations,
-    })
+    let [policy, operations] = files;
+    Ok(Interface { policy, operations })
 }
 pub(super) static BUILD: LazyLock<Interface> =
     LazyLock::new(|| build_files().expect("bundled build interface"));

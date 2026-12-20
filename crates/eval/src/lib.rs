@@ -10,6 +10,7 @@ use naktam_verify::{Elimination, Verified};
 use num_bigint::BigUint;
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     rc::Rc,
@@ -77,14 +78,23 @@ impl<'p> Value<'p> {
         }
     }
     fn plain(&self) -> Result<String> {
+        Ok(self.plain_str()?.into_owned())
+    }
+    // Borrow literals for prefix tests. When flattening interpolations,
+    // reject output references anywhere, even beyond the requested prefix.
+    fn plain_str(&self) -> Result<Cow<'_, str>> {
+        let parts = self.text()?;
+        if let [Part::Literal(s)] = parts.as_slice() {
+            return Ok(Cow::Borrowed(s));
+        }
         let mut out = String::new();
-        for part in self.text()? {
+        for part in parts {
             let Part::Literal(s) = part else {
                 bail!("expected context-free text")
             };
             out += s
         }
-        Ok(out)
+        Ok(Cow::Owned(out))
     }
     fn show(&self) -> String {
         match self {
@@ -400,7 +410,9 @@ impl<'p> Machine<'p> {
                     (op, [Nat(a), Nat(b)]) if let Some(v) = compact::calculate(op, a, b) => {
                         Ok(Nat(v))
                     }
-                    ("#cmp.text", [a, b]) => Ok(boolean(a.plain()? == b.plain()?)),
+                    ("#cmp.hasPrefix", [prefix, value]) => Ok(boolean(
+                        value.plain_str()?.starts_with(prefix.plain_str()?.as_ref()),
+                    )),
                     (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
                         let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
                             let partial = self.apply(compare.clone(), x.clone())?;
@@ -474,7 +486,7 @@ impl<'p> Machine<'p> {
                             | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"
-                            | "#cmp.text"
+                            | "#cmp.hasPrefix"
                             | "#cmp.concat"
                             | "#map.probe"
                             | "#map.replace"

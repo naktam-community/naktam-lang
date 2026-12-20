@@ -227,7 +227,11 @@ impl Checker {
             // An erased witness can be evidence from local hypotheses. Only
             // matching endpoints justify computation during conversion.
             ("#subst", [_, x, y, _, _, _, v]) if self.same_nf(x, y, depth, fuel) => v.clone(),
-            ("#cmp.text", [Text(x), Text(y)]) => c(if x == y { "True" } else { "False" }),
+            ("#cmp.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
+                "True"
+            } else {
+                "False"
+            }),
             ("#cmp.concat", [List(xs)]) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
                 xs.iter()
                     .filter_map(|x| {
@@ -241,11 +245,6 @@ impl Checker {
             ),
             ("#row.schemaKeys", [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
             ("#row.select", [s, Text(source), Text(target)]) => select_field(s, source, target)?,
-            ("#nix.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
-                "True"
-            } else {
-                "False"
-            }),
             ("#row.copy", [_, Text(source), Text(target), Record(fs)]) => {
                 Record(compact::select(fs, source, target))
             }

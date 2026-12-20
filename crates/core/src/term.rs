@@ -180,7 +180,8 @@ impl Term {
     }
     fn comparison(&self) -> Option<(&Term, &Term)> {
         match self.named() {
-            ("#cmp.nat" | "#cmp.text" | "#cmp.bool", [x, y])
+            ("#cmp.nat" | "#cmp.bool", [x, y])
+            | ("#cmp.text", [_, x, y])
             | ("#cmp.option" | "#cmp.list", [_, _, x, y]) => Some((x, y)),
             _ => None,
         }

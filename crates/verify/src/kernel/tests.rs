@@ -45,7 +45,7 @@ fn checks_inserted_arguments_before_computing_the_result() {
 
 #[test]
 fn comparison_and_interpolation_require_typed_applications() {
-    for op in ["==", "!=", "#concat"] {
+    for op in ["==", "!=", "#concat", "#nix.hasPrefix"] {
         replace(
             "main = True",
             call(op, [c("True"), c("True")]),
@@ -56,7 +56,12 @@ fn comparison_and_interpolation_require_typed_applications() {
         "main = True",
         call(
             "#cmp.list",
-            [c("Nat"), c("#cmp.text"), List(vec![]), List(vec![])],
+            [
+                c("Nat"),
+                c("#cmp.text").app(c("#cmp.hasPrefix")),
+                List(vec![]),
+                List(vec![]),
+            ],
         ),
         "expected Nat",
     );
@@ -66,10 +71,35 @@ fn comparison_and_interpolation_require_typed_applications() {
         "expected Nat",
     );
     replace(
+        "main = True",
+        call(
+            "#cmp.text",
+            [c("#cmp.nat"), Text("a".into()), Text("a".into())],
+        ),
+        "expected Text",
+    );
+    replace(
         "main = \"ok\"",
         call("#cmp.concat", [List(vec![Text("ok".into()), c("True")])]),
         "expected Text",
     );
+}
+
+#[test]
+fn text_comparison_uses_the_checked_body_and_supplied_prefix_test() {
+    let mut env = Checker::default();
+    env.prelude();
+    let compare = |prefix| call("#cmp.text", [prefix, Text("a".into()), Text("ab".into())]);
+    let different = compare(c("#cmp.hasPrefix"));
+    assert_eq!(env.nf(&different), c("False"));
+    let always = Lam(
+        env.id(),
+        "x".into(),
+        Box::new(Lam(env.id(), "y".into(), Box::new(c("True")))),
+    );
+    assert_eq!(env.nf(&compare(always)), c("True"));
+    env.defs.remove("#cmp.text").unwrap();
+    assert_eq!(env.nf(&different), different);
 }
 
 #[test]

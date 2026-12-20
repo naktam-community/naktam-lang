@@ -704,7 +704,7 @@ impl Checker {
 fn comparison(ty: &Term) -> Option<Term> {
     Some(match ty.named() {
         ("Nat", []) => c("#cmp.nat"),
-        ("Text", []) => c("#cmp.text"),
+        ("Text", []) => c("#cmp.text").app(c("#cmp.hasPrefix")),
         ("Bool", []) => c("#cmp.bool"),
         ("List", [a]) => call("#cmp.list", [a.clone(), comparison(a)?]),
         ("Option", [a]) => call("#cmp.option", [a.clone(), comparison(a)?]),

@@ -1,2 +1,0 @@
--- Private conversion operations used only by the build policy.
-hasPrefix : Text -> Text -> Bool

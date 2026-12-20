@@ -627,6 +627,11 @@ main = { a = plain, b = fixed, c = withEnv, d = both }"#;
         );
         assert!(!err.contains("#nix"), "{err}");
     }
+    // Only the double underscore rule is a prefix ban. The other reserved
+    // names must match exactly, in both directions.
+    for key in ["_internal", "more__", "nameSuffix", "nam"] {
+        checked(&src.replace("EXTRA", key)).unwrap();
+    }
     for bad in [
         src.replace("EXTRA = \"ok\"", "EXTRA = 1"),
         src.replace("env = vars", "env = True"),

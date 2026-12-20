@@ -163,6 +163,23 @@ fn computational_equality_agrees_with_evaluation_on_nested_values() {
 }
 
 #[test]
+fn text_comparison_distinguishes_proper_prefixes_and_preserves_context() {
+    let src = r#"suffix = "🍵"
+cases = ["" == "", "" == "a", "a" == "", "a" == "ab", "ab" == "a",
+         "tea${suffix}" == "tea🍵", "🍵x" != "🍵y"]
+ok : cases === [True, False, False, False, False, True, True]
+ok = Refl
+main = cases"#;
+    assert_eq!(eval(src), "[True, False, False, False, False, True, True]");
+    for comparison in [r#""" == p.cc.out"#, r#""a${p.cc.out}" == "b""#] {
+        let src = format!("main = p => {comparison}");
+        let v = verify(naktam_db::compile(src, vec!["cc".into()]).unwrap()).unwrap();
+        let err = naktam_eval::evaluate(&v).unwrap_err();
+        assert!(format!("{err:#}").contains("context-free text"), "{err:#}");
+    }
+}
+
+#[test]
 fn natural_comparison_uses_both_truncated_differences() {
     let src = r"same : (n : Nat) -> (n == n) === True
 same = n => Refl

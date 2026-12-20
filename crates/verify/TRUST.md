@@ -319,7 +319,7 @@ implementations on examples; the optimizations are not formally verified.
 ### Boolean comparison and text
 
 The elaborator chooses a comparator from the synthesized operand type.
-`Nat`, `Bool`, `Option`, `List` and negation use [checked definitions](src/compare.nk).
+`Nat`, `Text`, `Bool`, `Option`, `List` and negation use [checked definitions](src/compare.nk).
 Natural equality tests whether `(x - y) + (y - x)` is zero. This uses the
 trusted compact arithmetic operations and one ordinary match, not a separate
 comparison primitive. In particular `n == n` now reduces to `True` even for
@@ -339,10 +339,13 @@ and this shortcut are trusted. A changed body falls back to ordinary
 recursion. Tests compare the loop with an unoptimized copy, not just with
 the other consumer of the same loop.
 
-The [scalar operations](src/scalars.nk) compare plain text and concatenate
-a `List Text`. Interpolation is one such application.
+The remaining [scalar operations](src/scalars.nk) test a prefix and concatenate
+a `List Text`. The text comparator takes the prefix test as an argument and
+checks both directions: a proper prefix is not equality. The build policy
+uses the same observation for its `__` rule. Interpolation is a concatenation.
 Conversion only flattens literals. Execution preserves store references in
-concatenation and rejects comparison of contextual text.
+concatenation and rejects comparison of contextual text, even when a literal
+part alone could decide the prefix test.
 
 ## Known maps and host erasure
 
@@ -387,8 +390,8 @@ The private [node operation](src/host.nk) requires two `All` proofs over keys
 computed from `s`: each field must contain `Text`, and each key must satisfy
 `allowed`. The caller cannot supply a different key list. Replay checks the
 schema, both certificates and the request as an ordinary application. Private
-operations compute [schema keys](src/rows.nk) and [text prefixes](src/inspect.nk)
-during conversion; they are not runtime user functions. `.out` on a
+operations compute [schema keys](src/rows.nk) and [text prefixes](src/scalars.nk)
+during conversion; neither is a public function. `.out` on a
 derivation elaborates to the private output operation.
 
 The kernel checks that primitive and host signatures are closed, well-formed

@@ -1,3 +1,4 @@
 -- Contextual text is concatenated without flattening store references.
 concat : List Text -> Text
-text : Text -> Text -> Bool
+-- Plain text observation shared by comparison and build policy.
+hasPrefix : Text -> Text -> Bool
