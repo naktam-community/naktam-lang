@@ -141,6 +141,22 @@ fn computational_equality_agrees_with_evaluation_on_nested_values() {
 }
 
 #[test]
+fn natural_comparison_uses_both_truncated_differences() {
+    let src = r"same : (n : Nat) -> (n == n) === True
+same = n => Refl
+big = 18446744073709551616000000000000000000000
+cases = [0 == 0, big == big, big == 0, 0 == big, big != (big + 1)]
+ok : cases === [True, True, False, False, True]
+ok = Refl
+main = cases";
+    assert_eq!(eval(src), "[True, True, False, False, True]");
+    reject(
+        "wrong : (x : Nat) -> (y : Nat) -> (x == y) === False\nwrong = x => y => Refl",
+        "cannot establish evidence",
+    );
+}
+
+#[test]
 fn compact_list_comparison_agrees_with_ordinary_recursion() {
     // An unqualified copy has no fast path. Compare both branches in
     // conversion and execution, including an explicit element test.

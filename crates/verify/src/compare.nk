@@ -1,5 +1,8 @@
--- Only the leaf comparisons on compact naturals and text are supplied by
--- the host. Composite values take an explicit comparison for their elements.
+-- Both truncated differences vanish exactly when the operands agree.
+-- Match once, without recursing on the size of either natural.
+nat : Nat -> Nat -> Bool
+nat = x => y => \{ NatZero => True; NatSucc n => False; } ((x - y) + (y - x))
+
 not : Bool -> Bool
 not = \{ True => False; False => True; }
 

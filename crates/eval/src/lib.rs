@@ -402,7 +402,6 @@ impl<'p> Machine<'p> {
                         Ok(Nat(if a > b { a - b } else { BigUint::default() }))
                     }
                     ("*", [Nat(a), Nat(b)]) => Ok(Nat(a * b)),
-                    ("#cmp.nat", [Nat(a), Nat(b)]) => Ok(boolean(a == b)),
                     ("#cmp.text", [a, b]) => Ok(boolean(a.plain()? == b.plain()?)),
                     (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
                         let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
@@ -494,7 +493,6 @@ impl<'p> Machine<'p> {
                             | "-"
                             | "*"
                             | "#nat.quotient"
-                            | "#cmp.nat"
                             | "#cmp.text"
                             | "#cmp.concat"
                             | "#map.get"

@@ -73,13 +73,27 @@ fn comparison_and_interpolation_require_typed_applications() {
 }
 
 #[test]
+fn natural_comparison_computes_from_the_checked_definition() {
+    let mut env = Checker::default();
+    env.prelude();
+    let equal = call("#cmp.nat", [Nat(7u8.into()), Nat(7u8.into())]);
+    assert_eq!(env.nf(&equal), c("True"));
+    env.defs.remove("#cmp.nat").unwrap();
+    assert_eq!(env.nf(&equal), equal);
+}
+
+#[test]
 fn compact_comparison_checks_the_body_and_propagates_stuck_elements() {
     use naktam_core::compact::{LIST_COMPARE, list_comparison};
     let mut env = Checker::default();
     env.prelude();
     let compare = |eq, x, y| call(LIST_COMPARE, [c("Nat"), eq, List(vec![x]), List(vec![y])]);
     let n = Nat(1u8.into());
-    let stuck = compare(c("#cmp.nat"), Local(env.id(), "x".into()), n.clone());
+    let stuck = compare(
+        env.nf(&c("#cmp.nat")),
+        Local(env.id(), "x".into()),
+        n.clone(),
+    );
     assert_eq!(env.nf(&stuck), stuck);
     let never = Lam(
         env.id(),

@@ -3,6 +3,35 @@ use Term::*;
 use naktam_core::compact;
 use num_bigint::BigUint;
 
+// A flat list loop can do bounded work per position without spending the
+// whole unfolding budget. Only the outermost loop gets this allowance:
+// invoking another comparison from a comparator cannot refill it recursively.
+struct Fuel {
+    steps: usize,
+    in_loop: bool,
+}
+impl Fuel {
+    fn new() -> Self {
+        Self {
+            steps: 4096,
+            in_loop: false,
+        }
+    }
+
+    fn element<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.in_loop {
+            return f(self);
+        }
+        let mut local = Self {
+            steps: self.steps + 32,
+            in_loop: true,
+        };
+        let result = f(&mut local);
+        self.steps = self.steps.min(local.steps);
+        result
+    }
+}
+
 impl Checker {
     // Two unfoldings of even a single checked definition can put a free
     // local from one copy under a binder of the other. Rename that binder
@@ -54,14 +83,14 @@ impl Checker {
         t.map_children(|x| self.zonk(x))
     }
     pub(super) fn nf(&self, t: &Term) -> Term {
-        self.reduce(t, 0, &mut 4096)
+        self.reduce(t, 0, &mut Fuel::new())
     }
     // Compute only on canonical inputs. A stuck eliminator is neutral, never a proof.
-    fn reduce(&self, t: &Term, depth: usize, fuel: &mut usize) -> Term {
-        if depth >= 96 || *fuel == 0 {
+    fn reduce(&self, t: &Term, depth: usize, fuel: &mut Fuel) -> Term {
+        if depth >= 96 || fuel.steps == 0 {
             return self.zonk(t);
         }
-        *fuel -= 1;
+        fuel.steps -= 1;
         let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
         match t {
             Ann(x, _) => return next(x),
@@ -134,13 +163,8 @@ impl Checker {
                         && self.defs.get(n).is_some_and(compact::list_comparison)
                     {
                         let result = compact::compare_pairs(left.iter(), right.iter(), |x, y| {
-                            if let Const(n) = compare
-                                && let Some(b) = scalar_equal(n, x, y)
-                            {
-                                return Ok(b);
-                            }
                             let test = compare.clone().app(x.clone()).app(y.clone());
-                            match self.reduce(&test, depth + 1, fuel).named() {
+                            match fuel.element(|f| self.reduce(&test, depth + 1, f)).named() {
                                 ("True", []) => Ok(true),
                                 ("False", []) => Ok(false),
                                 _ => Err(()),
@@ -183,7 +207,7 @@ impl Checker {
         }
         t.clone()
     }
-    fn primitive(&self, op: &str, args: &[Term], depth: usize, fuel: &mut usize) -> Option<Term> {
+    fn primitive(&self, op: &str, args: &[Term], depth: usize, fuel: &mut Fuel) -> Option<Term> {
         // Spines are flat. A fold, recursor or projection can return a
         // function; reduce its saturated prefix before applying the rest.
         let arity = match op {
@@ -228,11 +252,7 @@ impl Checker {
                     x.clone(),
                 ],
             ),
-            ("#cmp.nat" | "#cmp.text", [x, y]) => c(if scalar_equal(op, x, y)? {
-                "True"
-            } else {
-                "False"
-            }),
+            ("#cmp.text", [Text(x), Text(y)]) => c(if x == y { "True" } else { "False" }),
             ("#cmp.concat", [List(xs)]) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
                 xs.iter()
                     .filter_map(|x| {
@@ -300,18 +320,18 @@ impl Checker {
     }
     /// Closed conversion never assigns an inference variable while proving a goal.
     pub(super) fn defeq(&self, a: &Term, b: &Term) -> bool {
-        a == b || self.same_nf(&self.nf(a), &self.nf(b), 0, &mut 4096)
+        a == b || self.same_nf(&self.nf(a), &self.nf(b), 0, &mut Fuel::new())
     }
     // Transport invokes conversion *inside* normalization. Share the caller's
     // budget when opening binders rather than restarting reduction recursively.
-    fn same_nf(&self, a: &Term, b: &Term, depth: usize, fuel: &mut usize) -> bool {
+    fn same_nf(&self, a: &Term, b: &Term, depth: usize, fuel: &mut Fuel) -> bool {
         if a == b {
             return true;
         }
-        if depth >= 96 || *fuel == 0 {
+        if depth >= 96 || fuel.steps == 0 {
             return false;
         }
-        *fuel -= 1;
+        fuel.steps -= 1;
         let mut same = |x: &Term, y: &Term| self.same_nf(x, y, depth + 1, fuel);
         match (a, b) {
             (Pi(m, i, _, a, b), Pi(k, j, _, x, y)) if m == k => {
@@ -336,16 +356,6 @@ impl Checker {
             (Proj(x, k), Proj(y, l)) => k == l && same(x, y),
             _ => false,
         }
-    }
-}
-
-// Canonical scalar leaves need no further normalization. A neutral term
-// (including contextual text) does not establish inequality.
-fn scalar_equal(op: &str, x: &Term, y: &Term) -> Option<bool> {
-    match (op, x, y) {
-        ("#cmp.nat", Nat(a), Nat(b)) => Some(a == b),
-        ("#cmp.text", Text(a), Text(b)) => Some(a == b),
-        _ => None,
     }
 }
 

@@ -225,7 +225,11 @@ implementations on examples; the optimizations are not formally verified.
 ### Boolean comparison and text
 
 The elaborator chooses a comparator from the synthesized operand type.
-`Bool`, `Option`, `List` and negation use [checked definitions](src/compare.nk).
+`Nat`, `Bool`, `Option`, `List` and negation use [checked definitions](src/compare.nk).
+Natural equality tests whether `(x - y) + (y - x)` is zero. This uses the
+trusted compact arithmetic operations and one ordinary match, not a separate
+comparison primitive. In particular `n == n` now reduces to `True` even for
+an abstract natural, by the existing `n - n` equation.
 The collection comparators take an ordinary function argument; replay checks
 that argument even for empty collections. Unsupported types have no default
 comparator. Neither `==` nor `!=` is a core proof or typing rule.
@@ -233,14 +237,16 @@ comparator. Neither `==` nor `!=` is a core proof or typing rule.
 For literal lists, conversion and evaluation recognize the checked recursive
 body and use a [shared loop](../core/src/compact.rs). It compares lengths
 first and applies the supplied comparator at each position, stopping on a
-mismatch. In conversion a neutral element comparison stays stuck; unequal
+mismatch. Conversion gives the outermost loop a small fixed allowance per
+position for ordinary computation. Nested comparisons cannot renew that
+allowance. A neutral element comparison stays stuck; unequal
 lengths suffice even for lists containing neutral elements. The recognizer
 and this shortcut are trusted. A changed body falls back to ordinary
 recursion. Tests compare the loop with an unoptimized copy, not just with
 the other consumer of the same loop.
 
-The [scalar operations](src/scalars.nk) compare concrete naturals or plain
-text and concatenate a `List Text`. Interpolation is one such application.
+The [scalar operations](src/scalars.nk) compare plain text and concatenate
+a `List Text`. Interpolation is one such application.
 Conversion only flattens literals. Execution preserves store references in
 concatenation and rejects comparison of contextual text.
 
