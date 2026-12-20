@@ -354,3 +354,50 @@ fn dependent_pairs_are_checked_library_data_at_each_sort() {
         assert!(checked(&bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn checked_build_adapters_normalize_optional_fields_and_preserve_sharing() {
+    let src = r#"
+base = { name = "base", system = "os", builder = "cmd", args = ["run"] }
+plain = package base
+fixed = drv (merge base { sha256 = "digest" })
+vars = { FROM = plain.out, EXTRA = "ok" }
+withEnv = package (merge base { env = vars })
+both = drv (merge base { env = vars, sha256 = "digest" })
+main = { a = plain, b = fixed, c = withEnv, d = both }"#;
+    let graph = naktam_eval::graph(&checked(src).unwrap()).unwrap();
+    assert_eq!(graph.nodes.len(), 4);
+    for (i, d) in graph.nodes.iter().enumerate() {
+        assert_eq!(d.sha256.as_deref(), (i % 2 == 1).then_some("digest"));
+        assert_eq!(d.env.is_empty(), i < 2);
+        if i >= 2 {
+            assert_eq!(
+                d.env["FROM"],
+                [naktam_eval::Part::Output(naktam_eval::Ref::Node(0))]
+            );
+        }
+    }
+    for key in [
+        "__internal",
+        "__",
+        "outputHashMode",
+        "outputs",
+        "passAsFile",
+        "name",
+        "structuredAttrs",
+    ] {
+        let err = checked(&src.replace("EXTRA", key)).unwrap_err().to_string();
+        assert!(
+            err.contains(&format!("reserved environment variable `{key}`")),
+            "{err}"
+        );
+        assert!(!err.contains("#nix"), "{err}");
+    }
+    for bad in [
+        src.replace("EXTRA = \"ok\"", "EXTRA = 1"),
+        src.replace("env = vars", "env = True"),
+        src.replace("args =", "anything ="),
+    ] {
+        assert!(checked(&bad).is_err(), "{bad}");
+    }
+}

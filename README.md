@@ -323,7 +323,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
-The [trusted signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
+The [primitive signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [private build interface](crates/verify/src/host.nk) accepts one request shape. The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
 
 ## Minimal grammar
 
@@ -637,7 +637,9 @@ The elaborator's [evidence search](crates/verify/src/evidence.rs) produces proof
 
 The [inductive rechecker](crates/verify/src/kernel/data.rs) checks constructor positivity and uniform parameters, then checks the generated eliminator signatures against those constructors. For example, the second recursive hypothesis for `Node l r` must concern `r`. Using `l` twice would give a well-formed type but the wrong induction rule.
 
-This is a separate typing pass, **not an independently audited proof kernel**. The primitive signatures and rules, conversion, certificate checker, inductive formation and elimination rules, indexed-pattern rules, coverage, structural recursion and derivation policy are trusted. The checker and evaluator have not been formally proved equivalent.
+`drv` and `package` select a [checked Naktam adapter](crates/verify/src/build.nk). It supplies an empty environment or absent hash when omitted. The call to the host requires evidence that every environment field contains text and that every key passes the Naktam policy. The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
+
+This is a separate typing pass, **not an independently audited proof kernel**. The primitive and host interfaces, conversion, certificate checker, inductive formation and elimination rules, indexed-pattern rules, coverage and structural recursion are trusted. The checker and evaluator have not been formally proved equivalent.
 
 The [core mutation tests](crates/verify/src/kernel/tests.rs) change terms, types or runtime layouts after successful elaboration and require replay to reject them. Run `cargo test --locked -p naktam-verify kernel::tests`.
 

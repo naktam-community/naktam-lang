@@ -92,6 +92,27 @@ iterator and recursor layouts, and erases proposition-valued induction.
 [Conversion and execution tests](../../tests/compact.nk) compare these
 implementations on examples; the optimizations are not formally verified.
 
+## Build boundary
+
+The [elaborator](src/host.rs) selects one of four [checked adapters](src/build.nk)
+according to the presence of `env` and `sha256`. Each consumes the original
+specification once. `Request s` has an environment of type `Record s` and a
+hash of type `Option Text`. The `allowed` predicate rejects reserved names and
+the `__` prefix. There is no Rust list of reserved attributes in the kernel.
+
+The private [node operation](src/host.nk) requires two `All` proofs over keys
+computed from `s`: each field must contain `Text`, and each key must satisfy
+`allowed`. The caller cannot supply a different key list. Replay checks the
+schema, both certificates and the request as an ordinary application. Two
+private [inspection operations](src/inspect.nk) compute schema keys and text
+prefixes during conversion; they are not runtime user functions. `.out` on a
+derivation elaborates to the private output operation.
+
+The kernel checks that primitive and host signatures are closed, well-formed
+types. It assumes that the host implements them faithfully. It does not prove
+that the policy rejects every attribute a particular Nix version may reserve,
+that a builder is safe, or that a supplied hash matches downloaded bytes.
+
 ## Remaining trust inventory
 
 This is an inventory of the prototype, not a claim that every row is
@@ -108,7 +129,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Arithmetic, text and lists | The literal representation above, `Text`, `+`, saturating `-`, `*`, `/`, comparison and concatenation. `==` and `!=` compute booleans, not propositions. `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
 | [Evidence rules](src/proof.rs) | Reflexivity, equality paths, assumptions, natural order and positivity, `All`, `Member`, `Missing` and `HasField`. Rule validation is trusted; which proofs the elaborator tries is not. `Requires` itself is an ordinary predicate. |
 | [Rows and maps](src/records.rs) | `Schema`, `Record`, `extend`, projection, `insert`, `merge`, `overlay`, `override`, `KnownMap` and dynamic lookup. The language has no ordinary encoding yet for inferring arbitrary field types by label. The host supplies only `KnownMap Drv` at entry. |
-| Build boundary | `Drv`, `drv` (also spelled `package`), `.out`, allowed attributes and environment keys. The host must preserve output references and reject unsafe attributes. The fixed recipe shape and policy are still coupled to the checker. |
+| Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 
 The [evaluator](../eval/src/lib.rs), [native compiler](../native/src/lib.rs) and

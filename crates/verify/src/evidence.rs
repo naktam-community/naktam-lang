@@ -106,6 +106,18 @@ impl Checker {
     fn derive(&self, goal: &Term, refl: bool) -> Option<Proof> {
         self.search(goal, refl, 64)
     }
+    // Diagnostics only. Identify a failing key without copying the policy
+    // into the reporter or exposing the prelude's private names.
+    pub(super) fn failed_element(&self, goal: &Term) -> Option<String> {
+        let goal = self.nf(goal);
+        let ("All", [_, p, List(xs)]) = goal.named() else {
+            return None;
+        };
+        xs.iter().find_map(|x| match x {
+            Text(key) if !self.prove(&p.clone().app(x.clone()), false) => Some(key.clone()),
+            _ => None,
+        })
+    }
     // Equality hypotheses form undirected edges. Return only the path used,
     // not a claim that the endpoints are convertible.
     fn equality_chain(&self, ty: &Term, start: &Term, end: &Term, limit: usize) -> Option<Proof> {

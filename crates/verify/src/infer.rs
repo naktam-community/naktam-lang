@@ -73,7 +73,7 @@ impl Checker {
     pub(super) fn check(&mut self, e: &Expr, ty: &Term) -> Result<Term> {
         self.judge(e, Some(ty)).map(|j| j.0)
     }
-    fn mismatch(&self, e: &Expr, expected: &Term, actual: &Term) -> Diagnostic {
+    pub(super) fn mismatch(&self, e: &Expr, expected: &Term, actual: &Term) -> Diagnostic {
         let (want, got) = (self.nf(expected), self.nf(actual));
         if let (("=", [a, ..]), ("=", [b, ..])) = (want.named(), got.named())
             && !self.defeq(a, b)

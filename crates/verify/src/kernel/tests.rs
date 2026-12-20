@@ -166,7 +166,7 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
     replace(
         "main = 1",
         call("drv", [Record(Fields::new())]),
-        "drv requires name",
+        "unknown or malformed primitive",
     );
 }
 
@@ -468,4 +468,48 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
         args[slot] = bad;
         replace("main = 7", call("#subst", args), msg);
     }
+}
+
+#[test]
+fn node_demands_policy_evidence_for_its_actual_schema() {
+    let src = r#"main = drv { name = "base", system = "os", builder = "cmd", args = [], env = { OK = "ok" } }"#;
+    // Leave the original, valid certificates in place. Replay must derive
+    // both All goals from the changed schema, before consuming the request.
+    for (key, ty) in [
+        ("out", c("Text")),
+        ("__private", c("Text")),
+        ("OK", c("Nat")),
+    ] {
+        reject(
+            src,
+            |core| {
+                let App(node, xs) = core.defs.get_mut("main").unwrap() else {
+                    unreachable!()
+                };
+                assert_eq!(**node, c("#nix.node"));
+                xs[0] = Row(Fields::from([(key.into(), ty)]));
+            },
+            "cannot establish evidence",
+        );
+    }
+    // A valid environment schema cannot be reused for a different request.
+    reject(
+        src,
+        |core| {
+            let App(_, xs) = core.defs.get_mut("main").unwrap() else {
+                unreachable!()
+            };
+            let App(_, args) = &mut xs[3] else {
+                unreachable!()
+            };
+            let Record(fields) = &mut args[1] else {
+                unreachable!()
+            };
+            fields.insert(
+                "env".into(),
+                Record(Fields::from([("out".into(), Text("wrong".into()))])),
+            );
+        },
+        "record fields differ",
+    );
 }

@@ -164,6 +164,12 @@ impl Checker {
                     })
                     .collect(),
             ),
+            ("#nix.schemaKeys", [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
+            ("#nix.hasPrefix", [Text(prefix), Text(value)]) => c(if value.starts_with(prefix) {
+                "True"
+            } else {
+                "False"
+            }),
             ("extend", [Text(k), v, Row(r)]) => {
                 let mut r = r.clone();
                 r.insert(k.clone(), v.clone());
@@ -197,6 +203,12 @@ impl Checker {
     pub(super) fn unify(&mut self, a: &Term, b: &Term) -> bool {
         if a == b {
             return true;
+        }
+        // Infer equality endpoints from the typed expressions, not their
+        // normal forms. Unfolding can erase guards, annotations and named
+        // matches that are needed when replay checks the inserted terms.
+        if let (("=", [t, x, y]), ("=", [u, l, r])) = (a.named(), b.named()) {
+            return self.unify(t, u) && self.endpoint(x, l) && self.endpoint(y, r);
         }
         let (a, b) = (self.nf(a), self.nf(b));
         if a == b {
@@ -248,6 +260,16 @@ impl Checker {
             },
             _ => false,
         }
+    }
+    fn endpoint(&mut self, a: &Term, b: &Term) -> bool {
+        if let (Meta(i), v) | (v, Meta(i)) = (a, b)
+            && !self.solutions.contains_key(i)
+            && !v.metas()
+            && self.solve(*i, v)
+        {
+            return true;
+        }
+        self.unify(a, b)
     }
     pub(super) fn large(&self, t: &Term) -> bool {
         match self.nf(t) {

@@ -85,7 +85,7 @@ impl Checker {
         let ty = self.nf(&t);
         let mut guards = vec![];
         let field = match ty.named() {
-            ("Drv", []) if k == "out" => c("Text"),
+            ("Drv", []) if k == "out" => return Ok((call("#nix.output", [v]), c("Text"))),
             ("Record", [s]) => {
                 let (field, slot) = self
                     .infer_field(s, k)
@@ -195,94 +195,8 @@ impl Checker {
                 };
                 (call(n, [l, r]).guarded(guards), result)
             }
-            ("drv" | "package", [x]) => {
-                let mut spec: Fields = spec_fields().into();
-                if let E::Record(false, fields) = &x.kind {
-                    for (key, _) in fields {
-                        match key.as_str() {
-                            "env" => {
-                                spec.insert(key.clone(), self.meta());
-                            }
-                            "sha256" => {
-                                spec.insert(key.clone(), c("Text"));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                let (v, t) = if matches!(x.kind, E::Record(false, _)) {
-                    self.judge(x, Some(&call("Record", [Row(spec)])))?
-                } else {
-                    self.judge(x, None)?
-                };
-                let t = self.nf(&t);
-                validate_spec(&t).map_err(|msg| self.error(x, msg))?;
-                (call("drv", [v]), c("Drv"))
-            }
+            ("drv" | "package", [x]) => return self.derivation(x),
             _ => return Err(self.error(e, format!("invalid arguments to `{n}`"))),
         })
     }
-}
-
-pub(super) fn spec_fields() -> [(String, Term); 4] {
-    [
-        ("name".into(), c("Text")),
-        ("system".into(), c("Text")),
-        ("builder".into(), c("Text")),
-        ("args".into(), call("List", [c("Text")])),
-    ]
-}
-
-// Shared policy for derivation attributes, applied to independently derived types.
-pub(super) fn validate_spec(t: &Term) -> std::result::Result<(), String> {
-    let ("Record", [Row(fields)]) = t.named() else {
-        return Err("expected a derivation specification".to_string());
-    };
-    for (k, want) in spec_fields() {
-        if fields.get(&k) != Some(&want) {
-            return Err(format!("drv requires {k} : {want}"));
-        }
-    }
-    for (k, ty) in fields {
-        if k == "sha256" {
-            if ty != &c("Text") {
-                return Err("sha256 must be Text".to_string());
-            }
-        } else if k == "env" {
-            let ("Record", [Row(env)]) = ty.named() else {
-                return Err("env must be a record".to_string());
-            };
-            for (key, v) in env {
-                if v != &c("Text")
-                    || key.starts_with("__")
-                    || matches!(
-                        &**key,
-                        "name"
-                            | "system"
-                            | "builder"
-                            | "args"
-                            | "out"
-                            | "outputs"
-                            | "outputHash"
-                            | "outputHashMode"
-                            | "outputHashAlgo"
-                            | "allowedReferences"
-                            | "disallowedReferences"
-                            | "allowedRequisites"
-                            | "disallowedRequisites"
-                            | "exportReferencesGraph"
-                            | "preferLocalBuild"
-                            | "allowSubstitutes"
-                            | "passAsFile"
-                            | "structuredAttrs"
-                    )
-                {
-                    return Err(format!("invalid or reserved environment variable `{key}`"));
-                }
-            }
-        } else if !matches!(&**k, "name" | "system" | "builder" | "args") {
-            return Err("unknown derivation attribute".to_string());
-        }
-    }
-    Ok(())
 }

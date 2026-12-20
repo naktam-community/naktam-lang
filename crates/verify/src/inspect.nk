@@ -1,0 +1,3 @@
+-- Private conversion operations used only by the build policy.
+schemaKeys : Schema -> List Text
+hasPrefix : Text -> Text -> Bool

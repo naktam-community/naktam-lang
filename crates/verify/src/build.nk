@@ -1,0 +1,40 @@
+-- Private, checked adapters for the four supported input record shapes.
+-- Only the normalized Request reaches the host.
+Recipe : Type
+Recipe = { name : Text, system : Text, builder : Text, args : List Text }
+
+Request : Schema -> Type
+Request = s => { name : Text, system : Text, builder : Text, args : List Text,
+                 env : Record s, sha256 : Option Text }
+
+schemaOf : {s : Schema} -> Record s -> Schema
+schemaOf = r => s
+
+plain : Recipe -> Request (schemaOf {})
+plain = r => { name = r.name, system = r.system, builder = r.builder, args = r.args,
+               env = {}, sha256 = None }
+
+fixed : { name : Text, system : Text, builder : Text, args : List Text, sha256 : Text }
+     -> Request (schemaOf {})
+fixed = r => { name = r.name, system = r.system, builder = r.builder, args = r.args,
+               env = {}, sha256 = Some r.sha256 }
+
+environment : {s : Schema} -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
+           -> Request s
+environment = r => { hash : Option Text = None; merge r { sha256 = hash } }
+
+fixedEnvironment : {s : Schema} -> { name : Text, system : Text, builder : Text, args : List Text,
+                                    env : Record s, sha256 : Text } -> Request s
+fixedEnvironment = r => overlay r { sha256 = Some r.sha256 }
+
+-- Store metadata must never be set through environment variables.
+reserved = ["name", "system", "builder", "args", "out", "outputs", "outputHash",
+            "outputHashMode", "outputHashAlgo", "allowedReferences", "disallowedReferences",
+            "allowedRequisites", "disallowedRequisites", "exportReferencesGraph",
+            "preferLocalBuild", "allowSubstitutes", "passAsFile", "structuredAttrs"]
+
+allowed : Text -> Prop
+allowed = key => {
+  banned = foldList (name => rest => foldBool True rest (name == key)) (hasPrefix "__" key) reserved;
+  banned === False
+}

@@ -1,0 +1,5 @@
+-- The only way to register a graph node. Both obligations refer to the
+-- actual environment schema, not to a list of keys supplied by the caller.
+node : {s : Schema} -> ?{All (k => HasField s k Text) (schemaKeys s)}
+     -> ?{All allowed (schemaKeys s)} -> Request s -> Drv
+output : Drv -> Text

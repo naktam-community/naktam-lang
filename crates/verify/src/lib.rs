@@ -2,6 +2,7 @@
 //! succeed can we mint the capability consumed by the evaluator and Nix backends.
 mod diagnostics;
 mod evidence;
+mod host;
 mod inductive;
 mod infer;
 mod kernel;
@@ -54,6 +55,7 @@ fn library() -> anyhow::Result<Program> {
             prelude.items.extend(file.items);
         }
     }
+    prelude.items.extend(host::BUILD.policy.items.clone());
     Ok(naktam_elab::elaborate(&prelude, vec![])?)
 }
 
@@ -294,24 +296,32 @@ impl Checker {
         *self = self.checked_library(&data).expect("invalid bundled data");
         self.check_host_layouts()
             .expect("incompatible host representation");
-        for item in naktam_syntax::parse(include_str!("primitives.nk"))
-            .expect("bundled signatures")
-            .items
-        {
-            let ItemKind::Signature(n, t) = item.kind else {
-                panic!("only signatures belong in primitives.nk");
-            };
-            let ty = self
-                .form(&t)
-                .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
-            self.global(&n, ty, None);
-        }
+        self.assume(
+            &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
+        );
+        self.assume(&host::BUILD.inspection);
         *self = self
             .checked_library(&LIBRARY)
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
+        self.assume(&host::BUILD.operations);
         self.lemmas()
             .unwrap_or_else(|e| panic!("invalid bundled lemma: {e:#}"));
         self.builtin = false;
+    }
+    fn assume(&mut self, signatures: &naktam_syntax::File) {
+        let mut kernel = kernel::Kernel::new(self);
+        for item in &signatures.items {
+            let ItemKind::Signature(n, t) = &item.kind else {
+                panic!("expected a primitive signature");
+            };
+            let ty = self
+                .form(t)
+                .unwrap_or_else(|d| panic!("invalid built-in {n}: {d}"));
+            kernel
+                .assume(n, &ty, self.fresh.get())
+                .unwrap_or_else(|e| panic!("invalid host signature {n}: {e:#}"));
+            self.global(n, ty, None);
+        }
     }
     // Literal storage, iterative elimination, comparison and map lookup
     // assume these constructors. Check this interface once at bootstrap.

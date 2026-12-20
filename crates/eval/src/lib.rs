@@ -224,7 +224,6 @@ impl<'p> Machine<'p> {
     fn optional_field(&mut self, v: &Value<'p>, k: &str) -> Result<Option<Value<'p>>> {
         match v {
             Rec(r) => r.get(k).map(|field| self.force(field)).transpose(),
-            Drv(d) if k == "out" => Ok(Some(Str(Rc::new(vec![Part::Output(d.clone())])))),
             _ => bail!("cannot project {k}"),
         }
     }
@@ -365,22 +364,25 @@ impl<'p> Machine<'p> {
                 match (n.as_str(), args.as_slice()) {
                     ("linuxX86_64", [arity, functions]) => native::compile(self, arity, functions),
                     ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
-                    ("drv" | "package", [r]) => {
+                    ("#nix.output", [Drv(d)]) => Ok(Str(Rc::new(vec![Part::Output(d.clone())]))),
+                    ("#nix.node", [_, _, _, r]) => {
                         let Seq(vs) = self.field(r, "args")? else {
                             bail!("expected args list")
                         };
-                        let env = if let Some(Rec(vars)) = self.optional_field(r, "env")? {
-                            vars.iter()
-                                .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
-                                .collect::<Result<_>>()?
-                        } else {
-                            BTreeMap::new()
+                        let Rec(vars) = self.field(r, "env")? else {
+                            bail!("expected environment record")
+                        };
+                        let env = vars
+                            .iter()
+                            .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
+                            .collect::<Result<_>>()?;
+                        let sha256 = match self.field(r, "sha256")? {
+                            Ctor(n, 0, _) if n == "None" => None,
+                            Ctor(n, 0, fields) if n == "Some" => Some(fields[1].plain()?),
+                            _ => bail!("expected optional hash"),
                         };
                         let d = Derivation {
-                            sha256: self
-                                .optional_field(r, "sha256")?
-                                .map(|v| v.plain())
-                                .transpose()?,
+                            sha256,
                             env,
                             name: self.field(r, "name")?.plain()?,
                             system: self.field(r, "system")?.plain()?,
@@ -459,7 +461,8 @@ impl<'p> Machine<'p> {
                 } else if self.recursors.contains_key(n)
                     || matches!(
                         n.as_str(),
-                        "drv"
+                        "#nix.node"
+                            | "#nix.output"
                             | "insert"
                             | "merge"
                             | "overlay"

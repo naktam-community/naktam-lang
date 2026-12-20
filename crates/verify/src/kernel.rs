@@ -29,6 +29,17 @@ impl Kernel {
         }
     }
 
+    // A host implementation is an assumption; its signature must still be
+    // a closed type over previously admitted declarations.
+    pub(super) fn assume(&mut self, name: &str, ty: &Term, fresh: Id) -> Checked<()> {
+        ensure!(!self.env.globals.contains_key(name), "duplicate primitive");
+        ensure!(!ty.metas() && ty.scoped(0), "open signature");
+        self.env.fresh.set(fresh.max(self.env.fresh.get()));
+        self.form(ty)?;
+        self.env.global(name, ty.clone(), None);
+        Ok(())
+    }
+
     fn replay(&mut self, p: &Program, core: &Checker) -> Result<()> {
         // These are untrusted proof trees, not facts. Check every reference
         // against its reconstructed goal in the scope in which it occurs.
@@ -154,10 +165,7 @@ impl Kernel {
         let (head, args) = entry.context("missing entry application")?.named();
         ensure!(head == "main", "wrong entry function");
         // Check the actual host input representation, not the prelude alias.
-        let packages = call(
-            "KnownMap",
-            [c("Drv"), List(keys.iter().cloned().map(Text).collect())],
-        );
+        let packages = host::inputs(keys);
         let mut supplied = false;
         for arg in args {
             let Pi(mode, i, _, a, b) = ty else {
@@ -367,7 +375,7 @@ impl Kernel {
                 }
                 c("Schema")
             }
-            Record(fs) => self.record_type(fs, Fields::new())?,
+            Record(fs) => self.record_type(fs)?,
             List(xs) => {
                 let a = self.infer(xs.first().context("untyped empty list")?)?;
                 self.check(&a, &c("Type"))?;
@@ -379,7 +387,6 @@ impl Kernel {
             Proj(v, k) => {
                 let ty = self.infer(v)?;
                 match self.env.nf(&ty).named() {
-                    ("Drv", []) if k == "out" => c("Text"),
                     ("Record", [row]) => self
                         .env
                         .field_type(row, k, |tail| {
@@ -422,15 +429,10 @@ impl Kernel {
         })
     }
 
-    fn record_type(&mut self, fs: &Fields, mut hints: Fields) -> Checked<Term> {
+    fn record_type(&mut self, fs: &Fields) -> Checked<Term> {
         let mut types = Fields::new();
         for (key, x) in fs {
-            let ty = if let Some(ty) = hints.remove(key) {
-                self.check(x, &ty)?;
-                ty
-            } else {
-                self.infer(x)?
-            };
+            let ty = self.infer(x)?;
             ensure!(!self.env.large(&ty), "large record field `{key}`");
             types.insert(key.clone(), ty);
         }
@@ -546,16 +548,6 @@ impl Kernel {
                     }
                     _ => bail!("invalid {n} operand"),
                 }
-            }
-            ("drv", [x]) => {
-                // A normalized index can contain a drv literal whose empty
-                // args list no longer carries its original ascription.
-                let ty = match x {
-                    Record(fs) => self.record_type(fs, records::spec_fields().into())?,
-                    _ => self.infer(x)?,
-                };
-                records::validate_spec(&self.env.nf(&ty)).map_err(anyhow::Error::msg)?;
-                c("Drv")
             }
             _ => bail!("unknown or malformed primitive `{n}`"),
         })
