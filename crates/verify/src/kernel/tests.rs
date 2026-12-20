@@ -633,6 +633,54 @@ both = x => y => hx => hy => 42 / (x * y)"#,
 }
 
 #[test]
+fn introductions_come_from_sealed_signatures_not_the_search_index() {
+    let mut env = Checker::default();
+    env.prelude();
+    let library = bundled(
+        r"Tagged : Bool -> Prop
+Tagged = b => b === b
+tag : (b : Bool) -> Tagged b
+tag = b => Refl",
+    )
+    .unwrap();
+    env.seal(&library).unwrap();
+    let program = bundled("p : Tagged True\np = evidence").unwrap();
+    let mut kernel = Kernel::new(&env);
+    env.elaborate(&program);
+    assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
+    kernel.env.introductions.clear();
+    kernel.recheck(&program, &env).unwrap();
+}
+
+#[test]
+fn erased_applications_require_previously_sealed_proofs() {
+    // ListNil Nat has exactly the requested type but must produce data,
+    // not an erased certificate. The active declaration is also off limits.
+    for name in ["ListNil", "empty"] {
+        reject(
+            "empty : {a : Type} -> List a\nempty = []",
+            |core| {
+                let Lam(_, _, body) = core.defs.get_mut("empty").unwrap() else {
+                    panic!()
+                };
+                **body = Certificate(1);
+                core.certificates.insert(
+                    1,
+                    proof::Proof::Apply(
+                        proof::Rule {
+                            name: name.into(),
+                            operand: None,
+                        },
+                        vec![],
+                    ),
+                );
+            },
+            "cannot establish evidence",
+        );
+    }
+}
+
+#[test]
 fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
     use proof::Proof::*;
     for (op, x, y) in [(">", 2u8, 2u8), ("<", 3, 2), (">=", 1, 2), ("<=", 1, 0)] {
@@ -646,7 +694,23 @@ fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
             "cannot establish evidence",
         );
     }
-    for bad in [AddLeft(Box::new(Refl)), Member(0)] {
+    let apply = |name: &str, operand, ps| {
+        Apply(
+            proof::Rule {
+                name: name.into(),
+                operand,
+            },
+            ps,
+        )
+    };
+    for bad in [
+        apply("#order.less", None, vec![Refl]),
+        apply("#order.greater", Some(9), vec![Refl]),
+        apply("#order.greater", None, vec![]),
+        apply("#order.greater", None, vec![Refl, Refl]),
+        apply("#order.addLeft", Some(0), vec![Refl]),
+        Member(0),
+    ] {
         reject(
             "main = 12 / 3",
             |core| {
@@ -659,7 +723,7 @@ fn order_replay_rejects_false_comparisons_and_mismatched_premises() {
         "both : (x : Nat) -> (y : Nat) -> (x > 0) -> (y > 0) -> Nat\nboth = x => y => hx => hy => 42 / (x * y)",
         |core| {
             *core.certificates.values_mut().next().unwrap() =
-                Product(Box::new(Local(2)), Box::new(Local(2)));
+                apply("#order.product", Some(0), vec![Local(2), Local(2)]);
         },
         "cannot establish evidence",
     );
@@ -703,7 +767,17 @@ fn proof_replay_does_not_repeat_search() {
         );
     };
     let failure = "cannot establish evidence";
-    wrong("p : 3 === 3\np = Refl", Proof::Order, failure);
+    wrong(
+        "p : 3 === 3\np = Refl",
+        Proof::Apply(
+            proof::Rule {
+                name: "#order.atLeast".into(),
+                operand: None,
+            },
+            vec![Proof::Refl],
+        ),
+        failure,
+    );
     wrong("main = 8 / 2", Proof::Local(0), failure);
     wrong("main = divide 8 2", Proof::Refl, failure);
     wrong(

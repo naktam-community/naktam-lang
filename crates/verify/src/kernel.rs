@@ -35,7 +35,7 @@ fn declarations(p: &Program) -> Result<()> {
             // Only the checked order predicates have operator names.
             if special(n)
                 || (!n.contains('.')
-                    && order_intro(n).is_none()
+                    && !ORDER.iter().any(|(_, op)| n == op)
                     && !n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             {
                 return Err(error("reserved core name", n));

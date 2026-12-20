@@ -163,6 +163,53 @@ impl Checker {
         }
         None
     }
+    // Index sealed proofs whose leading parameters appear in order as
+    // P x y or inside an operand, e.g. P (f x y) z. This is only a hint
+    // for search: replay never reads this table or matches a theorem.
+    pub(super) fn index_introduction(&mut self, name: &str, ty: &Term) {
+        let (params, result) = inductive::peel(ty.clone());
+        let (head, args) = result.named();
+        if !self.globals.contains_key(head) {
+            return;
+        }
+        let parameters = |xs: &[Term]| {
+            !xs.is_empty()
+                && xs.len() <= params.len()
+                && xs
+                    .iter()
+                    .zip(&params)
+                    .all(|(x, (_, i, ..))| matches!(x, Local(j, _) if i == j))
+        };
+        let operand = if parameters(args) {
+            None
+        } else if let Some(i) = args.iter().position(|x| parameters(x.named().1)) {
+            Some(i)
+        } else {
+            return;
+        };
+        self.introductions
+            .entry(head.into())
+            .or_default()
+            .push(proof::Rule {
+                name: name.into(),
+                operand,
+            });
+    }
+
+    fn introduce(&self, goal: &Term, depth: usize) -> Option<Proof> {
+        self.introductions
+            .get(goal.named().0)?
+            .iter()
+            .find_map(|rule| {
+                let premises = rule
+                    .premises(self, goal)?
+                    .iter()
+                    .map(|p| self.search(p, false, depth - 1))
+                    .collect::<Option<_>>()?;
+                Some(Proof::Apply(rule.clone(), premises))
+            })
+    }
+
     fn search(&self, goal: &Term, refl: bool, depth: usize) -> Option<Proof> {
         if depth == 0 {
             return None;
@@ -179,11 +226,6 @@ impl Checker {
         }
         if refl {
             return None;
-        }
-        // Try the checked introduction with reflexivity. The theorem,
-        // not a second integer comparison here, determines its premise.
-        if order_intro(goal.named().0).is_some() && Proof::Order.checks(self, &goal) {
-            return Some(Proof::Order);
         }
         if let ("Member", [key, List(keys)]) = goal.named()
             && let Some(i) = keys.iter().position(|k| k == key)
@@ -205,23 +247,12 @@ impl Checker {
         }
         match goal.named() {
             ("=", [ty, a, b]) => self.equality_chain(ty, a, b, depth),
-            (">", [x, Nat(n)]) if *n == Default::default() => {
-                let positive =
-                    |v: &Term| subgoal(call(">", [v.clone(), Nat(0u8.into())])).map(Box::new);
-                match x.named() {
-                    ("+", [a, b]) => positive(a)
-                        .map(Proof::AddLeft)
-                        .or_else(|| positive(b).map(Proof::AddRight)),
-                    ("*", [a, b]) => Some(Proof::Product(positive(a)?, positive(b)?)),
-                    _ => None,
-                }
-            }
             ("All", [_, p, List(xs)]) => xs
                 .iter()
                 .map(|x| subgoal(p.clone().app(x.clone())))
                 .collect::<Option<_>>()
                 .map(Proof::All),
-            _ => None,
+            _ => self.introduce(&goal, depth),
         }
     }
 }

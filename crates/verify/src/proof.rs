@@ -10,10 +10,7 @@ pub(super) enum Proof {
     Element { local: usize, index: usize },
     All(Vec<Proof>),
     Member(usize),
-    Order,
-    AddLeft(Box<Proof>),
-    AddRight(Box<Proof>),
-    Product(Box<Proof>, Box<Proof>),
+    Apply(Rule, Vec<Proof>),
 }
 
 // Apply a checked theorem to components of a well-typed goal or hypothesis.
@@ -29,7 +26,13 @@ enum Arg<'a> {
 use Arg::*;
 
 fn apply(env: &Checker, name: &str, args: &[Arg<'_>]) -> Option<Term> {
-    instantiate(env, env.globals.get(name)?.ty.clone(), args)
+    // Only previously sealed proofs, never a predicate, a computational
+    // global, or the declaration currently being checked.
+    let theorem = env.globals.get(name)?;
+    if !theorem.evidence {
+        return None;
+    }
+    instantiate(env, theorem.ty.clone(), args)
 }
 
 fn instantiate(env: &Checker, mut ty: Term, args: &[Arg<'_>]) -> Option<Term> {
@@ -47,6 +50,50 @@ fn instantiate(env: &Checker, mut ty: Term, args: &[Arg<'_>]) -> Option<Term> {
         };
     }
     Some(ty)
+}
+
+// A certificate can refer to the arguments of the goal itself, or of one
+// of its immediate operands. It cannot supply its own terms or their types.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Rule {
+    pub name: String,
+    pub operand: Option<usize>,
+}
+
+impl Rule {
+    pub(super) fn premises(&self, env: &Checker, goal: &Term) -> Option<Vec<Term>> {
+        let source = match self.operand {
+            None => goal,
+            Some(i) => goal.named().1.get(i)?,
+        };
+        // Invert an already typed constant application. A normalized
+        // argument (e.g. a stuck match) need not synthesize on its own.
+        let (head, xs) = source.named();
+        if xs.is_empty() {
+            return None;
+        }
+        let mut ty = env.globals.get(head)?.ty.clone();
+        let mut args = Vec::new();
+        for x in xs {
+            let Pi(_, i, _, domain, rest) = ty else {
+                return None;
+            };
+            args.push(Value(x, *domain));
+            ty = env.subst(&rest, i, x);
+        }
+        let mut conclusion = apply(env, &self.name, &args)?;
+        let mut premises = vec![];
+        while let Pi(_, i, _, domain, body) = conclusion {
+            // A subderivation is erased. Neither the next premise nor
+            // the conclusion may depend on the missing witness.
+            if body.free(i) {
+                return None;
+            }
+            premises.push(*domain);
+            conclusion = *body;
+        }
+        env.defeq(&conclusion, goal).then_some(premises)
+    }
 }
 
 // Search chooses the orientation and parenthesization. Replay synthesizes a
@@ -249,25 +296,9 @@ impl Proof {
             (Self::Member(i), ("Member", [_, List(xs)])) => {
                 member(env, xs, *i).is_some_and(|p| env.defeq(&p, &goal))
             }
-            (_, (op, [x, y])) if let Some(intro) = order_intro(op) => {
-                let nat = |n| Value(n, c("Nat"));
-                let result = match (self, x.named()) {
-                    (Self::Order, _) => apply(env, intro, &[nat(x), nat(y), Derive(&Proof::Refl)]),
-                    (Self::AddLeft(p), ("+", [a, b])) => {
-                        apply(env, "#order.addLeft", &[nat(a), nat(b), Derive(p)])
-                    }
-                    (Self::AddRight(p), ("+", [a, b])) => {
-                        apply(env, "#order.addRight", &[nat(a), nat(b), Derive(p)])
-                    }
-                    (Self::Product(p, q), ("*", [a, b])) => apply(
-                        env,
-                        "#order.product",
-                        &[nat(a), nat(b), Derive(p), Derive(q)],
-                    ),
-                    _ => None,
-                };
-                result.is_some_and(|p| env.defeq(&p, &goal))
-            }
+            (Self::Apply(rule, proofs), _) => rule.premises(env, &goal).is_some_and(|ps| {
+                ps.len() == proofs.len() && proofs.iter().zip(ps).all(|(p, ty)| p.checks(env, &ty))
+            }),
             _ => false,
         }
     }

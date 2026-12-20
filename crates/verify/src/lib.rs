@@ -86,20 +86,13 @@ fn comparison_file(source: &str) -> anyhow::Result<naktam_syntax::File> {
     Resolver::new(0, declarations(&file, Some("#cmp")), BTreeMap::new()).items(&mut file)?;
     Ok(file)
 }
-// Predicate name, infix spelling in core and source, introduction theorem.
-const ORDER: [(&str, &str, &str); 4] = [
-    ("Greater", ">", "#order.greater"),
-    ("Less", "<", "#order.less"),
-    ("AtLeast", ">=", "#order.atLeast"),
-    ("AtMost", "<=", "#order.atMost"),
+// Only the predicate spellings are part of linking. No proof names here.
+const ORDER: [(&str, &str); 4] = [
+    ("Greater", ">"),
+    ("Less", "<"),
+    ("AtLeast", ">="),
+    ("AtMost", "<="),
 ];
-
-fn order_intro(name: &str) -> Option<&'static str> {
-    ORDER
-        .into_iter()
-        .find(|(_, op, _)| *op == name)
-        .map(|(_, _, intro)| intro)
-}
 
 // Don't elaborate and recheck the bundled library on every editor change.
 // Each pass still gets its own fresh-ID counter and isolated solver state.
@@ -207,6 +200,7 @@ struct Checker {
     pending: Vec<evidence::Obligation>,
     certificates: BTreeMap<Id, proof::Proof>,
     equality_steps: BTreeMap<String, Term>,
+    introductions: BTreeMap<String, Vec<proof::Rule>>,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     arities: BTreeMap<String, usize>,
@@ -326,6 +320,7 @@ impl Checker {
             arities: self.arities.clone(),
             host_layouts: self.host_layouts.clone(),
             equality_steps: self.equality_steps.clone(),
+            introductions: self.introductions.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
             ..Self::default()
@@ -492,13 +487,13 @@ impl Checker {
         let mut file = naktam_syntax::parse(include_str!("order.nk"))?;
         let mut names = declarations(&file, Some("#order"));
         names.insert("subst".into(), "#subst".into());
-        for (name, op, _) in ORDER {
+        for (name, op) in ORDER {
             names.insert(name.into(), op.into());
         }
         Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
         self.seal(&naktam_elab::elaborate(&file, vec![])?)?;
         let binary = arrow(c("Nat"), arrow(c("Nat"), c("Prop")));
-        for (_, op, _) in ORDER {
+        for (_, op) in ORDER {
             anyhow::ensure!(
                 self.defeq(&self.globals[op].ty, &binary),
                 "invalid {op} interface"
@@ -534,6 +529,10 @@ impl Checker {
                 "{name} is not a proof or predicate"
             );
             self.global(name, ty.clone(), None);
+            if sort == c("Prop") {
+                self.globals.get_mut(name).unwrap().evidence = true;
+                self.index_introduction(name, ty);
+            }
         }
         Ok(checked)
     }

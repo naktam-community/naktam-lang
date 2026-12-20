@@ -51,6 +51,22 @@ Conversion and evaluation erase the certificate ID; the proof table is discarded
 after replay. [Mutation tests](src/kernel/tests.rs) corrupt certificates even
 when a valid proof of the same goal exists.
 
+### Sealed theorem applications
+
+An `Apply` certificate names a sealed proof, selects the arguments of the
+goal or one of its operands, and supplies a derivation for each remaining
+premise. For `(x * y) > 0`, the product theorem takes the arguments of
+operand zero, namely `x` and `y`. Replay obtains their types from the
+checked signature of `*`, not from the certificate. It checks each theorem
+domain, rules out dependencies on erased premises, and checks the conclusion
+against the entire goal. Only proofs checked at sort `Prop` during sealing
+are eligible, never arbitrary globals or the declaration under review.
+
+Search indexes these theorems by their conclusions, looking for leading
+parameters in order in `P x y` or `P (f x y) z`. This is a heuristic, not a
+new inference rule. Replay never consults the index. Neither pass needs to
+name the introduction lemmas for comparisons, sums or products.
+
 ### List evidence
 
 [All and Member](src/list-proofs.nk) recurse on the checked `List` declaration.
