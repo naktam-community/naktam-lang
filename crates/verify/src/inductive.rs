@@ -345,23 +345,24 @@ impl Checker {
         let (k, xs) = self.constructor(value, args.first())?;
         let (index, (_, recursive)) = rec.branches.iter().enumerate().find(|(_, b)| b.0 == k)?;
         let mut handler = args[rec.implicit + index].clone();
-        let (fields, _) = peel(self.nf(&self.globals.get(k)?.ty));
-        if fields.len() != xs.len() {
-            return None;
-        }
+        // Keep later fields bound while substituting each argument. Peeling
+        // first would let a later substitution rewrite an earlier argument.
+        let mut telescope = self.nf(&self.globals.get(k)?.ty);
         let mut explicit = 0;
         let mut ih = vec![];
-        for (i, ((mode, _, _, _), x)) in fields
-            .iter()
-            .zip(xs.iter())
-            .enumerate()
-            .skip(rec.implicit - 1)
-        {
-            if *mode == Mode::Explicit && recursive.contains(&explicit) {
-                let mut ty = fields[i].3.clone();
-                for (j, (_, id, ..)) in fields[..i].iter().enumerate() {
-                    ty = self.subst(&ty, *id, &xs[j]);
-                }
+        for (i, x) in xs.iter().enumerate() {
+            let Pi(mode, id, _, ty, rest) = telescope else {
+                return None;
+            };
+            telescope = if rec.indices == 0 {
+                *rest
+            } else {
+                self.subst(&rest, id, x)
+            };
+            if i < rec.implicit - 1 {
+                continue;
+            }
+            if mode == Mode::Explicit && recursive.contains(&explicit) {
                 let sub = call(
                     n,
                     args[..handlers]
@@ -379,7 +380,10 @@ impl Checker {
             } else {
                 handler = handler.app(x.clone())
             }
-            explicit += usize::from(*mode == Mode::Explicit);
+            explicit += usize::from(mode == Mode::Explicit);
+        }
+        if matches!(telescope, Pi(..)) {
+            return None;
         }
         Some(ih.into_iter().fold(handler, Term::app))
     }
@@ -616,6 +620,37 @@ fn decreases(t: &Term, name: &str, index: usize, smaller: &BTreeSet<Id>) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recursive_child_indices_keep_free_arguments_of_earlier_fields() {
+        let mut base = Checker::default();
+        base.prelude();
+        let data = bundled(
+            r"Tree : Nat -> Type
+Tree ::= {
+  Leaf : (i : Nat) -> Tree i;
+  Node : (i : Nat) -> (j : Nat) -> Tree i -> Tree j;
+}",
+        )
+        .unwrap();
+        let env = base.checked_library(&data).unwrap();
+        let (fields, _) = peel(env.globals["Node"].ty.clone());
+        // The outer index happens to have the same ID as Node's second
+        // field. Instantiating j must not replace the value supplied for i.
+        let outer = Local(fields[1].1, "outer".into());
+        let j = Nat(7u8.into());
+        let child = call("Leaf", [outer.clone()]);
+        let node = call("Node", [outer.clone(), j.clone(), child.clone()]);
+        let args = [c("P"), c("leaf"), c("node"), j.clone(), node];
+        let ih = call(
+            "recTree",
+            [c("P"), c("leaf"), c("node"), outer.clone(), child.clone()],
+        );
+        assert_eq!(
+            env.reduce_recursor("recTree", &args),
+            Some(call("node", [outer, j, child, ih]))
+        );
+    }
 
     #[test]
     fn closed_but_stuck_fields_block_later_patterns() {

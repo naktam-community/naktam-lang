@@ -146,6 +146,9 @@ original fields and append a hypothesis at each child's own indices; their
 motives return `Type` and `Prop` respectively. The branch must conclude at
 the actual constructor applied to those fields. The final binder is the
 scrutinee, and the conclusion must use that same scrutinee.
+During reduction of an indexed recursor, each field is substituted while
+later fields are still bound. This keeps an earlier argument free even if
+its identity coincides with a later field of the constructor.
 
 The checker compares the opened parts of the proposed signature directly
 against this rule. It does not normalize an unverified proposal (which could
