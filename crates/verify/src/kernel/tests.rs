@@ -460,28 +460,47 @@ fn map_replay_checks_keys_element_types_and_the_entire_patch() {
         assert_eq!(**head, c(op));
         args
     }
+    fn probe<'a>(core: &'a mut Checker, adapter: &str) -> &'a mut [Term] {
+        let Some(App(head, inputs)) = args(core, adapter).last_mut() else {
+            panic!()
+        };
+        assert_eq!(**head, c("#map.probe"));
+        inputs
+    }
     let get = r#"f : Packages ["cc"] -> Drv
 f = p => p.cc"#;
     reject(
         get,
-        |core| args(core, "#map.get")[2] = Text("ld".into()),
+        |core| {
+            args(core, "#map.get")[1] =
+                call("Member", [Text("ld".into()), List(vec![Text("cc".into())])]);
+            probe(core, "#map.get")[3] = Text("ld".into());
+        },
         "cannot establish evidence",
+    );
+    // Keep the valid membership proof but attach it to a different probe.
+    reject(
+        get,
+        |core| probe(core, "#map.get")[3] = Text("ld".into()),
+        "Member",
     );
     reject(
         get,
         |core| {
-            let args = args(core, "#map.get");
             // The certificate still proves membership at slot zero, now for
             // a different manifest. The map operand must have that manifest.
+            args(core, "#map.get")[1] =
+                call("Member", [Text("ld".into()), List(vec![Text("ld".into())])]);
+            let args = probe(core, "#map.get");
             args[1] = List(vec![Text("ld".into())]);
-            args[2] = Text("ld".into());
+            args[3] = Text("ld".into());
         },
         "expected KnownMap",
     );
     reject(
         r#"f : Packages ["cc"] -> Option Drv
 f = p => p["cc"]"#,
-        |core| args(core, "#map.lookup")[0] = c("Nat"),
+        |core| probe(core, "#map.lookup")[0] = c("Nat"),
         "expected KnownMap",
     );
     let replace = r#"f : Packages ["cc"] -> Packages ["cc"]

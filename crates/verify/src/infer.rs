@@ -285,7 +285,7 @@ impl Checker {
                     return Err(self.error(r, "lookup expects a package set or known map"));
                 }
                 let key = self.check(k, &c("Text"))?;
-                self.operation(e, "#map.lookup", [map, (key, c("Text"))])?
+                self.map_read(e, "#map.lookup", map, key)?
             }
             E::Binary(op, a, b) => {
                 if matches!(op.as_str(), "===" | "==" | "!=") {
@@ -589,12 +589,13 @@ impl Checker {
             }
             (Pi(m, i, _, a, b), Pi(n, j, _, x, y)) if m == n => {
                 self.guide_result(a, x);
-                // Never solve a parameter with a binder introduced here.
-                if !b.any(&|t| matches!(t, Local(k, _) if k == i))
-                    && !y.any(&|t| matches!(t, Local(k, _) if k == j))
-                {
-                    self.guide_result(b, y);
+                if *i == 0 && *j == 0 {
+                    return self.guide_result(b, y);
                 }
+                // Preserve typed arguments even under a dependent callback.
+                // The fresh rigid is outside every existing meta's scope.
+                let (b, y) = self.open_both(*i, b, *j, y);
+                self.guide_result(&b, &y);
             }
             _ => (),
         }

@@ -18,16 +18,19 @@ fn row_files() -> anyhow::Result<Rows> {
         .items
         .extend(naktam_syntax::parse(include_str!("row-policy.nk"))?.items);
     let mut maps = naktam_syntax::parse(include_str!("maps.nk"))?;
+    let mut policy = naktam_syntax::parse(include_str!("map-policy.nk"))?;
     let mut names = declarations(&operations, Some("#row"));
     names.extend(declarations(&library, Some("#row")));
     names.extend(declarations(&maps, Some("#map")));
+    names.extend(declarations(&policy, Some("#map")));
     for name in ["HasField", "Missing", "extend"] {
         names.remove(name);
     }
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
-    for file in [&mut operations, &mut library, &mut maps] {
+    for file in [&mut operations, &mut library, &mut maps, &mut policy] {
         resolver.items(file)?;
     }
+    library.items.extend(policy.items);
     Ok(Rows {
         operations,
         library,
@@ -37,6 +40,16 @@ fn row_files() -> anyhow::Result<Rows> {
 pub(super) static ROWS: LazyLock<Rows> = LazyLock::new(|| row_files().expect("record interfaces"));
 
 impl Checker {
+    pub(super) fn map_read(
+        &mut self,
+        e: &Expr,
+        adapter: &str,
+        map: Judgment,
+        key: Term,
+    ) -> Result<Judgment> {
+        let (probe, ty) = self.operation(e, "#map.probe", [map, (key, c("Text"))])?;
+        self.operation(e, adapter, [(probe, self.zonk(&ty))])
+    }
     pub(super) fn record_expr(
         &mut self,
         is_type: bool,
@@ -116,7 +129,7 @@ impl Checker {
                 };
                 Ok((Proj(Box::new(record), k.into()), field))
             }
-            ("KnownMap", _) => self.operation(e, "#map.get", [(Text(k.into()), c("Text")), (v, t)]),
+            ("KnownMap", _) => self.map_read(e, "#map.get", (v, t), Text(k.into())),
             _ => Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
         }
     }

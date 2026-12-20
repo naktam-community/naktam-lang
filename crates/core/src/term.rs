@@ -234,8 +234,20 @@ impl fmt::Display for Term {
                     ("#row.overlay", [_, _, l, r]) => return write!(f, "overlay {l} {r}"),
                     ("#row.merge", [_, _, _, l, r]) => return write!(f, "merge {l} {r}"),
                     ("#row.override", [_, _, _, l, r]) => return write!(f, "override {l} {r}"),
-                    ("#map.get", [_, _, Text(k), _, map]) => return write!(f, "{map}.{k}"),
-                    ("#map.lookup", [_, _, map, k]) => return write!(f, "{map}[{k}]"),
+                    ("#map.get", [_, _, _, probe])
+                        if let ("#map.probe", [_, _, map, Text(k)]) = probe.named() =>
+                    {
+                        return write!(f, "{map}.{k}");
+                    }
+                    ("#map.lookup", [_, _, probe])
+                        if let ("#map.probe", [_, _, map, k]) = probe.named() =>
+                    {
+                        return write!(f, "{map}[{k}]");
+                    }
+                    ("#map.probe", [_, _, map, Text(k), _, Lam(..), _]) => {
+                        return write!(f, "{map}.{k}");
+                    }
+                    ("#map.probe", [_, _, map, k, _, _, _]) => return write!(f, "{map}[{k}]"),
                     ("#map.replace", [_, _, _, _, _, map, patch]) => {
                         return write!(f, "override {map} {patch}");
                     }

@@ -306,9 +306,22 @@ concatenation and rejects comparison of contextual text.
 
 ## Known maps and host erasure
 
-The [map interface](src/maps.nk) has three assumed operations. Static
-projection requires `Member` for its key; dynamic lookup returns `Option`
-instead. Replacement requires `Requires` for the patch's own keys and an
+The [map interface](src/maps.nk) assumes only `probe` and `replace`.
+`probe` calls one of two supplied functions: the hit branch receives a
+value of the element type; the miss branch gets a refutation of `Member`
+at the actual key and manifest. The host must serve every promised key.
+The refutation has no valid argument at runtime and is represented by
+an erased value, not a constructor of the empty type.
+
+The [checked adapters](src/map-policy.nk) choose the return type and both
+branches. Static projection requires a membership proof, returns the value
+on a hit, and eliminates the empty family `Void` on a miss by applying the
+refutation to that proof. Dynamic lookup needs no proof; it constructs
+`Some` or `None` itself. The evaluator has no separate rule for either
+adapter. The kernel checks the adapter against the whole probe type, so
+changing just the probed key invalidates an otherwise valid static read.
+
+Replacement requires `Requires` for the patch's own keys and an
 `All` proof that every replacement has the map's element type. The result
 retains the original manifest. The elaborator selects the operation and
 infers its arguments. Replay checks ordinary applications; neither record
@@ -359,7 +372,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the [quotient interface](src/arithmetic.nk), the scalar operations and their reductions. `+`, `-`, `*`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows](src/records.rs) | `Schema`, `Record`, selection, restriction and key enumeration, concrete projection, singleton relabeling, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
-| Known maps | `KnownMap` and the three host operations described above. The host supplies only `KnownMap Drv` at entry. |
+| Known maps | `KnownMap` and the two host operations described above. The host supplies only `KnownMap Drv` at entry. |
 | Build boundary | `Drv`, the input map, the two inspection operations and the node/output interface above. Recipe adapters and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 

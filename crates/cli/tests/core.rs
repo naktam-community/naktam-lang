@@ -125,9 +125,17 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
         naktam_eval::Ref::Input("a".into())
     );
     assert_eq!(
-        v.host_layouts()["#map.get"],
-        [false, false, true, false, true]
+        v.host_layouts()["#map.probe"],
+        [false, false, true, true, true, true, true]
     );
+    for adapter in ["#map.get", "#map.lookup"] {
+        assert!(!v.host_layouts().contains_key(adapter));
+    }
+    assert!(v.definitions()["#map.get"].references_global("#map.foldVoid"));
+    assert!(v.definitions()["#map.lookup"].references_global("Some"));
+    assert!(v.definitions()["#map.lookup"].references_global("None"));
+    assert!(v.definitions()["read"].references_global("#map.probe"));
+    assert!(v.definitions()["update"].references_global("#map.probe"));
     assert_eq!(
         v.host_layouts()["#map.replace"],
         [false, false, false, false, false, true, true]
@@ -135,6 +143,31 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
     assert!(v.definitions()["read"].references_global("#map.lookup"));
     assert!(v.definitions()["update"].references_global("#map.replace"));
     assert!(v.definitions()["update"].references_global("#map.get"));
+}
+
+#[test]
+fn dynamic_map_reads_evaluate_the_key_once_and_skip_the_manifest() {
+    let src = r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+manifest : Drv -> List Text
+manifest = d => ["a", "b"]
+key : Drv -> Text
+key = d => "a"
+main : Packages (manifest (make "index")) -> { default : Drv }
+main = p => {
+  updated = override p { a = p.b };
+  { default = \{ Some value => value; None => p.a; } updated[key (make "key")] }
+}"#;
+    for (key, want) in [("a", "b"), ("missing", "a")] {
+        let src = src.replace(r#"d => "a""#, &format!("d => \"{key}\""));
+        let v = verify(naktam_db::compile(src, vec!["a".into(), "b".into()]).unwrap()).unwrap();
+        let graph = naktam_eval::graph(&v).unwrap();
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(graph.nodes[0].name, "key");
+        assert_eq!(
+            graph.outputs["default"],
+            naktam_eval::Ref::Input(want.into())
+        );
+    }
 }
 
 #[test]

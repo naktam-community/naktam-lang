@@ -419,15 +419,13 @@ impl<'p> Machine<'p> {
                         }
                         Ok(Str(Rc::new(parts)))
                     }
-                    ("#map.get", [_, _, k, _, r]) => self.field(r, &k.plain()?),
-                    ("#map.lookup", [_, _, r, k]) => {
-                        let mut fields = vec![Implicit(Box::new(Erased))];
+                    ("#map.probe", [_, _, r, k, _, hit, miss]) => {
                         match self.optional_field(r, &k.plain()?)? {
-                            Some(v) => {
-                                fields.push(v);
-                                Ok(Ctor("Some".into(), 0, fields))
-                            }
-                            None => Ok(Ctor("None".into(), 0, fields)),
+                            Some(v) => self.apply(hit.clone(), v),
+                            // No valid membership witness exists on a miss.
+                            // The refutation has no executable application;
+                            // the empty eliminator rejects Erased as a value.
+                            None => self.apply(miss.clone(), Erased),
                         }
                     }
                     ("#nat.quotient", [Nat(a), Nat(b), _]) => {
@@ -490,8 +488,7 @@ impl<'p> Machine<'p> {
                             | "#nat.quotient"
                             | "#cmp.text"
                             | "#cmp.concat"
-                            | "#map.get"
-                            | "#map.lookup"
+                            | "#map.probe"
                             | "#map.replace"
                     )
                 {
