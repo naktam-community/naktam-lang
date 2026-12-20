@@ -1,0 +1,22 @@
+-- These equations do not follow by reduction at an unknown natural.
+-- Prove them before using them as conversion shortcuts.
+zeroAdd : (x : Nat) -> 0 + x === x
+zeroAdd = \{
+  NatZero => Refl;
+  NatSucc n => subst (zeroAdd n) ((m : Nat) => NatSucc (0 + n) === NatSucc m) Refl;
+}
+
+zeroMultiply : (x : Nat) -> 0 * x === 0
+zeroMultiply = \{
+  NatZero => Refl;
+  NatSucc n => zeroMultiply n;
+}
+
+subtractZero : (x : Nat) -> x - 0 === x
+subtractZero = \{ NatZero => Refl; NatSucc n => Refl; }
+
+subtractSelf : (x : Nat) -> x - x === 0
+subtractSelf = \{
+  NatZero => Refl;
+  NatSucc n => subtractSelf n;
+}

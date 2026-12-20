@@ -265,7 +265,7 @@ impl Checker {
     }
     pub(super) fn is_constructor(&self, v: &Term) -> bool {
         matches!(v, Nat(_) | List(_))
-            || successor(v).is_some()
+            || self.successor(v).is_some()
             || self.arities.contains_key(v.named().0)
     }
     // Expose just one constructor. Literal lists carry no type argument;
@@ -287,7 +287,7 @@ impl Checker {
                     Some((compact::NIL, Cow::Owned(fields)))
                 }
             }
-            _ if let Some(x) = successor(v) => {
+            _ if let Some(x) = self.successor(v) => {
                 Some((compact::SUCC, Cow::Borrowed(std::slice::from_ref(x))))
             }
             _ => {
@@ -387,12 +387,10 @@ impl Checker {
         }
         Some(ih.into_iter().fold(handler, Term::app))
     }
-}
 
-pub(super) fn successor(v: &Term) -> Option<&Term> {
-    match v.named() {
-        ("+", [x, Nat(n)]) if *n == 1u8.into() => Some(x),
-        _ => None,
+    fn successor<'a>(&self, v: &'a Term) -> Option<&'a Term> {
+        let (x, k) = self.offset(v)?;
+        (*k == 1u8.into()).then_some(x)
     }
 }
 

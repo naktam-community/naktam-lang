@@ -158,6 +158,12 @@ impl Checker {
                     g = *h;
                 }
                 if let Const(n) = &g {
+                    if self.compact_arithmetic
+                        && let [x, y] = xs.as_slice()
+                        && let Some(value) = self.integer(n, x, y)
+                    {
+                        return value;
+                    }
                     if n == compact::LIST_COMPARE
                         && let [_, compare, List(left), List(right)] = xs.as_slice()
                         && self.defs.get(n).is_some_and(compact::list_comparison)
@@ -226,32 +232,7 @@ impl Checker {
             // An erased witness can be evidence from local hypotheses. Only
             // matching endpoints justify computation during conversion.
             ("#subst", [_, x, y, _, _, _, v]) if self.same_nf(x, y, depth, fuel) => v.clone(),
-            ("+", [Nat(a), Nat(b)]) => Nat(a + b),
-            ("*", [Nat(a), Nat(b)]) => Nat(a * b),
-            ("-", [Nat(a), Nat(b)]) => Nat(if a > b { a - b } else { zero }),
             ("#nat.quotient", [Nat(a), Nat(b), _]) if b != &zero => Nat(a / b),
-            ("+" | "-", [x, Nat(n)]) if n == &zero => x.clone(),
-            ("+", [Nat(n), x]) if n == &zero => x.clone(),
-            ("*", [_, Nat(n)]) | ("*", [Nat(n), _]) if n == &zero => Nat(zero),
-            ("*", [x, Nat(n)]) if n == &BigUint::from(1u8) => x.clone(),
-            ("-", [Nat(n), _]) if n == &zero => Nat(zero),
-            ("-", [x, y]) if x == y => Nat(zero),
-            // The defining equations at a symbolic successor. Never expand
-            // a BigUint literal to a chain of successors.
-            ("+", [x, y]) => call(
-                "+",
-                [
-                    call("+", [x.clone(), inductive::successor(y)?.clone()]),
-                    Nat(1u8.into()),
-                ],
-            ),
-            ("*", [x, y]) => call(
-                "+",
-                [
-                    call("*", [x.clone(), inductive::successor(y)?.clone()]),
-                    x.clone(),
-                ],
-            ),
             ("#cmp.text", [Text(x), Text(y)]) => c(if x == y { "True" } else { "False" }),
             ("#cmp.concat", [List(xs)]) if xs.iter().all(|x| matches!(x, Text(_))) => Text(
                 xs.iter()
@@ -296,7 +277,10 @@ impl Checker {
                 a.extend(b.clone());
                 Record(a)
             }
-            (compact::SUCC, [n]) => call("+", [n.clone(), Nat(1u8.into())]),
+            (compact::SUCC, [Nat(n)]) => Nat(n + 1u8),
+            (compact::SUCC, [n]) if self.compact_arithmetic => {
+                call("+", [n.clone(), Nat(1u8.into())])
+            }
             (compact::NIL, [_]) => List(vec![]),
             (compact::CONS, [_, v, List(xs)]) => {
                 List(std::iter::once(v.clone()).chain(xs.clone()).collect())

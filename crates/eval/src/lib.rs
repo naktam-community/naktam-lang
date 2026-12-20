@@ -397,11 +397,9 @@ impl<'p> Machine<'p> {
                         self.nodes.push(d);
                         Ok(Drv(Ref::Node(index)))
                     }
-                    ("+", [Nat(a), Nat(b)]) => Ok(Nat(a + b)),
-                    ("-", [Nat(a), Nat(b)]) => {
-                        Ok(Nat(if a > b { a - b } else { BigUint::default() }))
+                    (op, [Nat(a), Nat(b)]) if let Some(v) = compact::calculate(op, a, b) => {
+                        Ok(Nat(v))
                     }
-                    ("*", [Nat(a), Nat(b)]) => Ok(Nat(a * b)),
                     ("#cmp.text", [a, b]) => Ok(boolean(a.plain()? == b.plain()?)),
                     (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
                         let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
@@ -489,9 +487,6 @@ impl<'p> Machine<'p> {
                             | "#row.overlay"
                             | "linuxX86_64"
                             | "imageChunks"
-                            | "+"
-                            | "-"
-                            | "*"
                             | "#nat.quotient"
                             | "#cmp.text"
                             | "#cmp.concat"
@@ -562,7 +557,9 @@ impl<'p> Machine<'p> {
             .collect();
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
-            let x = if name == compact::LIST_COMPARE && compact::list_comparison(body) {
+            let x = if matches!(name, "+" | "-" | "*")
+                || (name == compact::LIST_COMPARE && compact::list_comparison(body))
+            {
                 Builtin(name.into(), vec![])
             } else if let Some(erased) = substitution_prefix(body) {
                 Transport(erased)

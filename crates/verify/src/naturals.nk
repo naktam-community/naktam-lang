@@ -1,0 +1,23 @@
+-- Ordinary structural recursion, checked before the compact integer paths
+-- are enabled. Recurse on the right operand for addition and multiplication.
+add : Nat -> Nat -> Nat
+add = x => \{
+  NatZero => x;
+  NatSucc n => NatSucc (add x n);
+}
+
+multiply : Nat -> Nat -> Nat
+multiply = x => \{
+  NatZero => 0;
+  NatSucc n => add (multiply x n) x;
+}
+
+-- Truncate at zero. When both operands are successors, remove one from each.
+subtract : Nat -> Nat -> Nat
+subtract = \{
+  NatZero => y => 0;
+  NatSucc x => \{
+    NatZero => NatSucc x;
+    NatSucc y => subtract x y;
+  };
+}

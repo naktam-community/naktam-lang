@@ -34,6 +34,40 @@ main = [get None, get (Some (quotient 3)), recBool (b => Nat) 8 7 True]
 }
 
 #[test]
+fn compact_integers_agree_with_unoptimized_naktam_arithmetic() {
+    // The named copy receives no shortcuts in normalization or evaluation.
+    let defs = include_str!("../../verify/src/naturals.nk");
+    let src = format!(
+        r"{defs}
+ordinary : Nat -> Nat -> List Nat
+ordinary = x => y => [add x y, multiply x y, subtract x y]
+compact : Nat -> Nat -> List Nat
+compact = x => y => [x + y, x * y, x - y]
+cases : (Nat -> Nat -> List Nat) -> List (List Nat)
+cases = f => [f 0 0, f 0 3, f 3 0, f 2 3, f 4 2]
+agreement : cases ordinary === cases compact
+agreement = Refl
+cancel : (x : Nat) -> (y : Nat) -> NatSucc x - NatSucc y === x - y
+cancel = x => y => Refl
+one : (x : Nat) -> x * 1 === x
+one = x => Refl
+big = 1000000000000000000000000000000
+square : big * big === 1000000000000000000000000000000000000000000000000000000000000
+square = Refl
+main = {{ same = cases ordinary == cases compact, large = (big + 1) * big - big * big }}"
+    );
+    let v = checked(&src).unwrap();
+    for op in ["+", "*", "-"] {
+        assert!(v.definitions()[op].references_global(op));
+    }
+    assert!(!v.definitions().contains_key("subtractSelf"));
+    assert_eq!(
+        naktam_eval::evaluate(&v).unwrap(),
+        "{ large = 1000000000000000000000000000000, same = True }"
+    );
+}
+
+#[test]
 fn arithmetic_operators_use_global_telescopes_without_reserving_local_names() {
     let src = r#"nonzero = n => n
 quotient = n => n + 3

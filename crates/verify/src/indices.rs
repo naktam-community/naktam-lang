@@ -45,10 +45,14 @@ impl Indices {
             return true;
         }
         if let (Nat(n), t) | (t, Nat(n)) = (&a, &b) {
-            return matches!(t.named(), ("+", [x, Nat(k)]) if n >= k && self.invert(env, x, &Nat(n-k)));
+            return matches!(env.offset(t), Some((x, k)) if n >= k && self.invert(env, x, &Nat(n-k)));
+        }
+        if let (Some((x, k)), Some((y, l))) = (env.offset(&a), env.offset(&b))
+            && k == l
+        {
+            return self.invert(env, x, y);
         }
         match (a.named(), b.named()) {
-            (("+", [x, Nat(k)]), ("+", [y, Nat(l)])) if k == l => self.invert(env, x, y),
             ((f, xs), (g, ys))
                 if f == g
                     && xs.len() == ys.len()
@@ -76,7 +80,7 @@ impl Checker {
     fn disjoint(&self, a: &Term, b: &Term) -> bool {
         match (a, b) {
             (Nat(x), Nat(y)) => x != y,
-            (Nat(x), y) | (y, Nat(x)) => matches!(y.named(),("+",[_,Nat(k)]) if x<k),
+            (Nat(x), y) | (y, Nat(x)) => self.offset(y).is_some_and(|(_, k)| x < k),
             (Text(x), Text(y)) => x != y,
             _ => {
                 let (f, xs) = a.named();

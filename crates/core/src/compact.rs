@@ -4,6 +4,24 @@ pub const NIL: &str = "ListNil";
 pub const CONS: &str = "ListCons";
 
 use crate::term::{Term, Term::*, c, call};
+use num_bigint::BigUint;
+
+// Shared by conversion and execution after the checked arithmetic library
+// passes its constructor equations. Never iterate over a BigUint's value.
+pub fn calculate(op: &str, a: &BigUint, b: &BigUint) -> Option<BigUint> {
+    Some(match op {
+        "+" => a + b,
+        "-" => {
+            if a > b {
+                a - b
+            } else {
+                BigUint::default()
+            }
+        }
+        "*" => a * b,
+        _ => return None,
+    })
+}
 
 pub const LIST_COMPARE: &str = "#cmp.list";
 

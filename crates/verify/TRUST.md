@@ -98,10 +98,29 @@ of `>` and `>=` at swapped operands. Thus `0 < x * y` can reuse the same
 proof of positivity as division, including local premises. Proof search
 only tries these conversions in one direction.
 
-The arithmetic dependency has not disappeared: the normalizer computes on
-compact integers, reduces `0 - x` and `x - x`, and implements right-successor
-equations for addition and multiplication. Those equations and agreement
-with the evaluator remain trusted.
+### Natural arithmetic
+
+[Addition, multiplication and truncated subtraction](src/naturals.nk) are
+structurally recursive definitions. [Bootstrap](src/arithmetic.rs) checks
+them before using compact arithmetic, including before interpreting `x + 1`
+as a successor or cancelling offsets in index inversion. `NatZero` and
+`NatSucc` on concrete literals still use the literal representation.
+
+For each operator the checker verifies the binary signature and tests its
+defining reductions at rigid variables. For example, multiplying `x` by
+`NatSucc y` must reduce to `x * y + x` without a Rust multiplication rule.
+[Four checked proofs](src/natural-laws.nk) supply the other directions:
+`0 + x`, `0 * x`, `x - 0` and `x - x`. Their statements must match the
+rewrites, and the proof bodies are not exported. None can use the shortcut
+it justifies. A mismatch stops bootstrap.
+
+Afterwards conversion and evaluation share [compact operations](../core/src/compact.rs)
+on literal pairs. Symbolic successor equations use the checked definitions;
+large literal offsets and factors with a neutral operand stay compact.
+[Tests](../cli/tests/core.rs) compare both paths with an ordinary copy of
+the definitions. The use of these equalities in conversion, its termination
+and agreement with the big-integer implementation are still trusted, not
+formally verified.
 
 Infix arithmetic and order use ordinary application checking. `/` selects
 [divide](src/prelude.nk), whose local `n > 0` evidence is converted by the
@@ -204,7 +223,7 @@ There is no pair-specific rule for checking, reduction or evaluation.
 
 ### Equality elimination
 
-[The equality library](src/equality.nk) and the order proofs import `subst`. The core
+[The equality library](src/equality.nk) and the arithmetic and order proofs import `subst`. The core
 rule checks a carrier `A` (a small type or `Type` itself), `x, y : A`, a
 sort `S` (`Type` or `Prop`), `P : A -> S`, a witness of `x === y` and a
 payload of type `P x`. The result has type `P y`. Conversion reduces this
@@ -324,7 +343,7 @@ The latter are exposed only as opaque proofs. Some rules have no signature.
 | [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, pattern and recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. Index inversion, coverage and [structural decrease](src/inductive.rs) still use shared rules. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
-| Arithmetic, text and lists | The literal representation and compact loop above, `Text`, the [integer interface](src/arithmetic.nk), the scalar operations and their reductions. `divide`, `foldNat`, `foldList` and `listCons` are checked definitions, not primitive rules. |
+| Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the [quotient interface](src/arithmetic.nk), the scalar operations and their reductions. `+`, `-`, `*`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | [Evidence rules](src/proof.rs) | Reflexivity, assumptions, compact theorem application and erased substitution as described above. Rule validation is trusted; which proofs the elaborator tries is not. |
 | [Rows](src/records.rs) | `Schema`, `Record`, selection, restriction and key enumeration, concrete projection, singleton relabeling, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the three host operations described above. The host supplies only `KnownMap Drv` at entry. |

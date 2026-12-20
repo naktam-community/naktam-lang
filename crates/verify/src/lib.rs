@@ -1,5 +1,6 @@
 //! Bidirectional elaboration followed by core rechecking. Only after both passes
 //! succeed can we mint the capability consumed by the evaluator and Nix backends.
+mod arithmetic;
 mod diagnostics;
 mod evidence;
 mod host;
@@ -31,24 +32,12 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
-fn arithmetic_names() -> BTreeMap<String, String> {
-    [
-        ("add", "+"),
-        ("subtract", "-"),
-        ("multiply", "*"),
-        ("quotient", "#nat.quotient"),
-    ]
-    .into_iter()
-    .map(|(name, op)| (name.into(), op.into()))
-    .collect()
-}
-
 // Sorts are not first-class universe parameters. Link the same ordinary
 // declarations at each supported sort, then check every instance in full.
 fn library() -> anyhow::Result<Program> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut prelude = naktam_syntax::parse(include_str!("prelude.nk"))?;
-    let mut names = arithmetic_names();
+    let mut names = BTreeMap::from([("quotient".into(), "#nat.quotient".into())]);
     names.insert("nonzero".into(), "#order.nonzero".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
     let mut equality = naktam_syntax::parse(include_str!("equality.nk"))?;
@@ -156,9 +145,10 @@ impl Verified {
     }
     /// Bind checked bodies in source order, including the implicit prelude.
     pub fn ordered_definitions(&self) -> impl Iterator<Item = (&str, &Term)> {
-        LIBRARY
+        arithmetic::NATURALS
             .items
             .iter()
+            .chain(&LIBRARY.items)
             .chain(&self.program.items)
             .filter_map(|item| {
                 if let ItemKind::Def(name, _) = &item.kind {
@@ -211,6 +201,7 @@ struct Checker {
     entry: Option<Term>,
     let_values: BTreeMap<Id, Term>,
     builtin: bool,
+    compact_arithmetic: bool,
 }
 impl Checker {
     fn id(&self) -> Id {
@@ -323,6 +314,7 @@ impl Checker {
             introductions: self.introductions.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
+            compact_arithmetic: self.compact_arithmetic,
             ..Self::default()
         }
     }
@@ -340,12 +332,8 @@ impl Checker {
         *self = self.checked_library(&data).expect("invalid bundled data");
         self.check_host_layouts()
             .expect("incompatible host representation");
-        let mut arithmetic =
-            naktam_syntax::parse(include_str!("arithmetic.nk")).expect("integer interface");
-        naktam_elab::resolve::Resolver::new(0, arithmetic_names(), BTreeMap::new())
-            .items(&mut arithmetic)
-            .expect("integer operators");
-        self.assume(&arithmetic);
+        self.arithmetic()
+            .unwrap_or_else(|e| panic!("invalid natural arithmetic: {e:#}"));
         self.assume(
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         );

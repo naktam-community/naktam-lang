@@ -32,9 +32,10 @@ fn declarations(p: &Program) -> Result<()> {
         };
         for n in std::iter::once(name).chain(fields.iter().map(|(k, _)| k)) {
             // Qualified names are used by the linker and private libraries.
-            // Only the checked order predicates have operator names.
+            // Only checked arithmetic and order have operator names.
             if special(n)
                 || (!n.contains('.')
+                    && !matches!(n.as_str(), "+" | "-" | "*")
                     && !ORDER.iter().any(|(_, op)| n == op)
                     && !n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             {

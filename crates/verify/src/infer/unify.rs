@@ -50,8 +50,8 @@ impl Checker {
                 .all(|(k, v)| ys.get(k).is_some_and(|y| self.unify(v, y))),
             // Equal projections do not imply equal record types or values.
             (Proj(x, k), Proj(y, l)) => k == l && self.defeq(x, y),
-            (Nat(n), t) | (t, Nat(n)) => match t.named() {
-                ("+", [x, Nat(k)]) if n >= k => self.unify(x, &Nat(n - k)),
+            (Nat(n), t) | (t, Nat(n)) => match self.offset(t) {
+                Some((x, k)) if n >= k => self.unify(x, &Nat(n - k)),
                 _ => false,
             },
             _ => false,

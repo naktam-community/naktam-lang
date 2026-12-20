@@ -315,6 +315,8 @@ divide = x => n => quotient x n (nonzero n evidence)
 
 These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias. Its [map interface](crates/verify/src/maps.nk) requires evidence for static projection and replacement, while dynamic lookup returns `Option`. `/` calls `divide`. Its two private imports are a [proof that a positive natural cannot be zero](crates/verify/src/order.nk) and the [integer quotient operation](crates/verify/src/arithmetic.nk), which requires that proof.
 
+The [definitions of `+`, `-` and `*`](crates/verify/src/naturals.nk) recurse on `Nat`. Before enabling fast integer operations, the checker validates their defining equations and [proofs of the symbolic simplifications](crates/verify/src/natural-laws.nk). Large literal operands still use compact integers, not chains of successors.
+
 The design target is a small **logical core**, separate from the **host interface**. The prototype still does more in Rust than that target:
 
 | Layer | Responsibility |
@@ -323,7 +325,7 @@ The design target is a small **logical core**, separate from the **host interfac
 | Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
 | Host interface | Supply locked inputs as `KnownMap Drv keys`, preserve output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
-The [primitive signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Operators, projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [private build interface](crates/verify/src/host.nk) accepts one request shape. The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
+The [primitive signatures](crates/verify/src/primitives.nk) are **not** a complete list of compiler rules. Projections and special forms also have [typing rules in Rust](crates/verify/src/kernel.rs). The [private build interface](crates/verify/src/host.nk) accepts one request shape. The [trust inventory](crates/verify/TRUST.md) describes what remains in the checker and what depends on the host.
 
 ## Minimal grammar
 
