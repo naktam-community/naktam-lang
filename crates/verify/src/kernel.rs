@@ -297,8 +297,12 @@ impl Kernel {
     }
 
     fn small(&mut self, t: &Term) -> Checked<()> {
-        self.form(t)?;
-        ensure!(!self.env.large(t), "expected a small type, found {t}");
+        // Stuck reduction (including a chain of aliases longer than the
+        // unfolding budget) is not evidence that a type is small.
+        ensure!(
+            self.form(t)? != c("#Kind"),
+            "expected a small type, found {t}"
+        );
         Ok(())
     }
 
@@ -518,7 +522,8 @@ impl Kernel {
         let mut types = Fields::new();
         for (key, x) in fs {
             let ty = self.infer(x)?;
-            ensure!(!self.env.large(&ty), "large record field `{key}`");
+            self.small(&ty)
+                .with_context(|| format!("record field `{key}`"))?;
             types.insert(key.clone(), ty);
         }
         Ok(call("Record", [Row(types)]))

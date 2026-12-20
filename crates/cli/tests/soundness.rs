@@ -417,6 +417,23 @@ bad = s => k => evidence"#,
 }
 
 #[test]
+fn a_stuck_alias_does_not_make_a_large_field_small() {
+    // Exceed the unfolding limit. The type of each alias is still known.
+    let mut aliases = String::from("U0 = Type\n");
+    for i in 1..=110 {
+        aliases.push_str(&format!("U{i} = U{}\n", i - 1));
+    }
+    for program in [
+        "bad = { u : U110 }",
+        "ignore : U110 -> Nat\nignore = t => { bad = { u = t }; 1 }",
+    ] {
+        let src = format!("{aliases}{program}\nmain = 3");
+        reject(&src, "expected a small type");
+        assert_eq!(eval(&src.replace("U0 = Type", "U0 = Nat")), "3");
+    }
+}
+
+#[test]
 fn insert_enforces_the_same_universe_as_record_literals() {
     reject(r#"main = insert "ty" Nat { n = 1 }"#, "small types");
 }

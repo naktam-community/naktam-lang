@@ -166,6 +166,12 @@ implementation correct.
 
 ### Schema evidence
 
+Replay forms each field type, both in a submitted row and when synthesizing
+the type of a record literal. Its sort must be `Type` or `Prop`, not `#Kind`.
+Checking the sort rather than scanning the reduced field type matters when
+an alias outlasts the unfolding budget. The elaborator's syntactic size test
+is only an early diagnostic.
+
 The [schema library](src/schema.nk) defines `Missing` and `HasField` as
 equalities of schemas. The private [selection operation](src/rows.nk) returns
 an empty row or a singleton with the source field's type under a requested
