@@ -103,7 +103,7 @@ pub(super) struct Executable {
 impl Kernel {
     pub(super) fn new(prelude: &Checker) -> Self {
         Self {
-            env: prelude.prelude_context(),
+            env: prelude.replay_context(),
             entry_type: None,
         }
     }

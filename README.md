@@ -396,7 +396,7 @@ join : {a : Type} -> (x : a) -> (y : a) -> (z : a) -> (x === y) -> (z === y) -> 
 join = x => y => z => xy => zy => evidence
 ```
 
-Replacing `evidence` with `Refl` here fails: the hypotheses do not make `x` and `z` definitionally equal. Search uses up to 64 same-type local equalities and does not rewrite unrelated terms. It chooses a direction for each step. Replay checks the substitutions from the [Naktam proofs of `sym` and `trans`](crates/verify/src/lemmas.nk) in that order. See [tests/equality.nk](tests/equality.nk).
+Replacing `evidence` with `Refl` here fails: the hypotheses do not make `x` and `z` definitionally equal. Search uses up to 64 same-type local equalities and does not rewrite unrelated terms. It chooses a direction for each step. Search compiles the [Naktam proofs of `sym` and `trans`](crates/verify/src/lemmas.nk) into substitutions. Replay checks those steps without consulting the search templates. See [tests/equality.nk](tests/equality.nk).
 
 ### Using equality proofs
 

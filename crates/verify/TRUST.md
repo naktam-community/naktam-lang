@@ -36,8 +36,8 @@ rule. For example:
 - For `p.cc`, where `p : KnownMap Drv ks`, the goal is `Member "cc" ks`.
   Search submits applications of `here` and `there` using positions in the
   **actual** list. A wrong position cannot prove an unrelated key.
-- An equality certificate gives a directed tree of hypotheses, symmetry and
-  composition. Replay synthesizes its conclusion from the leaves, then checks
+- An equality certificate gives a directed tree of hypotheses, reflexivity
+  and substitutions. Replay synthesizes its conclusion from the leaves, then checks
   that conclusion against the goal. A local equation never becomes a conversion
   rule, and replay never chooses which way to orient it.
 - For `x / y`, the goal is `y > 0`. A positive product needs two proofs; a
@@ -45,6 +45,8 @@ rule. For example:
   record projection the cited equation must concern the actual selection.
 
 Slots index the local telescope, not names or elaborator-assigned binder IDs.
+The kernel starts without the theorem index or equality templates, including
+when rechecking a bundled library.
 There is no fallback to search for a damaged certificate. A bare
 internal `#proof` can establish only reflexive equality by conversion.
 Conversion and evaluation erase the certificate ID; the proof table is discarded
@@ -263,11 +265,14 @@ partially applied. The public function names have no operational rules.
 For automatic evidence, bootstrap opens the checked [symmetry and transitivity
 proofs](src/lemmas.nk) on distinct symbolic arguments. This exposes the
 substitution, motive and premises without reducing the substitution away.
-Replay treats the resulting bodies as **untrusted templates**. It accepts
-only proposition-valued substitution with an equality motive built from the
-bound variable and endpoints at the same carrier. The witness and payload
-must check against the substitution telescope used for `#subst`; a reflexive
-payload still needs conversion. The marker names never enter the user context.
+Only search interprets these templates. It submits `Subst` nodes naming
+which endpoint varies and supplying a witness and a payload. There are no
+certificate rules for symmetry or transitivity. Replay derives the carrier
+and direction from the witness and the fixed endpoint from the payload
+(the starting point for reflexivity). It reconstructs an equality motive
+at sort `Prop` and checks both premises against the same substitution
+telescope as `#subst`. Even if two compact literals look identical, their
+carriers must agree. Marker names never enter replay or the user context.
 
 This restricted erased use of substitution can also relate proofs, types or
 large families. Their carrier comes from the checked hypotheses. Replay does

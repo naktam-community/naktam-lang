@@ -1,5 +1,11 @@
 use super::*;
-use proof::{Input::*, Proof, Run};
+use proof::{Input::*, Proof, Run, Side};
+
+#[derive(Clone, Default)]
+pub(super) struct Hints {
+    pub equality_steps: BTreeMap<String, Term>,
+    pub introductions: BTreeMap<String, Vec<proof::Rule>>,
+}
 
 pub(super) fn member(i: usize) -> Proof {
     Proof::Chain(
@@ -179,10 +185,62 @@ impl Checker {
             _ => None,
         })
     }
+    pub(super) fn lemmas(&mut self) -> anyhow::Result<()> {
+        let checked = self.seal(&bundled(include_str!("lemmas.nk"))?)?;
+        // Open the checked proofs on distinct markers so substitution stays
+        // neutral. The resulting recipes are proposals, not new typing rules.
+        for (name, params) in [
+            ("sym", &["#a", "#x", "#y", "#p"][..]),
+            ("trans", &["#a", "#x", "#y", "#z", "#p", "#q"][..]),
+        ] {
+            let step = checked.nf(&call(name, params.iter().copied().map(c)));
+            self.hints.equality_steps.insert(name.into(), step);
+        }
+        Ok(())
+    }
+
+    // Compile a single rewrite in the checked library into a substitution
+    // certificate. Marker interpretation and lemma choice are search hints
+    // only. The kernel never sees them; it checks the actual subproofs.
+    fn rewrite_step(&self, edge: Proof, prefix: Option<Proof>) -> Option<Proof> {
+        let (name, start, end, witness, payload) = if prefix.is_some() {
+            ("trans", "#y", "#z", "#q", "#p")
+        } else {
+            ("sym", "#x", "#y", "#p", "#proof")
+        };
+        let ("#subst", [a, x, y, sort, Lam(i, _, body), h, v]) =
+            self.hints.equality_steps.get(name)?.named()
+        else {
+            return None;
+        };
+        let ("=", [carrier, lhs, rhs]) = body.named() else {
+            return None;
+        };
+        if a != &c("#a")
+            || carrier != a
+            || sort != &c("Prop")
+            || x != &c(start)
+            || y != &c(end)
+            || h != &c(witness)
+            || v != &c(payload)
+        {
+            return None;
+        }
+        let side = match (lhs, rhs) {
+            (Local(j, _), t) if i == j && t == &c("#x") => Side::Left,
+            (t, Local(j, _)) if i == j && t == &c("#x") => Side::Right,
+            _ => return None,
+        };
+        Some(Proof::Subst(
+            side,
+            Box::new(edge),
+            Box::new(prefix.unwrap_or(Proof::Refl)),
+        ))
+    }
+
     // Only search treats equality hypotheses as undirected edges. Submit a
     // directed proof, not a claim that the endpoints are convertible.
     fn equality_chain(&self, ty: &Term, start: &Term, end: &Term, limit: usize) -> Option<Proof> {
-        use proof::Equality::*;
         let mut edges: Vec<_> = self
             .locals
             .iter()
@@ -198,26 +256,29 @@ impl Checker {
             })
             .take(limit)
             .collect();
-        let mut frontier = vec![(start.clone(), None::<proof::Equality>)];
+        let mut frontier = vec![(start.clone(), None::<Proof>)];
         while let Some((here, path)) = frontier.pop() {
             let mut i = 0;
             while i < edges.len() {
                 let (slot, x, y) = &edges[i];
                 let slot = *slot;
                 let (next, step) = if self.defeq(&here, x) {
-                    (edges.swap_remove(i).2, Hyp(slot))
+                    (edges.swap_remove(i).2, Proof::Local(slot))
                 } else if self.defeq(&here, y) {
-                    (edges.swap_remove(i).1, Sym(Box::new(Hyp(slot))))
+                    (
+                        edges.swap_remove(i).1,
+                        self.rewrite_step(Proof::Local(slot), None)?,
+                    )
                 } else {
                     i += 1;
                     continue;
                 };
                 let extended = match &path {
-                    Some(prefix) => Trans(Box::new(prefix.clone()), Box::new(step)),
+                    Some(prefix) => self.rewrite_step(step, Some(prefix.clone()))?,
                     None => step,
                 };
                 if self.defeq(&next, end) {
-                    return Some(Proof::Equality(extended));
+                    return Some(extended);
                 }
                 frontier.push((next, Some(extended)));
             }
@@ -248,7 +309,8 @@ impl Checker {
         } else {
             return;
         };
-        self.introductions
+        self.hints
+            .introductions
             .entry(head.into())
             .or_default()
             .push(proof::Rule {
@@ -258,7 +320,8 @@ impl Checker {
     }
 
     fn introduce(&self, goal: &Term, depth: usize) -> Option<Proof> {
-        self.introductions
+        self.hints
+            .introductions
             .get(goal.named().0)?
             .iter()
             .find_map(|rule| {

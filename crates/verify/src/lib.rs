@@ -189,8 +189,7 @@ struct Checker {
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     certificates: BTreeMap<Id, proof::Proof>,
-    equality_steps: BTreeMap<String, Term>,
-    introductions: BTreeMap<String, Vec<proof::Rule>>,
+    hints: evidence::Hints,
     scopes: BTreeMap<Id, Id>,
     families: BTreeMap<String, Vec<String>>,
     constructors: BTreeMap<String, Vec<inductive::Slot>>,
@@ -316,8 +315,15 @@ impl Checker {
     fn error(&self, e: &Expr, message: impl Into<String>) -> Diagnostic {
         Diagnostic::new(e.span.clone(), message)
     }
-    // Start a pass with the prelude's bindings but no inference state.
+    // Only elaboration needs proof-search hints. Do not pass templates or
+    // a theorem index to the kernel, even while bootstrapping a library.
     fn prelude_context(&self) -> Self {
+        Self {
+            hints: self.hints.clone(),
+            ..self.replay_context()
+        }
+    }
+    fn replay_context(&self) -> Self {
         Self {
             globals: self.globals.clone(),
             defs: self.defs.clone(),
@@ -326,8 +332,6 @@ impl Checker {
             families: self.families.clone(),
             constructors: self.constructors.clone(),
             host_layouts: self.host_layouts.clone(),
-            equality_steps: self.equality_steps.clone(),
-            introductions: self.introductions.clone(),
             fresh: self.fresh.clone(),
             builtin: true,
             arithmetic_laws: self.arithmetic_laws.clone(),
@@ -448,7 +452,10 @@ impl Checker {
             return Err(diagnostics::Errors(lib.report.errors).into());
         }
         // Keep only the replayed environment, never elaborator state or spans.
-        Ok(kernel::Kernel::new(self).recheck_library(p, &lib)?)
+        Ok(Self {
+            hints: self.hints.clone(),
+            ..kernel::Kernel::new(self).recheck_library(p, &lib)?
+        })
     }
     // Check the definitions while transparent, then seal them together with
     // their theorems. This keeps symbolic goals and long manifests compact.
@@ -479,19 +486,6 @@ impl Checker {
                 self.defeq(&self.globals[op].ty, &binary),
                 "invalid {op} interface"
             );
-        }
-        Ok(())
-    }
-    fn lemmas(&mut self) -> anyhow::Result<()> {
-        let checked = self.seal(&bundled(include_str!("lemmas.nk"))?)?;
-        // Open the checked proofs on distinct markers so substitution stays
-        // neutral. The resulting recipes are proposals, not new typing rules.
-        for (name, params) in [
-            ("sym", &["#a", "#x", "#y", "#p"][..]),
-            ("trans", &["#a", "#x", "#y", "#z", "#p", "#q"][..]),
-        ] {
-            let step = checked.nf(&call(name, params.iter().copied().map(c)));
-            self.equality_steps.insert(name.into(), step);
         }
         Ok(())
     }

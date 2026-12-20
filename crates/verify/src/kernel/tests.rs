@@ -719,10 +719,10 @@ tag = b => Refl",
     .unwrap();
     env.seal(&library).unwrap();
     let program = bundled("p : Tagged True\np = evidence").unwrap();
-    let mut kernel = Kernel::new(&env);
+    let kernel = Kernel::new(&env);
     env.elaborate(&program);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
-    kernel.env.introductions.clear();
+    assert!(kernel.env.hints.introductions.is_empty());
     kernel.recheck(&program, &env).unwrap();
 }
 
@@ -945,7 +945,7 @@ f = p => p.cc"#,
     );
     wrong(
         "f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (y === z) -> x === z\nf = x => y => z => xy => yz => evidence",
-        Proof::Equality(proof::Equality::Hyp(3)),
+        Proof::Local(3),
         failure,
     );
 }
@@ -1003,17 +1003,22 @@ fn quotient_requires_a_refutation_for_the_actual_divisor() {
 
 #[test]
 fn equality_replay_never_reorients_or_reorders_submitted_proofs() {
-    use proof::{Equality::*, Proof};
+    use proof::{Proof::*, Side::*};
     let src = "join : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x === y) -> (z === y) -> x === z\njoin = x => y => z => xy => zy => evidence";
     for step in [
-        Trans(Box::new(Hyp(3)), Box::new(Hyp(4))),
-        Trans(Box::new(Sym(Box::new(Hyp(4)))), Box::new(Hyp(3))),
-        Sym(Box::new(Hyp(0))),
+        Subst(Right, Box::new(Local(4)), Box::new(Local(3))),
+        Subst(
+            Right,
+            Box::new(Local(3)),
+            Box::new(Subst(Left, Box::new(Local(4)), Box::new(Refl))),
+        ),
+        Subst(Left, Box::new(Local(0)), Box::new(Refl)),
+        Subst(Left, Box::new(Local(4)), Box::new(Local(3))),
     ] {
         reject(
             src,
             |core| {
-                *core.certificates.values_mut().next().unwrap() = Proof::Equality(step);
+                *core.certificates.values_mut().next().unwrap() = step;
             },
             "cannot establish evidence",
         );
@@ -1021,13 +1026,37 @@ fn equality_replay_never_reorients_or_reorders_submitted_proofs() {
 }
 
 #[test]
-fn equality_replay_checks_the_specialized_naktam_bodies() {
+fn substitution_requires_the_payload_at_the_witness_carrier() {
+    // Both empty lists normalize to the same compact term. Replacing the
+    // reflexive payload by a proof at List Bool must still fail.
+    let src = r"ns : List Nat
+ns = []
+bs : List Bool
+bs = []
+f : (xs : List Nat) -> (ns === xs) -> (bs === bs) -> ns === xs
+f = xs => eq => other => evidence";
+    reject(
+        src,
+        |core| {
+            use proof::{Proof::*, Side};
+            *core.certificates.values_mut().next().unwrap() =
+                Subst(Side::Right, Box::new(Local(1)), Box::new(Local(2)));
+        },
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn equality_search_compiles_checked_bodies_but_replay_needs_no_templates() {
     let p = bundled(include_str!("../../../../tests/equality.nk")).unwrap();
     let mut core = Checker::default();
     core.prelude();
     let prelude = core.prelude_context();
     core.elaborate(&p);
-    Kernel::new(&prelude).recheck(&p, &core).unwrap();
+    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
+    let kernel = Kernel::new(&prelude);
+    assert!(kernel.env.hints.equality_steps.is_empty());
+    kernel.recheck(&p, &core).unwrap();
     for (lemma, slot, bad) in [
         ("sym", 1, c("#y")),
         ("sym", 3, c("Type")),
@@ -1044,15 +1073,20 @@ fn equality_replay_checks_the_specialized_naktam_bodies() {
         ("trans", 5, c("#p")),
         ("trans", 6, c("#proof")),
     ] {
-        let mut kernel = Kernel::new(&prelude);
-        let App(_, args) = kernel.env.equality_steps.get_mut(lemma).unwrap() else {
+        let mut search = prelude.prelude_context();
+        let App(_, args) = search.hints.equality_steps.get_mut(lemma).unwrap() else {
             panic!()
         };
         args[slot] = bad;
-        let d = kernel.recheck(&p, &core).expect_err(lemma);
+        search.elaborate(&p);
         assert!(
-            d.message.contains("cannot establish evidence"),
-            "{lemma}: {d:?}"
+            search
+                .report
+                .errors
+                .iter()
+                .any(|d| d.message.contains("cannot establish evidence")),
+            "{lemma}: {:?}",
+            search.report.errors
         );
     }
 }

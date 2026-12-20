@@ -6,7 +6,7 @@ use super::*;
 pub(super) enum Proof {
     Refl,
     Local(usize),
-    Equality(Equality),
+    Subst(Side, Box<Proof>, Box<Proof>),
     Chain(Option<usize>, Vec<Run>),
     Apply(Rule, Vec<Proof>),
 }
@@ -100,101 +100,17 @@ impl Rule {
     }
 }
 
-// Search chooses the orientation and parenthesization. Replay synthesizes a
-// proposition bottom up, without seeing either endpoint of the requested goal.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Equality {
-    Hyp(usize),
-    Sym(Box<Self>),
-    Trans(Box<Self>, Box<Self>),
+// A substitution motive can vary either endpoint of a typed equality.
+// The other endpoint is recovered from the payload, not the certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
 }
 
 fn premise(env: &Checker, slot: usize) -> Option<Term> {
     let b = env.locals.get(slot)?;
     b.evidence.then(|| env.nf(&b.ty))
-}
-
-impl Equality {
-    fn infer(&self, env: &Checker) -> Option<Term> {
-        match self {
-            Self::Hyp(slot) => {
-                let p = premise(env, *slot)?;
-                matches!(p.named(), ("=", [_, _, _])).then_some(p)
-            }
-            Self::Sym(eq) => step(env, "sym", &eq.infer(env)?, None),
-            Self::Trans(left, right) => {
-                step(env, "trans", &left.infer(env)?, Some(&right.infer(env)?))
-            }
-        }
-    }
-}
-
-// Instantiate only the equality fragment of the Naktam proof. In particular
-// we never claim that the carrier of an arbitrary equation inhabits Type:
-// it may itself be a proposition, Type, or even a large function space.
-fn step(env: &Checker, name: &str, p: &Term, q: Option<&Term>) -> Option<Term> {
-    let ("=", [a, x, y]) = p.named() else {
-        return None;
-    };
-    let z = match q {
-        Some(q) => {
-            let ("=", [carrier, _, z]) = q.named() else {
-                return None;
-            };
-            if !env.defeq(carrier, a) {
-                return None;
-            }
-            Some(z)
-        }
-        None => None,
-    };
-    let ("#subst", [carrier, from, to, sort, Lam(i, _, body), witness, payload]) =
-        env.equality_steps.get(name)?.named()
-    else {
-        return None;
-    };
-    let ("=", [domain, lhs, rhs]) = body.named() else {
-        return None;
-    };
-    if carrier != &c("#a") || domain != carrier || sort != &c("Prop") {
-        return None;
-    }
-    let point = |t: &Term| match t.named() {
-        ("#x", []) => Some(x),
-        ("#y", []) => Some(y),
-        ("#z", []) => z,
-        _ => None,
-    };
-    let proof = |t: &Term| match t.named() {
-        ("#p", []) => Some(p),
-        ("#q", []) => q,
-        _ => None,
-    };
-    let j = env.id();
-    let endpoint = |t: &Term| match t {
-        Local(k, _) if k == i => Some(Local(j, "w".into())),
-        _ => point(t).cloned(),
-    };
-    let motive = call("=", [a.clone(), endpoint(lhs)?, endpoint(rhs)?]);
-    let family = Lam(j, "w".into(), Box::new(motive));
-    let from = point(from)?;
-    let ty = kernel::substitution(env, a, from, point(to)?, sort.clone());
-    let value = if payload == &c("#proof") {
-        let goal = family.clone().app(from.clone());
-        Proof::Refl.checks(env, &goal).then_some(goal)?
-    } else {
-        proof(payload)?.clone()
-    };
-    let result = instantiate(
-        env,
-        ty,
-        &[
-            Value(&family, arrow(a.clone(), sort.clone())),
-            Fact(proof(witness)?.clone()),
-            Fact(value),
-        ],
-    )?;
-    Some(env.nf(&result))
 }
 
 // A compact sequence of sealed applications. The last argument of the
@@ -266,6 +182,49 @@ fn chain(env: &Checker, goal: &Term, local: Option<usize>, runs: &[Run]) -> Opti
 }
 
 impl Proof {
+    // Hypotheses and substitutions synthesize their conclusions without
+    // seeing the goal. The carrier comes from an already typed equation:
+    // it need not itself inhabit Type (e.g. a proposition or large family).
+    fn infer(&self, env: &Checker) -> Option<Term> {
+        let (side, witness, payload) = match self {
+            Self::Local(slot) => return premise(env, *slot),
+            Self::Subst(side, witness, payload) => (side, witness, payload),
+            _ => return None,
+        };
+        let eq = witness.infer(env)?;
+        let ("=", [a, from, to]) = eq.named() else {
+            return None;
+        };
+        let (fixed, value) = if matches!(**payload, Self::Refl) {
+            (from.clone(), Derive(payload))
+        } else {
+            let fact = payload.infer(env)?;
+            let ("=", [carrier, x, y]) = fact.named() else {
+                return None;
+            };
+            if !env.defeq(carrier, a) {
+                return None;
+            }
+            let fixed = match side {
+                Side::Left => y,
+                Side::Right => x,
+            };
+            (fixed.clone(), Fact(fact))
+        };
+        let i = env.id();
+        let var = Local(i, "w".into());
+        let (lhs, rhs) = match side {
+            Side::Left => (var, fixed),
+            Side::Right => (fixed, var),
+        };
+        let motive = call("=", [a.clone(), lhs, rhs]);
+        let family = Lam(i, "w".into(), Box::new(motive));
+        let ty = kernel::substitution(env, a, from, to, c("Prop"));
+        let domain = arrow(a.clone(), c("Prop"));
+        let result = instantiate(env, ty, &[Value(&family, domain), Fact(eq), value])?;
+        Some(env.nf(&result))
+    }
+
     pub(super) fn checks(&self, env: &Checker, goal: &Term) -> bool {
         let goal = env.nf(goal);
         if goal.metas() {
@@ -273,8 +232,9 @@ impl Proof {
         }
         match (self, goal.named()) {
             (Self::Refl, ("=", [_, x, y])) => env.defeq(x, y),
-            (Self::Local(i), _) => premise(env, *i).is_some_and(|p| env.defeq(&p, &goal)),
-            (Self::Equality(eq), _) => eq.infer(env).is_some_and(|p| env.defeq(&p, &goal)),
+            (Self::Local(_) | Self::Subst(..), _) => {
+                self.infer(env).is_some_and(|p| env.defeq(&p, &goal))
+            }
             (Self::Chain(local, runs), _) => {
                 chain(env, &goal, *local, runs).is_some_and(|p| env.defeq(&p, &goal))
             }
