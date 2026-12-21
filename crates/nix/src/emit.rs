@@ -58,6 +58,7 @@ pub fn emit(program: &Verified) -> Result<String> {
             && program.stores().is_empty()
             && graph.nodes.iter().all(|d| d.image.is_none()
                 && d.native.is_none()
+                && d.published.is_none()
                 && d.outputs == ["out"]
                 && super::parts(d).all(|p| matches!(p, Part::Literal(_) | Part::Output(_)))),
         "emit supports only derivations with default out dependencies; use add --manifest"

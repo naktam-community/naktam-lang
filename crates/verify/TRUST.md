@@ -772,7 +772,7 @@ operations faithfully.
 
 At bootstrap replay derives a mask from every assumed telescope, including
 all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
-classifies eight carriers, two schema observations and twenty executable
+classifies eight carriers, two schema observations and twenty-two executable
 operations. Bootstrap rejects unknown names before publishing a batch,
 then checks completeness, uniqueness and explicit operand counts against
 the executable ABI. The [evaluator](../eval/src/host.rs) receives operation
@@ -830,8 +830,15 @@ store handle from the decoder input. An external artifact may be malformed;
 codecs need not be injective, canonical, or inverses. The versioned envelope
 and standard codecs are checked library functions, not conversion rules.
 
+The private `#nix.workspace` interface accepts no recipe attribute record.
+The embedded `Std.Scope` module supplies its callback; workspace code cannot
+name that primitive or the capability constructor. The callback can return
+only octets and the boundary only a producer. Tool permissions and path roots
+are checked in the library; scope validation and publication are runtime
+obligations. There is no additional conversion or proof rule.
+
 The [native compiler](../eval/src/residual.rs) closes over replayed code,
-masks and captured values, not syntax or concrete input paths. Its generated
+masks and captured values, not syntax or concrete input paths. Its embedded
 runtime, big-natural arithmetic, calling conventions, Nix placeholders and
 RPC registration are trusted for execution, not proved equivalent by the
 Lean cross-check. Only explicit registration links the builder. Dynamic reads
@@ -897,6 +904,8 @@ calls. The signatures live in [primitives](src/primitives.nk),
 | `persistText` | `E` | Lower a checked text computation to an immutable producer, not a host write. |
 | `readBytes` | `E` | Describe raw file bytes, each a natural less than 256. |
 | `persistBytes` | `E` | Produce a file from checked byte values, rejecting out-of-range values. |
+| `#nix.publishImage` | `EEE` | Publish a closed image as a producer, checking argument arity and rejecting contextual arguments. |
+| `#nix.workspace` | `EEEEEE` | Scope an operation callback and publish only a producer. No logical reduction or host IO during evaluation. |
 | `utf8Bytes` | `E` | Encode plain text only; never discard context. |
 | `decodeUtf8` | `E` | Validate octet range and UTF-8, returning None on malformed input. |
 | `readText` | `E` | Describe an unavailable UTF-8 artifact; never read it in evaluation. |

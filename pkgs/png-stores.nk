@@ -6,7 +6,6 @@ main = p => {
     bash = p.bash, compiler = p.compiler, linker = p.linker, libc = p.libc, filesystem = p.filesystem,
     archive = p.archive, gzip = p.gzip, xz = p.xz, diffutils = p.diffutils, gawk = p.gawk, checkGrep = p.checkGrep,
   };
-  stage = (Seed.build tools).stage;
-  pkg = S.buildLibrary stage (Png.recipe (Png.fromStores p.headers p.library));
-  { default = S.output (S.artifact pkg) }
+  bind (Seed.build tools) (seed => bind (S.library seed.stage (Png.recipe (Png.fromStores p.headers p.library)))
+    (pkg => pure { default = S.output (S.artifact pkg) }))
 }

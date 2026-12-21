@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, io::Write, path::Path};
 const HELP: &str = "Usage: naktam COMMAND ...
   build [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Build an export (default: default) and link its result
-  native [FILE] --output PATH          Write a Linux x86-64 ELF and print its argument list as JSON
+  native [FILE] --output PATH          Extract the default Linux x86-64 ELF and print its argv as JSON
   lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
@@ -149,15 +149,20 @@ fn main() -> Result<()> {
         "build" => naktam_nix::build(&verified, inputs, output.as_deref().unwrap_or("default"))?,
         "inspect" => {
             let report = naktam_nix::inspect(&verified)?;
-            if let Some(location) = bundle.entry_location() {
+            let mut bindings = bundle.entry_bindings(&verified);
+            if let Some(location) = bindings.remove("main") {
                 println!("main ({location})");
+            }
+            for (name, location) in bindings {
+                println!("  uses {name} ({location})");
             }
             print!("{report}");
         }
-        "graph" => println!(
-            "{}",
-            serde_json::to_string_pretty(&naktam_nix::lower(&verified)?)?
-        ),
+        "graph" => {
+            let mut graph = naktam_nix::lower(&verified)?;
+            graph.bindings = bundle.entry_bindings(&verified);
+            println!("{}", serde_json::to_string_pretty(&graph)?);
+        }
         "add" => {
             let objects = match output {
                 Some(name) => naktam_nix::register_selected(&verified, inputs, &name)?,

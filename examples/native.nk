@@ -1,7 +1,10 @@
-!{ M = "Std/Machine.nk", Mem = "Std/Memory.nk", File = "Std/LinuxFile.nk" }
+!{ M = "Std/Machine.nk", Mem = "Std/Memory.nk", File = "Std/LinuxFile.nk", B = "Std/Build.nk" }
 
--- A standalone program: no builder protocol, package inputs or host IO.
-main = {
+hello = {
   message = M.string "Hello, Naktam!\n";
   M.compile Mem.functions [] [File.writeFrom File.stdout message (Mem.strlen message)]
 }
+
+main : Objects -> Build Objects
+main = inputs => bind (M.publish "hello" hello) (exe =>
+  pure (Exports [B.exportRef "default" exe]))

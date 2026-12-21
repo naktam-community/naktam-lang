@@ -1,6 +1,7 @@
 //! Describe only checked references, never paths guessed from literal strings.
 use super::{Edge, Export, Ref, Verified, edge, lower, parts};
 use anyhow::Result;
+use naktam_eval::{ContextText, Part};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -33,13 +34,68 @@ pub fn inspect(program: &Verified) -> Result<String> {
             writeln!(report, "  {key}: {description}")?;
         }
     }
+    for group in &graph.independent {
+        let names = group
+            .iter()
+            .map(|&i| producer(&Ref::Node(i)))
+            .collect::<Vec<_>>();
+        writeln!(report, "independent producers: {}", names.join(", "))?;
+    }
+    let describe = |text: &ContextText| {
+        let mut s = String::new();
+        for part in text {
+            match part {
+                Part::Literal(t) => s.push_str(t),
+                Part::Store(k) => s.push_str(&format!("<store {k}>")),
+                Part::Producer(r) => s.push_str(&format!("<{}>", producer(r))),
+                Part::Output(r) => s.push_str(&format!("<{}^out>", producer(r))),
+                Part::Named { drv, name } => s.push_str(&format!("<{}^{name}>", producer(drv))),
+            }
+        }
+        // The exact Nix output placeholder is substituted in these slots
+        // during realization. Never infer dependencies from path-like text.
+        let mut s = s.replace(
+            "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9",
+            "<out>",
+        );
+        // Keep full payloads in graph JSON, not in the operation summary.
+        if let Some((i, _)) = s.char_indices().nth(100) {
+            s.truncate(i);
+            s.push('…');
+        }
+        s
+    };
     for (i, d) in graph.nodes.iter().chain(&graph.generator).enumerate() {
         writeln!(report, "#{i} {} ({})", d.name, d.system)?;
         if d.native.as_ref().is_some_and(|n| n.generator) {
-            writeln!(report, "  native generator (builder-rpc-v0)")?;
+            writeln!(
+                report,
+                "  native generator (builder-rpc-v0); dependencies determined during realization"
+            )?;
+        }
+        if let Some(program) = &d.published {
+            writeln!(report, "  native executable: argv {:?}", program.args)?;
         }
         if let Some(codec) = d.persistence {
             writeln!(report, "  persistence: {codec} (native)")?;
+        }
+        if let Some(workspace) = &d.workspace {
+            writeln!(report, "  workspace: {} -> {}", d.system, workspace.result)?;
+            if let Some(path) = d.env.get("PATH") {
+                writeln!(report, "    tool search: {:?}", describe(path))?;
+            }
+            for operation in &workspace.operations {
+                let args = operation.arguments.iter().map(describe).collect::<Vec<_>>();
+                write!(report, "    {} {args:?}", operation.op)?;
+                if !operation.bindings.is_empty() {
+                    let bindings = operation.bindings.iter().map(describe).collect::<Vec<_>>();
+                    write!(report, " env={bindings:?}")?;
+                }
+                writeln!(report)?;
+            }
+            if workspace.deferred {
+                writeln!(report, "    continuation determined during realization")?;
+            }
         }
         let mut sources = BTreeSet::new();
         let mut drvs: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();

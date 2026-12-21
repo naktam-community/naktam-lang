@@ -35,7 +35,7 @@ def worker(name, *args):
 
 def test(cli, root):
     builder = root / 'builder'
-    args = json.loads(subprocess.check_output([cli, 'native', 'tests/actions.nk', '--output', builder]))
+    args = json.loads(subprocess.check_output([cli, 'native', 'tests/machine/actions.nk', '--output', builder]))
     image = builder.read_bytes()
     assert image.startswith(b'\x7fELF') and b'$(literal)' not in image and b'@key@' not in image
     for cores, fail in [(2, 'no'), (1, 'no'), (2, 'yes')]:
@@ -86,7 +86,7 @@ def check_files(cli, root):
     (docs / 'nested').mkdir()
     (docs / 'escape').symlink_to(work / 'input')
     builder = root / 'copy'
-    command = [cli, 'native', 'tests/native-files.nk', '--output', builder]
+    command = [cli, 'native', 'tests/machine/native-files.nk', '--output', builder]
     args = json.loads(subprocess.check_output(command, env={'PATH': ''}))
     image = builder.read_bytes()
     assert args == json.loads(subprocess.check_output(command, env={'PATH': ''}))
@@ -132,10 +132,32 @@ def check_standalone(cli, root):
     command = [cli, 'native', 'examples/native.nk', '--output', program]
     assert json.loads(subprocess.check_output(command, env={'PATH': ''})) == []
     assert subprocess.check_output([program], env={}) == b'Hello, Naktam!\n'
+    # Only the selected product can be extracted, never a builder image.
+    graph = json.loads(subprocess.check_output([cli, 'graph', 'examples/native.nk'], env={'PATH': ''}))
+    assert graph['outputs'] == {'default': {'Node': 0}}
+    assert graph['nodes'][0]['published'] == {'args': []}
+    selected = root / 'selected.nk'
+    selected.write_text('''!{ M = "Std/Machine.nk" }
+main : Objects -> Build Objects
+main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)])) (exe =>
+  pure (Exports [ExportStore "default" (refStore exe)]))
+''')
+    args_bin = root / 'args'
+    args = json.loads(subprocess.check_output([cli, 'native', selected, '--output', args_bin], env={'PATH': ''}))
+    assert args == ['two words']
+    assert subprocess.run([args_bin, *args], env={}).returncode == ord('t')
     # Failed compilation must not overwrite an existing program.
     bad = root / 'bad.nk'
-    bad.write_text('main = True')
-    assert subprocess.run([cli, 'native', bad, '--output', program], capture_output=True).returncode != 0
+    for source, error in [
+        ('main = True', b'expected'),
+        ('main : Objects -> Build Objects\nmain = x => pure (Exports [])', b'`default`'),
+        ('main = bind (store (pure "text")) (r => pure (Exports [ExportStore "default" (refStore r)]))', b'M.publish'),
+        ('main = p => pure (Exports [ExportDrv "default" p.other])', b'use build'),
+    ]:
+        bad.write_text(source)
+        result = subprocess.run([cli, 'native', bad, 'other', '--output', program],
+                                capture_output=True, env={'PATH': ''})
+        assert result.returncode != 0 and error in result.stderr, result.stderr
     assert subprocess.check_output([program], env={}) == b'Hello, Naktam!\n'
 
 

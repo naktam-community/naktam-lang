@@ -1,6 +1,10 @@
--- The only way to register a graph node. Both obligations refer to the
+-- External recipe registration. Both obligations refer to the
 -- actual environment schema, not to a list of keys supplied by the caller.
 node : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
      -> (name : Text) -> (system : Text) -> (builder : Text)
      -> List Text -> Record s -> Option Text -> List Text -> Drv
 render : Store -> Text
+-- One private handler for checked workspace callbacks.
+workspace : Text -> Text -> List Text -> Text -> Text
+               -> ((Text -> List Text -> List Text -> List Nat -> Build (List Nat)) -> Build (List Nat)) -> Build Drv
+publishImage : Text -> NativeImage -> List Text -> Build Drv

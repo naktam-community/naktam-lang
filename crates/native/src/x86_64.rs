@@ -64,8 +64,8 @@ pub fn emit(functions: &BTreeMap<&str, &Function>) -> Result<Vec<u8>> {
             match symbol {
                 Symbol::Syscall => bytes.extend(SYSCALL),
                 Symbol::Copy => bytes.extend(COPY),
-                Symbol::Literal(text) => {
-                    bytes.extend(text.as_bytes());
+                Symbol::Literal(data) => {
+                    bytes.extend(data);
                     bytes.push(0);
                 }
                 Symbol::Function(name) => {

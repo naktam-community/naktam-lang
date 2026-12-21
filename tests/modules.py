@@ -3,7 +3,6 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -13,8 +12,7 @@ CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/modules'
 CLIENT = Path(os.environ.get('NAKTAM_RPC_CLIENT') or Path(shutil.which('nix')).resolve())
 CC = Path(shutil.which('gcc')).parent.parent
-BASH = Path(shutil.which('bash')).parent.parent
-TOOLS = Path(shutil.which('env')).parent.parent
+BASH = Path(shutil.which('bash')).resolve().parent.parent
 
 
 def run(tmp):
@@ -22,10 +20,7 @@ def run(tmp):
     # older than the local-store Nix client. Never modify daemon settings.
     store = Path(os.environ.get('NAKTAM_TEST_STORE', tmp / 'store'))
     if 'NAKTAM_TEST_STORE' not in os.environ:
-        subprocess.run(['rustc', '-', '-o', tmp / 'probe'], input=b'fn main(){}', check=True)
-        libs = subprocess.check_output(['ldd', tmp / 'probe'], text=True)
-        roots = sorted(set(re.findall('/nix/store/[^/ ]+', libs)))
-        subprocess.run(['nix', 'copy', '--to', store, CC, BASH, TOOLS, CLIENT.parent.parent, *roots], check=True)
+        subprocess.run(['nix', 'copy', '--to', store, CC, BASH, CLIENT.parent.parent], check=True)
     config = f'''store = {store}
 extra-experimental-features = nix-command ca-derivations dynamic-derivations
 extra-system-features = builder-rpc-v0
@@ -72,6 +67,12 @@ allow-import-from-derivation = false'''
     assert {k for k in before if before[k] != after[k]} == {'object-B', 'default'}
     assert ctypes.CDLL(str(artifact(call(CLI, 'build', *files)))).module_B() == 123
 
+    # General generator registration must need only the explicit RPC client,
+    # never a compiler, linker, ldd or source dependency at realization.
+    only_nix = tmp / 'bin'
+    only_nix.mkdir()
+    (only_nix / 'nix').symlink_to(CLIENT)
+    restricted = dict(env, PATH=str(only_nix), NAKTAM_IMAGE_CACHE='0')
     previous = None
     for names in ('ABC', 'AC'):
         modules.write_text('\n'.join(names) + '\n')
@@ -89,9 +90,14 @@ allow-import-from-derivation = false'''
 
         # Independently exercise manifest registration, recursive v3 paths,
         # direct selection and using a generated artifact as a dependency.
-        targets = json.loads(call(CLI, 'add', *project, '--manifest', 'targets.lock'))
+        targets = json.loads(subprocess.check_output([CLI, 'add', *project, '--manifest', 'targets.lock'],
+            cwd=tmp, env=restricted))
         target = targets['manifest'].removeprefix('drv:')
         assert target.endswith('.drv^out^out')
+        generator = show(target.split('^')[0])
+        assert generator['env']['naktamClient'] == str(CLIENT)
+        assert 'naktamLibraries' not in generator['env']
+        assert artifact(generator['builder']).read_bytes().startswith(b'\x7fELF')
         assert json.loads(call(CLI, 'add', forward, '--inputs', 'targets.lock')) == targets
         manifest = artifact(call(CLI, 'build', copy, '--inputs', 'targets.lock'))
         exports = json.loads(call(CLI, 'add', forward, '--inputs', manifest))
@@ -132,7 +138,7 @@ allow-import-from-derivation = false'''
     modules.write_text(tmp.name)
     src = call('nix', 'store', 'add', modules)
     effects = subprocess.run([CLI, 'build', fixtures / 'effects.nk', f'input=store:{src}',
-                              f'shell=store:{BASH}', f'tools=store:{TOOLS}'], cwd=tmp,
+                              f'shell=store:{BASH}'], cwd=tmp,
                              env=env, text=True, capture_output=True)
     assert effects.returncode == 0, effects.stderr
     assert artifact(effects.stdout.strip()).read_text() == '!!' + tmp.name

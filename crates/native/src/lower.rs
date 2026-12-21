@@ -16,14 +16,14 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Symbol<'a> {
     Function(&'a str),
-    Literal(&'a str),
+    Literal(&'a [u8]),
     Syscall,
     Copy,
 }
 
 pub type Imports<'a> = BTreeMap<ir::UserExternalNameRef, Symbol<'a>>;
 
-fn signature(count: usize) -> Signature {
+pub(super) fn signature(count: usize) -> Signature {
     let mut sig = Signature::new(CallConv::SystemV);
     sig.params.resize(count, AbiParam::new(I64));
     sig.returns.push(AbiParam::new(I64));
@@ -136,8 +136,13 @@ pub fn function<'a>(
         let mut pop = || stack.pop().unwrap();
         let value = match op {
             Const(n) => b.ins().iconst(I64, *n as i64),
-            Data(s) => {
-                let name = external(&mut b, &mut imports, Symbol::Literal(s))?;
+            Data(_) | Bytes(_) => {
+                let bytes = match op {
+                    Data(s) => s.as_bytes(),
+                    Bytes(bytes) => bytes.as_slice(),
+                    _ => unreachable!(),
+                };
+                let name = external(&mut b, &mut imports, Symbol::Literal(bytes))?;
                 let gv = b.func.create_global_value(ir::GlobalValueData::Symbol {
                     name,
                     offset: 0.into(),

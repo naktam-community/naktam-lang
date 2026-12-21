@@ -21,20 +21,20 @@ Operation ::= {
 run : {root : P.Root} -> Cmd.Command root -> Operation
 run = cmd => Execute cmd []
 
-build : Operation -> Build (B.Step Perm.build)
-build = \{
-  Execute cmd vars => Cmd.execute Perm.build cmd vars;
-  Rewrite edit => F.rewrite edit;
-  Copy src dest => F.copy Perm.build src dest;
-  Install src dest => F.install Perm.build src dest;
-  InstallLibrary src dest => F.library src dest;
-  Publish src dest => F.executable Perm.build src dest;
-  InstallScript src dest => F.script src dest;
-  Write dest data => F.outputText Perm.build dest data;
-  WriteWork dest data => F.writeText Perm.build dest data;
-  Directory src dest exclude => F.files src dest exclude;
-  Symlink src dest => F.link src dest;
-  Alias src dest => F.link src dest;
+build : B.Workspace Perm.build -> Operation -> Build B.Unit
+build = w => \{
+  Execute cmd vars => Cmd.execute w cmd vars;
+  Rewrite edit => F.rewrite w edit;
+  Copy src dest => F.copy w src dest;
+  Install src dest => F.install w src dest;
+  InstallLibrary src dest => F.library w src dest;
+  Publish src dest => F.executable w src dest;
+  InstallScript src dest => F.script w src dest;
+  Write dest data => F.outputText w dest data;
+  WriteWork dest data => F.writeText w dest data;
+  Directory src dest exclude => F.files w src dest exclude;
+  Symlink src dest => F.link w src dest;
+  Alias src dest => F.link w src dest;
 }
 
 { Operation = Operation, Binding = Cmd.Binding, Set = Cmd.Set, Execute = Execute, run = run,

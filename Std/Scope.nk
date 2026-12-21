@@ -1,202 +1,119 @@
 !{ X = "Std/Bytes.nk", P = "Std/Path.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk", L = "Std/List.nk" }
 
--- An explicit workspace declaration. Store inputs are the contextual
--- references in the launcher, search path, commands, environment and files.
+Unit ::= { Done : Unit; }
 Environment : Perm.Effects -> Type
-Environment caps ::= {
-  Workspace : T.Platform -> P.Path P.Store P.Executable -> P.Path P.Store P.Directory
-            -> Text -> Environment caps;
-}
+Environment caps ::= { Env : T.Platform -> Text -> List Text -> Environment caps; }
+environment : (caps : Perm.Effects) -> T.Platform -> Text -> Environment caps
+environment = caps => host => search => Env host search []
+withBindings : {caps : Perm.Effects} -> Environment caps -> List Text -> Environment caps
+withBindings = \{ Env host search vars => extra => Env host search (L.append vars extra); }
 
-environment : (caps : Perm.Effects) -> T.Platform -> P.Path P.Store P.Executable
-            -> P.Path P.Store P.Directory -> Text -> Environment caps
-environment = caps => platform => bash => coreutils => search => Workspace platform bash coreutils search
+-- The private constructor ties the checked budget to the handler minted
+-- for this invocation. Only encoded bytes or declared outputs may leave.
+Handler : Type
+Handler = Text -> List Text -> List Text -> List Nat -> Build (List Nat)
+Workspace : Perm.Effects -> Type
+Workspace caps ::= { Active : List Text -> Handler -> Workspace caps; }
 
--- Opaque argv fragments, not a second computation type. The budget is
--- checked at construction and retained until the workspace is published.
-Step : Perm.Effects -> Type
-Step caps ::= { StepArgs : List Text -> Step caps; }
+publish : {caps : Perm.Effects} -> Environment caps -> Text -> List Text -> Text
+        -> (Workspace caps -> Build (List Nat)) -> Build Drv
+publish = \{ Env host search vars => name => outputs => kind => body =>
+  workspaceBuild name (T.system host) outputs search kind (run => body (Active vars run)); }
 
--- Count with a unary string: no sentinel or user-controlled arithmetic.
-framed : List Text -> List Text
-framed = xs => listCons (foldList (x => n => "x${n}") "" xs) xs
+perform : {caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> List Nat -> Build Unit
+perform = \{ Active _ handle => op => args => vars => data => bind (handle op args vars data) (ignored => pure Done); }
 
 -- Output paths are resolved only by Nix. No author needs to know this token.
 destination : {kind : P.Kind} -> P.Path P.Output kind -> Text
 destination = path => P.resolveOutput "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9" path
 
--- The root and executable kind remain checked even at the launcher boundary.
-invocation : {root : P.Root} -> P.Path root P.Executable -> List Text -> List Text -> List Text
-invocation = exe => args => vars => {
-  path = P.resolve (destination P.output) exe;
-  L.append (framed vars) (framed (listCons path args))
-}
+run : {caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> {root : P.Root}
+    -> P.Path root P.Executable -> List Text -> List Text -> Build Unit
+run = \{ Active base handle => exe => args => vars =>
+  bind (handle "run" (listCons (P.resolve (destination P.output) exe) args) (L.append base vars) []) (ignored => pure Done); }
 
-run : (caps : Perm.Effects) -> ?{caps.process === True} -> {root : P.Root}
-    -> P.Path root P.Executable -> List Text -> List Text -> Step caps
-run = caps => exe => args => vars => StepArgs (listCons "run" (invocation exe args vars))
+receive : {caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> Build X.Bytes
+receive = \{ Active base handle => op => args => vars => bind (handle op args (L.append base vars) []) (xs =>
+  (\{ Some b => pure b; None => failBuild "invalid workspace bytes"; }) (X.fromOctets xs)); }
 
-onPlatform : {caps : Perm.Effects} -> T.Platform -> Step caps -> Step caps
-onPlatform = host => \{ StepArgs args => StepArgs (L.append ["platform", T.system host] args); }
+capture : {caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> {root : P.Root}
+        -> P.Path root P.Executable -> List Text -> List Text -> Build X.Bytes
+capture = w => exe => args => vars => receive w "capture" (listCons (P.resolve (destination P.output) exe) args) vars
+
+read : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> P.Path P.Work P.File -> Build X.Bytes
+read = w => file => receive w "read" [P.render file] []
+
+onPlatform : {caps : Perm.Effects} -> Workspace caps -> T.Platform -> Build Unit
+onPlatform = w => host => perform w "platform" [T.system host] [] []
 
 -- Keep public write operations restricted to writable roots and kinds.
-write : (caps : Perm.Effects) -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> Text -> Build (Step caps)
-write = caps => file => data => pure (StepArgs ["write", P.render file, data])
+write : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> Text -> Build Unit
+write = w => file => data => perform w "write" [P.render file, data] [] []
 
-writeOutput : (caps : Perm.Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> Text -> Build (Step caps)
-writeOutput = caps => file => data => pure (StepArgs ["write", destination file, data])
+writeOutput : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> Text -> Build Unit
+writeOutput = w => file => data => perform w "write" [destination file, data] [] []
 
--- Only generated fixed-width octal escapes are interpreted with %b.
--- Text (including contextual paths) stays unescaped and visible to Nix.
-escape : X.Bytes -> Text
-escape = data => {
-  digit = b => 48 + (b - (b / 8) * 8);
-  encode = b => [92, 48, digit (b / 64), digit (b / 8), digit b];
-  (\{ Some text => text; None => ""; }) (decodeUtf8 (L.concat (L.map encode (X.toOctets data))))
-}
+binary : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> X.Bytes -> Build Unit
+binary = w => file => data => perform w "binary" [P.render file] [] (X.toOctets data)
 
-binary : (caps : Perm.Effects) -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> X.Bytes -> Build (Step caps)
-binary = caps => file => data => pure (StepArgs ["binary", P.render file, escape data])
+binaryOutput : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> X.Bytes -> Build Unit
+binaryOutput = w => file => data => perform w "binary" [destination file] [] (X.toOctets data)
 
-binaryOutput : (caps : Perm.Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> X.Bytes -> Build (Step caps)
-binaryOutput = caps => file => data => pure (StepArgs ["binary", destination file, escape data])
+mkdir : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.Directory -> Build Unit
+mkdir = w => dir => perform w "mkdir" [P.render dir] [] []
 
-mkdir : (caps : Perm.Effects) -> ?{caps.writeWork === True} -> P.Path P.Work P.Directory -> Build (Step caps)
-mkdir = caps => dir => pure (StepArgs ["mkdir", P.render dir])
+directory : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.Directory -> Build Unit
+directory = w => dir => perform w "mkdir" [destination dir] [] []
 
-directory : (caps : Perm.Effects) -> ?{caps.writeOutput === True} -> P.Path P.Output P.Directory -> Build (Step caps)
-directory = caps => dir => pure (StepArgs ["mkdir", destination dir])
+copy : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeWork === True}
+     -> P.Path P.Work P.File -> P.Path P.Work P.File -> Build Unit
+copy = w => src => dst => perform w "copy" [P.render dst, P.render src] [] []
 
-copy : (caps : Perm.Effects) -> ?{caps.readWork === True} -> ?{caps.writeWork === True}
-     -> P.Path P.Work P.File -> P.Path P.Work P.File -> Build (Step caps)
-copy = caps => src => dst => pure (StepArgs ["copy", P.render dst, P.render src])
+importFile : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True}
+           -> P.Path P.Store P.File -> P.Path P.Work P.File -> Build Unit
+importFile = w => src => dst => perform w "import" [P.render dst, P.render src] [] []
 
-importFile : (caps : Perm.Effects) -> ?{caps.writeWork === True}
-           -> P.Path P.Store P.File -> P.Path P.Work P.File -> Build (Step caps)
-importFile = caps => src => dst => pure (StepArgs ["import", P.render dst, P.render src])
+install : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
+        -> P.Path P.Work P.File -> P.Path P.Output P.File -> Build Unit
+install = w => src => dst => perform w "copy" [destination dst, P.render src] [] []
 
-install : (caps : Perm.Effects) -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
-        -> P.Path P.Work P.File -> P.Path P.Output P.File -> Build (Step caps)
-install = caps => src => dst => pure (StepArgs ["copy", destination dst, P.render src])
-
-executable : (caps : Perm.Effects) -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
-           -> P.Path P.Work P.Executable -> P.Path P.Output P.Executable -> Build (Step caps)
-executable = caps => src => dst => pure (StepArgs ["exe", destination dst, P.render src])
+executable : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
+           -> P.Path P.Work P.Executable -> P.Path P.Output P.Executable -> Build Unit
+executable = w => src => dst => perform w "exe" [destination dst, P.render src] [] []
 
 -- Installation policy for the checked catalog. The two paths retain
 -- their roots even when a script changes kind on installation.
-script : P.Path P.Work P.File -> P.Path P.Output P.Executable -> Build (Step Perm.build)
-script = src => dest => pure (StepArgs ["exe", destination dest, P.render src])
+script : Workspace Perm.build -> P.Path P.Work P.File -> P.Path P.Output P.Executable -> Build Unit
+script = w => src => dest => perform w "exe" [destination dest, P.render src] [] []
 
-library : P.Path P.Work P.File -> P.Path P.Output P.File -> Build (Step Perm.build)
-library = src => dest => pure (StepArgs ["exe", destination dest, P.render src])
+library : Workspace Perm.build -> P.Path P.Work P.File -> P.Path P.Output P.File -> Build Unit
+library = w => src => dest => perform w "exe" [destination dest, P.render src] [] []
 
-link : {kind : P.Kind} -> P.Path P.Output kind -> P.Path P.Output kind -> Build (Step Perm.build)
-link = src => dest => pure (StepArgs ["link", destination dest, destination src])
+link : Workspace Perm.build -> {kind : P.Kind} -> P.Path P.Output kind -> P.Path P.Output kind -> Build Unit
+link = w => src => dest => perform w "link" [destination dest, destination src] [] []
 
-files : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Build (Step Perm.build)
-files = src => dest => exclude => pure (StepArgs ["files", destination dest, P.render src, exclude])
+files : Workspace Perm.build -> P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Build Unit
+files = w => src => dest => exclude => perform w "files" [destination dest, P.render src, exclude] [] []
 
-rewrite : P.Path P.Work P.File -> P.Path P.Work P.File -> List { before : Text, after : Text } -> Build (Step Perm.build)
-rewrite = src => dest => changes => {
+rewrite : Workspace Perm.build -> P.Path P.Work P.File -> P.Path P.Work P.File -> List { before : Text, after : Text } -> Build Unit
+rewrite = w => src => dest => changes => {
   args = L.concat (L.map (change => [change.before, change.after]) changes);
-  pure (StepArgs (L.append ["rewrite", P.render dest, P.render src] (framed args)))
+  perform w "rewrite" (L.append [P.render dest, P.render src] args) [] []
 }
 
-expect : (caps : Perm.Effects) -> P.Kind -> Step caps
-expect = caps => kind => StepArgs [(\{ P.File => "file"; P.Executable => "executable"; P.Directory => "directory"; }) kind]
+-- Bootstrap providers are immutable inputs. Only the link is writable.
+toolLink : Workspace Perm.build -> P.Path P.Store P.Executable -> P.Path P.Output P.Executable -> Build Unit
+toolLink = w => src => dest => perform w "tool" [destination dest, P.render src] [] []
 
--- A fixed launcher for an explicitly supplied Bash and coreutils. Neither
--- arguments nor bindings are parsed as shell code. Fail at the first error.
-dollar = "$"
-launcher = """
-  set -euo pipefail
-  tools=$1/bin
-  shift
-  check() {
-    local p=$1
-    case "/$p/" in */../*) exit 64;; esac
-    case "$p" in .|./*|"$out"|"$out"/*) ;; *) exit 64;; esac
-    while [[ $p == */* ]]; do
-      [[ ! -L $p ]] || exit 64
-      p=${dollar}{p%/*}
-    done
-  }
-  while (($#)); do
-    op=$1; shift
-    case $op in
-      platform) [[ $system == "$1" ]] || exit 64; shift;;
-      run|capture)
-        n=${dollar}{#1}; shift; bindings=( "${dollar}{@:1:n}" ); shift "$n"
-        n=${dollar}{#1}; shift; args=( "${dollar}{@:1:n}" ); shift "$n"
-        for binding in "${dollar}{bindings[@]}"; do
-          [[ $binding =~ ^[A-Za-z_][A-Za-z_0-9]*= ]] || exit 64
-        done
-        [[ -n ${dollar}{args[0]} && ${dollar}{args[0]} != *=* ]] || exit 64
-        if [[ $op == capture ]]; then
-          "$tools/env" -- "${dollar}{bindings[@]}" "${dollar}{args[@]}" > "$out"
-        else
-          "$tools/env" -- "${dollar}{bindings[@]}" "${dollar}{args[@]}"
-        fi;;
-      mkdir) check "$1"; "$tools/mkdir" -p -- "$1"; shift;;
-      rewrite)
-        check "$1"; check "$2"
-        dest=$1; data=''
-        # Template rewrites are text-only. read -d '' keeps final newlines.
-        [[ -f $2 && -r $2 ]] || exit 64
-        if IFS= read -r -d '' data < "$2"; then exit 64; fi
-        n=${dollar}{#3}; shift 3
-        while ((n)); do
-          [[ -n $1 ]] || exit 64
-          data=${dollar}{data//"$1"/"$2"}; shift 2; n=$((n-2))
-        done
-        printf '%s' "$data" > "$dest";;
-      link)
-        check "$1"; check "$2"
-        "$tools/mkdir" -p -- "${dollar}{1%/*}"
-        "$tools/ln" -srT -- "$2" "$1"; shift 2;;
-      files)
-        check "$1"; check "$2"
-        "$tools/mkdir" -p -- "$1"
-        for file in "$2"/*; do
-          [[ -f $file && ! -L $file && ${dollar}{file##*/} != $3 ]] || continue
-          "$tools/cp" -- "$file" "$1/"
-        done
-        shift 3;;
-      file) [[ -f $out && ! -L $out ]] || exit 65;;
-      executable) [[ -f $out && -x $out && ! -L $out ]] || exit 65;;
-      directory) [[ -d $out && ! -L $out ]] || exit 65;;
-      write|binary|copy|import|exe)
-        check "$1"
-        if [[ $1 == "$out/"* ]]; then "$tools/mkdir" -p -- "${dollar}{1%/*}"; fi
-        case $op in
-          write) printf '%s' "$2" > "$1";;
-          binary) printf '%b' "$2" > "$1";;
-          import) case "/$2/" in */../*) exit 64;; esac; "$tools/cp" -T -- "$2" "$1";;
-          copy) check "$2"; "$tools/cp" -T -- "$2" "$1";;
-          exe) check "$2"; "$tools/install" -m755 -- "$2" "$1";;
-        esac
-        shift 2;;
-      *) exit 64;;
-    esac
-  done
-"""
+sameFile : Workspace Perm.build -> P.Path P.Store P.Executable -> P.Path P.Store P.Executable -> Build Unit
+sameFile = w => x => y => perform w "same" [P.render x, P.render y] [] []
 
-plan : {caps : Perm.Effects} -> Environment caps -> Text -> List (Step caps)
-     -> { name : Text, system : Text, builder : Text, args : List Text, env : { PATH : Text } }
-plan = \{ Workspace platform bash tools search => name => steps => {
-  name = name, system = T.system platform, builder = P.render bash, env = { PATH = search },
-  args = L.append ["-c", launcher, name, P.render tools] (L.concat (L.map (\{ StepArgs xs => xs; }) steps)),
-}; }
+checkLine : Workspace Perm.build -> P.Path P.Store P.File -> Text -> Build Unit
+checkLine = w => file => expected => perform w "line" [P.render file, expected] [] []
 
-capture : {caps : Perm.Effects} -> Environment caps -> ?{caps.process === True}
-        -> Text -> List (Step caps) -> {root : P.Root} -> P.Path root P.Executable -> List Text -> List Text -> Store
-capture = env => name => steps => exe => args => vars => {
-  last = StepArgs (listCons "capture" (invocation exe args vars));
-  output (package (plan env name (L.append steps [last]))) "out"
-}
-
-{ Environment = Environment, environment = environment, Step = Step, run = run, capture = capture,
+{ Environment = Environment, Workspace = Workspace, Unit = Unit, done = Done,
+  environment = environment, withBindings = withBindings, publish = publish, run = run, capture = capture, read = read,
+  toolLink = toolLink, sameFile = sameFile, checkLine = checkLine,
   script = script, library = library, link = link, files = files, rewrite = rewrite,
-  onPlatform = onPlatform, expect = expect, destination = destination, plan = plan, write = write, writeOutput = writeOutput, mkdir = mkdir,
+  onPlatform = onPlatform, destination = destination, write = write, writeOutput = writeOutput, mkdir = mkdir,
   binary = binary, binaryOutput = binaryOutput, directory = directory, copy = copy, importFile = importFile, install = install, executable = executable }

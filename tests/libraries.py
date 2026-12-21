@@ -35,7 +35,7 @@ with TemporaryDirectory() as work:
     stores = json.loads(run(cli, 'add', catalog / 'png-stores.nk', *pins,
                             f'headers=store:{dev}', f'library=store:{lib}'))['default']
     record = json.loads(run('nix', 'derivation', 'show', stores))['derivations'][Path(stores).name]
-    assert set(record['inputs']['srcs']) == {dev.name, lib.name}
+    assert set(record['inputs']['srcs']) == {dev.name, lib.name, Path(record['builder']).name}
     assert Path(zlib).name not in record['inputs']['drvs']
     realize(stores)
 

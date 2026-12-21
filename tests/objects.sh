@@ -27,6 +27,36 @@ export PATH="$tmp/bin:$PATH"
 "$cli" graph "$root/examples/main.nk" > example.json
 [[ $(cat "$("$cli" build "$root/examples/main.nk")") == 'Hello, world!' ]]
 shell=$(sed -n 's/^bash=drv://p' "$root/examples/naktam.lock")
+workspace=$("$cli" build "$root/examples/workspace.nk")
+[[ $(cat "$workspace/greeting.txt") == "Captured: Hello, world!" ]]
+# Publish a closed executable once. A second project can forward the
+# producer and realize exactly the bytes extracted without a store.
+"$cli" native "$root/examples/native.nk" --output ./hello-native >args.json
+"$cli" add "$root/examples/native.nk" --manifest native.lock >native.json
+printf 'main : Objects -> Build Objects\nmain = pure\n' >forward.nk
+"$cli" add forward.nk --inputs native.lock >forward.json
+cmp native.json forward.json
+native=$("$cli" build forward.nk --inputs native.lock)
+cmp ./hello-native "$native"
+[[ $("$native") == 'Hello, Naktam!' ]]
+# A checked workspace can consume the same typed executable like any tool.
+cat >consumer.nk <<'NK'
+!{ Mem = "Std/Memory.nk", M = "Std/Machine.nk", B = "Std/Build.nk", Cmd = "Std/Process.nk",
+   T = "Std/Platform.nk", Perm = "Std/Permission.nk", File = "Std/LinuxFile.nk" }
+
+main : Objects -> Build Objects
+main = inputs => {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  program = M.compile Mem.functions ["ok"] [File.writeFrom File.stdout M.arg (M.constant 2)];
+  bind (M.publish "say" program) (exe => bind (load exe) (path => {
+    cmd = Cmd.command path program.args;
+    job = B.workspaceBytes env "capture" (w => Cmd.capture w cmd []);
+    bind job (captured => pure (Exports [B.exportRef "tool" exe, B.exportRef "default" captured]))
+  }))
+}
+NK
+[[ $(cat "$("$cli" build consumer.nk)") == 'ok' ]]
+echo 'native executable interchange passed'
 echo payload > source.txt
 src=$(nix store add source.txt)
 cat >a/main.nk <<'NK'
@@ -107,8 +137,7 @@ echo 'typed persistence and invalid input rejection passed'
 
 # Local writes, argv, permissions and observed filesystem products. An
 # independent producer is exported as a Drv, a selection always as a Store.
-tools=$(sed -n 's/^filesystem=drv://p' "$root/pkgs/naktam.lock")
-"$cli" add "$root/tests/build/products.nk" shell="$shell" tools="$tools" --manifest products.lock >products.json
+"$cli" add "$root/tests/build/products.nk" shell="$shell" --manifest products.lock >products.json
 cat >b/main.nk <<'NK'
 !{ B = "Std/Build.nk" }
 main = p => {
@@ -131,7 +160,7 @@ assert obj['runtime'].removesuffix('^out') == obj['header'].removesuffix('^dev')
 PY
 echo 'workspace and typed product interchange passed'
 for bad in capture execute kind traversal; do
-  if "$cli" build "$root/tests/build/failed.nk" shell="$shell" tools="$tools" --output "$bad" 2>error; then
+  if "$cli" build "$root/tests/build/failed.nk" shell="$shell" --output "$bad" 2>error; then
     echo "unexpected success for $bad" >&2; exit 1
   fi
   grep -q 'nix build failed' error
@@ -141,10 +170,26 @@ echo 'workspace failures stop publication'
 # Static local and persistent compilation share the checked C interface.
 cc=$(sed -n 's/^compiler=drv://p' "$root/pkgs/naktam.lock")
 sources=$(nix store add "$root/examples/modules/src")
-combined=$("$cli" build "$root/tests/build/local.nk" cc="$cc" shell="$shell" tools="$tools" sources="store:$sources")
+combined=$("$cli" build "$root/tests/build/local.nk" cc="$cc" sources="store:$sources")
 python3 - "$combined" <<'PY'
 import ctypes, sys
 lib = ctypes.CDLL(sys.argv[1])
 assert lib.local() == 17 and lib.module_A() == ord('A')
 PY
 echo 'local and generated source compilation passed'
+
+# A captured result larger than a single Linux argv slot stays in the
+# workspace's native buffers, including embedded zeroes.
+cat >b/main.nk <<'NK'
+!{ B = "Std/Build.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+   Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
+main = p => {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  cmd = Cmd.command (P.bin (P.store p.tools) "head") ["-c", "150000", "/dev/zero"];
+  bind (B.workspaceBytes env "large-capture" (w => Cmd.capture w cmd [])) (r => pure { default = refStore r })
+}
+NK
+tools=$(sed -n 's/^filesystem=drv://p' "$root/pkgs/naktam.lock")
+large=$("$cli" build b/main.nk tools="$tools")
+head -c 150000 /dev/zero | cmp - "$large"
+echo 'large binary capture passed'

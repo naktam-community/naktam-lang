@@ -1,5 +1,5 @@
 !{ Op = "Std/Operation.nk",
-  A = "Std/Action.nk", B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+  B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   TC = "Std/Toolchain.nk", T = "Std/Platform.nk",
 }
 
@@ -13,15 +13,12 @@ Product ::= {
   Static : P.Path P.Work P.File -> P.Path P.Output P.File -> Product Archive;
 }
 
-installStep : {kind : Kind} -> Product kind -> Op.Operation
-installStep = \{
+install : {kind : Kind} -> Product kind -> Op.Operation
+install = \{
   Executable src dest => Op.Publish src dest;
   Library src dest => Op.InstallLibrary src dest;
   Static src dest => Op.Install src dest;
 }
-
-install : {kind : Kind} -> Product kind -> A.Action
-install = product => A.legacy (installStep product)
 
 destination : {kind : Kind} -> Product kind -> Text
 destination = \{
@@ -30,24 +27,16 @@ destination = \{
   Static _ dest => B.destination dest;
 }
 
-stripStep : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "strip" tools}
-      -> {kind : Kind} -> Product kind -> Op.Operation
-stripStep = kit => product => Op.run (Cmd.command (TC.resolve kit TC.Strip) ["-S", "-p", destination product])
-
 strip : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "strip" tools}
-      -> {kind : Kind} -> Product kind -> A.Action
-strip = kit => product => A.legacy (stripStep kit product)
+      -> {kind : Kind} -> Product kind -> Op.Operation
+strip = kit => product => Op.run (Cmd.command (TC.resolve kit TC.Strip) ["-S", "-p", destination product])
 
 dynamic : Kind -> Bool
 dynamic = \{ Program => True; Shared => True; Archive => False; }
 
-shrinkStep : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "patchelf" tools}
-       -> {kind : Kind} -> Product kind -> ?{dynamic kind === True} -> Op.Operation
-shrinkStep = kit => product => Op.run (Cmd.command (TC.resolve kit TC.PatchElf) ["--shrink-rpath", destination product])
-
 shrink : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "patchelf" tools}
-       -> {kind : Kind} -> Product kind -> ?{dynamic kind === True} -> A.Action
-shrink = kit => product => A.legacy (shrinkStep kit product)
+       -> {kind : Kind} -> Product kind -> ?{dynamic kind === True} -> Op.Operation
+shrink = kit => product => Op.run (Cmd.command (TC.resolve kit TC.PatchElf) ["--shrink-rpath", destination product])
 
 -- Nix's compiler wrapper takes its search directory via NIX_LDFLAGS.
 wrapperRpath : P.Path P.Output P.Directory -> Text
@@ -56,6 +45,5 @@ wrapperRpath = dir => "-rpath ${B.destination dir}"
 {
   Kind = Kind, Program = Program, Shared = Shared, Archive = Archive, Product = Product,
   Executable = Executable, Library = Library, Static = Static,
-  installStep = installStep, stripStep = stripStep, shrinkStep = shrinkStep,
   install = install, strip = strip, shrink = shrink, wrapperRpath = wrapperRpath,
 }

@@ -1,5 +1,5 @@
 !{
-  Boot = "Bootstrap.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", ELF = "Std/ELF.nk", P = "Std/Path.nk",
+  Cmd = "Std/Process.nk", Boot = "Bootstrap.nk", TC = "Std/Toolchain.nk", T = "Std/Platform.nk", ELF = "Std/ELF.nk", P = "Std/Path.nk",
 }
 
 -- This is the entire search path for native builds, not the bootstrap PATH.
@@ -11,16 +11,14 @@ kit = TC.kit host tools
 -- These markers select the host wrapper flags on the pinned GNU toolchain.
 -- A different target needs its own adapter, not just a different system name.
 libdir = P.dir P.output "lib"
-environment = (policy : TC.Hardening) => (path : Text) => (seed : Text) => (ldflags : Text) => {
-    PATH = path,
-    NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
-    NIX_BINTOOLS_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu = "1",
-    NIX_HARDENING_ENABLE = TC.nixHardening policy,
-    NIX_ENFORCE_PURITY = "1", NIX_ENFORCE_NO_NATIVE = "1",
-    SOURCE_DATE_EPOCH = "315532800", TZ = "UTC",
-    NIX_CFLAGS_COMPILE = "-frandom-seed=${seed}",
-    NIX_LDFLAGS = ldflags,
-  }
+environment = (policy : TC.Hardening) => (seed : Text) => (ldflags : Text) => [
+  Cmd.Set "NIX_CC_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu" "1",
+  Cmd.Set "NIX_BINTOOLS_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu" "1",
+  Cmd.Set "NIX_HARDENING_ENABLE" (TC.nixHardening policy),
+  Cmd.Set "NIX_ENFORCE_PURITY" "1", Cmd.Set "NIX_ENFORCE_NO_NATIVE" "1",
+  Cmd.Set "SOURCE_DATE_EPOCH" "315532800", Cmd.Set "TZ" "UTC",
+  Cmd.Set "NIX_CFLAGS_COMPILE" "-frandom-seed=${seed}", Cmd.Set "NIX_LDFLAGS" ldflags,
+]
 
 {
   host = host, tools = tools, kit = kit, environment = environment TC.hardened, rpath = ELF.wrapperRpath libdir,

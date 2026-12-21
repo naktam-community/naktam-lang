@@ -1,4 +1,5 @@
 mod build;
+mod workspace;
 use build::Computation;
 pub use build::Frontier;
 mod eliminate;
@@ -58,6 +59,10 @@ impl PartialEq<Ref> for Export {
 pub type ContextText = Vec<Part>;
 #[derive(Debug, Serialize)]
 pub struct Derivation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<workspace::Description>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published: Option<native::Published>,
     #[serde(skip)]
     pub native: Option<Native>,
     #[serde(skip)]
@@ -75,6 +80,13 @@ pub struct Derivation {
 }
 #[derive(Debug, Serialize)]
 pub struct Graph {
+    /// Source locations are optional diagnostics and never feed registration.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bindings: BTreeMap<String, String>,
+    /// Groups of producers at the same depth, populated from validated
+    /// contextual edges. Not a claim about parallel filesystem operations.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub independent: Vec<Vec<usize>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generator: Option<Derivation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -98,7 +110,7 @@ enum Value<'p> {
     Nat(BigUint),
     Str(Rc<ContextText>),
     RuntimeText(Rc<Vec<persist::Chunk>>),
-    Image(Rc<Vec<u8>>, u32),
+    Image(std::sync::Arc<Vec<u8>>, u32),
     Seq(Rc<VecDeque<Value<'p>>>),
     Rec(Rc<Env<'p>>),
     // Borrow immutable code from Verified; applying a closure must not copy its body.
@@ -107,6 +119,7 @@ enum Value<'p> {
     Ctor(String, usize, Vec<Value<'p>>),
     // A partial host call borrows its remaining checked slots. Only explicit
     // operands enter the argument vector.
+    Handler(usize, Vec<Value<'p>>),
     Host(HostOp, &'p [bool], Vec<Value<'p>>),
     Integer(compact::Integer, Vec<Value<'p>>),
     Lists(compact::ListOp, Vec<Value<'p>>),
@@ -184,6 +197,8 @@ impl<'p> Value<'p> {
 #[derive(Default)]
 struct Machine<'p> {
     demand: bool,
+    scope_count: usize,
+    active_scope: Option<usize>,
     specializing: bool,
     globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
@@ -280,6 +295,14 @@ impl<'p> Machine<'p> {
                 }
                 args.push(x);
                 Ok(Eliminator(rec, args))
+            }
+            Handler(scope, mut args) => {
+                args.push(x);
+                if args.len() == 4 {
+                    Ok(Build(Rc::new(Computation::Local(scope, args))))
+                } else {
+                    Ok(Handler(scope, args))
+                }
             }
             Host(op, slots, mut args) => {
                 let (explicit, rest) = slots.split_first().context("empty host layout")?;
@@ -510,7 +533,12 @@ fn captures_artifacts(program: &Verified) -> bool {
         .filter_map(|(name, op, _)| {
             matches!(
                 op,
-                HostOp::PersistText | HostOp::PersistBytes | HostOp::ReadText | HostOp::ReadBytes
+                HostOp::PersistText
+                    | HostOp::PersistBytes
+                    | HostOp::ReadText
+                    | HostOp::ReadBytes
+                    | HostOp::PublishImage
+                    | HostOp::Workspace
             )
             .then_some(name)
         })
@@ -536,6 +564,8 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         );
         let generator = residual::generate(&m, c, residual::Product::Exports)?;
         return Ok(Graph {
+            bindings: BTreeMap::new(),
+            independent: vec![],
             generator: Some(generator),
             inputs: symbolic_inputs(program),
             nodes: m.nodes,
@@ -568,6 +598,8 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         }
     }
     Ok(Graph {
+        bindings: BTreeMap::new(),
+        independent: vec![],
         generator: None,
         deferred: None,
         inputs: symbolic_inputs(program),

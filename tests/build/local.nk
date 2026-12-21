@@ -7,14 +7,13 @@ main = p => {
   caps = Perm.build;
   host = T.Linux T.X86_64;
   search = P.render (P.dir (P.store p.cc) "bin");
-  env = B.environment caps host (P.bin (P.store p.shell) "bash") (P.store p.tools) search;
+  env = B.environment caps host search;
   driver = C.search host (C.compiler host (P.tool "gcc") C.defaults);
   direct = C.gcc (output p.cc "out");
   input = C.localSource C.C (C.Unit P.work "Local");
-  job = C.compileLocal driver C.PIC input (P.file P.work "Local.o");
-  first = C.publishLocal env "local-object" [
-    F.writeText caps (P.file P.work "Local.c") "int local(void) { return 17; }",
-  ] job;
+  job = w => C.compileLocal w driver C.PIC input (P.file P.work "Local.o");
+  first = C.publishLocal env "local-object" (w => B.then
+    (F.writeText w (P.file P.work "Local.c") "int local(void) { return 17; }") (job w));
   selected = C.selectSource env C.C p.sources "A";
   second = bind (bind selected (C.generated C.C "A")) (C.compileStoredPIC direct);
   bind (B.both first second) (objs =>

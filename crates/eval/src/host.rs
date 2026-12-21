@@ -12,6 +12,7 @@ impl<'p> Machine<'p> {
 
     pub(super) fn host(&mut self, op: HostOp, args: &[Value<'p>]) -> Result<Value<'p>> {
         match (op, args) {
+            (HostOp::Workspace, _) => self.workspace(args),
             (HostOp::Pure, [x]) => Ok(Build(Rc::new(Computation::Pure(x.clone())))),
             (HostOp::Bind, [Build(first), k]) => self.chain(first, k),
             (HostOp::Independent, [Build(a), Build(b)]) => Ok(Self::both(a, b)),
@@ -47,6 +48,7 @@ impl<'p> Machine<'p> {
             (HostOp::FailBuild, [message]) => {
                 Ok(Build(Rc::new(Computation::Failed(message.plain()?))))
             }
+            (HostOp::PublishImage, [name, image, argv]) => native::publish(self, name, image, argv),
             (HostOp::Compile, [arity, functions]) => native::compile(self, arity, functions),
             (HostOp::Chunks, [Image(image, _)]) => Ok(native::chunks(image)),
             (HostOp::Output, [Object(Export::Drv(d)), name]) => {
@@ -89,6 +91,8 @@ impl<'p> Machine<'p> {
                     bail!("expected outputs list")
                 };
                 let d = Derivation {
+                    workspace: None,
+                    published: None,
                     native: None,
                     image: None,
                     persistence: None,
@@ -175,7 +179,7 @@ mod tests {
         .unwrap();
         let mut m = Machine::default();
         m.install_hosts(&program);
-        assert_eq!(m.globals.len(), 20);
+        assert_eq!(m.globals.len(), 22);
         for (name, mask) in program.host_layouts() {
             if matches!(
                 name.as_str(),

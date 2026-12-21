@@ -61,9 +61,10 @@ checks = [
 ]
 manifest : List Group -> List Text
 manifest = groups => L.concat (L.map (g => g.names) groups)
-paths : Tools -> List Group -> List Text
-paths = t => groups => L.concat (L.map (g => L.map (n => P.render (P.bin (g.directory t) n)) g.names) groups)
+links : Tools -> List Group -> List { name : Text, exe : P.Path P.Store P.Executable }
+links = t => groups => L.concat (L.map (g => L.map (n => { name = n, exe = P.bin (g.directory t) n }) g.names) groups)
 
 { Tools = Tools, required = required, fromInputs = fromInputs, fromDrvs = fromDrvs, root = root,
   tools = manifest build, checkTools = listCons "bash" (manifest checks),
-  links = (t : Tools) => L.concat [paths t build, ["--checks", P.render t.bash], paths t checks] }
+  buildLinks = (t : Tools) => links t build,
+  checkLinks = (t : Tools) => listCons { name = "bash", exe = t.bash } (links t checks) }

@@ -1,4 +1,4 @@
-!{ L = "Std/List.nk" }
+!{ L = "Std/List.nk", B = "Std/Build.nk", P = "Std/Path.nk" }
 
 -- A staged 64-bit word language. Word expressions leave one value; statements
 -- consume their operands. Only this module builds the backend's flat IR.
@@ -72,8 +72,13 @@ compile = functions => inputs => steps => {
   { image = linuxX86_64 count (L.map lower (listCons entry functions)), args = inputs }
 }
 
+-- Publish the executable, not its execution. Literal argv is launch
+-- metadata for native extraction, never arguments to the builder.
+publish : Text -> Program -> Build (Ref (P.Path P.Store P.Executable))
+publish = name => program => B.publish B.executable (publishImage name program.image program.args)
+
 {
-  Word = Word, Statement = Statement, Function = Function, Program = Program,
+  publish = publish, Word = Word, Statement = Statement, Function = Function, Program = Program,
   constant = constant, string = string, get = get, set = set, call = call, sys = sys,
   add = add, sub = sub, mul = mul, eq = eq, ne = ne, lt = lt, not = not,
   and = binary "and", or = binary "or", byte = byte, load = load, put = put, store = store,

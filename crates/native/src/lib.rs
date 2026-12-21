@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 #[cfg(unix)]
 mod cache;
+pub mod continuation;
 mod elf;
 mod lower;
 mod x86_64;
@@ -20,6 +21,8 @@ pub struct Function {
 pub enum Op {
     Const(u64),
     Data(String),
+    // Raw compiler-generated literals, not a surface word-language operation.
+    Bytes(Vec<u8>),
     Local(String),
     Set(String),
     Args(u32),
@@ -105,7 +108,7 @@ fn validate(f: &Function, functions: &BTreeMap<&str, &Function>, arity: u32) -> 
     }
     for op in &f.body {
         let (take, give) = match op {
-            Const(_) | Data(_) | Argc | Env => (0, 1),
+            Const(_) | Data(_) | Bytes(_) | Argc | Env => (0, 1),
             Args(n) => {
                 ensure!(f.name == "main", "argv reservations are only valid in main");
                 slots = slots.checked_add(*n).context("too many arguments")?;

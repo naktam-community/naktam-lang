@@ -1,7 +1,0 @@
--- Compatibility entry for the same native catalog and bootstrap providers.
-!{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
-
-main = inputs => {
-  pkgs = Catalog.build (S.nativeTools inputs);
-  merge pkgs { default = pkgs.hello }
-}

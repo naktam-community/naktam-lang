@@ -96,21 +96,36 @@ impl Bundle {
             .unwrap();
         (file, span.start - file.base..span.end - file.base)
     }
-    pub fn entry_location(&self) -> Option<String> {
-        let entry = self
-            .program
-            .as_ref()
-            .ok()?
-            .items
-            .iter()
-            .find(|item| matches!(&item.kind,ItemKind::Def(n,_) if n=="main"))?;
-        let (file, span) = self.locate(&entry.name_span);
-        let line = file.text[..span.start]
-            .bytes()
-            .filter(|c| *c == b'\n')
-            .count()
-            + 1;
-        Some(format!("{}:{line}", file.path))
+    /// Match replayed names to their source definitions. These locations
+    /// describe the entry and the definitions it mentions, not a prediction
+    /// of which branches the builder will execute.
+    pub fn entry_bindings(&self, verified: &Verified) -> BTreeMap<String, String> {
+        let mut bindings = BTreeMap::new();
+        let Some(body) = verified.definitions().get("main") else {
+            return bindings;
+        };
+        let Ok(program) = &self.program else {
+            return bindings;
+        };
+        for item in &program.items {
+            let ItemKind::Def(name, _) = &item.kind else {
+                continue;
+            };
+            let (file, span) = self.locate(&item.name_span);
+            if file.path.starts_with("naktam-std:")
+                || name.contains('#')
+                || (name != "main" && !body.references_global(name))
+            {
+                continue;
+            }
+            let line = file.text[..span.start]
+                .bytes()
+                .filter(|c| *c == b'\n')
+                .count()
+                + 1;
+            bindings.insert(name.clone(), format!("{}:{line}", file.path));
+        }
+        bindings
     }
     pub fn render(&self, d: &Diagnostic) -> String {
         let mut local = d.clone();
@@ -246,6 +261,15 @@ impl Linker<'_> {
             d
         })?;
         let mut names = declarations(&file, namespace);
+        // Never install the raw handler in the public prelude. Only the
+        // embedded, checked capability wrappers can reference it, not a
+        // workspace source with a similar name or URI.
+        if matches!(src, Input::Standard(_)) && namespace == Some("Std.Scope") {
+            names.insert("workspaceBuild".into(), "#nix.workspace".into());
+        }
+        if matches!(src, Input::Standard(_)) && namespace == Some("Std.Machine") {
+            names.insert("publishImage".into(), "#nix.publishImage".into());
+        }
         let mut imports = BTreeMap::new();
         for imp in &file.imports {
             let mut span = imp.span.clone();

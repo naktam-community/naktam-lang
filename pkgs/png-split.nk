@@ -2,7 +2,7 @@
 
 -- The extra derivation is an external zlib with separate dev/out outputs.
 main = inputs => {
-  stage = (Seed.build (S.nativeTools inputs)).stage;
-  pkg = S.buildLibrary stage (Png.recipe (Png.split inputs.zlib));
-  { default = S.output (S.artifact pkg) }
+  tools = S.nativeTools inputs;
+  bind (Seed.build tools) (seed => bind (S.library seed.stage (Png.recipe (Png.split inputs.zlib)))
+    (pkg => pure { default = S.output (S.artifact pkg) }))
 }

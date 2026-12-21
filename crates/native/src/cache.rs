@@ -59,7 +59,7 @@ impl Entry {
         Self::at(&base, key(functions, arity)?)
     }
 
-    fn at(base: &Path, key: [u8; 32]) -> Option<Self> {
+    pub(super) fn at(base: &Path, key: [u8; 32]) -> Option<Self> {
         if !base.is_absolute() {
             return None;
         }

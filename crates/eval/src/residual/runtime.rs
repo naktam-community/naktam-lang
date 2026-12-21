@@ -9,7 +9,7 @@ use std::{
 };
 
 type Env = BTreeMap<u32, V>;
-type Code = fn(&Env) -> V;
+type Code = u64;
 #[derive(Clone)]
 enum V {
     Unit,
@@ -30,7 +30,10 @@ fn delayed(e: &Env, f: Code) -> V {
 }
 fn force(v: &V) -> V {
     match v {
-        Lazy(cell) => cell.0.get_or_init(|| force(&(cell.2)(&cell.1))).clone(),
+        Lazy(cell) => cell
+            .0
+            .get_or_init(|| force(&invoke(cell.2, &cell.1)))
+            .clone(),
         x => x.clone(),
     }
 }
@@ -43,7 +46,7 @@ fn lambda(e: Env, id: u32, mask: u8, f: Code) -> V {
         Rc::new(move |v| {
             let mut e = e.clone();
             e.insert(id, v);
-            f(&e)
+            invoke(f, &e)
         }),
     )
 }
@@ -108,7 +111,7 @@ fn concat(xs: Vec<V>) -> V {
 fn boolean(b: bool) -> V {
     Tag(if b { "True" } else { "False" }, vec![])
 }
-fn constructor(k: &'static str, mask: &'static [bool], args: Vec<V>) -> V {
+fn constructor(k: &'static str, mask: &'static [u8], args: Vec<V>) -> V {
     if args.len() == mask.len() {
         return match k {
             "NatZero" => num(0),
@@ -125,7 +128,11 @@ fn constructor(k: &'static str, mask: &'static [bool], args: Vec<V>) -> V {
     function(move |x| {
         let mut a = args.clone();
         let x = force(&x);
-        a.push(if mask[a.len()] { x } else { Hidden(Rc::new(x)) });
+        a.push(if mask[a.len()] != 0 {
+            x
+        } else {
+            Hidden(Rc::new(x))
+        });
         constructor(k, mask, a)
     })
 }
@@ -133,20 +140,20 @@ struct Layout {
     rec: bool,
     implicit: usize,
     index: usize,
-    branches: &'static [(&'static str, &'static [usize])],
+    branches: Vec<(&'static str, Vec<usize>)>,
 }
-fn eliminator(r: &'static Layout, args: Vec<V>) -> V {
+fn eliminator(r: Rc<Layout>, args: Vec<V>) -> V {
     function(move |x| {
         if args.len() == r.index {
             return eliminate(
-                r,
+                &r,
                 &args[r.implicit..r.implicit + r.branches.len()],
                 force(&x),
             );
         }
         let mut a = args.clone();
         a.push(x);
-        eliminator(r, a)
+        eliminator(r.clone(), a)
     })
 }
 fn eliminate(r: &Layout, h: &[V], x: V) -> V {
@@ -294,10 +301,14 @@ fn octets(v: &V) -> Option<Vec<u8>> {
     items(v).iter().map(|x| nat(x).byte()).collect()
 }
 fn run(m: &V) -> V {
+    force(&step_job(m))
+}
+// Bind keeps a pure payload suspended until the continuation needs it.
+fn step_job(m: &V) -> V {
     let Job(f) = force(m) else {
         panic!("expected Build")
     };
-    force(&f())
+    f()
 }
 fn pure(x: V) -> V {
     Job(Rc::new(move || x.clone()))
@@ -318,40 +329,28 @@ fn read(v: V, binary: bool) -> V {
     }))
 }
 fn bind(m: V, k: V) -> V {
-    Job(Rc::new(move || run(&apply(k.clone(), run(&m)))))
+    Job(Rc::new(move || step_job(&apply(k.clone(), step_job(&m)))))
 }
 fn both(a: V, b: V) -> V {
     Job(Rc::new(move || {
         record(vec![("first", run(&a)), ("second", run(&b))])
     }))
 }
-#[derive(Clone, Copy)]
-enum Op {
-    Pure,
-    Bind,
-    FailBuild,
-    ReadText,
-    ReadBytes,
-    PersistText,
-    PersistBytes,
-    Independent,
-    Utf8Bytes,
-    DecodeUtf8,
-    Concat,
-    HasPrefix,
-    Node,
-    Output,
-    Render,
-    Replace,
-    Transfer,
-    Probe,
+include!("../../../native/src/abi.rs");
+macro_rules! runtime_tags {
+    ($($name:ident),*) => {
+        #[derive(Clone, Copy)]
+        enum Op { $($name),* }
+        const HOSTS:&[Op]=&[$(Op::$name),*];
+    };
 }
-fn host(op: Op, slots: &'static [bool], args: Vec<V>) -> V {
+host_tags!(runtime_tags);
+fn host(op: Op, slots: &'static [u8], args: Vec<V>) -> V {
     if let Some((&explicit, rest)) = slots.split_first() {
         return function(move |x| {
             let mut a = args.clone();
-            if explicit {
-                a.push(force(&x));
+            if explicit != 0 {
+                a.push(if matches!(op, Op::Pure) { x } else { force(&x) });
             }
             host(op, rest, a)
         });
@@ -374,6 +373,7 @@ fn host(op: Op, slots: &'static [bool], args: Vec<V>) -> V {
         (Render, [x]) => render(x.clone()),
         (Output, [d, k]) => Object(artifact(d).select(plain(k))),
         (Node, _) => node(&args),
+        (Workspace, _) => dynamic_workspace(args),
         (Probe, [r, k, _, yes, no]) => match fields(r).get(&plain(k)) {
             Some(x) => apply(yes.clone(), x.clone()),
             None => apply(no.clone(), Unit),
@@ -407,17 +407,31 @@ fn data(v: &V, binary: bool) -> Vec<u8> {
     }
 }
 enum Product {
+    Workspace,
     Exports,
     Text,
     Bytes,
 }
 fn main() {
+    std::panic::set_hook(Box::new(|failure| {
+        eprintln!("naktam builder: {failure}");
+        std::process::exit(1);
+    }));
     if env::var_os("naktamWrite").is_some() {
         write_payload();
         return;
     }
-    let value = run(&program());
-    match PRODUCT {
+    if matches!(product(), Product::Workspace) {
+        LIVE.set(true);
+    }
+    assert_eq!(
+        env::args_os().len() as u64,
+        bridge::arity() + 1,
+        "native argument count mismatch"
+    );
+    let value = run(&invoke(0, &Env::new()));
+    match product() {
+        Product::Workspace => finish_workspace(value),
         Product::Exports => publish(value),
         kind => {
             let binary = matches!(kind, Product::Bytes);
@@ -429,3 +443,11 @@ fn main() {
         }
     }
 }
+
+include!("natural.rs");
+#[path = "../../../core/src/objects.rs"]
+mod objects;
+include!("graph.rs");
+include!("workspace.rs");
+mod bridge;
+use bridge::{invoke, product};

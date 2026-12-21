@@ -12,7 +12,7 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | Source and decision | Required invariant | Regression / outstanding trust |
 | --- | --- | --- |
 | [Verifier](../verify/src/lib.rs) `prelude`, `run`; [kernel](src/lib.rs) `new` | Seed `Prop : Type`, `Type : #Kind` and previously admitted declarations. Copy types and computational state, never the final elaborator, its locals, solutions, entry, signatures or reduction caches. | [Snapshot test](src/tests.rs), `no_forward_definitions_or_elaborator_solutions`. Seed assembly and freshness are trusted. The low-level crate accepts caller-selected seeds; it cannot manufacture `Verified`. |
-| `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 30 names, validate twenty execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
+| `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 32 names, validate twenty-two execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
 | `recheck_sealed`, [sealing and indexing](../verify/src/lib.rs) | Replay the bodies transparently first. Require signatures, reject data, and form the exact signatures again with earlier batch bodies hidden. Export only propositions' proofs or predicates ending in `Prop`, atomically. | `sealed_signatures_cannot_be_detached_from_their_replayed_proofs` in the [audit tests](../verify/src/audit.rs). Lean [Batch](../../formal/Naktam/Batch.lean) covers ordered logical declarations, not Rust name resolution or publication. Templates are elaboration inputs only. |
 | [Arithmetic bootstrap](../verify/src/arithmetic.rs), [list bootstrap](../verify/src/contracts.rs) | Laws must be sealed before private renaming; `Law::read` admits only closed single-variable Nat equations with fixed atoms. Their witnesses must type-check again. Computational contracts instead require definitional equality with the optimization disabled. | `dependent_laws_do_not_authorize_reflexivity_in_replay`; contract tests cover corrupt equations and circular rewrites. Equation selection, arity and enabling order remain trusted. |
 | `declarations`, `highest`, `reserve`, [term walk](../core/src/term.rs) | No duplicate keys, orphan stores, missing or repeated declarations, reserved names, free/zero locals, repeated live IDs, metas or malformed spines. Reserve above every submitted ID. Scope is not a typing judgment: residual cases and evidence slots also fail typing or export. | `replay_checks_scope_before_opening_binders`, `replay_rejects_duplicate_inputs_and_orphan_entries`. Canonical encoding is tested against Lean, not proved to implement the Rust walk. |
@@ -51,7 +51,7 @@ correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
 ### Build execution boundary
 
 `Build` is an opaque carrier, not an inductive with a relaxed positivity
-check. Its eight operations have no reduction, proof, evidence or extraction
+check. Its operations have no reduction, proof, evidence or extraction
 rule in replay. `bind` consumes the actual checked function at the argument
 and result types in the telescope. `independent` produces a record with
 exactly the two declared fields. Neither a failed computation nor an
@@ -68,3 +68,16 @@ respectively. The framing, codecs, typed references and readers are checked
 definitions, not new host authorities. No assumed operation decodes a `Store`
 or a `Drv` from plain data. The native continuation compiler, Rust toolchain,
 Nix RPC protocol and derivation identities are execution trust, not replay.
+
+`#nix.workspace` adds one opaque execution signature, not a logical rule.
+Its handler consumes text, contextual argument vectors and octets, and
+returns only `Build (List Nat)`. Neither the handler nor its result can
+introduce proofs, extract a `Build a` into `a`, or synthesize an identity
+from text. Only the enclosing boundary can supply a `Drv`. Scope checking,
+operation validation and publication are execution obligations. Filesystem
+and command combinators are not individual kernel assumptions.
+
+`#nix.publishImage` describes a producer of an already compiled executable.
+Only embedded `Std.Machine` sees this operation. Execution checks the literal
+argument vector against the image arity. Publication neither runs the image
+nor reads or registers store objects and has no conversion rule.

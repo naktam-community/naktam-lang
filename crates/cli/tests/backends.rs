@@ -162,23 +162,36 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     let nodes = graph["nodes"].as_array().unwrap();
     let node = |name: &str| &nodes[exports[name]["Node"].as_u64().unwrap() as usize];
     assert_eq!(exports["default"], exports["hello"]);
-    assert_eq!(nodes.len(), 3 * (exports.len() - 1) + 1);
+    assert_eq!(nodes.len(), 2 * (exports.len() - 1) + 1);
     let runtime = nodes
         .iter()
         .position(|n| n["name"] == "naktam-runtime")
         .unwrap();
+    assert_eq!(nodes[runtime]["workspace"]["result"], "directory");
     assert!(
-        nodes[runtime]["builder"]
+        nodes[runtime]["args"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p["Output"]["Input"] == "bash")
+            .any(|arg| arg
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["Output"]["Input"] == "bash"))
     );
+    let source = |name: &str| {
+        node(name)["workspace"]["operations"][0]["arguments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|arg| arg.as_array().unwrap())
+            .filter_map(|p| p["Output"]["Node"].as_u64())
+            .find(|&i| !nodes[i as usize]["sha256"].is_null())
+            .unwrap()
+    };
     let mut sources = std::collections::BTreeSet::new();
     for name in exports.keys().filter(|k| *k != "default") {
-        let src = node(name)["env"]["src"][0]["Output"]["Node"]
-            .as_u64()
-            .unwrap() as usize;
+        let src = source(name) as usize;
         assert!(sources.insert(src));
         let fetch = &nodes[src];
         assert_eq!(fetch["builder"][0]["Literal"], "builtin:fetchurl");
@@ -190,38 +203,18 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             .map(|part| part["Literal"].as_str().unwrap())
             .collect();
         assert!(url.starts_with("https://"));
-        let builder = node(name)["builder"].as_array().unwrap();
-        let program = &nodes[builder[0]["Output"]["Node"].as_u64().unwrap() as usize];
-        assert_eq!(program["name"], format!("{name}-builder"));
-        let chunks = program["args"].as_array().unwrap();
-        let mut image = Vec::new();
-        for chunk in chunks {
-            let encoded = chunk[0]["Literal"].as_str().unwrap();
-            assert!(encoded.len() <= 65536 && encoded.len() % 4 == 0);
-            for b in encoded.as_bytes().as_chunks::<4>().0 {
-                assert_eq!(&b[..2], br"\x");
-                image.push(u8::from_str_radix(std::str::from_utf8(&b[2..]).unwrap(), 16).unwrap());
-            }
-        }
-        assert!(image.starts_with(b"\x7fELF\x02\x01"));
-        for needle in ["/nix/store/", ".tar.", "g++", "#include", "genericBuild"] {
-            assert!(!image.windows(needle.len()).any(|w| w == needle.as_bytes()));
-        }
-        assert!(
-            program["builder"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|part| part["Output"]["Node"] == runtime)
-        );
+        assert_eq!(node(name)["builder"][0]["Literal"], "<native>");
+        assert_eq!(node(name)["workspace"]["operations"][0]["op"], "run");
+        assert_eq!(node(name)["workspace"]["deferred"], false);
         assert!(node(name)["env"]["stdenv"].is_null());
     }
     // Native builds should not fall back to configure, Make or genericBuild.
     let native_args = |name: &str| {
-        let args: Vec<String> = node(name)["args"]
+        let args: Vec<String> = node(name)["workspace"]["operations"]
             .as_array()
             .unwrap()
             .iter()
+            .flat_map(|operation| operation["arguments"].as_array().unwrap())
             .map(|arg| {
                 arg.as_array()
                     .unwrap()
@@ -229,7 +222,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                     .map(|part| {
                         if let Some(text) = part["Literal"].as_str() {
                             text
-                        } else if part["Output"] == node(name)["env"]["src"][0]["Output"] {
+                        } else if part["Output"]["Node"] == source(name) {
                             "<source>"
                         } else if part["Output"]["Node"] == runtime {
                             assert!(matches!(name, "ed" | "lzip" | "libpng" | "hello"));
@@ -251,7 +244,8 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
                             "<zlib>"
                         }
                     })
-                    .collect()
+                    .collect::<String>()
+                    .replace("/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9", ".")
             })
             .collect();
         assert!(args.iter().any(|a| a == "<source>"));
@@ -320,7 +314,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
     }
     let xxhash = native_args("xxhash");
     assert_eq!(xxhash.iter().filter(|a| *a == "-c").count(), 7);
-    assert!(xxhash.iter().any(|a| a == "-rpath"));
+    assert!(xxhash.iter().any(|a| a.contains("-rpath")));
     assert!(!xxhash.iter().any(|a| a == "ar"));
     let deflate = native_args("libdeflate");
     assert_eq!(deflate.iter().filter(|a| *a == "-fPIC").count(), 10);
@@ -399,29 +393,43 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
             .position(|s| s == "<runtime>/checks/bash")
             .unwrap();
         assert_eq!(
-            args[test..test + 6],
+            args[test..test + 4],
             [
                 "<runtime>/checks/bash",
                 "./testsuite/check.sh",
                 "./testsuite",
-                version,
-                "PATH",
-                if name == "ed" {
-                    "<runtime>/checks:<sed>/bin"
-                } else {
-                    "<runtime>/checks"
-                }
+                version
             ]
         );
+        let suite = node(name)["workspace"]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["arguments"].to_string().contains("check.sh"))
+            .unwrap();
+        let path = suite["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b.to_string().contains("PATH"))
+            .unwrap();
+        assert!(path.to_string().contains("checks"));
+        assert_eq!(
+            path.as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["Output"] == exports["gnused"]),
+            name == "ed"
+        );
         assert!(args[..test].windows(2).any(|a| a == [driver, "-o"]));
-        assert_eq!(args[test + 7], format!("./bin/{name}"));
+        assert_eq!(args[test + 4], format!("./bin/{name}"));
         if name == "ed" {
             assert_eq!(args[1], "--use-compress-program=<lzip>/bin/lzip");
             assert!(args.ends_with(&[
-                "./red.in".into(),
                 "./bin/red".into(),
-                "./share/man/man1/ed.1.gz".into(),
-                "./share/man/man1/red.1.gz".into()
+                "./red.in".into(),
+                "./share/man/man1/red.1.gz".into(),
+                "./share/man/man1/ed.1.gz".into()
             ]));
         }
     }
@@ -443,7 +451,7 @@ fn ported_packages_use_sources_and_share_their_dependencies_offline() {
         assert!(args.contains(&format!("{dep}/lib/lib{stem}.so")));
         assert_eq!(args.iter().filter(|a| *a == "-shared").count(), count);
         let metadata = pos("./nix-support/propagated-build-inputs");
-        assert_eq!(args[metadata - 1], format!("{dep} "));
+        assert_eq!(args[metadata + 1], format!("{dep} "));
     }
     assert_eq!(png.iter().filter(|a| *a == "gawk").count(), 4);
     assert!(png.iter().any(|a| a == "--version-script"));
@@ -489,15 +497,14 @@ fn catalog_requires_explicit_bootstrap_providers() {
         String::from_utf8_lossy(&result.stderr)
     );
     let full: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(full["nodes"].as_array().unwrap().len(), 46);
+    assert_eq!(full["nodes"].as_array().unwrap().len(), 31);
     assert_eq!(full["outputs"].as_object().unwrap().len(), 16);
     for entry in ["tree.nk", "zlib.nk"] {
         let selected = graph(entry, &pins);
         let graph: serde_json::Value = serde_json::from_slice(&selected.stdout).unwrap();
         // Importing the catalog must not force unrelated sources.
-        assert_eq!(graph["nodes"].as_array().unwrap().len(), 10);
+        assert_eq!(graph["nodes"].as_array().unwrap().len(), 7);
     }
-    assert_eq!(graph("base.nk", &pins).stdout, result.stdout);
     for missing in [
         "compiler",
         "linker",
@@ -548,35 +555,34 @@ fn package_roles_and_tool_identities_are_checked_before_lowering() {
     let program = r#"!{ Src = "Sources.nk", N = "Native.nk", Seed = "Seed.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
-  runtime = (Seed.build tools).stage;
-  z = S.buildLibrary runtime C.zlib;
-  hello = S.buildNative runtime C.hello;
-  ogg = S.buildLibrary runtime C.libogg;
+  bind (S.initial tools) (initial => bind (Seed.bzip2 initial) (bz => bind (Seed.patchelf bz.stage) (elf => {
+  runtime = elf.stage;
+  bind (S.library runtime C.zlib) (z => bind (S.program runtime C.hello) (hello =>
+  bind (S.program runtime C.lzip) (lzip => bind (S.library runtime C.libogg) (ogg => {
   zstatic = S.staticLibrary z;
   zshared = S.sharedLibrary z;
   oggshared = S.sharedLibrary ogg;
   cross = CC.compiler (T.Linux T.AArch64) (Path.tool "cross-cc") CC.defaults;
   obj = CC.compile cross (CC.Unit Path.work "main");
   arm = CC.link cross (Path.executable Path.work "app") obj [] [];
-  EXPR
+  pure (EXPR)
+  }))))
+  })))
 }"#;
     for (expr, expected) in [
-        ("S.buildNative tools.bash C.tree", "Stdenv.Stage"),
+        ("S.program tools.bash C.tree", "Stdenv.Stage"),
         (
-            "(r : S.Stage (T.Linux T.AArch64) []) => S.buildLibrary r C.zlib",
+            "(r : S.Stage (T.Linux T.AArch64) []) => S.library r C.zlib",
             "AArch64",
         ),
         (
-            "(r : S.Stage (T.Linux T.X86_64) []) => S.buildNative r C.tree",
+            "(r : S.Stage (T.Linux T.X86_64) []) => S.program r C.tree",
             "Stdenv.Stage",
         ),
-        ("Seed.patchelf (S.initial tools)", "bzip2"),
+        ("Seed.patchelf initial", "bzip2"),
+        ("S.program bz.stage C.tree", "patchelf"),
         (
-            "S.buildNative (Seed.bzip2 (S.initial tools)).stage C.tree",
-            "patchelf",
-        ),
-        (
-            "S.buildTool (S.initial tools) Src.patchelf C.tree.executable [] []",
+            "S.buildTool initial Src.patchelf C.tree.executable [] []",
             r#"Requires ["bzip2"]"#,
         ),
         ("override C.tree { executable = arm }", "AArch64"),
@@ -598,10 +604,7 @@ main = inputs => {
             "Std.C.Cxx",
         ),
         ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
-        (
-            "C.ed (S.buildNative runtime C.lzip) hello",
-            r#"Artifact Stdenv.Program "gnused""#,
-        ),
+        ("C.ed lzip hello", r#"Artifact Stdenv.Program "gnused""#),
         ("C.libpng ogg", r#"Installed "zlib" "z""#),
         ("C.libdeflate (S.artifact z)", r#"Installed "zlib" "z""#),
         (r#"S.header z "absent.h""#, r#"Member "absent.h""#),
@@ -810,10 +813,10 @@ fn selected_build_checks_the_whole_program_but_forces_only_needed_recipes() {
 
 #[cfg(unix)]
 #[test]
-fn selected_catalog_build_compiles_only_its_own_builder_images() {
+fn catalog_checks_inputs_before_compiling_builder_images() {
     let cache = tempfile::tempdir().unwrap();
     let images = cache.path().join("naktam/images");
-    for (output, count) in [("bzip2", 1), ("ed", 5)] {
+    for output in ["bzip2", "ed"] {
         let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../pkgs"))
             .env("PATH", "")
@@ -827,7 +830,7 @@ fn selected_catalog_build_compiles_only_its_own_builder_images() {
             !result.status.success() && err.contains("failed to run nix derivation show"),
             "{err}"
         );
-        assert_eq!(std::fs::read_dir(&images).unwrap().count(), count);
+        assert!(!images.exists());
     }
 }
 
@@ -972,15 +975,22 @@ fn unified_software_graphs_need_no_store_or_toolchain() {
         discovered["deferred"]["ReadBytes"]["Selected"]["drv"]["Node"],
         0
     );
-    let catalog = graph("pkgs/unified.nk", &[]);
-    assert_eq!(catalog["outputs"]["tree"], catalog["outputs"]["default"]);
+    let catalog = graph("pkgs/main.nk", &[]);
+    assert_eq!(catalog["outputs"]["hello"], catalog["outputs"]["default"]);
+    assert!(
+        catalog["bindings"]["Catalog.construct"]
+            .as_str()
+            .unwrap()
+            .contains("Catalog.nk:")
+    );
+    assert!(!catalog["independent"].as_array().unwrap().is_empty());
     let nodes = catalog["nodes"].as_array().unwrap();
     assert_eq!(
         nodes
             .iter()
             .filter(|n| n["name"].as_str().unwrap().ends_with("-builder"))
             .count(),
-        2
+        0
     );
     for (key, dependency) in [
         ("libpng", "zlib"),
@@ -1002,5 +1012,34 @@ fn unified_software_graphs_need_no_store_or_toolchain() {
         } else {
             "zlib"
         }));
+    }
+}
+
+#[test]
+fn inspect_workspace_describes_argv_without_running_it() {
+    let src = r#"!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+    Cmd = "Std/Process.nk", Perm = "Std/Permission.nk" }
+main = p => {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  tool = Cmd.command (P.storeExecutable p.tool) ["a b", ""];
+  bind (B.workspaceBytes env "result" (w => Cmd.capture w tool [Cmd.Set "VAR" "value"]))
+    (r => pure { default = refStore r })
+}"#;
+    let output = run("inspect", src, &["tool"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    for expected in [
+        "workspace: x86_64-linux -> bytes",
+        "capture",
+        "input tool^out",
+        r#""a b", """#,
+        "VAR=value",
+        "determined during realization",
+    ] {
+        assert!(report.contains(expected), "{report}");
     }
 }

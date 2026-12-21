@@ -1,4 +1,4 @@
-!{ Legacy = "Std/Action.nk", Scope = "Std/Scope.nk", Perm = "Std/Permission.nk",
+!{ Perm = "Std/Permission.nk",
   TC = "Std/Toolchain.nk", ELF = "Std/ELF.nk", Boot = "Bootstrap.nk", Linux = "Linux.nk", Tar = "Std/Archive.nk",
   Export = "CMakeExport.nk", A = "Std/Operation.nk", Runtime = "Runtime.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
@@ -94,15 +94,12 @@ NativeTools = Boot.Tools
 nativeTools : {keys : List Text} -> ?{Requires Boot.required keys} -> Packages keys -> NativeTools
 nativeTools = inputs => Boot.fromInputs inputs
 
--- The materializer and check helpers stay in the initial runtime. Only
+-- The provider manifest and check helpers stay in the initial runtime. Only
 -- buildTool extends the search path, with the exact program it installed.
 Stage : T.Platform -> List Text -> Type
 Stage host tools ::= { Active : Runtime.Runtime host Boot.tools -> Text -> Stage host tools; }
-initial : NativeTools -> Stage Native.host Boot.tools
-initial = providers => {
-  base = Runtime.build providers;
-  Active base (Path.render (Runtime.searchPath base))
-}
+initial : NativeTools -> Build (Stage Native.host Boot.tools)
+initial = providers => B.map (base => Active base (Path.render (Runtime.searchPath base))) (Runtime.build providers)
 
 baseRuntime : {tools : List Text} -> Stage Native.host tools -> Runtime.Runtime Native.host Boot.tools
 baseRuntime = \{ Active base _ => base; }
@@ -138,32 +135,17 @@ nativeSource = source => {
 version : {role : Role} -> {name : Text} -> NativeSource role name -> Text
 version = \{ Prepared src _ => src.version; }
 
--- Both interpreters consume one checked extraction plan, package identity
--- and policy environment. Only the choice of executable and argv differs.
-prepare : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
-        -> NativeSource role name -> Task.Plan A.Operation
-        -> { steps : Task.Plan A.Operation, label : Text, finish : B.Recipe -> Drv }
-prepare = stage => ldflags => \{ Prepared src extract => steps => {
+-- One publication boundary for seeds, programs and libraries. Extraction,
+-- compilation, tests and installation share a contiguous working tree.
+produce : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
+        -> NativeSource role name -> Task.Plan A.Operation -> Build Drv
+produce = stage => ldflags => \{ Prepared src extract => steps => {
   file = B.fetchurl src.file src.url src.sha256;
-  env = merge (Linux.environment (search stage) name ldflags) {
-    src = file.out, pname = name, version = src.version,
-  };
-  plan = L.append (Task.serial [A.run (extract (Path.storeFile file))]) steps;
-  { steps = plan, label = "${name}-${src.version}", finish = recipe => package (B.withEnv env recipe) }
+  vars = L.append (Linux.environment name ldflags) [Process.Set "src" file.out, Process.Set "pname" name, Process.Set "version" src.version];
+  env = B.withBindings (B.environment Perm.build Native.host (search stage)) vars;
+  plan = listCons (A.run (extract (Path.storeFile file))) (Task.flatten steps);
+  B.construct env "${name}-${src.version}" (w => B.forEach (A.build w) plan)
 }; }
-
-realize : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
-        -> NativeSource role name -> Task.Plan A.Operation -> Drv
-realize = stage => ldflags => src => steps => {
-  prepared = prepare stage ldflags src steps;
-  program = Legacy.program (Task.map Legacy.legacy prepared.steps);
-  cmd = Runtime.prepare (baseRuntime stage) name program;
-  prepared.finish (B.process (T.system Native.host) prepared.label cmd)
-}
-
-nativeBuild : Stage Native.host Linux.tools -> {role : Role} -> {name : Text}
-            -> NativeSource role name -> Task.Plan A.Operation -> Drv
-nativeBuild = engine => src => steps => realize engine Linux.rpath src steps
 
 Tool : List Text -> Text -> Type
 Tool = tools => name => { artifact : Artifact Program name, stage : Stage Native.host (listCons name tools) }
@@ -173,17 +155,18 @@ Tool = tools => name => { artifact : Artifact Program name, stage : Stage Native
 buildTool : {tools : List Text} -> Stage Native.host tools -> ?{Requires ["tar", "strip"] tools}
           -> {name : Text} -> (source : Source Program name) -> ?{Requires (Tar.needs (release source).archive) tools}
           -> {lang : C.Language} -> C.Binary Native.host lang -> List A.Operation -> List Native.Resource
-          -> Tool tools name
+          -> Build (Tool tools name)
 buildTool = engine => source => exe => checks => files => {
   kit = TC.kit Native.host tools;
   src = release source;
   prepared : NativeSource Program name = Prepared src (Tar.extract kit src.archive lzip Tar.SingleRoot);
   product = ELF.Executable (C.executable exe) (Path.bin Path.output name);
-  install = L.append [ELF.installStep product, ELF.stripStep kit product] (L.concat (L.map Native.installResource files));
+  install = L.append [ELF.install product, ELF.strip kit product] (L.concat (L.map Native.installResource files));
   steps = L.concat [Task.map A.run (C.schedule exe), Task.serial checks, Task.serial install];
-  drvInput = realize engine "" prepared steps;
-  bin = Path.render (Path.dir (Path.store drvInput) "bin");
-  { artifact = Built drvInput, stage = Active (baseRuntime engine) "${bin}:${search engine}" }
+  bind (produce engine "" prepared steps) (drvInput => {
+    bin = Path.render (Path.dir (Path.store drvInput) "bin");
+    pure { artifact = Built drvInput, stage = Active (baseRuntime engine) "${bin}:${search engine}" }
+  })
 }
 
 ProgramPlan : Text -> C.Language -> Type
@@ -205,13 +188,9 @@ programSteps : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Langu
 programSteps = engine => spec => L.append (Task.serial spec.prepare)
   (Native.schedule (baseRuntime engine) spec.binaryName spec.executable spec.checks spec.files)
 
-buildNative : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
-            -> ProgramPlan name lang -> Artifact Program name
-buildNative = engine => spec => Built (nativeBuild engine spec.src (programSteps engine spec))
-
-constructNative : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
-                -> ProgramPlan name lang -> Build (Artifact Program name)
-constructNative = engine => spec => pure (buildNative engine spec)
+program : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
+        -> ProgramPlan name lang -> Build (Artifact Program name)
+program = stage => spec => B.map Built (produce stage Linux.rpath spec.src (programSteps stage spec))
 
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
@@ -299,44 +278,9 @@ librarySteps = engine => spec => {
   steps
 }
 
-buildLibrary : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
-             -> LibraryPlan name stem headers kind -> Installed name stem headers kind
-buildLibrary = engine => spec => Provided (Built (nativeBuild engine spec.src (librarySteps engine spec)))
-
-constructLibrary : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
-             -> LibraryPlan name stem headers kind -> Build (Installed name stem headers kind)
-constructLibrary = engine => spec => pure (buildLibrary engine spec)
-
--- Build-native interpretation. Use the same release, checked extraction,
--- installation policy and tests as the image-based compatibility entry.
--- Only the explicit seed tools still need staged image generation.
-Workspace : Type
-Workspace = { stage : Stage Native.host Linux.tools, env : B.Environment Perm.build }
-
-workspace : NativeTools -> Stage Native.host Linux.tools -> Workspace
-workspace = tools => stage => {
-  stage = stage,
-  env = B.environment Perm.build Native.host tools.bash (Boot.root tools.filesystem) (search stage),
-}
-
-produce : Workspace -> {role : Role} -> {name : Text}
-        -> NativeSource role name -> Task.Plan A.Operation -> Build (Artifact role name)
-produce = scope => src => operations => {
-  prepared = prepare scope.stage Linux.rpath src operations;
-  steps = Task.sequence (Task.map A.build prepared.steps);
-  B.map (jobs => {
-    plan = Scope.plan scope.env prepared.label (Task.flatten jobs);
-    Built (prepared.finish (B.recipe plan.name plan.system plan.builder plan.args))
-  }) steps
-}
-
-program : Workspace -> {name : Text} -> {lang : C.Language}
-        -> ProgramPlan name lang -> Build (Artifact Program name)
-program = scope => spec => produce scope spec.src (programSteps scope.stage spec)
-
-library : Workspace -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+library : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
         -> LibraryPlan name stem headers kind -> Build (Installed name stem headers kind)
-library = scope => spec => B.map Provided (produce scope spec.src (librarySteps scope.stage spec))
+library = stage => spec => B.map (d => Provided (Built d)) (produce stage Linux.rpath spec.src (librarySteps stage spec))
 
 build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
 build = tools => spec => {
@@ -360,18 +304,17 @@ build = tools => spec => {
 }
 
 {
-  workspace = workspace, program = program, library = library,
+  program = program, library = library,
   Program = Program, Library = Library, Artifact = Artifact, Link = Link, External = External, output = output,
   TarGz = tarGz, TarXz = tarXz, TarBz2 = tarBz2, TarLz = tarLz,
   Source = Source, release = release, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
   Interface = Interface, interface = interface, header = header,
   Extras = Extras, noExtras = noExtras, LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
-  staticLibrary = staticLibrary, sharedLibrary = sharedLibrary, buildLibrary = buildLibrary,
+  staticLibrary = staticLibrary, sharedLibrary = sharedLibrary,
   NativeSource = NativeSource, nativeSource = nativeSource, version = version,
-  NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native, buildNative = buildNative,
+  NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native,
   Stage = Stage, Tool = Tool, initial = initial, buildTool = buildTool,
   NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
-  constructNative = constructNative, constructLibrary = constructLibrary,
   Plan = Plan, plan = plan, build = build,
 }

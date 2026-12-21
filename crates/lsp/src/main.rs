@@ -762,6 +762,25 @@ mod tests {
         assert!(!s.contains_key("Nat") && !s.contains_key("a"));
     }
     #[test]
+    fn workspace_completions_follow_the_embedded_library() {
+        let mut db = Database::default();
+        let workspace = Workspace::new(&db, BTreeMap::new());
+        let src = r#"!{ B = "Std/Build.nk", F = "Std/File.nk", Cmd = "Std/Process.nk" }
+main = B.workspace"#;
+        let source = workspace.put(&mut db, "main.nk".into(), src.into(), vec![]);
+        let bundle = link(&db, workspace, source);
+        for (module, names) in [
+            ("B", &["workspace", "workspaceBytes", "forEach"][..]),
+            ("F", &["readLocal", "writeBytes"][..]),
+            ("Cmd", &["execute", "capture"][..]),
+        ] {
+            for &name in names {
+                assert!(bundle.exports[module].contains(name));
+            }
+        }
+        assert!(!bundle.exports["B"].contains("Step"));
+    }
+    #[test]
     fn membership() {
         let text = "f : {k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Drv\nf = p => p.hello";
         let program = naktam_db::compile(text.into(), vec![]).unwrap();

@@ -150,19 +150,7 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
     );
     let general = naktam_nix::lower(&checked(&bytes_src)).unwrap();
     assert_eq!(g.nodes[0].args[0], general.nodes[0].args[0]);
-    fs::write(
-        file("general.rs"),
-        &general.nodes[0].native.as_ref().unwrap().source,
-    )
-    .unwrap();
-    assert!(
-        Command::new("rustc")
-            .args(["--edition=2024", "general.rs"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    install(&file("general"), general.nodes[0].native.as_ref().unwrap());
     let general_run = || {
         Command::new(file("general"))
             .arg(file("input"))
@@ -245,18 +233,10 @@ main = p => bind (persistBytes (B.map transform (readText (output p.tool "out"))
     let native = g.nodes[0].native.as_ref().unwrap();
     let selected = naktam_eval::selected_graph(&checked(src), "default").unwrap();
     assert_eq!(
-        selected.nodes[0].native.as_ref().unwrap().source,
-        native.source
+        selected.nodes[0].native.as_ref().unwrap().image().unwrap(),
+        native.image().unwrap()
     );
-    fs::write(file("builder.rs"), &native.source).unwrap();
-    assert!(
-        Command::new("rustc")
-            .args(["--edition=2024", "builder.rs"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    install(&file("builder"), native);
     for (input, expected) in [("x!x", "ABA"), ("漢", "BBB"), ("", "")] {
         fs::write(file("input"), input).unwrap();
         assert!(
@@ -317,7 +297,7 @@ main = {body}"#
 }
 
 #[test]
-fn task_batches_keep_independent_dependencies_and_staging_keeps_capabilities() {
+fn task_batches_keep_independent_dependencies() {
     let src = r#"!{ T = "Std/Task.nk" }
 main = p => {
   tasks = T.map (name => readText (output p.tool name)) (T.parallelBy (x => x) "dev" ["out"]);
@@ -327,21 +307,6 @@ main = p => {
     let frontier = graph.deferred.unwrap();
     assert!(matches!(frontier, Frontier::Independent(_)));
     assert_eq!(frontier.inputs().len(), 2);
-    let program = r#"!{ IO = "Std/IO.nk", T = "Std/Task.nk" }
-main = IO.compileBuild (IO.scheduleBuild IO.build (T.serial [pure (IO.pure IO.build IO.Done)]))"#;
-    let staged = program
-        .replace("IO.compileBuild", "IO.compile")
-        .replace("IO.scheduleBuild", "IO.schedule")
-        .replace(
-            "pure (IO.pure IO.build IO.Done)",
-            "IO.pure IO.build IO.Done",
-        );
-    assert_eq!(
-        naktam_eval::executable(&checked(program)).unwrap(),
-        naktam_eval::executable(&checked(&staged)).unwrap()
-    );
-    let restricted = program.replace("IO.build", "IO.none");
-    assert!(verify(naktam_db::compile(restricted, vec![]).unwrap()).is_err());
 }
 
 #[test]
@@ -381,19 +346,7 @@ transform = input => {
     assert_eq!(graph.nodes.len(), 1);
     let dir = tempfile::tempdir().unwrap();
     let file = |s: &str| dir.path().join(s);
-    fs::write(
-        file("builder.rs"),
-        &graph.nodes[0].native.as_ref().unwrap().source,
-    )
-    .unwrap();
-    assert!(
-        Command::new("rustc")
-            .args(["--edition=2024", "builder.rs"])
-            .current_dir(dir.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    install(&file("builder"), graph.nodes[0].native.as_ref().unwrap());
     for data in [&[][..], &[0], &[0xff, 0, 0x80], "é漢".as_bytes(), b"!"] {
         fs::write(file("input"), data).unwrap();
         let result = Command::new(file("builder"))
@@ -462,4 +415,135 @@ main = p => {
                 .contains("invalid source name")
         );
     }
+}
+
+#[test]
+fn workspace_sequencing_and_lifetime() {
+    let defs = r#"!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
+        T = "Std/Platform.nk", Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
+env = B.environment Perm.build (T.Linux T.X86_64) ""
+main = p => bind (B.construct env "example" (w => {
+    write = F.writeText w (P.file P.work "file") "contents";
+    unused = F.mkdir w (P.dir P.work "unused");
+    command = Cmd.execute w (Cmd.command (P.storeExecutable p.tool) []) [];
+"#;
+    let lower = |body: &str| {
+        naktam_nix::lower(&checked(&format!(
+            "{defs}{body}\n}})) (d => pure {{ default = d }})"
+        )))
+    };
+    let g = lower("B.then write (bind command (ignored => write))").unwrap();
+    assert_eq!(g.nodes.len(), 1);
+    let workspace = g.nodes[0].workspace.as_ref().unwrap();
+    let ops = workspace
+        .operations
+        .iter()
+        .map(|op| op.op.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(ops, ["write", "run", "write"]);
+    for body in [
+        "B.then write (readText (output p.tool \"out\"))",
+        "B.construct env \"foreign\" (other => write)",
+        "persistBytes (B.then write (pure []))",
+    ] {
+        let error = lower(body).unwrap_err();
+        assert!(format!("{error:#}").contains("workspace"), "{error:#}");
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn install(path: &std::path::Path, native: &naktam_eval::Native) {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let bytes = native.image().unwrap();
+    fs::write(path, bytes).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_workspace_sequences_capture_once_and_preserves_bytes() {
+    use std::{fs, process::Command};
+    let src = r#"!{ B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk",
+        T = "Std/Platform.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk", Cmd = "Std/Process.nk" }
+main = p => {
+    env = B.environment Perm.build (T.Linux T.X86_64) "";
+    job = B.workspaceBytes env "capture" (w => {
+        sh = P.storeExecutable p.tool;
+        file = P.file P.work "log";
+        append = Cmd.execute w (Cmd.command sh ["-c", "printf a >> log"]) [];
+        unused = Cmd.execute w (Cmd.command sh ["-c", "exit 19"]) [];
+        capture = Cmd.capture w (Cmd.command sh ["-c", "printf b >> log; printf '\\000\\377'"]) [];
+        B.then append (B.then append (bind capture (data =>
+            B.map (log => X.append log (X.append data data)) (F.readLocal w file))))
+    });
+    bind job (r => pure { default = refStore r })
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    let d = &graph.nodes[0];
+    let native = d.native.as_ref().unwrap();
+    assert!(!native.generator);
+    let dir = tempfile::tempdir().unwrap();
+    let builder = dir.path().join("builder");
+    install(&builder, native);
+    let out = dir.path().join("out");
+    let args = d.args.iter().map(|xs| {
+        xs.iter()
+            .map(|x| match x {
+                Part::Literal(s) => s.as_str(),
+                Part::Output(Ref::Input(k)) if k == "tool" => "/bin/sh",
+                _ => panic!("unexpected argument {x:?}"),
+            })
+            .collect::<String>()
+    });
+    let result = Command::new(builder)
+        .args(args)
+        .current_dir(dir.path())
+        .env_clear()
+        .env("PATH", "")
+        .env("out", &out)
+        .env("naktamProduct", "bytes")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(out).unwrap(), b"aab\0\xff\0\xff");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn pure_function_compiles_without_store_or_nix_backend() {
+    use std::{fs, process::Command};
+    let defs = r#"!{ L = "Std/List.nk" }
+transform : Nat -> List Nat -> List Nat
+transform = offset => xs => {
+    large = 18446744073709551615;
+    step = delta => x => ((large + x + delta) * 9 / 9) - large;
+    L.map (step offset) xs
+}
+value = transform 2 [0, 1, 253]
+"#;
+    let expected = eval(&format!("{defs}main = value"));
+    let verified = checked(&format!(
+        "{defs}main = bind (persistBytes (pure value)) (file => pure {{ default = file }})"
+    ));
+    let graph = naktam_eval::graph(&verified).unwrap();
+    let node = &graph.nodes[0];
+    assert!(node.args.is_empty());
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("pure");
+    let out = dir.path().join("value");
+    install(&exe, node.native.as_ref().unwrap());
+    assert!(
+        Command::new(exe)
+            .env_clear()
+            .env("out", &out)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(expected, format!("{:?}", fs::read(out).unwrap()));
 }

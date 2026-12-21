@@ -1,0 +1,16 @@
+!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+   T = "Std/Platform.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk" }
+
+-- Only hello is an external command. Capture and transform its stdout
+-- before installing the result in the same workspace.
+main = p => {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  hello = Cmd.command (P.bin (P.store p.hello) "hello") [];
+  file = P.file P.work "message";
+  job = B.workspace env "greeting" P.Directory (w =>
+    bind (Cmd.capture w hello []) (bytes => B.sequence [
+      F.writeBytes w file (X.append (X.encodeUtf8 "Captured: ") bytes),
+      F.install w file (P.file P.output "greeting.txt"),
+    ]));
+  bind job (r => pure (Exports [B.exportRef "default" r]))
+}

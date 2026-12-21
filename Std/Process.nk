@@ -19,15 +19,13 @@ Binding ::= { Set : Text -> Text -> Binding; }
 bindings : List Binding -> List Text
 bindings = L.map (\{ Set key value => "${key}=${value}"; })
 
-execute : (caps : Perm.Effects) -> ?{caps.process === True} -> {root : Path.Root}
-        -> Command root -> List Binding -> Build (S.Step caps)
-execute = caps => cmd => vars => pure (S.run caps cmd.executable cmd.args (bindings vars))
+execute : {caps : Perm.Effects} -> S.Workspace caps -> ?{caps.process === True} -> {root : Path.Root}
+        -> Command root -> List Binding -> Build S.Unit
+execute = w => cmd => vars => S.run w cmd.executable cmd.args (bindings vars)
 
--- Reading stdout introduces a value dependency. Commit the whole local
--- prefix together, so discovery can replay only the pure description.
-capture : {caps : Perm.Effects} -> S.Environment caps -> ?{caps.process === True}
-        -> Text -> List (S.Step caps) -> {root : Path.Root} -> Command root -> List Binding -> Build X.Bytes
-capture = env => name => steps => cmd => vars => X.read (S.capture env name steps cmd.executable cmd.args (bindings vars))
+capture : {caps : Perm.Effects} -> S.Workspace caps -> ?{caps.process === True} -> {root : Path.Root}
+        -> Command root -> List Binding -> Build X.Bytes
+capture = w => cmd => vars => S.capture w cmd.executable cmd.args (bindings vars)
 
 { Command = Command, command = command, append = append, argv = argv,
-  Binding = Binding, Set = Set, execute = execute, capture = capture }
+  Binding = Binding, Set = Set, bindings = bindings, execute = execute, capture = capture }

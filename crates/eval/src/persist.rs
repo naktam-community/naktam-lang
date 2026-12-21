@@ -1,11 +1,13 @@
 //! Specialize checked closures over unavailable text. Only the residual
 //! operations are compiled; the executable contains no evaluator or source.
+//! Closed machine products reuse the writer with one binary literal and +x.
 use super::*;
 use naktam_native::{Function, Op::*};
 
 #[derive(Clone, Debug)]
 pub(super) enum Chunk {
     File(usize),
+    Image(Vec<u8>),
     Text(Part),
 }
 
@@ -28,6 +30,7 @@ impl<'p> Machine<'p> {
         match c {
             Pure(x) => self.force(x),
             Failed(msg) => bail!("build failed: {msg}"),
+            Local(..) | Sequence(..) => bail!("workspace effect outside workspace"),
             ReadBytes(_) => bail!("requires byte lowering"),
             ReadText(r) => {
                 let arg = self.host(HostOp::Render, &[Object(r.clone())])?;
@@ -53,6 +56,10 @@ impl<'p> Machine<'p> {
     }
 
     pub(super) fn persist(&mut self, c: &Computation<'p>, bytes: bool) -> Result<Value<'p>> {
+        ensure!(
+            self.active_scope.is_none(),
+            "cannot persist across an active workspace; publish local state first"
+        );
         if let Computation::Failed(msg) = c {
             return Ok(Build(Rc::new(Computation::Failed(msg.clone()))));
         }
@@ -82,6 +89,8 @@ impl<'p> Machine<'p> {
         let node = if let Some(chunks) = fast {
             let image = compile(&mut args, chunks)?;
             Derivation {
+                workspace: None,
+                published: None,
                 native: None,
                 name: "naktam-text-v1".into(),
                 outputs: vec!["out".into()],
@@ -113,6 +122,17 @@ impl<'p> Machine<'p> {
             },
         )))))
     }
+}
+
+pub(super) fn output_argument() -> ContextText {
+    // Nix substitutes the output placeholder in argv before execution.
+    vec![Part::Literal(
+        "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9".into(),
+    )]
+}
+
+pub(super) fn image_writer(image: &[u8]) -> Result<Vec<u8>> {
+    compile(&mut vec![], vec![Chunk::Image(image.to_vec())])
 }
 
 fn compile(args: &mut Vec<ContextText>, chunks: Vec<Chunk>) -> Result<Vec<u8>> {
@@ -183,16 +203,14 @@ fn compile(args: &mut Vec<ContextText>, chunks: Vec<Chunk>) -> Result<Vec<u8>> {
             Drop,
         ]);
     }
-    // Nix substitutes the output placeholder in argv before execution.
-    args.push(vec![Part::Literal(
-        "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9".into(),
-    )]);
+    args.push(output_argument());
+    let executable = matches!(chunks.as_slice(), [Chunk::Image(_)]);
     body.extend([
         Const(2),
         Args(1),
         Load64,
         Const(0o301),
-        Const(0o644),
+        Const(if executable { 0o755 } else { 0o644 }),
         Syscall(3),
         Set("out".into()),
         local("out"),
@@ -210,6 +228,12 @@ fn compile(args: &mut Vec<ContextText>, chunks: Vec<Chunk>) -> Result<Vec<u8>> {
                 Set("p".into()),
                 Local(format!("len{i}")),
                 Set("n".into()),
+            ]),
+            Chunk::Image(image) => body.extend([
+                Const(image.len() as u64),
+                Set("n".into()),
+                Bytes(image),
+                Set("p".into()),
             ]),
             Chunk::Text(Part::Literal(text)) => body.extend([
                 Const(text.len() as u64),

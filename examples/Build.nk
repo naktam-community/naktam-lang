@@ -3,7 +3,10 @@
 -- The recipe stays a record until the client has applied its overrides.
 greeting = (shell : Drv) => (tool : Drv) => {
   hello = Process.command (Path.bin (Path.store tool) "hello") [];
-  B.capture shell "x86_64-linux" "greeting-template" hello
+  -- This example targets the legacy Nix expression emitter, so it declares
+  -- its Bash recipe explicitly. Native workspaces use Process.capture.
+  args = ["-ec", "exec \"$@\" > \"$out\"", "capture", Path.render hello.executable];
+  B.process "x86_64-linux" "greeting-template" (Process.command (Path.bin (Path.store shell) "bash") args)
 }
 
 { greeting = greeting }

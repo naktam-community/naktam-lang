@@ -19,7 +19,6 @@ macro_rules! modules {
 }
 
 modules!(
-    "Action",
     "Archive",
     "Bool",
     "Build",
@@ -32,7 +31,6 @@ modules!(
     "ELF",
     "Equality",
     "File",
-    "IO",
     "Library",
     "LinuxFile",
     "LinuxProcess",

@@ -5,6 +5,8 @@ use super::*;
 #[derive(Debug, Clone)]
 pub(super) enum Computation<'p> {
     Pure(Value<'p>),
+    Local(usize, Vec<Value<'p>>),
+    Sequence(Vec<Vec<Value<'p>>>, Rc<Self>),
     Failed(String),
     ReadText(Export),
     ReadBytes(Export),
@@ -31,6 +33,7 @@ impl Frontier {
 impl Computation<'_> {
     pub(super) fn frontier(&self) -> Option<Frontier> {
         match self {
+            Self::Local(..) | Self::Sequence(..) => None,
             Self::Pure(_) | Self::Failed(_) => None,
             Self::ReadBytes(r) => Some(Frontier::ReadBytes(r.clone())),
             Self::ReadText(r) => Some(Frontier::ReadText(r.clone())),

@@ -35,7 +35,7 @@ installResource = \{
 -- Linux-specific output policy is part of the plan, not the interpreter.
 publish = name => src => {
   exe = ELF.Executable src (P.bin P.output name);
-  [ELF.installStep exe, ELF.shrinkStep Linux.kit exe, ELF.stripStep Linux.kit exe]
+  [ELF.install exe, ELF.shrink Linux.kit exe, ELF.strip Linux.kit exe]
 }
 
 -- A test script is source data, never a shell command string. Run it only
@@ -87,8 +87,8 @@ installLibraries = kind => names => {
   links = (\{ True => []; False => [alias names.soname]; }) (names.shared == names.soname);
   ar = ELF.Static (P.file P.work names.archive) (dest names.archive);
   so = ELF.Library (P.file P.work names.shared) (dest names.shared);
-  archive = [ELF.installStep ar, ELF.stripStep Linux.kit ar];
-  shared = L.append [ELF.installStep so, ELF.shrinkStep Linux.kit so, ELF.stripStep Linux.kit so, alias names.link] links;
+  archive = [ELF.install ar, ELF.strip Linux.kit ar];
+  shared = L.append [ELF.install so, ELF.shrink Linux.kit so, ELF.strip Linux.kit so, alias names.link] links;
   L.append ((\{ True => archive; False => []; }) (Lib.hasArchive kind))
     ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }

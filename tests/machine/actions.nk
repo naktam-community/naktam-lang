@@ -1,5 +1,5 @@
 !{
-  I = "Std/IO.nk", A = "Std/Action.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
+  I = "IO.nk", A = "Action.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
   P = "Std/Path.nk", T = "Std/Task.nk", L = "Std/List.nk",
 }
 

@@ -1,4 +1,4 @@
-!{ A = "Std/Action.nk", I = "Std/IO.nk", P = "Std/Path.nk" }
+!{ A = "Action.nk", I = "IO.nk", P = "Std/Path.nk" }
 
 -- A buffer must survive nested serial scopes, forked workers and rewrites.
 main = {

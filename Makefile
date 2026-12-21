@@ -34,3 +34,10 @@ test-dynamic: all
 	python3 tests/dynamic.py
 	python3 tests/dynamic.py --rpc
 	python3 tests/modules.py
+
+.PHONY: native-independence compiler-equivalence
+native-independence: all
+	python3 tests/native-independence.py
+
+compiler-equivalence:
+	NAKTAM_IMAGE_CACHE=0 cargo test --locked -p naktam-cli --test build -- --test-threads=1

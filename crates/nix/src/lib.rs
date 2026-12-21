@@ -27,7 +27,14 @@ fn parts(d: &Derivation) -> impl Iterator<Item = &Part> {
 use naktam_core::objects::{derivation_name, derivation_output, valid_sha256};
 
 pub fn lower(program: &Verified) -> Result<Graph> {
-    validate(program, naktam_eval::graph(program)?)
+    let mut graph = validate(program, naktam_eval::graph(program)?)?;
+    graph.independent = schedule(&graph)
+        .layers
+        .into_values()
+        .rev()
+        .filter(|group| group.len() > 1)
+        .collect();
+    Ok(graph)
 }
 
 // Both exports and contextual values carry the same dependency edges.
@@ -467,7 +474,12 @@ fn specification(
     for (k, v) in &d.env {
         env[k] = json!(render(v)?);
     }
-    if let Some(image) = &d.image {
+    let writer = d
+        .published
+        .as_ref()
+        .map(|program| program.builder())
+        .transpose()?;
+    if let Some(image) = d.image.as_ref().or(writer.as_ref()) {
         builder = register_image(image)?;
         srcs.insert(
             store_name(&builder)
@@ -483,12 +495,8 @@ fn specification(
     };
     env["name"] = json!(name);
     if let Some(native) = &d.native {
-        let (exe, libs) = native::link(native)?;
-        builder = exe;
+        builder = register_image(&native.image()?)?;
         srcs.insert(store_name(&builder).unwrap().into());
-        for lib in &libs {
-            srcs.insert(store_name(lib).unwrap().into());
-        }
         if generator {
             let client = native::client()?;
             srcs.insert(
@@ -498,7 +506,6 @@ fn specification(
             );
             env["requiredSystemFeatures"] = json!("builder-rpc-v0");
             env["naktamClient"] = json!(client);
-            env["naktamLibraries"] = json!(libs.into_iter().collect::<Vec<_>>().join(" "));
         }
         for (i, r) in native.captures.iter().enumerate() {
             if let Edge::Producer(r, selected) = r.into() {
@@ -719,6 +726,8 @@ mod tests {
     #[test]
     fn registration_takes_the_longest_path_and_skips_unused_nodes() {
         let node = |refs: &[usize]| Derivation {
+            workspace: None,
+            published: None,
             native: None,
             image: None,
             persistence: None,
@@ -734,6 +743,8 @@ mod tests {
             )]),
         };
         let mut g = Graph {
+            bindings: BTreeMap::new(),
+            independent: vec![],
             generator: None,
             deferred: None,
             inputs: BTreeMap::new(),

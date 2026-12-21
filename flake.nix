@@ -8,10 +8,12 @@
     in {
       devShells.${system} = {
         formal = pkgs.mkShell {
+          NK_STATIC = "${pkgs.glibc.static}/lib";
           inputsFrom = [ self.devShells.${system}.default ];
           packages = [ pkgs.lean4 ];
         };
         default = pkgs.mkShell {
+          NK_STATIC = "${pkgs.glibc.static}/lib";
           packages = with pkgs; [ cargo rustc rustfmt nix python3 ];
         };
         # Supply real input derivations for the CLI walkthrough, not flake references.
@@ -29,9 +31,10 @@
           fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./Std ./examples ./tests ./pkgs ];
         };
         cargoLock.lockFile = ./Cargo.lock;
+        NK_STATIC = "${pkgs.glibc.static}/lib";
         nativeBuildInputs = [ pkgs.makeWrapper ];
         postInstall = ''
-          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix pkgs.rustc pkgs.stdenv.cc pkgs.glibc.bin ]}
+          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix ]}
         '';
       };
     };

@@ -203,6 +203,9 @@ impl Inputs {
         hash: Option<String>,
         recipe: bool,
     ) -> Artifact {
+        if let Some(a) = replayed() {
+            return a;
+        }
         let generator = name.ends_with(".drv");
         assert!(
             objects::derivation_name(name.strip_suffix(".drv").unwrap_or(&name)),
@@ -274,13 +277,13 @@ impl Inputs {
                 (k, p)
             })
             .collect();
-        Artifact {
+        remember(Artifact {
             drv,
             ready: false,
             outputs,
             selected: String::new(),
             path: String::new(),
-        }
+        })
     }
 }
 fn node(a: &[V]) -> V {
@@ -315,9 +318,6 @@ fn node(a: &[V]) -> V {
 fn payload(name: &str, args: Vec<String>, mode: &str, mut inputs: Inputs) -> Artifact {
     let builder = var("builder");
     inputs.srcs.insert(base(&builder));
-    for p in var("naktamLibraries").split_whitespace() {
-        inputs.srcs.insert(base(p));
-    }
     inputs.add(
         name.into(),
         "x86_64-linux".into(),
@@ -456,11 +456,16 @@ fn readable(a: Artifact) -> String {
     if a.ready {
         return a.file();
     }
+    assert!(
+        !LIVE.get(),
+        "cannot discover a dependency in a workspace; publish local state first"
+    );
     let key = a.identity();
     let mut n = 0;
     while let Ok(previous) = env::var(format!("naktamWait{n}")) {
         let (id, path) = previous.split_once(' ').unwrap();
         if key == id {
+            USED_WAITS.set(USED_WAITS.get().max(n + 1));
             return path.into();
         }
         n += 1;
@@ -471,11 +476,7 @@ fn readable(a: Artifact) -> String {
         .collect();
     vars.insert("requiredSystemFeatures".into(), "builder-rpc-v0".into());
     let args: Vec<_> = env::args().skip(1).collect();
-    for p in args
-        .iter()
-        .map(String::as_str)
-        .chain(var("naktamLibraries").split_whitespace())
-    {
+    for p in args.iter().map(String::as_str) {
         inputs.srcs.insert(base(p));
     }
     for i in 0..n {

@@ -1,50 +1,25 @@
-!{
-  M = "Std/Machine.nk", L = "Std/List.nk", IO = "Std/IO.nk", T = "Std/Platform.nk",
-  B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk", Boot = "Bootstrap.nk",
-}
-
--- Nix expressions cannot embed NULs. Materialize the already compiled ELF
--- from fixed-width byte escapes, without interpreting a program or running a
--- compiler. The script is fixed; application arguments never pass through it.
-materialize = """
-  set -eu
-  printf '%b' "$@" > "$out"
-  chmod +x "$out"
-"""
-
--- The pinned wrappers own their internal search flags. Check that they
--- actually use the selected linker and libc rather than silently mixing kits.
-bootstrap = """
-  set -eu
-  [[ "$compiler/bin/ld" -ef "$linker/bin/ld" ]]
-  [[ "$(<"$compiler/nix-support/orig-libc")" == "$libc" ]]
-  [[ "$(<"$linker/nix-support/orig-libc")" == "$libc" ]]
-  mkdir -p "$out/bin" "$out/tools" "$out/checks"
-  printf '#!%s\n%s' "$0" "$1" > "$out/bin/materialize"
-  ln -s "$PATH/chmod" "$out/bin/chmod"
-  chmod +x "$out/bin/materialize"
-  shift
-  dir=tools
-  for exe in "$@"; do
-    if [[ $exe == --checks ]]; then dir=checks; continue; fi
-    [[ -x $exe ]] || { echo "missing tool: $exe" >&2; exit 1; }
-    ln -s "$exe" "$out/$dir/"
-  done
-"""
+!{ T = "Std/Platform.nk", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk",
+   Perm = "Std/Permission.nk", Boot = "Bootstrap.nk" }
 
 Runtime : T.Platform -> List Text -> Type
 Runtime host tools ::= { Built : P.Path P.Store P.Directory -> Runtime host tools; }
 
 host = T.Linux T.X86_64
-build : Boot.Tools -> Runtime host Boot.tools
+-- Check the wrapper identities before publishing the two distinct tool sets.
+build : Boot.Tools -> Build (Runtime host Boot.tools)
 build = t => {
-  args = ["-ec", bootstrap, P.render t.bash, materialize];
-  cmd = Cmd.command t.bash (L.append args (Boot.links t));
-  env = { PATH = P.render (P.dir (Boot.root t.filesystem) "bin"),
-    compiler = P.render (Boot.root t.compiler), linker = P.render (Boot.root t.linker),
-    libc = P.render (Boot.root t.libc) };
-  drvInput = package (B.withEnv env (B.process (T.system host) "naktam-runtime" cmd));
-  Built (P.store drvInput)
+  env = B.environment Perm.build host "";
+  compiler = Boot.root t.compiler;
+  linker = Boot.root t.linker;
+  libc = P.render (Boot.root t.libc);
+  orig = dir => P.file dir "nix-support/orig-libc";
+  B.map (r => Built (P.artifact (refStore r))) (B.workspace env "naktam-runtime" P.Directory (w => {
+    install : Text -> { name : Text, exe : P.Path P.Store P.Executable } -> Build B.Unit = dir => tool =>
+      F.toolLink w tool.exe (P.executable (P.dir P.output dir) tool.name);
+    B.sequence [F.sameFile w (P.bin compiler "ld") (P.bin linker "ld"),
+      F.checkLine w (orig compiler) libc, F.checkLine w (orig linker) libc,
+      B.forEach (install "tools") (Boot.buildLinks t), B.forEach (install "checks") (Boot.checkLinks t)]
+  }))
 }
 
 searchPath : {host : T.Platform} -> {tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
@@ -53,19 +28,5 @@ searchPath = \{ Built root => P.dir root "tools"; }
 checkPath : {host : T.Platform} -> {tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
 checkPath = \{ Built root => P.dir root "checks"; }
 
--- Only the shape of the computation enters the image derivation. The
--- arguments belong to the final build, including source and output references.
-command : {tools : List Text} -> Runtime host tools -> Text -> M.Program -> Cmd.Command P.Store
-command = \{ Built root => name => code => {
-  cmd = Cmd.command (P.bin root "materialize") (imageChunks code.image);
-  env = { PATH = P.render (P.dir root "bin") };
-  binary = package (B.withEnv env (B.process (T.system (T.Linux T.X86_64)) "${name}-builder" cmd));
-  Cmd.command (P.storeExecutable binary) code.args
-}; }
-
-prepare : {tools : List Text} -> Runtime host tools -> Text
-        -> {caps : IO.Effects} -> IO.IO caps IO.Unit -> Cmd.Command P.Store
-prepare = runtime => name => program => command runtime name (IO.compile program)
-
-{ Runtime = Runtime, build = build, prepare = prepare, searchPath = searchPath,
+{ Runtime = Runtime, build = build, searchPath = searchPath,
   checkPath = checkPath, checkTools = Boot.checkTools }

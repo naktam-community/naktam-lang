@@ -267,7 +267,7 @@ fn path_roots_and_kinds_survive_command_and_edit_construction() {
 
 #[test]
 fn actions_check_roots_and_file_kinds_before_compilation() {
-    let program = r#"!{ I = "Std/IO.nk", A = "Std/Action.nk", P = "Std/Path.nk", C = "Std/Process.nk", T = "Std/Task.nk" }
+    let program = r#"!{ A = "Std/Operation.nk", P = "Std/Path.nk", C = "Std/Process.nk", T = "Std/Task.nk" }
 src = P.file P.work "src"
 dest = P.file P.output "dest"
 tool = P.bin P.work "tool"
@@ -284,12 +284,9 @@ main = EXPR"#;
     ] {
         reject(&program.replace("EXPR", expr), "Type mismatch");
     }
-    let plan = r#"(I.compile (A.program (T.serial [A.Publish tool (P.bin P.output "tool"),
-        A.Execute (C.command tool ["", "join"]) [A.Set "FLAG" "a b"]]))).args"#;
-    assert_eq!(
-        eval(&program.replace("EXPR", plan)),
-        r#"["./bin/tool", "./bin/tool", "./bin/tool", "", "join", "FLAG", "a b"]"#
-    );
+    let plan = r#"T.serial [A.Publish tool (P.bin P.output "tool"),
+        A.Execute (C.command tool ["", "join"]) [A.Set "FLAG" "a b"]]"#;
+    check(&program.replace("EXPR", plan)).unwrap();
 }
 
 #[test]
@@ -554,89 +551,40 @@ main = True"#
 }
 
 #[test]
-fn staged_io_keeps_effects_and_runtime_values_scoped() {
+fn workspace_reads_require_capabilities_and_publication() {
     let src = |expr: &str| {
         format!(
-            r#"!{{ I = "Std/IO.nk", P = "Std/Path.nk", C = "Std/Process.nk" }}
+            r#"!{{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk",
+    S = "Std/Scope.nk", T = "Std/Platform.nk", I = "Std/Permission.nk", F = "Std/File.nk" }}
 file = P.file P.work "not-on-this-machine"
 dest = P.file P.output "out"
-caps = override I.none {{ readWork = True, writeOutput = True }}
-read = I.read caps file
-main = {expr}"#
-        )
-    };
-    assert_eq!(
-        eval(&src("(I.compile (I.bind read (I.write caps dest))).args")),
-        r#"["./not-on-this-machine", "./out"]"#
-    );
-    for (expr, message) in [
-        ("I.read I.none file", "cannot establish evidence"),
-        (
-            "I.execute caps (C.command (P.tool \"cc\") []) []",
-            "cannot establish evidence",
-        ),
-        (
-            "I.bind read (I.writeWork caps file)",
-            "cannot establish evidence",
-        ),
-        (
-            "I.bind (I.text I.none \"x\") (I.write I.none dest)",
-            "cannot establish evidence",
-        ),
-        (
-            "I.parallel caps (I.pure caps I.Done) []",
-            "cannot establish evidence",
-        ),
-        ("I.bind read (b => I.pure I.none b)", "Type mismatch"),
-        ("I.compile read", "Type mismatch"),
-        ("I.read caps P.work", "Type mismatch"),
-        ("I.Local \"untrusted\"", "Local"),
-        ("I.Stage", "Stage"),
-    ] {
-        reject(&src(expr), message);
-    }
-}
-
-#[test]
-fn io_composition_unions_requirements_and_weakening_only_adds_permissions() {
-    let src = |expr: &str| {
-        format!(
-            r#"!{{ I = "Std/IO.nk", P = "Std/Path.nk" }}
 r = override I.none {{ readWork = True }}
 w = override I.none {{ writeOutput = True }}
-copy : I.IO (override r {{ writeOutput = True }}) I.Unit
-copy = I.bindWith (I.read r (P.file P.work "src")) (I.write w (P.file P.output "dest"))
-main = {expr}"#
+env = B.environment (I.join r w) (T.Linux T.X86_64) ""
+main = B.construct env "copy" (scope => {expr})"#
         )
     };
-    assert_eq!(
-        eval(&src("I.compile (I.weaken I.build copy)")),
-        eval(&src("I.compile copy"))
-    );
-    assert_eq!(
-        eval(&src("(I.compile copy).args")),
-        r#"["./src", "./dest"]"#
-    );
-    for caps in ["r", "w", "I.none"] {
-        reject(
-            &src(&format!("I.weaken {caps} copy")),
-            "cannot establish evidence",
-        );
-    }
-    for field in [
-        "readWork",
-        "writeWork",
-        "writeOutput",
-        "process",
-        "parallel",
+    check(&src(
+        "bind (F.readLocal scope file) (F.outputBytes scope dest)",
+    ))
+    .unwrap();
+    for expr in [
+        r#"C.execute scope (C.command (P.tool "cc") []) []"#,
+        "bind (F.readLocal scope file) (F.writeBytes scope file)",
     ] {
-        reject(
-            &src(&format!(
-                "I.weaken (override I.build {{ {field} = False }}) (I.pure I.build I.Done)"
-            )),
-            "cannot establish evidence",
-        );
+        reject(&src(expr), "cannot establish evidence");
     }
+    reject(&src("workspaceBuild"), "workspaceBuild");
+    reject(
+        &src("F.directory scope P.output").replace("(I.join r w)", "r"),
+        "cannot establish evidence",
+    );
+    reject(
+        &src("F.readLocal scope file").replace("(I.join r w)", "w"),
+        "cannot establish evidence",
+    );
+    reject(&src("F.readLocal scope P.work"), "Type mismatch");
+    reject(&src("S.Active"), "Active");
 }
 
 #[test]
@@ -644,7 +592,7 @@ fn elf_installation_distinguishes_archives_dynamic_images_and_scripts() {
     let src = |expr: &str| {
         format!(
             r#"!{{ E = "Std/ELF.nk", P = "Std/Path.nk", TC = "Std/Toolchain.nk",
-  T = "Std/Platform.nk", A = "Std/Action.nk", I = "Std/IO.nk" }}
+  T = "Std/Platform.nk", A = "Std/Operation.nk" }}
 host = T.Linux T.X86_64
 kit = TC.kit host ["patchelf", "strip"]
 src = P.file P.work "lib"
@@ -656,8 +604,7 @@ main = {expr}"#
         )
     };
     for product in ["exe", "ar", "so"] {
-        let code = eval(&src(&format!("(I.compile (E.install {product})).image")));
-        assert!(code.starts_with("<ELF x86_64:"));
+        check(&src(&format!("E.install {product}"))).unwrap();
         check(&src(&format!("E.strip kit {product}"))).unwrap();
         if product != "ar" {
             check(&src(&format!("E.shrink kit {product}"))).unwrap();
@@ -724,7 +671,7 @@ fn feature_probes_share_the_compilers_target_and_options() {
     let src = |feature: &str, expr: &str| {
         format!(
             r#"!{{ F = "Std/Config.nk", T = "Std/Platform.nk", C = "Std/C.nk",
- P = "Std/Path.nk", I = "Std/IO.nk" }}
+ P = "Std/Path.nk", A = "Std/Operation.nk", Cmd = "Std/Process.nk", L = "Std/List.nk" }}
 host = T.Linux T.X86_64
 features : List (F.Requirement host)
 features = [{{ feature = {feature}, define = C.Define "HAVE_FEATURE" }}]
@@ -732,7 +679,7 @@ cc = C.compiler host (P.tool "gcc") (override C.defaults {{ flags = ["-I./includ
 main = {expr}"#
         )
     };
-    let args = "(I.compile (I.serial I.build (F.probe cc features))).args";
+    let args = r#"L.concat (L.map (\{ A.WriteWork _ text => [text]; A.Execute cmd _ => Cmd.argv cmd; _ => []; }) (F.checks cc features))"#;
     let rendered = eval(&src(r#"F.Function "math.h" "pow""#, args));
     assert!(rendered.contains("#include <math.h>") && rendered.contains("sizeof(&pow)"));
     assert!(rendered.contains(
@@ -743,7 +690,7 @@ main = {expr}"#
     reject(
         &src(
             "F.SSE2",
-            "F.probe (C.compiler (T.Linux T.AArch64) (P.tool \"arm-cc\") C.defaults) features",
+            "F.checks (C.compiler (T.Linux T.AArch64) (P.tool \"arm-cc\") C.defaults) features",
         ),
         "AArch64",
     );
@@ -774,6 +721,11 @@ main = {expr}"#
             r#"{ image = (M.compile [] [] []).image, args = ["extra"] }"#,
             "argument count mismatch",
         ),
+        (
+            r#"bind (M.publish "tool" { image = (M.compile [] [] []).image, args = ["extra"] })
+                (r => pure (Exports [ExportStore "default" (refStore r)]))"#,
+            "argument count mismatch",
+        ),
     ] {
         let invalid = check(&src(expr)).unwrap();
         let failure = naktam_eval::executable(&invalid).unwrap_err();
@@ -782,6 +734,8 @@ main = {expr}"#
     for expr in [
         "inputs => M.compile [] [inputs.tool.out] [M.run M.arg]",
         "inputs => M.compile [] [] [M.run (M.string inputs.tool.out)]",
+        r#"inputs => bind (M.publish "tool" (M.compile [] [inputs.tool.out] [M.run M.arg]))
+             (r => pure (Exports [ExportStore "default" (refStore r)]))"#,
     ] {
         let program = verify(naktam_db::compile(src(expr), vec!["tool".into()]).unwrap()).unwrap();
         let failure = naktam_eval::executable(&program).unwrap_err();
@@ -808,22 +762,22 @@ fn workspaces_require_permission_and_writable_paths() {
         format!(
             r#"!{{ P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
   B = "Std/Build.nk", Perm = "Std/Permission.nk" }}
-main = (d : Drv) => {body}"#
+main = (d : Drv) => (w : B.Workspace Perm.build) => (none : B.Workspace Perm.none) => {body}"#
         )
     };
     for expr in [
-        r#"F.writeText Perm.build (P.storeFile d) "bad""#,
-        r#"F.outputText Perm.build (P.file P.work "file") "bad""#,
-        r#"F.mkdir Perm.build (P.store d)"#,
-        r#"F.importFile Perm.build (P.storeFile d) P.outputFile"#,
+        r#"F.writeText w (P.storeFile d) "bad""#,
+        r#"F.outputText w (P.file P.work "file") "bad""#,
+        r#"F.mkdir w (P.store d)"#,
+        r#"F.importFile w (P.storeFile d) P.outputFile"#,
         r#"Cmd.command (P.storeFile d) []"#,
         r#"B.provided B.executable d.out"#,
     ] {
         reject(&src(expr), "Type mismatch");
     }
     for expr in [
-        r#"F.writeText Perm.none (P.file P.work "file") "bad""#,
-        r#"Cmd.execute Perm.none (Cmd.command (P.storeExecutable d) []) []"#,
+        r#"F.writeText none (P.file P.work "file") "bad""#,
+        r#"Cmd.execute none (Cmd.command (P.storeExecutable d) []) []"#,
     ] {
         reject(&src(expr), "cannot establish evidence");
     }

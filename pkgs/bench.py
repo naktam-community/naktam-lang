@@ -43,11 +43,13 @@ def compare_sources(direct, upstream, pins):
     fetches = set()
     for name, drv in direct.items():
         recipe = data[Path(drv).name]
-        src = recipe['env']['src']
-        fetch, = (dep for dep in recipe['inputs']['drvs'] if inputs[dep]['env']['out'] == src)
+        fetch, = (dep for dep in recipe['inputs']['drvs'] if inputs[dep]['builder'] == 'builtin:fetchurl')
+        src = inputs[fetch]['env']['out']
         fetches.add(fetch)
-        if inputs[fetch]['builder'] != 'builtin:fetchurl':
+        if src not in recipe['args']:
             raise SystemExit(f'{name}: expected a native source fetcher')
+        if upstream is None:
+            continue
         pin = upstream[name]
         if pin['outputHashMode'] == 'recursive':
             trees[name] = ('/nix/store/' + fetch, src, pin['outputHash'])
@@ -66,12 +68,17 @@ def compare_sources(direct, upstream, pins):
         if rt['inputs']['drvs'][Path(drv).name]['outputs'] != [output]:
             raise SystemExit(f'{key}: expected only {output}')
         roots[key] = providers[Path(drv).name]['env'][output]
-    if (rt['builder'] != roots['bash'] + '/bin/bash' or rt['env']['PATH'] != roots['filesystem'] + '/bin'
-            or any(rt['env'][k] != roots[k] for k in ('compiler', 'linker', 'libc'))):
+    if not rt['builder'].endswith('-naktam-builder') or rt['env']['PATH']:
         raise SystemExit('unexpected runtime toolchain')
-    tools = rt['args'][4:]
-    split = tools.index('--checks')
-    tools, helpers = tools[:split], tools[split + 1:]
+    args = rt['args']
+    assert args[:6] == [roots['compiler'] + '/bin/ld', roots['linker'] + '/bin/ld',
+                        roots['compiler'] + '/nix-support/orig-libc', roots['libc'],
+                        roots['linker'] + '/nix-support/orig-libc', roots['libc']]
+    tools, helpers = [], []
+    for dest, src in zip(args[6::2], args[7::2], strict=True):
+        group = Path(dest).parent.name
+        assert group in ('tools', 'checks') and Path(dest).name == Path(src).name
+        (tools if group == 'tools' else helpers).append(src)
 
     def manifest(groups):
         return sorted(f'{roots[key]}/bin/{name}' for key, names in groups.items() for name in names.split())
@@ -88,29 +95,26 @@ def compare_sources(direct, upstream, pins):
         raise SystemExit(f'unexpected native tool manifest: {tools}')
     # Early tools must never see themselves or a later stage on PATH.
     seeds = ['bzip2', 'patchelf']
-    programs = set()
     for name in direct:
         drv = data[Path(direct[name]).name]
         root = inputs[runtime]['env']['out']
-        program, = (key for key in inputs if key.endswith(f'-{name}-builder.drv'))
-        programs.add(program)
-        if inputs[program]['builder'] != root + '/bin/materialize' or set(inputs[program]['inputs']['drvs']) != {runtime}:
-            raise SystemExit(f'{name}: unexpected builder image inputs')
-        expected = inputs[program]['env']['out']
+        if (not drv['builder'].endswith('-naktam-builder') or
+                set(drv['inputs']['srcs']) != {Path(drv['builder']).name}):
+            raise SystemExit(f'{name}: unexpected native builder inputs')
         available = seeds[:seeds.index(name)] if name in seeds else seeds
         tool_bins = [data[Path(direct[k]).name]['env']['out'] + '/bin' for k in reversed(available)]
         expected_path = ':'.join([*tool_bins, root + '/tools'])
         edges = set(drv['inputs']['drvs']) & {Path(direct[k]).name for k in seeds}
         if edges != {Path(direct[k]).name for k in available}:
             raise SystemExit(f'{name}: incorrect bootstrap stage')
-        if drv['env']['PATH'] != expected_path or drv['env']['SOURCE_DATE_EPOCH'] != '315532800':
+        if drv['env']['PATH'] != expected_path or 'SOURCE_DATE_EPOCH=315532800' not in drv['args']:
             raise SystemExit(f'{name}: unexpected native build environment')
         for wrapper in ('CC', 'BINTOOLS'):
-            if drv['env'][f'NIX_{wrapper}_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu'] != '1':
+            if f'NIX_{wrapper}_WRAPPER_TARGET_HOST_x86_64_unknown_linux_gnu=1' not in drv['args']:
                 raise SystemExit(f'{name}: missing host marker for {wrapper}')
         # m4 embeds its syscmd shell in the generated header, not its build PATH.
         allowed = {Path(pins['bash']).name} if name == 'gnum4' else set()
-        if drv['builder'] != expected or set(drv['inputs']['drvs']) & bootstrap != allowed:
+        if set(drv['inputs']['drvs']) & bootstrap != allowed:
             raise SystemExit(f'{name}: unexpected native builder or direct pins')
     ed = data[Path(direct['ed']).name]
     lzip = data[Path(direct['lzip']).name]
@@ -120,7 +124,7 @@ def compare_sources(direct, upstream, pins):
     for name, dep in [('ed', 'gnused'), ('libpng', 'zlib'), ('libvorbis', 'libogg')]:
         if Path(direct[dep]).name not in data[Path(direct[name]).name]['inputs']['drvs']:
             raise SystemExit(f'{name}: missing native {dep} dependency')
-    external = {Path(dep).name for dep in deps} - set(data) - fetches - {runtime} - programs
+    external = {Path(dep).name for dep in deps} - set(data) - fetches - {runtime}
     if external != {Path(pins['bash']).name}:
         raise SystemExit(f'unexpected external catalog dependencies: {sorted(external)}')
     return trees
@@ -244,12 +248,9 @@ def smoke(cli, drvs, results, cmake_drv):
     builders = [record['builder'] for record in records.values() if record['builder'].endswith('-builder')]
     if len(builders) != len(drvs):
         raise SystemExit('missing native builder')
-    # A cached package may outlive its build-time inputs after garbage collection.
-    images = {dep for record in records.values() for dep in record['inputs']['drvs'] if dep.endswith('-builder.drv')}
-    run(BUILD + ['/nix/store/' + drv + '^out' for drv in sorted(images)])
     for builder in builders:
-        header = run(['readelf', '-W', '-h', '-l', builder])
-        if ('DYN' not in header or 'INTERP' in header or 'DYNAMIC' in header or
+        header = run(['readelf', '-W', '-h', '-l', '-d', builder])
+        if ('DYN' not in header or 'INTERP' in header or 'NEEDED' in header or
                 'GNU_STACK' not in header or 'RWE' in header):
             raise SystemExit(f'unexpected native ELF layout: {builder}')
     binaries = {
@@ -354,7 +355,8 @@ def smoke(cli, drvs, results, cmake_drv):
         if not (ogg / 'share/doc/ogg/html' / doc).is_file():
             raise SystemExit(f'missing Ogg documentation: {doc}')
     check_dependent_libraries(packages)
-    check_consumers(packages, cmake_drv)
+    if cmake_drv:
+        check_consumers(packages, cmake_drv)
     programs = packages['libdeflate'] / 'bin'
     if not (programs / 'libdeflate-gzip').samefile(programs / 'libdeflate-gunzip'):
         raise SystemExit('gunzip is not an alias of gzip')
@@ -419,9 +421,9 @@ def main():
     direct = json.loads(run(add))
     native_inputs = [f'{key}={drv}' for key, drv in pins.items()]
     # Recompile all images even if the default entry already populated the cache.
-    base = json.loads(run(['env', 'NAKTAM_IMAGE_CACHE=0', cli, 'add', 'base.nk', *native_inputs]))
+    base = json.loads(run(['env', 'NAKTAM_IMAGE_CACHE=0', cli, 'add', 'main.nk', *native_inputs]))
     if base != direct:
-        raise SystemExit('uncached base catalog differs from the full catalog')
+        raise SystemExit('uncached catalog differs from the full catalog')
     for name in ('tree', 'zlib'):
         standalone = json.loads(run([cli, 'add', name + '.nk', *native_inputs]))
         if standalone != {'default': direct[name]}:
@@ -471,11 +473,10 @@ def main():
         graph = [cli, 'graph']
         measure('Naktam graph, no image cache', [*fresh, 'NAKTAM_IMAGE_CACHE=0', *graph], 5)
         fresh.append('NAKTAM_IMAGE_CACHE=1')
-        measure('Naktam graph, cold images', [*fresh, *graph], 1)
+        measure('Naktam add, cold images', [*fresh, *add], 1)
         if not (Path(cache) / 'naktam/images').is_dir():
             raise SystemExit('image cache unavailable for warm benchmark')
-        measure('Naktam graph, warm images', [*fresh, *graph], 5)
-        measure('Naktam add, empty index', [*fresh, *add], 1)
+        measure('Naktam add, warm images', [*fresh, *add], 5)
     measure('Naktam add, warm index', add, 5)
     measure('Nix eval upstream drvPaths', upstream, 5)
     for label, targets in [('Naktam', port), ('upstream', original)]:

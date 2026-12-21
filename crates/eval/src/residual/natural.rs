@@ -1,14 +1,17 @@
 // Canonical base-256, least significant digit first. No host-word cutoff.
 #[derive(Clone, PartialEq, Eq)]
-struct Natural(Vec<u8>);
+enum Natural {
+    Small(u64),
+    Large(Rc<[u8]>),
+}
 fn zero() -> Natural {
-    Natural(vec![])
+    Natural::Small(0)
 }
 fn one() -> Natural {
-    Natural(vec![1])
+    Natural::Small(1)
 }
 fn num(b: u8) -> V {
-    Number(if b == 0 { zero() } else { Natural(vec![b]) })
+    Number(Natural::Small(b.into()))
 }
 fn nat(x: &V) -> Natural {
     let Number(n) = force(x) else {
@@ -19,45 +22,70 @@ fn nat(x: &V) -> Natural {
 fn number(s: &str) -> V {
     let mut n = zero();
     for d in s.bytes() {
-        n = n.mul(&Natural(vec![10])).add(&nat(&num(d - b'0')));
+        n = n.mul(&Natural::Small(10)).add(&nat(&num(d - b'0')));
     }
     Number(n)
 }
 impl Natural {
     fn byte(&self) -> Option<u8> {
-        match self.0.as_slice() {
-            [] => Some(0),
-            [n] => Some(*n),
-            _ => None,
+        match self {
+            Self::Small(n) => (*n).try_into().ok(),
+            Self::Large(_) => None,
+        }
+    }
+    fn digits(&self) -> std::borrow::Cow<'_, [u8]> {
+        match self {
+            Self::Small(n) => n.to_le_bytes()[..8 - (n.leading_zeros() / 8) as usize]
+                .to_vec()
+                .into(),
+            Self::Large(xs) => xs.as_ref().into(),
         }
     }
     fn canonical(mut digits: Vec<u8>) -> Self {
         while digits.last() == Some(&0) {
             digits.pop();
         }
-        Self(digits)
+        if digits.len() <= 8 {
+            let mut word = [0; 8];
+            word[..digits.len()].copy_from_slice(&digits);
+            Self::Small(u64::from_le_bytes(word))
+        } else {
+            Self::Large(digits.into())
+        }
     }
     fn add(&self, b: &Self) -> Self {
+        if let (Self::Small(x), Self::Small(y)) = (self, b) {
+            if let Some(n) = x.checked_add(*y) {
+                return Self::Small(n);
+            }
+        }
+        let left = self.digits();
+        let right = b.digits();
         let mut out = vec![];
         let mut carry = 0;
-        for i in 0..self.0.len().max(b.0.len()) {
-            let d = carry + *self.0.get(i).unwrap_or(&0) as u16 + *b.0.get(i).unwrap_or(&0) as u16;
+        for i in 0..left.len().max(right.len()) {
+            let d = carry + *left.get(i).unwrap_or(&0) as u16 + *right.get(i).unwrap_or(&0) as u16;
             out.push(d as u8);
             carry = d >> 8;
         }
         if carry > 0 {
             out.push(carry as u8);
         }
-        Self(out)
+        Self::canonical(out)
     }
     fn checked_sub(&self, b: &Self) -> Option<Self> {
-        if self.0.len() < b.0.len() {
+        if let (Self::Small(x), Self::Small(y)) = (self, b) {
+            return x.checked_sub(*y).map(Self::Small);
+        }
+        let left = self.digits();
+        let right = b.digits();
+        if left.len() < right.len() {
             return None;
         }
         let mut out = vec![];
         let mut borrow = 0;
-        for (i, x) in self.0.iter().enumerate() {
-            let d = *x as i16 - *b.0.get(i).unwrap_or(&0) as i16 - borrow;
+        for (i, x) in left.iter().enumerate() {
+            let d = *x as i16 - *right.get(i).unwrap_or(&0) as i16 - borrow;
             out.push(d as u8);
             borrow = (d < 0) as i16;
         }
@@ -67,25 +95,39 @@ impl Natural {
         self.checked_sub(b).unwrap_or_else(zero)
     }
     fn mul(&self, b: &Self) -> Self {
-        let mut out = vec![0; self.0.len() + b.0.len()];
-        for (i, x) in self.0.iter().enumerate() {
+        if let (Self::Small(x), Self::Small(y)) = (self, b) {
+            if let Some(n) = x.checked_mul(*y) {
+                return Self::Small(n);
+            }
+        }
+        let left = self.digits();
+        let right = b.digits();
+        let mut out = vec![0; left.len() + right.len()];
+        for (i, x) in left.iter().enumerate() {
             let mut carry = 0;
-            for (j, y) in b.0.iter().enumerate() {
+            for (j, y) in right.iter().enumerate() {
                 let d = (*x as u16) * (*y as u16) + out[i + j] as u16 + carry;
                 out[i + j] = d as u8;
                 carry = d >> 8;
             }
-            out[i + b.0.len()] = carry as u8;
+            out[i + right.len()] = carry as u8;
         }
         Self::canonical(out)
     }
     fn divide(&self, b: &Self) -> Self {
-        assert!(!b.0.is_empty(), "division by zero");
-        let mut out = vec![0; self.0.len()];
+        if let (Self::Small(x), Self::Small(y)) = (self, b) {
+            if let Some(n) = x.checked_div(*y) {
+                return Self::Small(n);
+            }
+        }
+        let left = self.digits();
+
+        assert!(*b != zero(), "division by zero");
+        let mut out = vec![0; left.len()];
         let mut rem = zero();
-        for i in (0..self.0.len() * 8).rev() {
+        for i in (0..left.len() * 8).rev() {
             rem = rem.add(&rem);
-            if self.0[i / 8] & (1 << (i % 8)) != 0 {
+            if left[i / 8] & (1 << (i % 8)) != 0 {
                 rem = rem.add(&one());
             }
             if let Some(next) = rem.checked_sub(b) {

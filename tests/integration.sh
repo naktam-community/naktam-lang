@@ -10,7 +10,7 @@ pure-eval = true
 eval-cache = false"
 
 # The default and explicit reduced paths must cover the whole corpus.
-for file in tests/*.nk pkgs/main.nk; do
+for file in tests/*.nk tests/machine/{actions,native-files}.nk pkgs/main.nk; do
     args=()
     if [[ $file == tests/copy.nk ]]; then args=(coreutils); fi
     "$cli" check "$file" "${args[@]}"

@@ -1,8 +1,8 @@
-use super::{Machine, Value};
+use super::{Computation, Derivation, Export, Machine, Part, Ref, Value, build, persist};
 use anyhow::{Context, Result, bail, ensure};
 use naktam_native::{Function, Op};
 use naktam_verify::Verified;
-use std::{collections::VecDeque, fmt::Write, rc::Rc};
+use std::{collections::VecDeque, fmt::Write, rc::Rc, sync::Arc};
 
 impl<'p> Value<'p> {
     fn seq(&self) -> Result<&VecDeque<Value<'p>>> {
@@ -57,7 +57,7 @@ pub(super) fn compile<'p>(
         .collect::<Result<Vec<_>>>()?;
     let arity = arity.word()?.try_into()?;
     Ok(Value::Image(
-        Rc::new(naktam_native::compile_cached(&program, arity)?),
+        Arc::new(naktam_native::compile_cached(&program, arity)?),
         arity,
     ))
 }
@@ -79,35 +79,120 @@ pub(super) fn chunks<'p>(image: &[u8]) -> Value<'p> {
     ))
 }
 
-/// Return a freestanding program and its literal arguments, without executing
-/// it. Programs referring to store outputs belong in a derivation instead.
-pub fn executable(verified: &Verified) -> Result<(Vec<u8>, Vec<String>)> {
-    let mut m = Machine::default();
-    let result = m.result(verified)?;
-    ensure!(
-        !matches!(result, Value::Build(_)),
-        "native requires a closed program; use build for deferred values"
-    );
-    let Value::Image(image, arity) = m
-        .field(&result, "image")
-        .context("expected a compiled native program")?
-    else {
+// A product is distinct from its builder. Never extract a derivation's
+// builder as the program, even when both happen to be native ELF images.
+#[derive(Debug, serde::Serialize)]
+pub struct Published {
+    #[serde(skip)]
+    image: Arc<Vec<u8>>,
+    pub args: Vec<String>,
+}
+
+impl Published {
+    // Only registration needs a writer. Inspection and standalone extraction
+    // can use the product directly without compiling a second executable.
+    pub fn builder(&self) -> Result<Vec<u8>> {
+        persist::image_writer(&self.image)
+    }
+}
+
+fn program(image: &Value<'_>, argv: &Value<'_>) -> Result<Published> {
+    let Value::Image(image, arity) = image else {
         bail!("expected a NativeImage")
     };
-    let args: Vec<String> = m
-        .field(&result, "args")?
+    let args = argv
         .seq()?
         .iter()
         .map(Value::plain)
-        .collect::<Result<_>>()?;
+        .collect::<Result<Vec<_>>>()?;
     ensure!(
-        args.len() == arity as usize,
+        args.len() == *arity as usize,
         "native argument count mismatch"
     );
     ensure!(
         !args.iter().any(|s| s.contains('\0')),
         "NUL in native argument"
     );
-    drop(result);
-    Ok((Rc::unwrap_or_clone(image), args))
+    Ok(Published {
+        image: image.clone(),
+        args,
+    })
+}
+
+pub(super) fn publish<'p>(
+    m: &mut Machine<'p>,
+    name: &Value<'p>,
+    image: &Value<'p>,
+    argv: &Value<'p>,
+) -> Result<Value<'p>> {
+    ensure!(
+        !m.specializing,
+        "image publication requires general lowering"
+    );
+    ensure!(
+        m.active_scope.is_none(),
+        "cannot publish an image in an active workspace"
+    );
+    let name = name.plain()?;
+    ensure!(
+        naktam_core::objects::derivation_name(&name),
+        "invalid derivation name: {name}"
+    );
+    let index = m.nodes.len();
+    m.nodes.push(Derivation {
+        name,
+        published: Some(program(image, argv)?),
+        workspace: None,
+        native: None,
+        image: None,
+        persistence: None,
+        sha256: None,
+        outputs: vec!["out".into()],
+        system: "x86_64-linux".into(),
+        builder: vec![Part::Literal("<native>".into())],
+        args: vec![persist::output_argument()],
+        env: Default::default(),
+    });
+    Ok(Value::Build(Rc::new(Computation::Pure(Value::Object(
+        Export::Drv(Ref::Node(index)),
+    )))))
+}
+
+/// Extract the default published executable without reading or realizing
+/// store objects. Keep accepting raw Programs for low-level machine clients.
+pub fn executable(verified: &Verified) -> Result<(Vec<u8>, Vec<String>)> {
+    let mut m = Machine {
+        demand: true,
+        ..Machine::default()
+    };
+    let result = m.result(verified)?;
+    let product = match result {
+        Value::Build(_) => bail!("native requires a closed program; use build for deferred values"),
+        Value::Ctor(ref name, ..) if name == "Exports" => {
+            let exports = build::exports(result)?;
+            let default = exports
+                .get("default")
+                .context("native requires a `default` export")?;
+            let index = match m.force(default)? {
+                Value::Object(Export::Drv(Ref::Node(i))) => i,
+                Value::Object(Export::Selected {
+                    drv: Ref::Node(i),
+                    name,
+                }) if name == "out" => i,
+                _ => {
+                    bail!("native requires a closed M.publish export; use build for store objects")
+                }
+            };
+            m.nodes[index].published.take().context(
+                "native requires a closed M.publish export; use build for other derivations",
+            )?
+        }
+        _ => program(
+            &m.field(&result, "image")
+                .context("expected a compiled native program")?,
+            &m.field(&result, "args")?,
+        )?,
+    };
+    drop(m);
+    Ok((Arc::unwrap_or_clone(product.image), product.args))
 }

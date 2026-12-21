@@ -14,7 +14,7 @@ manual = name => Native.Manual {
 
 -- Only the command needed by tar, with the codec linked directly. Check the
 -- release's three reference streams in both directions, including small mode.
-bzip2 : S.Stage Native.host Boot.tools -> S.Tool Boot.tools "bzip2"
+bzip2 : S.Stage Native.host Boot.tools -> Build (S.Tool Boot.tools "bzip2")
 bzip2 = engine => {
   cc = TC.compiler kit TC.GCC (override C.defaults {
     standard = C.GNU17, flags = ["-O2"], definitions = [largeFiles],
@@ -35,7 +35,7 @@ bzip2 = engine => {
 }
 
 decoders = listCons "bzip2" Boot.tools
-patchelf : S.Stage Native.host decoders -> S.Tool decoders "patchelf"
+patchelf : S.Stage Native.host decoders -> Build (S.Tool decoders "patchelf")
 patchelf = engine => {
   version = (S.release Src.patchelf).version;
   cxx = TC.cxxCompiler kit TC.CXX (override C.cxxDefaults {
@@ -49,10 +49,7 @@ patchelf = engine => {
   S.buildTool engine Src.patchelf exe checks [manual "patchelf"]
 }
 
-build = (providers : S.NativeTools) => {
-  bz = bzip2 (S.initial providers);
-  elf = patchelf bz.stage;
-  { bzip2 = bz.artifact, patchelf = elf.artifact, stage = elf.stage }
-}
+build = (providers : S.NativeTools) => bind (bind (S.initial providers) bzip2) (bz =>
+  bind (patchelf bz.stage) (elf => pure { bzip2 = bz.artifact, patchelf = elf.artifact, stage = elf.stage }))
 
 { build = build, bzip2 = bzip2, patchelf = patchelf }

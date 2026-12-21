@@ -1,24 +1,48 @@
 //! Closure conversion for the general builder. Code generation is pure: it
 //! visits replayed code and captured values, never concrete paths or files.
-//! Each lambda becomes a native function with an explicit environment. Only
-//! the registration backend invokes the native toolchain.
+//! Checked terms become closed functions over explicit environments.
 use super::*;
-use std::{collections::BTreeSet, fmt::Write};
+use naktam_native::continuation::{Expr, Expr::Word, Helper, HostTag, Program};
+use std::collections::BTreeSet;
 
+macro_rules! call {
+    ($op:ident $(,$x:expr)* $(,)?) => {Expr::Call(Helper::$op,vec![$($x),*])};
+}
+fn literal(x: &str) -> Expr {
+    Expr::Data(x.as_bytes().to_vec())
+}
+fn mask(xs: &[bool]) -> Expr {
+    Expr::Data(xs.iter().map(|&x| u8::from(x)).collect())
+}
+fn current() -> Expr {
+    call!(Environment, Expr::Env)
+}
+fn lambda(env: Expr, b: Binder, body: Expr) -> Expr {
+    let mask = (0..8).fold(0u64, |m, i| m | ((b.discards(i) as u64) << i));
+    call!(Lambda, env, Word(b.id.into()), Word(mask), body)
+}
 #[derive(Debug)]
 pub struct Native {
-    pub source: String,
+    program: Program,
     pub captures: Vec<Export>,
     pub generator: bool,
 }
 
+impl Native {
+    pub fn image(&self) -> Result<Vec<u8>> {
+        self.program
+            .image(include_bytes!(concat!(env!("OUT_DIR"), "/runtime")))
+    }
+}
 struct Compiler<'a, 'p> {
     machine: &'a Machine<'p>,
-    functions: String,
-    next: usize,
+    scope: Option<usize>,
+    functions: Vec<Expr>,
+    arguments: Vec<ContextText>,
     rpc: bool,
     selects: bool,
     globals: BTreeMap<String, usize>,
+    shared: BTreeMap<*const RefCell<Suspension<'p>>, usize>,
     captures: Vec<Export>,
 }
 
@@ -27,6 +51,7 @@ pub(super) enum Product {
     Exports,
     Text,
     Bytes,
+    Workspace(usize),
 }
 
 pub(super) fn generate<'p>(
@@ -36,11 +61,17 @@ pub(super) fn generate<'p>(
 ) -> Result<Derivation> {
     let mut compiler = Compiler {
         machine: m,
-        functions: String::new(),
-        next: 0,
+        scope: if let Product::Workspace(i) = product {
+            Some(i)
+        } else {
+            None
+        },
+        functions: vec![Word(0)],
+        arguments: vec![],
         rpc: product == Product::Exports,
         selects: false,
         globals: BTreeMap::new(),
+        shared: BTreeMap::new(),
         captures: vec![],
     };
     let body = compiler.job(c)?;
@@ -52,17 +83,18 @@ pub(super) fn generate<'p>(
     {
         compiler.rpc = true;
     }
-    let mut source = include_str!("residual/runtime.rs").to_string();
-    source.push_str(include_str!("residual/natural.rs"));
-    source.push_str("mod objects {\n");
-    source.push_str(include_str!("../../core/src/objects.rs"));
-    source.push_str("}\n");
-    source.push_str(include_str!("residual/graph.rs"));
-    source.push_str(&compiler.functions);
-    writeln!(
-        source,
-        "fn program() -> V {{ {body} }}\nconst PRODUCT: Product = Product::{product:?};"
-    )?;
+    compiler.functions[0] = body;
+    let arity = (compiler.captures.len() + compiler.arguments.len()) as u64;
+    let program = Program {
+        product: (arity << 8)
+            | match product {
+                Product::Exports => 0,
+                Product::Text => 1,
+                Product::Bytes => 2,
+                Product::Workspace(_) => 3,
+            },
+        functions: compiler.functions,
+    };
     let args = compiler
         .captures
         .iter()
@@ -77,15 +109,19 @@ pub(super) fn generate<'p>(
                 Export::Drv(drv) => Part::Producer(drv.clone()),
             }]
         })
+        .chain(compiler.arguments)
         .collect();
     let (name, persistence) = match product {
+        Product::Workspace(_) => ("workspace", None),
         Product::Exports => ("naktam-exports", None),
         Product::Text => ("naktam-text-v1", Some("Text/utf8-v1")),
         Product::Bytes => ("naktam-bytes-v1", Some("Bytes/raw-v1")),
     };
     Ok(Derivation {
+        workspace: None,
+        published: None,
         native: Some(Native {
-            source,
+            program,
             captures: compiler.captures,
             generator: compiler.rpc,
         }),
@@ -102,7 +138,7 @@ pub(super) fn generate<'p>(
 }
 
 impl<'p> Compiler<'_, 'p> {
-    fn object(&mut self, r: Export) -> String {
+    fn object(&mut self, r: Export) -> Expr {
         let slot = self
             .captures
             .iter()
@@ -111,86 +147,128 @@ impl<'p> Compiler<'_, 'p> {
                 self.captures.push(r);
                 self.captures.len() - 1
             });
-        format!("capture({slot})")
+        call!(Capture, Word(slot as u64))
     }
-    fn job(&mut self, c: &Computation<'p>) -> Result<String> {
+    fn job(&mut self, c: &Computation<'p>) -> Result<Expr> {
         use Computation::*;
         Ok(match c {
-            Pure(x) => format!("pure({})", self.value(x)?),
-            Failed(s) => format!("failed({s:?})"),
-            ReadText(r) | ReadBytes(r) => format!(
-                "read({}, {})",
+            Local(i, args) => self.local(*i, args)?,
+            Sequence(ops, tail) => {
+                // Reserve capture slots before assigning contextual argv slots.
+                let tail = self.job(tail)?;
+                let mut prefix = call!(Vector);
+                for args in ops {
+                    let [op, Seq(xs), Seq(vars), Seq(bytes)] = args.as_slice() else {
+                        bail!("invalid local effect")
+                    };
+                    let start = self.captures.len() + self.arguments.len();
+                    for x in xs.iter().chain(vars.iter()) {
+                        self.arguments.push(x.text()?.clone());
+                    }
+                    let counts = u64::from(u32::try_from(xs.len())?)
+                        | (u64::from(u32::try_from(vars.len())?) << 32);
+                    let bytes = bytes
+                        .iter()
+                        .map(|x| match x {
+                            Nat(n) => Ok(u8::try_from(n)?),
+                            _ => bail!("invalid workspace byte"),
+                        })
+                        .collect::<Result<_>>()?;
+                    let op = call!(
+                        Effect,
+                        literal(&op.plain()?),
+                        Word(start as u64),
+                        Word(counts),
+                        Expr::Data(bytes)
+                    );
+                    prefix = call!(Push, prefix, op);
+                }
+                call!(Series, prefix, tail)
+            }
+            Pure(x) => call!(Pure, self.value(x)?),
+            Failed(s) => call!(Failed, literal(s)),
+            ReadText(r) | ReadBytes(r) => call!(
+                Read,
                 self.object(r.clone()),
-                matches!(c, ReadBytes(_))
+                Word(matches!(c, ReadBytes(_)) as u64)
             ),
-            Bind(a, b) => format!("bind({}, {})", self.job(a)?, self.value(b)?),
-            Both(a, b) => format!("both({}, {})", self.job(a)?, self.job(b)?),
+            Bind(a, b) => call!(Bind, self.job(a)?, self.value(b)?),
+            Both(a, b) => call!(Both, self.job(a)?, self.job(b)?),
         })
     }
-    fn global(&mut self, name: &str) -> Result<String> {
-        if let Some(id) = self.globals.get(name) {
-            return Ok(format!("g{id}()"));
+    fn local(&mut self, id: usize, args: &[Value<'p>]) -> Result<Expr> {
+        ensure!(
+            self.scope == Some(id),
+            "expired or foreign workspace handle; publish local state first"
+        );
+        Ok(call!(Local, self.values(args)?))
+    }
+    fn global(&mut self, name: &str) -> Result<Expr> {
+        if let Some(&id) = self.globals.get(name) {
+            return Ok(call!(Global, Word(id as u64)));
         }
         if let Some(v) = self.machine.globals.get(name) {
-            let id = self.globals.len();
+            let id = self.functions.len();
             self.globals.insert(name.into(), id);
+            self.functions.push(Word(0));
             let x = self.value(v)?;
-            writeln!(
-                self.functions,
-                "fn g{id}() -> V {{ thread_local! {{static X: V = {x};}} X.with(Clone::clone) }}"
-            )?;
-            return Ok(format!("g{id}()"));
+            self.functions[id] = x;
+            return Ok(call!(Global, Word(id as u64)));
         }
         Ok(if name == compact::ZERO {
-            "num(0)".into()
-        } else if let Some(mask) = self.machine.layouts.get(name) {
-            format!("constructor({name:?}, &{mask:?}, vec![])")
+            call!(Number, literal("0"))
+        } else if let Some(slots) = self.machine.layouts.get(name) {
+            call!(Constructor, literal(name), mask(slots), call!(Vector))
         } else {
-            "Unit".into()
+            call!(Unit)
         })
     }
-    fn function(&mut self, t: &'p T) -> Result<String> {
-        let code = self.term(t)?;
-        let id = self.next;
-        self.next += 1;
-        writeln!(self.functions, "fn f{id}(e: &Env) -> V {{ {code} }}")?;
-        Ok(format!("f{id}"))
+    fn function(&mut self, t: &'p T) -> Result<Expr> {
+        let body = self.term(t)?;
+        let id = self.functions.len();
+        self.functions.push(body);
+        Ok(Word(id as u64))
     }
-    fn term(&mut self, t: &'p T) -> Result<String> {
+    fn term(&mut self, t: &'p T) -> Result<Expr> {
         Ok(match t {
             T::Meta(n) | T::Certificate(n) | T::Case(n, _) => match *n {},
-            T::Local(i, _) => format!("force(&e[&{i}])"),
+            T::Local(i, _) => call!(Lookup, Expr::Env, Word((*i).into())),
             T::Const(n) => self.global(n)?,
             T::Ann(x, _) => self.term(x)?,
-            T::Lam(b, _, body) => lambda("e.clone()", *b, &self.function(body)?),
+            T::Lam(b, _, body) => lambda(current(), *b, self.function(body)?),
             T::App(f, xs) => {
-                let mut s = format!("{{ let f = {};", self.term(f)?);
+                let mut f = self.term(f)?;
                 for x in xs {
-                    write!(s, "let f = apply(f, delayed(e, {}));", self.function(x)?)?;
+                    f = call!(Apply, f, call!(Delay, current(), self.function(x)?));
                 }
-                s + "f }"
+                f
             }
-            T::Nat(n) => format!("number(\"{n}\")"),
-            T::Text(x) => format!("text({x:?})"),
+            T::Nat(n) => call!(Number, literal(&n.to_string())),
+            T::Text(x) => call!(Text, literal(x)),
             T::List(xs) => {
-                let mut s = "list(vec![".to_string();
+                let mut v = call!(Vector);
                 for x in xs {
-                    write!(s, "{},", self.term(x)?)?;
+                    v = call!(Push, v, self.term(x)?);
                 }
-                s + "])"
+                call!(List, v)
             }
             T::Record(fs) => {
-                let mut s = "record(vec![".to_string();
+                let mut v = call!(Record);
                 for (k, x) in fs {
-                    write!(s, "({k:?},delayed(e, {})),", self.function(x)?)?;
+                    v = call!(
+                        Insert,
+                        v,
+                        literal(k),
+                        call!(Delay, current(), self.function(x)?)
+                    );
                 }
-                s + "])"
+                v
             }
-            T::Proj(x, k) => format!("field({}, {k:?})", self.term(x)?),
-            T::Pi(..) | T::Row(_) => "Unit".into(),
+            T::Proj(x, k) => call!(Field, self.term(x)?, literal(k)),
+            T::Pi(..) | T::Row(_) => call!(Unit),
         })
     }
-    fn environment(&mut self, env: &Locals<'p>, term: &'p T) -> Result<String> {
+    fn environment(&mut self, env: &Locals<'p>, term: &'p T) -> Result<Expr> {
         // Project only the requested fields of a captured input record. A
         // closure over p.tool must not require the rest of a project lock.
         // None means that the record is used as a whole at least once.
@@ -231,7 +309,7 @@ impl<'p> Compiler<'_, 'p> {
         }
         let mut uses = Uses::default();
         visit(term, &mut uses);
-        let mut s = "Env::from([".to_string();
+        let mut s = call!(Environment);
         for (id, keys) in uses {
             let Some(v) = env.get(&id) else { continue };
             let code = match (v.as_ref(), keys) {
@@ -245,100 +323,154 @@ impl<'p> Compiler<'_, 'p> {
                 }
                 _ => self.value(v)?,
             };
-            write!(s, "({id},{code}),")?;
+            s = call!(Extend, s, Word(id.into()), code);
         }
-        Ok(s + "])")
+        Ok(s)
     }
-    fn values<'v>(&mut self, xs: impl IntoIterator<Item = &'v Value<'p>>) -> Result<String>
+    fn values<'v>(&mut self, xs: impl IntoIterator<Item = &'v Value<'p>>) -> Result<Expr>
     where
         'p: 'v,
     {
-        let mut s = "vec![".to_string();
+        let mut v = call!(Vector);
         for x in xs {
-            write!(s, "{},", self.value(x)?)?;
+            v = call!(Push, v, self.value(x)?);
         }
-        Ok(s + "]")
+        Ok(v)
     }
-    fn value(&mut self, v: &Value<'p>) -> Result<String> {
+    fn value(&mut self, v: &Value<'p>) -> Result<Expr> {
         Ok(match v {
-            Deferred(cell) => match &*cell.try_borrow().context("recursive native capture")? {
-                Suspension::Ready(v) => self.value(v)?,
-                Suspension::Pending(e, t) => format!(
-                    "delayed(&{}, {})",
-                    self.environment(e, t)?,
-                    self.function(t)?
-                ),
-            },
-            Nat(n) => format!("number(\"{n}\")"),
+            Deferred(cell) => {
+                let key = Rc::as_ptr(cell);
+                if let Some(&id) = self.shared.get(&key) {
+                    return Ok(call!(Global, Word(id as u64)));
+                }
+                let init = match &*cell.try_borrow().context("recursive native capture")? {
+                    Suspension::Ready(v) => self.value(v)?,
+                    Suspension::Pending(e, t) => {
+                        call!(Delay, self.environment(e, t)?, self.function(t)?)
+                    }
+                };
+                let id = self.functions.len();
+                self.functions.push(init);
+                self.shared.insert(key, id);
+                call!(Global, Word(id as u64))
+            }
+            Nat(n) => call!(Number, literal(&n.to_string())),
             Str(parts) => {
-                let mut s = "concat(vec![".to_string();
+                let mut s = call!(Vector);
                 for p in parts.iter() {
-                    let r = match p {
-                        Part::Literal(x) => {
-                            write!(s, "text({x:?}),")?;
-                            continue;
-                        }
-                        Part::Output(drv) => Export::Selected {
-                            drv: drv.clone(),
-                            name: "out".into(),
-                        },
-                        Part::Named { drv, name } => Export::Selected {
-                            drv: drv.clone(),
-                            name: name.clone(),
-                        },
-                        Part::Store(k) => Export::Store(k.clone()),
+                    let x = match p {
+                        Part::Literal(s) => call!(Text, literal(s)),
+                        Part::Output(drv) => call!(
+                            Render,
+                            self.object(Export::Selected {
+                                drv: drv.clone(),
+                                name: "out".into()
+                            })
+                        ),
+                        Part::Named { drv, name } => call!(
+                            Render,
+                            self.object(Export::Selected {
+                                drv: drv.clone(),
+                                name: name.clone()
+                            })
+                        ),
+                        Part::Store(k) => call!(Render, self.object(Export::Store(k.clone()))),
                         Part::Producer(_) => bail!("cannot interpolate a producer"),
                     };
-                    write!(s, "render({}),", self.object(r))?;
+                    s = call!(Push, s, x);
                 }
-                s + "])"
+                call!(Concat, s)
             }
-            Seq(xs) => format!("list({})", self.values(xs.iter())?),
+            Seq(xs) => call!(List, self.values(xs.iter())?),
             Rec(fs) => {
-                let mut s = "record(vec![".to_string();
+                let mut r = call!(Record);
                 for (k, x) in fs.iter() {
-                    write!(s, "({k:?},{}),", self.value(x)?)?;
+                    r = call!(Insert, r, literal(k), self.value(x)?);
                 }
-                s + "])"
+                r
             }
-            Closure(env, b, body) => {
-                lambda(&self.environment(env, body)?, *b, &self.function(body)?)
-            }
-            Implicit(x) => format!("Hidden(Rc::new({}))", self.value(x)?),
-            Ctor(k, _, args) => format!(
-                "constructor({k:?}, &{:?}, {})",
-                self.machine.layouts[k],
+            Closure(e, b, t) => lambda(self.environment(e, t)?, *b, self.function(t)?),
+            Implicit(x) => call!(Hidden, self.value(x)?),
+            Ctor(k, _, args) => call!(
+                Constructor,
+                literal(k),
+                mask(&self.machine.layouts[k]),
                 self.values(args)?
             ),
+            Handler(i, args) => self.local(*i, args)?,
             Host(op, slots, args) => {
                 self.selects |= matches!(op, HostOp::Output);
                 self.rpc |= matches!(
                     op,
-                    HostOp::PersistText | HostOp::PersistBytes | HostOp::Node
+                    HostOp::PersistText | HostOp::PersistBytes | HostOp::Node | HostOp::Workspace
                 );
-                ensure!(
-                    !matches!(op, HostOp::Compile | HostOp::Chunks),
-                    "cannot stage a machine image from runtime data"
-                );
-                format!("host(Op::{op:?}, &{slots:?}, {})", self.values(args)?)
+                let tag = match op {
+                    HostOp::Pure => HostTag::Pure,
+                    HostOp::Bind => HostTag::Bind,
+                    HostOp::FailBuild => HostTag::FailBuild,
+                    HostOp::ReadText => HostTag::ReadText,
+                    HostOp::ReadBytes => HostTag::ReadBytes,
+                    HostOp::PersistText => HostTag::PersistText,
+                    HostOp::PersistBytes => HostTag::PersistBytes,
+                    HostOp::Independent => HostTag::Independent,
+                    HostOp::Workspace => HostTag::Workspace,
+                    HostOp::Utf8Bytes => HostTag::Utf8Bytes,
+                    HostOp::DecodeUtf8 => HostTag::DecodeUtf8,
+                    HostOp::Concat => HostTag::Concat,
+                    HostOp::HasPrefix => HostTag::HasPrefix,
+                    HostOp::Node => HostTag::Node,
+                    HostOp::Output => HostTag::Output,
+                    HostOp::Render => HostTag::Render,
+                    HostOp::Replace => HostTag::Replace,
+                    HostOp::Transfer => HostTag::Transfer,
+                    HostOp::Probe => HostTag::Probe,
+                    HostOp::Compile | HostOp::Chunks | HostOp::PublishImage => {
+                        bail!("cannot stage a machine image from runtime data")
+                    }
+                };
+                call!(Host, Word(tag as u64), mask(slots), self.values(args)?)
             }
-            Integer(op, args) => format!("arithmetic(Arithmetic::{op:?}, {})", self.values(args)?),
-            Lists(op, args) => format!("comparison(OpList::{op:?}, {})", self.values(args)?),
+            Integer(op, args) => {
+                use compact::Integer::*;
+                let tag = match op {
+                    Add => 0,
+                    Subtract => 1,
+                    Multiply => 2,
+                    Quotient => 3,
+                };
+                call!(Arithmetic, Word(tag), self.values(args)?)
+            }
+            Lists(op, args) => {
+                use compact::ListOp::*;
+                let (tag, p) = match op {
+                    Pairs(p) => (0, p),
+                    Lengths(p) => (1, p),
+                };
+                let bits = p.both_empty as u64
+                    | ((p.left_empty as u64) << 1)
+                    | ((p.right_empty as u64) << 2)
+                    | ((p.mismatch as u64) << 3);
+                call!(Comparison, Word(tag), Word(bits), self.values(args)?)
+            }
             Eliminator(r, args) => {
-                let mut branches = String::new();
+                let mut layout = call!(
+                    Layout,
+                    Word((r.kind == Elimination::Rec) as u64),
+                    Word(r.implicit as u64),
+                    Word(r.scrutinee() as u64)
+                );
                 for (k, children) in &r.branches {
-                    write!(branches, "({k:?},&{children:?}),")?;
+                    let children = children
+                        .iter()
+                        .flat_map(|&i| (i as u64).to_le_bytes())
+                        .collect();
+                    layout = call!(Branch, layout, literal(k), Expr::Data(children));
                 }
-                format!(
-                    "eliminator(&Layout {{ rec: {}, implicit:{}, index:{}, branches: &[{branches}] }}, {})",
-                    r.kind == Elimination::Rec,
-                    r.implicit,
-                    r.scrutinee(),
-                    self.values(args)?
-                )
+                call!(Eliminate, layout, self.values(args)?)
             }
-            Transport(n) => format!("transport({n})"),
-            Erased => "Unit".into(),
+            Transport(n) => call!(Transport, Word(*n as u64)),
+            Erased => call!(Unit),
             Object(r) => self.object(r.clone()),
             Build(c) => self.job(c)?,
             RuntimeText(_) | Image(..) => {
@@ -346,8 +478,4 @@ impl<'p> Compiler<'_, 'p> {
             }
         })
     }
-}
-fn lambda(env: &str, b: Binder, body: &str) -> String {
-    let mask = (0..8).fold(0u8, |m, i| m | ((b.discards(i) as u8) << i));
-    format!("lambda({env}, {}, {mask}, {body})", b.id)
 }

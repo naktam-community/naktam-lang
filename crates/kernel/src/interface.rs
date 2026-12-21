@@ -15,6 +15,8 @@ pub enum HostOp {
     PersistText,
     FailBuild,
     Independent,
+    Workspace,
+    PublishImage,
     Compile,
     Chunks,
     Output,
@@ -48,8 +50,10 @@ impl HostOp {
             | Self::Output
             | Self::HasPrefix
             | Self::Replace => 2,
+            Self::PublishImage => 3,
             Self::Transfer => 4,
             Self::Probe => 5,
+            Self::Workspace => 6,
             Self::Node => 7,
         }
     }
@@ -76,6 +80,7 @@ const INTERFACE: &[(&str, Primitive)] = &[
     ("readText", Run(HostOp::ReadText)),
     ("failBuild", Run(HostOp::FailBuild)),
     ("independent", Run(HostOp::Independent)),
+    ("#nix.workspace", Run(HostOp::Workspace)),
     ("Text", Carrier),
     ("#cmp.concat", Run(HostOp::Concat)),
     ("#cmp.hasPrefix", Run(HostOp::HasPrefix)),
@@ -92,6 +97,7 @@ const INTERFACE: &[(&str, Primitive)] = &[
     ("Store", Carrier),
     ("output", Run(HostOp::Output)),
     ("#nix.render", Run(HostOp::Render)),
+    ("#nix.publishImage", Run(HostOp::PublishImage)),
     ("NativeImage", Carrier),
     ("linuxX86_64", Run(HostOp::Compile)),
     ("imageChunks", Run(HostOp::Chunks)),

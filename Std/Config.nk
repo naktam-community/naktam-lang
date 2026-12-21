@@ -1,6 +1,6 @@
 !{ Op = "Std/Operation.nk",
   T = "Std/Platform.nk", C = "Std/C.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
-  A = "Std/Action.nk", L = "Std/List.nk",
+  L = "Std/List.nk",
 }
 
 -- Specify required features of the target, not the evaluator. Compile the
@@ -46,10 +46,7 @@ checks = cc => requirements => {
   [Op.WriteWork file text, Op.run (Cmd.append (C.invocation cc) ["-fsyntax-only", P.render file])]
 }
 
-probe : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List A.Action
-probe = cc => requirements => L.map A.legacy (checks cc requirements)
-
 {
   checks = checks, Feature = Feature, Requirement = Requirement, Header = Header, Function = Function,
-  SSE2 = SSE2, Neon = Neon, definitions = definitions, header = header, probe = probe,
+  SSE2 = SSE2, Neon = Neon, definitions = definitions, header = header,
 }

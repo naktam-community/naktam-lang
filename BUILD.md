@@ -42,7 +42,7 @@ selected output, dependency context or explicit persistence boundaries.
 
 - `pure` allocates no producer. `bind (pure x) k` applies the checked
   closure immediately. Failure skips the continuation. [Std.Build](Std/Build.nk)
-  supplies `map`, `apply`, `then`, `sequence`, `traverse` and `both`.
+  supplies `map`, `apply`, `then`, `sequence`, `traverse`, `forEach` and `both`.
   `both` preserves independent value dependencies.
 - `readText` and `readBytes` describe reads of immutable files. A pending
   `bind` retains its checked function and captures. `graph` and `inspect`
@@ -78,52 +78,56 @@ framed data. The existing `readBytes`, `B.storeBytes` and `Codec.bytes`
 list interfaces are still available. Neither encoding nor decoding plain
 bytes transports a store context. Pass paths as contextual text instead.
 
-A workspace groups operations with the same execution platform, tools and
-[permissions](Std/Permission.nk). For example, this project consumes three
-**direct Store** inputs: a Bash installation, coreutils and a file. It
-produces one directory. No temporary file gets a store identity.
+A workspace supplies a platform, search path and [permissions](Std/Permission.nk).
+This project imports a file and checks it with a declared `test` executable.
+Only the file and tool installation are inputs. A workspace doing just file
+operations needs no tools at all.
 
 ```haskell
 !{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
    Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
 
 main = p => {
-  caps = Perm.build;
-  tools = P.artifact p.tools;
-  env = B.environment caps (T.Linux T.X86_64) (P.bin (P.artifact p.shell) "bash") tools "";
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
   file = P.file P.work "input with spaces";
-  check = Cmd.command (P.bin tools "test") ["-s", P.render file];
-  steps = [F.importFile caps (P.artifact p.source) file,
-           Cmd.execute caps check [],
-           F.directory caps P.output,
-           F.install caps file (P.file P.output "payload")];
-  bind (B.product env "checked" P.Directory steps) (r => pure { default = refStore r })
+  check = Cmd.command (P.bin (P.artifact p.tools) "test") ["-s", P.render file];
+  job = B.workspace env "checked" P.Directory (w => B.sequence [
+    F.importFile w (P.artifact p.source) file,
+    Cmd.execute w check [],
+    F.install w file (P.file P.output "payload"),
+  ]);
+  bind job (r => pure { default = refStore r })
 }
 ```
 
-- `P.Store` paths are immutable. `P.Work` is relative to this builder's
-  working directory. `P.Output` resolves against its declared `out`.
-  `P.Search` tools use the supplied search path. Tool paths, environment
-  values, arguments and textual writes retain their contextual edges.
-- File writes and `Cmd.execute` return `Build (B.Step caps)`. **Include the
-  steps in the construction**; computing a step and discarding it does not
-  run it. `B.construct` sequences them in one producer. The explicit Bash
-  and coreutils installations implement a fixed launcher. It passes argv
-  and `Cmd.Set` bindings as data, never evaluates argument text, and stops
-  on nonzero status. A shell script requires an explicit shell command.
-  The scope checks allowed operations, not the internals of arbitrary
-  executables. Nix provides the sandbox. Template rewrites are for text;
-  binary writes use octets, not shell strings. OS argv size limits apply.
-- `Cmd.capture env name prefix cmd bindings` runs a list of already described
-  local steps and the command together. It reads the successful stdout
-  product as ordinary `Build Bytes`. A later computation that needs this
-  value can depend on it without rerunning the command. See the [two-stage
-  example](tests/build/effects.nk). This is an explicit value boundary,
-  not an implicit new producer for every local step.
+- `w : B.Workspace caps` is the capability for this invocation. `P.Work`
+  paths are relative descriptions, not handles to a host directory. `P.Store`
+  is immutable. `P.Output` resolves to the declared `out`. Operations on
+  writable paths reject traversal and existing symlink components. Permissions
+  check the construction interface, not arbitrary programs; isolation still
+  requires the Nix sandbox.
+- Writes and `Cmd.execute` have result `Build B.Unit`. `B.then write check`
+  runs both in order even though the check ignores the first result. A local
+  binding alone requests no execution. Reusing a description twice in a
+  sequence runs it twice; sharing a bound value does not repeat the action.
+  Nonzero exit stops dependent actions. `B.forEach f xs` discards results;
+  `B.traverse` retains them. Independent work may be serialized.
+- `Cmd.capture w cmd bindings` and `F.readLocal w file` return ordinary
+  `Build X.Bytes`. The [greeting example](examples/workspace.nk) transforms
+  captured stdout before publication. Bindings use `Cmd.Set key value`;
+  `B.withBindings env defaults` sets process defaults. Arguments and bindings
+  retain store contexts and never pass through a shell unless the declared
+  command itself is a shell.
+- `B.workspaceBytes env name body` publishes the callback's bytes as a
+  `Ref X.Bytes`. [Two-stage discovery](tests/build/effects.nk) loads that
+  reference before another workspace. A live workspace cannot be nested,
+  persisted as a closure, or suspended to discover new producer dependencies.
+  Publish local state first. Unknown continuations in `inspect` are marked
+  as such, never executed to complete the report.
 
 ### Choosing a persistent result
 
-`B.product env name kind steps` checks the final filesystem kind in the
+`B.workspace env name kind body` checks the final filesystem kind in the
 builder and returns a typed `Ref (Path Store kind)`. `B.publish spec job`
 attaches an interface to an independent `Build Drv` without wrapping its
 output in a codec or adding another producer. `B.constructOutputs` declares
@@ -147,9 +151,9 @@ and [consumer test](tests/objects.sh).
 `C.gcc` describes a native x86-64 Linux toolchain. `C.ccAt` and `C.cxxAt`
 accept distinct execution and target platforms, an immutable executable
 (including one obtained with `load`) and typed options. `C.search` adapts
-a search-path frontend. `C.compileLocal` produces a local object with a
-`localPath` and `localStep`; put that step in the same workspace as its
-consumers. `C.publishLocal` can instead publish that object with its
+a search-path frontend. `C.compileLocal w` runs the command in `w` and returns
+a typed local object. Use `C.localPath` in the same workspace.
+`C.publishLocal env name job` can publish that object with its
 original indices, as in the [mixed local and generated source test](tests/build/local.nk).
 `C.compileStored` and `C.compileStoredPIC` use the same command
 construction with an independent destination. `C.linkShared` accepts only
@@ -233,19 +237,62 @@ Runtime-dependent matches, structural recursion, higher-order functions,
 records, lists, byte operations and arbitrary-precision `Nat` arithmetic
 run in the builder. There is no source parser or Naktam interpreter in it.
 
-General builders target Linux x86-64. [Registration](crates/nix/src/native.rs)
-uses a Nix-provisioned Rust toolchain (edition 2024), linker and `ldd` and
-registers the executable and its runtime library roots. The packaged CLI
-supplies these tools. Building the registered derivation does not invoke
-Rust. The separate `Std.Machine` image generator remains a **staging**
-operation: its code must be known before realization, not computed from
-unavailable files. Large arguments and dynamically generated payloads
-are subject to the builder's OS argument and environment limits.
+The [continuation backend](crates/native/src/continuation.rs) targets Linux
+x86-64. [Building Naktam](crates/eval/build.rs) links the runtime once using
+static libc (`NK_STATIC` points to its library directory in the development
+shell). At registration Cranelift emits machine code and the [internal ELF
+linker](crates/native/src/elf.rs) installs it and read-only data in that
+runtime. The CLI registers the resulting executable directly. No project
+source, compiler, external linker, `ldd`, interpreter or shared library is
+required by that executable. Commands requested by the program and the
+Nix RPC client for dynamic generators remain explicit dependencies.
+
+For low-level word programs known before realization, `Std.Machine.compile`
+is pure. `M.publish name program` returns `Build (Ref (P.Path P.Store
+P.Executable))`. Use `B.exportRef` to export the producer, or `load` the
+reference to use its executable path in another construction. The producer
+writes the exact image as an executable file; it never invokes that image.
+The program's argument list is literal launch metadata, not builder arguments
+or part of the ELF. Publication checks arity and rejects NULs and store
+references in that list. Pass contextual arguments at the consuming command
+instead. `native` can extract the `default` producer or its `out` selection
+from the current construction, not an arbitrary imported store object.
+OS argument and environment size limits still apply.
+
+### Continuation ABI v1
+
+- The image is a little-endian static PIE. The runtime owns process startup,
+  stack, TLS, writable state, panic reporting and exit. The linker replaces
+  two reserved loads: code at relative `0x1000000` (RX) and data at
+  `0x10000000` (R). No load is writable and executable. The first data
+  word stores the product tag in its low byte (exports, text, bytes or
+  workspace, numbered from zero) and argv count above it. Next come 64-bit
+  code offsets indexed by function ID. Entry zero constructs the job.
+  Literal offsets point to a 64-bit byte length followed by raw bytes.
+- [Generated functions](crates/eval/src/residual.rs) take a borrowed environment
+  pointer and helper-table pointer in the System V ABI, returning one owned
+  64-bit handle. The [helper table](crates/native/src/abi.rs) uses four
+  64-bit arguments (unused slots zero) and one result. Calls use table
+  offsets; unexpected machine relocations fail compilation. No Rust enum,
+  closure, slice or trait-object layout crosses the boundary.
+- The [bridge](crates/eval/src/residual/bridge.rs) owns non-moving boxed
+  roots. Each temporary handle has one consumer. Shared records, environments,
+  thunks, list tails and closures retain their payloads by reference counting.
+  Closures carry a function ID, captured binder map, parameter ID and discard
+  mask. A thunk memoizes the forced value, not the execution of a job.
+  Constructor names are tags; explicit-slot masks and recursive-child
+  positions come from replay. Naturals use a small word or canonical
+  little-endian base-256 digits. A fatal runtime error exits nonzero.
+- A contextual string pairs text with typed artifact identities. Captures
+  are deduplicated argv slots with producer/selection metadata; static local
+  operations have their argument and environment ranges compiled into code.
+  The cache key covers the target and ABI, runtime image, backend source,
+  dependency lock and reachable program, not concrete contextual argv values.
 
 ## Dynamic exports and selectors
 
 Runtime graph construction requires a compatible store and Nix client
-(tested with Nix 2.36.0), `ca-derivations`, `dynamic-derivations` and
+(tested with Nix 2.36.1), `ca-derivations`, `dynamic-derivations` and
 `builder-rpc-v0`. A client upgrade alone cannot enable a remote daemon.
 `NAKTAM_RPC_CLIENT` can specify the store-resident `…/bin/nix` used inside
 the generator. Ordinary static projects and typed file pipelines do not
@@ -310,32 +357,20 @@ manifest=$(naktam build forward.nk --inputs targets.lock --output manifest)
 naktam build forward.nk --inputs "$manifest" --output object-A
 ```
 
-## Catalog and compatibility
+## Software catalog
 
-[pkgs/unified.nk](pkgs/unified.nk) uses `S.program` and `S.library` for tree,
-zlib, libpng, libdeflate, libogg and libvorbis. From the repository root
-with the catalog pins provisioned, run `naktam graph pkgs/unified.nk` or
-`naktam build pkgs/unified.nk --output libpng`. The 19-node graph has two
-legacy seed images but no per-package images for these six constructions.
-The same typed plans include headers, linkage, feature probes, checks,
-test-only dependencies and propagated interfaces. `Std.Operation` retains
-closed software steps for inspection. The new path interprets them as Build
-operations and serializes local batches in one workspace; `Std.Action.legacy`
-interprets the same data for the original staging path. A batch permits,
-but does not require, concurrent execution.
-
-### Low-level staging
-
-`Task.sequence` preserves barriers and pairs independent batch members.
-`IO.scheduleBuild` and `IO.compileBuild` preserve the effect index and the
-closed `Unit` result required for staging. `native` accepts a closed, pure
-`Build` of a machine program; it never executes a pending computation.
-The [full catalog](pkgs/main.nk) composes typed `Build` results via
-`Catalog.construct`. Its `constructNative` and `constructLibrary` adapters
-lift the existing image-based constructions with `pure`; no round trip
-through a `Build` of staged IO is needed. The original [entry](pkgs/base.nk),
-staged IO and package APIs remain available. Both entries produce the **same 46-node
-graph** for 15 packages; selected builds still avoid unrelated images.
+[pkgs/main.nk](pkgs/main.nk) exports 15 packages and aliases `default` to
+`hello`. `S.initial` publishes the checked tool manifest. `S.buildTool`
+extends the typed search path first with bzip2, then patchelf. Both use
+the same `produce` function as `S.program` and `S.library`. The graph has
+31 derivations: the tool environment, 15 source fetches and 15 workspaces.
+The native images are store inputs, not additional materializer derivations.
+`naktam inspect pkgs/tree.nk` shows the environment, seed dependencies,
+structured operations and exports without realizing any of them. JSON
+`graph` retains complete arguments and binding vectors. Its `bindings` map
+locates `main` and directly referenced project definitions; these are source
+references, not claims that a branch ran. `independent` groups
+producers at equal dependency depths, not a command execution schedule.
 
 ## Verification
 
@@ -343,16 +378,20 @@ graph** for 15 packages; selected builds still avoid unrelated images.
   Lean cross-check and formatting gates. [The object suite](tests/objects.sh)
   restricts Nix to direct store operations and tests imported typed files,
   malformed data and selected-output forwarding.
+- `make compiler-equivalence` compares checked programs with native execution
+  without image caching. `make native-independence` registers with only Nix
+  on PATH, validates the ELF loads and dynamic tags, removes the project and
+  runs the result with no tools on PATH.
 - `python3 tests/unified.py` is the opt-in catalog gate with provisioned
-  bootstrap inputs. It realizes the six products from a forwarded manifest
+  bootstrap inputs. It checks all 15 products from a forwarded manifest
   and checks installed files, propagation and absence of a runtime edge
   from libdeflate to its test-only zlib dependency.
 - `make test-dynamic` runs the [nested and RPC probes](tests/dynamic.py)
   and [language acceptance suite](tests/modules.py) on a provisioned
   Linux x86-64 runner. With a prepopulated **private** store, set
   `NAKTAM_TEST_STORE` to its root. Otherwise the suite copies the GCC,
-  Bash, coreutils, Nix and builder runtime closures to a temporary private store.
-- The Nix 2.36.0 private-store run linked A/B/C and then A/C. The suite
+  Bash and Nix client closures to a temporary private store.
+- The Nix 2.36.1 private-store run linked A/B/C and then A/C. The suite
   checked exported symbols, reused A/C derivation identities, changed index
   and link identities, static compilation parity, separate-file invalidation,
   effect replay, recursive manifest consumption, malformed input,

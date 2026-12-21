@@ -246,7 +246,7 @@ source = lang => root => name => (\{
 selectSource : B.Environment Perm.build -> (lang : Language) -> Store -> Text -> Build (Ref (P.Path P.Store P.File))
 selectSource = env => lang => root => name => bind (source lang root name) (\{ InputFile _ file => {
   local = P.file P.work "source";
-  B.product env "source-${name}" P.File [F.importFile Perm.build file local, F.install Perm.build local P.outputFile]
+  B.workspace env "source-${name}" P.File (w => B.then (F.importFile w file local) (F.install w local P.outputFile))
 }; })
 
 localSource : (lang : Language) -> Source -> Input P.Work lang
@@ -268,33 +268,26 @@ compileAt = \{ ToolAt _ (Driver cmd) => mode => \{ InputFile _ path => dest => {
 }; }; }
 
 LocalObject : T.Platform -> Language -> Relocation -> Type
-LocalObject target lang mode ::= { Local : P.Path P.Work P.File -> B.Step Perm.build -> LocalObject target lang mode; }
+LocalObject target lang mode ::= { Local : P.Path P.Work P.File -> LocalObject target lang mode; }
 
-compileLocal : {root : P.Root} -> {target : T.Platform} -> {lang : Language} -> Tool root target lang
+compileLocal : B.Workspace Perm.build -> {root : P.Root} -> {target : T.Platform} -> {lang : Language} -> Tool root target lang
              -> (mode : Relocation) -> {src : P.Root} -> Input src lang -> P.Path P.Work P.File
              -> Build (LocalObject target lang mode)
-compileLocal = cc => mode => input => dest => {
+compileLocal = w => cc => mode => input => dest => {
   host : Tool root target lang -> T.Platform = \{ ToolAt platform _ => platform; };
   cmd = compileAt cc mode input (P.render dest);
-  B.map (step => Local dest (Scope.onPlatform (host cc) step)) (Process.execute Perm.build cmd [])
+  B.then (Scope.onPlatform w (host cc)) (B.then (Process.execute w cmd []) (pure (Local dest)))
 }
-
-localStep : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
-          -> LocalObject target lang mode -> B.Step Perm.build
-localStep = \{ Local _ step => step; }
 
 localPath : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
           -> LocalObject target lang mode -> P.Path P.Work P.File
-localPath = \{ Local path _ => path; }
+localPath = \{ Local path => path; }
 
--- Publish a local object without re-declaring its target or relocation.
 publishLocal : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
-             -> B.Environment Perm.build -> Text -> List (Build (B.Step Perm.build))
-             -> Build (LocalObject target lang mode) -> Build (Ref (ObjectFile target lang mode))
-publishLocal = env => name => prefix => job => bind job (obj => {
-  steps = L.append prefix [pure (localStep obj), F.install Perm.build (localPath obj) P.outputFile];
-  B.publish (objectSpec target lang mode) (B.construct env name steps)
-})
+             -> B.Environment Perm.build -> Text -> (B.Workspace Perm.build -> Build (LocalObject target lang mode))
+             -> Build (Ref (ObjectFile target lang mode))
+publishLocal = env => name => job => B.publish (objectSpec target lang mode)
+  (B.construct env name (w => bind (job w) (obj => F.install w (localPath obj) P.outputFile)))
 
 -- A lone immutable driver can be its own builder. No shell, workspace
 -- launcher, or extra derivation is needed for this publication policy.
@@ -329,7 +322,7 @@ linkShared = \{ ToolAt platform (Driver driver) => name => refs => {
   Tool = Tool, search = search, ccAt = ccAt, cxxAt = cxxAt, gcc = gcc,
   selectSource = selectSource, Input = Input, source = source, sourceFile = sourceFile, generated = generated, localSource = localSource,
   ObjectFile = ObjectFile, objectSpec = objectSpec, SharedLibrary = SharedLibrary,
-  publishLocal = publishLocal, LocalObject = LocalObject, compileLocal = compileLocal, localPath = localPath, localStep = localStep,
+  publishLocal = publishLocal, LocalObject = LocalObject, compileLocal = compileLocal, localPath = localPath,
   compileStored = compileStored, compileStoredPIC = compileStoredPIC, linkShared = linkShared,
   Language = Language, C = C, Cxx = Cxx, Frontend = Frontend, Translation = Translation, Binary = Binary,
   CxxStandard = CxxStandard, Cxx17 = Cxx17, GnuCxx17 = GnuCxx17, GnuCxx20 = GnuCxx20,

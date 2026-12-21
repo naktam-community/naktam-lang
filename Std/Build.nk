@@ -1,4 +1,4 @@
-!{ S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
+!{ X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Composition is independent of recipe shape and of when values become known.
 map : {a : Type} -> {b : Type} -> (a -> b) -> Build a -> Build b
@@ -79,20 +79,29 @@ exportRef = name => r => (\{
   _ => ExportStore name (refStore r);
 }) r
 
-construct : {caps : Perm.Effects} -> S.Environment caps -> Text -> List (Build (S.Step caps)) -> Build Drv
-construct = env => name => steps => map (xs => package (S.plan env name xs)) (sequence steps)
+forEach : {a : Type} -> {b : Type} -> (a -> Build b) -> List a -> Build S.Unit
+forEach = f => xs => foldList (x => next => then (f x) next) (pure S.done) xs
 
-constructOutputs : {caps : Perm.Effects} -> S.Environment caps -> Text -> List Text
-                 -> List (Build (S.Step caps)) -> Build Drv
-constructOutputs = env => name => keys => steps =>
-  map (xs => package (withOutputs keys (S.plan env name xs))) (sequence steps)
+withBindings : {caps : Perm.Effects} -> S.Environment caps -> List Process.Binding -> S.Environment caps
+withBindings = env => vars => S.withBindings env (Process.bindings vars)
 
--- A single construction with an observed filesystem postcondition. This
--- checks the kind, not ABI, language or other provider declarations.
-product : {caps : Perm.Effects} -> S.Environment caps -> Text -> (kind : Path.Kind)
-        -> List (Build (S.Step caps)) -> Build (Ref (Path.Path Path.Store kind))
-product = env => name => kind => steps =>
-  publish Path.artifact (construct env name (List.append steps [pure (S.expect caps kind)]))
+constructOutputs : {caps : Perm.Effects} -> {a : Type} -> S.Environment caps -> Text -> List Text
+                 -> (S.Workspace caps -> Build a) -> Build Drv
+constructOutputs = env => name => keys => body => S.publish env name keys "outputs" (w => then (body w) (pure []))
+
+construct : {caps : Perm.Effects} -> {a : Type} -> S.Environment caps -> Text -> (S.Workspace caps -> Build a) -> Build Drv
+construct = env => name => constructOutputs env name ["out"]
+
+workspace : {caps : Perm.Effects} -> {a : Type} -> S.Environment caps -> Text -> (kind : Path.Kind)
+          -> (S.Workspace caps -> Build a) -> Build (Ref (Path.Path Path.Store kind))
+workspace = env => name => kind => body => {
+  check = (\{ Path.File => "file"; Path.Executable => "executable"; Path.Directory => "directory"; }) kind;
+  publish Path.artifact (S.publish env name ["out"] check (w => then (body w) (pure [])))
+}
+
+workspaceBytes : {caps : Perm.Effects} -> S.Environment caps -> Text -> (S.Workspace caps -> Build X.Bytes) -> Build (Ref X.Bytes)
+workspaceBytes = env => name => body => map (d => DataRef (output d "out") X.fromOctets)
+  (S.publish env name ["out"] "bytes" (w => map X.toOctets (body w)))
 
 destination : {kind : Path.Kind} -> Path.Path Path.Output kind -> Text
 destination = S.destination
@@ -100,13 +109,6 @@ destination = S.destination
 -- Direct execution: the program receives $out in its environment.
 process : Text -> Text -> Process.Command Path.Store -> Recipe
 process = system => name => cmd => recipe name system (Path.render cmd.executable) cmd.args
-
--- Capture stdout with a constant launcher. No argument is evaluated as shell code.
-capture : Drv -> Text -> Text -> Process.Command Path.Store -> Recipe
-capture = shell => system => name => cmd => {
-  args = List.append ["-ec", "exec \"$@\" > \"$out\"", "capture"] (Process.argv cmd);
-  process system name (Process.command (Path.bin (Path.store shell) "bash") args)
-}
 
 bash : Drv -> Text -> Text -> Text -> Recipe
 bash = shell => system => name => script => recipe name system "${shell.out}/bin/bash" ["-c", script]
@@ -124,14 +126,14 @@ runCommand = pkgs => system => name => script => package (bash pkgs.bash system 
 {
   ArtifactSpec = ArtifactSpec, file = file, executable = executable, directory = directory,
   provided = provided, select = select, publish = publish, exportRef = exportRef,
-  Environment = S.Environment, environment = S.environment, Step = S.Step,
-  construct = construct, constructOutputs = constructOutputs, product = product,
+  Environment = S.Environment, environment = S.environment, Workspace = S.Workspace, Unit = S.Unit, done = S.done, withBindings = withBindings,
+  construct = construct, constructOutputs = constructOutputs, workspace = workspace, workspaceBytes = workspaceBytes, forEach = forEach,
   Build = Build, Ref = Ref, store = store, load = load, artifact = refStore,
   storeWith = storeWith, reference = reference, readBytes = readBytes, storeBytes = storeBytes,
   pure = pure, bind = bind, readText = readText, fail = failBuild,
   map = map, apply = apply, then = then, both = both, traverse = traverse, sequence = sequence,
   Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
-  destination = destination, process = process, capture = capture,
+  destination = destination, process = process,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,
   runCommand = runCommand, fetchurl = fetchurl,
 }
