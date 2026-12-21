@@ -1,11 +1,7 @@
 # Unified Build and native execution — implementation record
 
-Baseline: `bde1af5`. `make test` passed Rust and integration tests and the
-workspace interchange checks; the final ctypes load failed with 32-bit Python.
-`bash tests/objects.sh` passed with x86-64 Python. Local Nix: 2.35.6.
-
 The previous API returned inert `Step` fragments, so a bind discarding the
-fragment lost the effect. The approved library break replaces these with
+fragment lost the effect. The new API replaces these with
 `Build` effects scoped by a workspace callback. No syntax change. A computation
 not sequenced has no effect; sequencing the same description twice performs
 it twice; binding once and sharing its result performs it once. A failed action
@@ -23,7 +19,7 @@ subsequent load never re-executes the workspace in a discovery prefix.
 - **N3–N7:** replayed functions and captured values lower to a private call
   IR and then Cranelift. The Rust runtime is built once with the compiler.
   The internal linker installs code and literals into a self-contained PIE.
-  See [the ABI](BUILD.md#continuation-abi-v1). The 14-test Build corpus ran
+  See [the ABI](../BUILD.md#continuation-abi-v1). The 14-test Build corpus ran
   against the generated-Rust backend before removal and against the direct
   backend, including reference comparisons. Both also produced the same
   ABC and AC module results and the same named and nested read values.

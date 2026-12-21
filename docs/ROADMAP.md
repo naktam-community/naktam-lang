@@ -1,89 +1,89 @@
 # Rust reduction roadmap
 
-See [Build](BUILD.md) for native continuations, typed persistence, dynamic derivations, catalog compatibility and the acceptance suite.
+See [Build](../BUILD.md) for native continuations, typed persistence, dynamic derivations, catalog compatibility and the acceptance suite.
 
-**Complete through Kernel XXXII.** The [kernel interface](crates/verify/TRUST.md#frozen-interface-kernel-xxxii)
+**Complete through Kernel XXXII.** The [kernel interface](../crates/verify/TRUST.md#frozen-interface-kernel-xxxii)
 is frozen. Future changes to trusted rules require review against the
-[rule audit](crates/kernel/AUDIT.md), not just updated snapshots.
+[rule audit](../crates/kernel/AUDIT.md), not just updated snapshots.
 
 The goal is a small logical kernel, not the fewest Rust lines. Measure what
 Rust can make replay accept. Track runtime behavior separately: removing an
 execution-time recognizer does not necessarily reduce logical trust. See the
-[trust inventory](crates/verify/TRUST.md) for the current boundary and the
-[Lean development](formal/README.md) for what has actually been proved.
+[trust inventory](../crates/verify/TRUST.md) for the current boundary and the
+[Lean development](../formal/README.md) for what has actually been proved.
 
 ## Milestone history
 
 - `296e559` (XIII–XVI): arithmetic and list computation contracts, checked
   length specialization and bootstrap-derived equality erasure layouts.
-- `6b22345` (XVII): [executable export](crates/core/src/term.rs) records
-  unused arguments. The [evaluator](crates/eval/src/lib.rs) reads closure
+- `6b22345` (XVII): [executable export](../crates/core/src/term.rs) records
+  unused arguments. The [evaluator](../crates/eval/src/lib.rs) reads closure
   metadata rather than scanning recursive handler bodies.
 - XVIII: `Term::into_code` now projects saturated `#subst` to its payload.
   One execution rule moved out of `Machine::eval`; replay rules, assumed
   signatures, compact shortcuts and checked library operations are unchanged.
-  [Lean](formal/Naktam/Erasure.lean) proves `stripTransport_observation` for
-  pure terms. [Transport tests](crates/cli/tests/transport.rs) cover graphs.
-- XIX: the [host registry](crates/kernel/src/interface.rs) installed 11 operations
+  [Lean](../formal/Naktam/Erasure.lean) proves `stripTransport_observation` for
+  pure terms. [Transport tests](../crates/cli/tests/transport.rs) cover graphs.
+- XIX: the [host registry](../crates/kernel/src/interface.rs) installed 11 operations
   from 21 checked primitive layouts. Partial calls retain the remaining slots
   instead of looking up a mask by name on every argument. `Host.partial_apply`
   proves split calls select the same operands. Logical trust is unchanged.
-- XX: [generic elimination](crates/eval/src/eliminate.rs) is separate from the
+- XX: [generic elimination](../crates/eval/src/eliminate.rs) is separate from the
   two literal loops. Dispatch checks constructor identities. Both loops remain
   trusted for execution; no logical rules or assumptions changed. Lean proves
   `Arithmetic.loop_rec` and `Lists.loop_rec` and checks evaluator fixtures.
-- XXI: [integer contracts](crates/verify/src/arithmetic.rs) publish operation
+- XXI: [integer contracts](../crates/verify/src/arithmetic.rs) publish operation
   tags to the evaluator. Conversion and execution share one literal dispatcher.
   `Arithmetic.literal_correct` covers saturation, neutral operands and all four
   modeled recursions. The four shortcuts and assumed signatures are unchanged.
-- XXII: the [list contract compiler](crates/verify/src/contracts.rs) derives
+- XXII: the [list contract compiler](../crates/verify/src/contracts.rs) derives
   worker roles and four terminal results instead of relying on names and a
   flag. Both fast paths remain trusted. Lean generalizes `loop_of_contract`
   and `length_of_contract` to arbitrary terminal tables, all 16 cross-checked.
-- XXIII: [conversion](crates/kernel/src/normalize.rs) controls fuel and logical
-  steps separately from [representation](crates/kernel/src/representation.rs).
+- XXIII: [conversion](../crates/kernel/src/normalize.rs) controls fuel and logical
+  steps separately from [representation](../crates/kernel/src/representation.rs).
   No shortcut left the trusted base. `Converts.after_steps` is conditional on
   modeled reductions. Mixed reflexivity goals agree in four shortcut settings.
-- XXIV: [list calls](crates/core/src/compact.rs) now use one saturation,
+- XXIV: [list calls](../crates/core/src/compact.rs) now use one saturation,
   operand and traversal decision. Conversion and execution read handler ranges
   and scrutinee positions from the same replayed layout. Rust tests distinguish
   partial, open and blocked calls. Lean compares the dispatcher and actual
   list equality executions with `Lists.scan` and `Lists.guarded`.
-- XXV: four row assumptions became [checked definitions](crates/verify/src/row-policy.nk)
-  and [schema functions](crates/verify/src/schema.nk). Two transfer assumptions
+- XXV: four row assumptions became [checked definitions](../crates/verify/src/row-policy.nk)
+  and [schema functions](../crates/verify/src/schema.nk). Two transfer assumptions
   take their place: **21 → 19 signatures, 11 → 10 executable bindings**.
   Replay checks overlay schedules against actual patch keys. Symbolic reads
   through known writes remain trusted. `Rows.Fits.transfer` covers arbitrary
   paired labels and `Rows.transfer_overlay` covers complete identity schedules.
-- XXVI: [checked map reads](crates/verify/src/map-reads.nk) now apply `probe`
+- XXVI: [checked map reads](../crates/verify/src/map-reads.nk) now apply `probe`
   themselves. Elaboration specializes the manifest binder before replay.
-  [Checked predicates](crates/verify/src/map-policy.nk) express both patch
+  [Checked predicates](../crates/verify/src/map-policy.nk) express both patch
   obligations. The two host operations, 19 assumptions and six shortcuts
   remain. Lean covers probe results and manifest preservation; graph fixtures
   check hits, misses and simultaneous replacement.
-- XXVII: [checked comparators](crates/verify/src/comparators.nk) supply the
+- XXVII: [checked comparators](../crates/verify/src/comparators.nk) supply the
   five operand types and text prefix wiring. Selection now uses their
   signatures, not a Rust list of comparable types. Prefix and contextual
   concatenation remain distinct assumptions; counts are unchanged. Lean's
   `Lists.textEq_correct` covers plain character lists, not contextual text.
-- XXVIII: one [interface](crates/kernel/src/interface.rs) classifies 19
+- XXVIII: one [interface](../crates/kernel/src/interface.rs) classifies 19
   assumptions, grants execution to ten and gates five pure reductions on
   installed layouts. The evaluator no longer has a separate registry. Lean's
   `Host.operand_count` and single-slot mutations check the arity boundary.
-- XXIX: [naktam-kernel](crates/kernel/src/lib.rs) compiles and tests without
+- XXIX: [naktam-kernel](../crates/kernel/src/lib.rs) compiles and tests without
   elaboration, evidence search or lowering. A trusted prefix is still required;
   `Verified` stays in the verifier. No rule or assumption was removed. Direct
   submissions to the standalone crate now supply Lean judgment fixtures.
-- XXX: the [rule audit](crates/kernel/AUDIT.md) traces all acceptance paths
+- XXX: the [rule audit](../crates/kernel/AUDIT.md) traces all acceptance paths
   and their gaps. `recheck_sealed` replaces detached opaque admission with
   replay of a whole signed batch and a second, opaque interface check. No
   signature or logical rule was removed; one bootstrap authority was narrowed.
-- XXXI: [ordered proof batches](formal/Naktam/Batch.lean) now have a
+- XXXI: [ordered proof batches](../formal/Naktam/Batch.lean) now have a
   well-formed interface and typed closing substitution on success. `Batch.client`
   preserves dependent judgments when inserting the implementations. Rust and
   Lean also compare opaque clients. No production trust change.
-- XXXII: [surface](crates/kernel/surface.txt), [assumption and shortcut](crates/kernel/assumptions.txt)
-  and [dependency](tests/kernel.sh) checks guard against expansion. Reduction
+- XXXII: [surface](../crates/kernel/surface.txt), [assumption and shortcut](../crates/kernel/assumptions.txt)
+  and [dependency](../tests/kernel.sh) checks guard against expansion. Reduction
   steps and fuel are private. Negative tests cover new authority, malformed
   primitive calls, binder modes and transport operands. No assumption or
   shortcut was removed by the freeze. The final boundary has **19 assumed
@@ -187,7 +187,7 @@ still relies on it. Prefer deletion when no replacement is needed.
 
 Update the trust inventory, add relevant regressions and Rust/Lean comparisons,
 run the verification gate and record any change to the boundary. Follow
-[AGENTS.md](AGENTS.md): no new keywords; prefer existing expressions and checked
+[AGENTS.md](../AGENTS.md): no new keywords; prefer existing expressions and checked
 library functions. Discuss breaking grammar changes before migrations.
 
 **Scope of completion:** replay owns the logical rules for sorts, dependent

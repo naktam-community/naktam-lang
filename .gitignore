@@ -1,5 +1,21 @@
-/target
-/result
-/examples/result
-/pkgs/result
+# Local build products
+/target/
 /formal/.lake/
+/hello-native
+
+# Nix result links, including named outputs such as result-dev
+/result
+/result-*
+/examples/result
+/examples/result-*
+/examples/modules/result
+/examples/modules/result-*
+/pkgs/result
+/pkgs/result-*
+
+# Local development state
+__pycache__/
+*.pyc
+.direnv/
+.env
+.DS_Store

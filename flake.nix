@@ -26,6 +26,11 @@
       packages.${system}.default = pkgs.rustPlatform.buildRustPackage {
         pname = "naktam";
         version = "0.1.0";
+        meta = {
+          description = "Compiler and language server for the Naktam build language";
+          mainProgram = "naktam";
+          platforms = [ system ];
+        };
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./Std ./examples ./tests ./pkgs ];
