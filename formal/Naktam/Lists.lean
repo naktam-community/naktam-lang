@@ -3,6 +3,15 @@ import Naktam.Inductive
 namespace Naktam.Lists
 open Data
 
+/-- The compact recursor walks from the right, rebuilding exactly the
+    suffix passed to the next handler. -/
+theorem loop_rec (step : α → List α → β → β) (z : β) (xs : List α) :
+    xs.reverse.foldl (fun (p : List α × β) x => (x :: p.1, step x p.1 p.2)) ([], z) =
+      (xs, List.rec (motive := fun _ => β) z step xs) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => rw [List.reverse_cons, List.foldl_append, ih]; rfl
+
 /-- After specializing List to an element type, the two constructors have
     no fields and two explicit fields respectively. -/
 def decl (a : Term) : Decl := [[], [(.explicit,a),(.explicit,.var 0)]]
@@ -43,32 +52,52 @@ end Naktam.Lists
 
 namespace Naktam.Lists
 
-/-- The list comparison worker. `none` is a stuck comparison; testing
-    lengths first is *not* a valid shortcut for this worker in general. -/
-def pairs (cmp : α → α → Option Bool) : List α → List α → Option Bool
-  | [], [] => some true
-  | [], _ :: _ | _ :: _, [] => some false
+/-- Results compiled from the four constructor equations. The last one
+    specifies where to stop when a common-prefix test fails. -/
+structure Plan where
+  bothEmpty : Bool
+  leftEmpty : Bool
+  rightEmpty : Bool
+  mismatch : Bool
+
+def equality : Plan := ⟨true, false, false, false⟩
+
+def Plan.finish (p : Plan) (x y : Nat) : Bool :=
+  match compare x y with
+  | .lt => p.leftEmpty
+  | .eq => p.bothEmpty
+  | .gt => p.rightEmpty
+
+private theorem compare_succ (x y : Nat) : compare (x+1) (y+1) = compare x y := by
+  change compareOfLessAndEq _ _ = compareOfLessAndEq _ _
+  simp only [compareOfLessAndEq, Nat.add_lt_add_iff_right, Nat.add_right_cancel_iff]
+
+/-- An undecided head test blocks before any length decision. -/
+def scan (p : Plan) (cmp : α → α → Option Bool) : List α → List α → Option Bool
+  | [], [] => some p.bothEmpty
+  | [], _ :: _ => some p.leftEmpty
+  | _ :: _, [] => some p.rightEmpty
   | x :: xs, y :: ys => do
-    if ← cmp x y then pairs cmp xs ys else return false
+    if ← cmp x y then scan p cmp xs ys else return p.mismatch
 
-/-- An iterator over the common prefix, followed by a length decision. -/
-def loop (cmp : α → α → Option Bool) (sameLength : Bool) : List (α × α) → Option Bool
-  | [] => some sameLength
+def pairs (cmp : α → α → Option Bool) := scan equality cmp
+
+def loop (cmp : α → α → Option Bool) (finish mismatch : Bool) : List (α × α) → Option Bool
+  | [] => some finish
   | (x, y) :: rest => do
-    if ← cmp x y then loop cmp sameLength rest else return false
+    if ← cmp x y then loop cmp finish mismatch rest else return mismatch
 
-/-- The four equations in pairs-steps.nk, independent of the implementation
-    of the worker. A neutral head test must block the recursive call. -/
-structure Contract (cmp : α → α → Option Bool) (worker : List α → List α → Option Bool) : Prop where
-  bothEmpty : worker [] [] = some true
-  leftEmpty : ∀ y ys, worker [] (y :: ys) = some false
-  rightEmpty : ∀ x xs, worker (x :: xs) [] = some false
+structure Contract (p : Plan) (cmp : α → α → Option Bool)
+    (worker : List α → List α → Option Bool) : Prop where
+  bothEmpty : worker [] [] = some p.bothEmpty
+  leftEmpty : ∀ y ys, worker [] (y :: ys) = some p.leftEmpty
+  rightEmpty : ∀ x xs, worker (x :: xs) [] = some p.rightEmpty
   bothCons : ∀ x xs y ys, worker (x :: xs) (y :: ys) = (do
-    if ← cmp x y then worker xs ys else return false)
+    if ← cmp x y then worker xs ys else return p.mismatch)
 
-theorem loop_of_contract {cmp : α → α → Option Bool} {worker : List α → List α → Option Bool}
-    (h : Contract cmp worker) (xs ys : List α) :
-    loop cmp (xs.length == ys.length) (xs.zip ys) = worker xs ys := by
+theorem loop_of_contract {p : Plan} {cmp : α → α → Option Bool}
+    {worker : List α → List α → Option Bool} (h : Contract p cmp worker) (xs ys : List α) :
+    loop cmp (p.finish xs.length ys.length) p.mismatch (xs.zip ys) = worker xs ys := by
   induction xs generalizing ys with
   | nil =>
     cases ys with
@@ -78,47 +107,68 @@ theorem loop_of_contract {cmp : α → α → Option Bool} {worker : List α →
     cases ys with
     | nil => exact (h.rightEmpty x xs).symm
     | cons y ys =>
-      simp only [List.zip_cons_cons, loop, h.bothCons, ← ih]
-      rfl
+      rw [List.zip_cons_cons, loop, h.bothCons, ← ih]
+      simp only [Plan.finish, List.length_cons, compare_succ]
 
-theorem pairs_contract (cmp : α → α → Option Bool) : Contract cmp (pairs cmp) :=
+theorem scan_contract (p : Plan) (cmp : α → α → Option Bool) : Contract p cmp (scan p cmp) :=
   ⟨rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ _ => rfl⟩
 
-theorem loop_correct (cmp : α → α → Option Bool) (xs ys : List α) :
-    loop cmp (xs.length == ys.length) (xs.zip ys) = pairs cmp xs ys :=
-  loop_of_contract (pairs_contract cmp) xs ys
+@[simp] private theorem equality_finish (n m : Nat) : equality.finish n m = (n == m) := by
+  induction n generalizing m <;> cases m <;> try rfl
+  case succ.succ ih m =>
+    unfold Plan.finish at *
+    rw [compare_succ]
+    exact ih m
 
-/-- Only the result on arbitrary arguments matters, not the syntax of the
-    callback used to specialize the worker. -/
-theorem length_of_contract {cmp : α → α → Option Bool} {worker : List α → List α → Option Bool}
-    (h : Contract cmp worker) (yes : ∀ x y, cmp x y = some true) (xs ys : List α) :
-    worker xs ys = some (xs.length == ys.length) := by
-  induction xs generalizing ys with
-  | nil =>
-    cases ys with
-    | nil => exact h.bothEmpty
-    | cons y ys => exact h.leftEmpty y ys
-  | cons x xs ih =>
-    cases ys with
-    | nil => exact h.rightEmpty x xs
-    | cons y ys =>
-      rw [h.bothCons, yes]
-      exact ih ys
+theorem loop_correct (cmp : α → α → Option Bool) (xs ys : List α) :
+    loop cmp (xs.length == ys.length) false (xs.zip ys) = pairs cmp xs ys := by
+  rw [← equality_finish]
+  exact loop_of_contract (scan_contract equality cmp) xs ys
+
+/-- Any terminal table admits a length-only pass when the callback always
+    continues. The callback's syntax does not matter. -/
+theorem length_of_contract {p : Plan} {cmp : α → α → Option Bool}
+    {worker : List α → List α → Option Bool} (h : Contract p cmp worker)
+    (yes : ∀ x y, cmp x y = some true) (xs ys : List α) :
+    worker xs ys = some (p.finish xs.length ys.length) := by
+  rw [← loop_of_contract h]
+  generalize xs.zip ys = zs
+  induction zs with
+  | nil => rfl
+  | cons pair zs ih =>
+    cases pair
+    rw [loop, yes]
+    exact ih
 
 def sameLength (xs ys : List α) := pairs (fun _ _ => some true) xs ys
 
 theorem length_pass (xs ys : List α) :
-    sameLength xs ys = some (xs.length == ys.length) :=
-  length_of_contract (pairs_contract (fun _ _ => some true)) (fun _ _ => rfl) xs ys
+    sameLength xs ys = some (xs.length == ys.length) := by
+  rw [← equality_finish]
+  exact length_of_contract
+    (scan_contract equality (fun _ _ => some true)) (fun _ _ => rfl) xs ys
 
 /-- Only the wrapper can skip a stuck common prefix on unequal lengths. -/
 def guarded (cmp : α → α → Option Bool) (xs ys : List α) : Option Bool := do
   if ← sameLength xs ys then pairs cmp xs ys else return false
 
 theorem guarded_correct (cmp : α → α → Option Bool) (xs ys : List α) :
-    guarded cmp xs ys = (if xs.length == ys.length then loop cmp true (xs.zip ys) else some false) := by
+    guarded cmp xs ys = (if xs.length == ys.length then loop cmp true false (xs.zip ys) else some false) := by
   unfold guarded
   rw [length_pass, ← loop_correct]
   cases xs.length == ys.length <;> rfl
+
+end Naktam.Lists
+
+namespace Naktam.Lists
+
+/-- Plain text comparison observes two prefixes, not normalized Unicode. -/
+def textEq (x y : List Char) : Bool := x.isPrefixOf y && y.isPrefixOf x
+
+theorem textEq_correct (x y : List Char) : textEq x y = true ↔ x = y := by
+  simp only [textEq, Bool.and_eq_true, List.isPrefixOf_iff_prefix]
+  constructor
+  · exact fun ⟨h, g⟩ => h.eq_of_length_le g.length_le
+  · rintro rfl; simp
 
 end Naktam.Lists

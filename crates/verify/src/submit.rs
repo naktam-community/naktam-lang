@@ -1,26 +1,7 @@
 //! Project the frontend's declaration stream and proposed terms onto the
 //! replay interface. No expressions, pattern trees, solver data or roles.
 use super::*;
-
-pub(super) enum Declaration<'a> {
-    Signature(&'a String),
-    Def(&'a String),
-    Data(&'a String, usize, Vec<&'a String>),
-}
-pub(super) struct Header<'a> {
-    pub name_span: Span,
-    pub kind: Declaration<'a>,
-}
-pub(super) struct Submission<'a> {
-    pub headers: Vec<Header<'a>>,
-    pub keys: &'a [String],
-    pub stores: &'a Stores,
-    pub types: BTreeMap<&'a str, &'a Term>,
-    pub signatures: &'a BTreeMap<String, Term>,
-    pub defs: &'a BTreeMap<String, Term>,
-    pub recursors: &'a BTreeMap<String, Recursor>,
-    pub entry: Option<&'a Term>,
-}
+use naktam_kernel::{Declaration, Header, Kernel, Submission};
 
 impl Checker {
     pub(super) fn submission<'a>(&'a self, program: &'a Program) -> Submission<'a> {
@@ -53,14 +34,13 @@ impl Checker {
             entry: self.entry.as_ref(),
         }
     }
-    pub(super) fn kernel(&self) -> kernel::Kernel {
-        kernel::Kernel::new(kernel::Environment {
-            state: self.state.snapshot(),
-            globals: self
-                .globals
+    pub(super) fn kernel(&self) -> Kernel {
+        Kernel::new(
+            &self.state,
+            self.globals
                 .iter()
                 .map(|(name, b)| (name.clone(), b.ty.clone()))
                 .collect(),
-        })
+        )
     }
 }

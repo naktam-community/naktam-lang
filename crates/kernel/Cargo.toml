@@ -1,0 +1,14 @@
+[package]
+name = "naktam-kernel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+naktam-core.workspace = true
+num-bigint.workspace = true
+
+[features]
+# White-box fixtures in the verifier, never enabled by a production dependency.
+test-support = []

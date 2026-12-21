@@ -1,18 +1,28 @@
+copy : {s : Schema} -> (source : Text) -> (target : Text)
+    -> Record s -> Record (select s source target)
+copy = source => target => r => transfer [source] [target] {} r
+
+-- Only the explicit label list is needed at runtime. Replay checks it
+-- against the entire patch; the schema itself stays erased.
+overlay : {s : Schema} -> {t : Schema} -> Record s -> Record t
+       -> (ks : List Text) -> ?{all : ks === schemaKeys t} -> Record (union s t)
+overlay = left => right => ks => transport (labels => Record (write s t labels labels)) all (transfer ks ks left right)
+
 -- A merge is an overlay in which the right side adds only fresh fields.
 merge : {s : Schema} -> {t : Schema} -> ?{All (k => Missing s k) (schemaKeys t)}
-     -> Record s -> Record t -> Record (union s t)
-merge = left => right => overlay left right
+     -> Record s -> Record t -> (ks : List Text) -> ?{ks === schemaKeys t} -> Record (union s t)
+merge = left => right => ks => overlay left right ks
 
 -- An override can replace values, but must leave the entire schema intact.
 override : {s : Schema} -> {t : Schema} -> ?{same : union s t === s}
-        -> Record s -> Record t -> Record s
-override = left => right => transport Record same (overlay left right)
+        -> Record s -> Record t -> (ks : List Text) -> ?{ks === schemaKeys t} -> Record s
+override = left => right => ks => transport Record same (overlay left right ks)
 
 -- The single-field patch preserves the sort of its field. Its new key
 -- must be absent from the base, just as in any other disjoint merge.
 insert : {s : Schema} -> {t : Schema} -> (k : Text) -> ?{schemaKeys t === ["value"]}
-      -> ?{Missing s k} -> Record t -> Record s -> Record (union s (select t "value" k))
-insert = k => patch => base => overlay base (copy "value" k patch)
+      -> ?{Missing s k} -> Record t -> Record s -> Record (write s t ["value"] [k])
+insert = k => patch => base => transfer ["value"] [k] base patch
 
 -- Abstract projection first restricts the record, then transports the
 -- selection along a local equation. Only a concrete singleton is projected.

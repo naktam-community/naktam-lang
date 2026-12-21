@@ -228,11 +228,19 @@ main = cases";
     );
 }
 
+// Unqualified workers have no shortcut. Express the guard independently
+// with the ordinary lazy Bool eliminator rather than the bundled match.
+const LIST_COMPARISON: &str = concat!(
+    include_str!("../../verify/src/compare.nk"),
+    "\nlist : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool\n",
+    "list = eq => xs => ys => foldBool (pairs eq xs ys) False (sameLength xs ys)\n",
+);
+
 #[test]
 fn compact_list_comparison_agrees_with_ordinary_recursion() {
     // An unqualified copy has no fast path. Compare both branches in
     // conversion and execution, including an explicit element test.
-    let definitions = include_str!("../../verify/src/compare.nk");
+    let definitions = LIST_COMPARISON;
     let src = format!(
         r#"{definitions}
 eq : Nat -> Nat -> Bool
@@ -268,7 +276,7 @@ main = cases"#
 
 #[test]
 fn both_list_implementations_short_circuit_before_contextual_text() {
-    let defs = include_str!("../../verify/src/compare.nk");
+    let defs = LIST_COMPARISON;
     for test in ["xs == ys", "list (x => y => x == y) xs ys"] {
         let src = format!(
             r#"{defs}

@@ -523,6 +523,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "naktam-kernel"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "naktam-core",
+ "num-bigint",
+]
+
+[[package]]
 name = "naktam-lsp"
 version = "0.1.0"
 dependencies = [
@@ -577,8 +586,11 @@ dependencies = [
  "anyhow",
  "naktam-core",
  "naktam-elab",
+ "naktam-kernel",
  "naktam-syntax",
  "num-bigint",
+ "quote",
+ "syn",
 ]
 
 [[package]]

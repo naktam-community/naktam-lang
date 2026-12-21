@@ -121,19 +121,37 @@ main = { default = move (build "payload") }"#,
     }
 }
 
-#[test]
-fn type_index_transport_runs_the_raw_payload_without_a_wrapper_layout() {
-    let v = checked(
-        r"Tagged : Type -> Nat -> Type
+const TAGGED: &str = r"Tagged : Type -> Nat -> Type
 Tagged ::= { Tag : {a : Type} -> Nat -> a -> Tagged a 1; }
 unpack : {a : Type} -> Tagged a 1 -> a
-unpack = \{ Tag _ x => x; }
-main = unpack (Tag 0 42)",
-    )
-    .unwrap();
-    assert!(v.definitions()["unpack"].references_global("#subst"));
+unpack = \{ Tag _ x => x; }";
+
+#[test]
+fn type_index_transport_runs_the_raw_payload_without_a_wrapper_layout() {
+    let v = checked(&format!("{TAGGED}\nmain = unpack (Tag 0 42)")).unwrap();
+    assert!(!v.definitions()["unpack"].references_global("#subst"));
     assert_eq!(v.erased_prefix("unpack"), None);
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "42");
+}
+
+#[test]
+fn type_index_transport_preserves_shared_named_outputs() {
+    use naktam_eval::{Export, Ref};
+    let body = r#"lib = drv { name = "library", system = "os", builder = "x", args = [], outputs = ["out", "dev"] }
+main = { producer = lib, headers = unpack (Tag 0 (output lib "dev")) }"#;
+    let v = checked(&format!("{TAGGED}\n{body}")).unwrap();
+    let full = naktam_eval::graph(&v).unwrap();
+    assert_eq!(full.outputs["producer"], Ref::Node(0));
+    for graph in [full, naktam_eval::selected_graph(&v, "headers").unwrap()] {
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(
+            graph.outputs["headers"],
+            Export::Selected {
+                drv: Ref::Node(0),
+                name: "dev".into(),
+            }
+        );
+    }
 }
 
 #[test]
@@ -165,7 +183,10 @@ p = Refl
 main = subst (cast Refl (transport (n => Nat) same 8))"#;
     let v = checked(src).unwrap();
     for op in ["transport", "rewrite", "cast"] {
-        assert!(v.definitions()[op].references_global("#subst"));
+        assert!(v.erased_prefix(op).is_some());
+    }
+    for (name, body) in v.definitions() {
+        assert!(!body.references_global("#subst"), "{name}");
     }
     assert!(
         !naktam_verify::prelude_names()

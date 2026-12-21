@@ -89,6 +89,23 @@ theorem erase_observation : Eval (erase t) (.lit n) ↔ Eval t (.lit n) := by
     · cases Term.lit.inj e; exact hw
   · exact fun p => p.erase
 
+/-- Executable export removes only substitution. Annotations, types and
+    ordinary applications survive, unlike in the full erasure above. -/
+def stripTransport : Term → Term
+  | .transport _ _ _ _ _ _ v => stripTransport v
+  | .lam b => .lam (stripTransport b)
+  | .pi m a b => .pi m (stripTransport a) (stripTransport b)
+  | .app f x => .app (stripTransport f) (stripTransport x)
+  | .ann x a => .ann (stripTransport x) (stripTransport a)
+  | .eq a x y => .eq (stripTransport a) (stripTransport x) (stripTransport y)
+  | t => t
+
+theorem erase_stripTransport (t : Term) : erase (stripTransport t) = erase t := by
+  induction t <;> simp_all [stripTransport, erase]
+
+theorem stripTransport_observation : Eval (stripTransport t) (.lit n) ↔ Eval t (.lit n) := by
+  rw [← erase_observation, erase_stripTransport, erase_observation]
+
 namespace Payload
 
 /-- A layout with k erased arguments, followed by the payload binder. -/
@@ -137,6 +154,29 @@ theorem observation (args : List Term) (h : erase f = projection args.length) :
   · intro e; exact .app p e
 
 end Payload
+
+namespace Host
+
+/-- Keep only explicit operands of an assumed host telescope. This is not
+    an erasure rule for arbitrary implicit lambdas. -/
+def arguments (args : List (Mode × α)) : List α :=
+  args.filterMap fun (m, x) => if m == .explicit then some x else none
+
+/-- Retaining a partial call and supplying the rest later selects exactly
+    the same operands, in order, as a saturated call. -/
+theorem partial_apply (xs ys : List (Mode × α)) :
+    arguments (xs ++ ys) = arguments xs ++ arguments ys := by
+  simp [arguments]
+
+theorem operand_count (xs : List (Mode × α)) :
+    (arguments xs).length = xs.countP (fun p => p.1 == .explicit) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    obtain ⟨m, v⟩ := x
+    cases m <;> simp [arguments] at ih ⊢ <;> exact ih
+
+end Host
 
 namespace Handler
 

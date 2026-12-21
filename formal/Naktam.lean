@@ -2,6 +2,7 @@ import Naktam.Canonical
 import Naktam.Arithmetic
 import Naktam.Laws
 import Naktam.Soundness
+import Naktam.Batch
 import Naktam.Erasure
 import Naktam.Evidence
 import Naktam.Inductive

@@ -8,6 +8,15 @@ fn eval(s: &str) -> String {
     naktam_eval::evaluate(&checked(s).unwrap()).unwrap()
 }
 
+// make crosscheck appends actual execution results to the logical fixtures.
+fn formal_case(line: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("NAKTAM_FORMAL_CASES") {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+}
+
 #[test]
 fn prelude_definitions_compute_in_conversion_and_at_runtime() {
     let src = r#"
@@ -60,6 +69,10 @@ main = {{ same = cases ordinary == cases compact, large = (big + 1) * big - big 
     for op in ["+", "*", "-", "add", "multiply", "subtract"] {
         assert!(!v.definitions()[op].references_global(op));
         assert!(v.definitions()[op].references_global("recNat"));
+        assert_eq!(
+            v.integer_operation(op).is_some(),
+            matches!(op, "+" | "*" | "-")
+        );
     }
     assert!(!v.definitions().contains_key("subtractSelf"));
     assert_eq!(
@@ -95,6 +108,7 @@ main = {{ same = cases ordinary == cases fast, large = (big * big + 1) / big }}"
         assert!(!v.definitions()[name].references_global(name));
         assert!(v.definitions()[name].references_global("recNat"));
         assert!(!v.host_layouts().contains_key(name));
+        assert_eq!(v.integer_operation(name).is_some(), name == "#nat.quotient");
     }
     assert_eq!(
         naktam_eval::evaluate(&v).unwrap(),
@@ -154,6 +168,38 @@ main = p => p.cc"#)
 }
 
 #[test]
+fn partial_output_calls_share_their_producer_and_preserve_context() {
+    use naktam_eval::{Export, Part, Ref};
+    let v = checked(r#"lib = drv { name = "lib", system = "os", builder = "x", args = [], outputs = ["dev", "out"] }
+select = output lib
+headers = select "dev"
+app = drv { name = "app", system = "os", builder = "x", args = [headers, select "out"] }
+main = { headers = headers, app = app }"#).unwrap();
+    assert_eq!(v.host_layouts()["output"], [true, true]);
+    let full = naktam_eval::graph(&v).unwrap();
+    assert_eq!(
+        full.outputs["headers"],
+        Export::Selected {
+            drv: Ref::Node(0),
+            name: "dev".into()
+        }
+    );
+    for g in [full, naktam_eval::selected_graph(&v, "app").unwrap()] {
+        assert_eq!(g.nodes.len(), 2);
+        assert_eq!(
+            g.nodes[1].args,
+            [
+                vec![Part::Named {
+                    drv: Ref::Node(0),
+                    name: "dev".into()
+                }],
+                vec![Part::Output(Ref::Node(0))],
+            ]
+        );
+    }
+}
+
+#[test]
 fn map_interfaces_preserve_typed_indices_without_running_them() {
     let src = r#"keys : Nat -> List Text
 keys = \{ NatZero => ["a"]; NatSucc n => ["b"]; }
@@ -181,6 +227,7 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
     );
     for adapter in ["#map.get", "#map.lookup"] {
         assert!(!v.host_layouts().contains_key(adapter));
+        assert!(v.definitions()[adapter].references_global("#map.probe"));
     }
     assert!(v.definitions()["#map.get"].references_global("#map.foldVoid"));
     assert!(v.definitions()["#map.lookup"].references_global("Some"));
@@ -191,9 +238,46 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
         v.host_layouts()["#map.replace"],
         [false, false, false, false, false, true, true]
     );
-    assert!(v.definitions()["read"].references_global("#map.lookup"));
+    assert!(v.definitions()["read"].references_global("Some"));
     assert!(v.definitions()["update"].references_global("#map.replace"));
-    assert!(v.definitions()["update"].references_global("#map.get"));
+    assert!(v.definitions()["update"].references_global("#map.foldVoid"));
+}
+
+#[test]
+fn formal_map_reads_and_replacements() {
+    use naktam_eval::Ref;
+    let inputs = || vec!["a".into(), "b".into(), "c".into()];
+    for (bindings, patch, a, b) in [
+        ("", "", 0, 1),
+        ("a = p.b", "a:1", 1, 1),
+        ("a = p.b, b = p.a", "a:1,b:0", 1, 0),
+    ] {
+        let src = format!(
+            r#"main = p => {{
+  m = override p {{ {bindings} }};
+  read = (k : Text) => \{{ Some v => v; None => m.c; }} m[k];
+  {{ a = read "a", b = read "b", c = read "c", absent = read "absent", static = m.a }}
+}}"#
+        );
+        let v = verify(naktam_db::compile(src, inputs()).unwrap()).unwrap();
+        let graph = naktam_eval::graph(&v).unwrap();
+        assert!(graph.nodes.is_empty());
+        for (field, key, expected) in [
+            ("a", "a", a),
+            ("b", "b", b),
+            ("c", "c", 2),
+            ("absent", "absent", 2),
+            ("static", "a", a),
+        ] {
+            let actual = &graph.outputs[field];
+            let input = ["a", "b", "c"]
+                .into_iter()
+                .position(|k| *actual == Ref::Input(k.into()))
+                .unwrap();
+            assert_eq!(input, expected, "{field} in {bindings}");
+            formal_case(format_args!("map-read\t{patch}\t{key}\t{input}"));
+        }
+    }
 }
 
 #[test]
@@ -256,9 +340,8 @@ same : result.count === 7
 same = Refl
 main = result.count + result.value"#;
     let v = checked(src).unwrap();
-    assert!(v.definitions()["extend"].references_global("#row.union"));
-    assert!(v.definitions()["#row.insert"].references_global("#row.overlay"));
-    assert!(v.definitions()["#row.insert"].references_global("#row.copy"));
+    assert!(v.definitions()["extend"].references_global("#row.write"));
+    assert!(v.definitions()["#row.insert"].references_global("#row.transfer"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "11");
     assert!(checked(&src.replace("put \"count\" base", "put \"value\" base")).is_err());
 }
@@ -277,6 +360,26 @@ main = insert "extra" (make "inserted") { default = make "original" }"#;
 }
 
 #[test]
+fn overlay_checks_large_schedules_and_does_not_force_unselected_bindings() {
+    let fields = (0..256)
+        .map(|i| format!("key{i} = {i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let src = format!(
+        "result = overlay {{ key0 = True }} {{ {fields} }}\nsame : result.key255 === 255\nsame = Refl\nmain = result.key0 + result.key255"
+    );
+    assert_eq!(eval(&src), "255");
+    let v = checked(
+        r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+main = overlay { default = make "old" } { default = make "new", spare = make "unused" }"#,
+    )
+    .unwrap();
+    let graph = naktam_eval::selected_graph(&v, "default").unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].name, "new");
+}
+
+#[test]
 fn record_policy_uses_one_overlay_in_conversion_and_execution() {
     let src = r#"base = { a = 1, b = "text" }
 more = merge base { c = 2 }
@@ -289,6 +392,15 @@ main = result"#;
     let v = checked(src).unwrap();
     for op in ["#row.merge", "#row.override"] {
         assert!(v.definitions()[op].references_global("#row.overlay"));
+    }
+    for (op, primitive) in [
+        ("#row.copy", "#row.transfer"),
+        ("#row.overlay", "#row.transfer"),
+        ("#row.union", "#row.write"),
+        ("#row.select", "#row.write"),
+    ] {
+        assert!(!v.host_layouts().contains_key(op));
+        assert!(v.definitions()[op].references_global(primitive));
     }
     assert!(v.definitions()["#row.override"].references_global("transport"));
     assert_eq!(
@@ -559,6 +671,111 @@ fn compact_inductives_match_literals_in_conversion_and_execution() {
         src.replace("pick [3, 5] === 7", "pick [3, 5] === 0"),
     ] {
         assert!(checked(&bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn formal_text_comparison() {
+    for (x, y) in [
+        ("", ""),
+        ("", "a"),
+        ("a", "ab"),
+        ("ab", "a"),
+        ("abc", "abd"),
+        ("λ字", "λ字"),
+        ("é", "e\u{301}"),
+    ] {
+        let want = if x == y { "True" } else { "False" };
+        let src = format!(
+            r#"left = "{x}"
+right = "{y}"
+test : (left == right) === {want}
+test = Refl
+main = [Some left, None] == [Some right, None]"#
+        );
+        let value = eval(&src);
+        assert_eq!(value, want);
+        formal_case(format_args!("text-eq\t{x}\t{y}\t{value}"));
+    }
+}
+
+#[test]
+fn formal_list_execution() {
+    for (left, right) in [
+        ("", ""),
+        ("", "0"),
+        ("1", ""),
+        ("120", "120"),
+        ("012", "021"),
+        ("01", "012"),
+        ("112", "1120"),
+    ] {
+        let list = |s: &str| {
+            s.chars()
+                .map(|c| c.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let src = format!(
+            "left : List Nat\nleft = [{}]\nright : List Nat\nright = [{}]\nmain = left == right",
+            list(left),
+            list(right)
+        );
+        let value = eval(&src);
+        assert_eq!(value, if left == right { "True" } else { "False" });
+        formal_case(format_args!("list-eq\t{left}\t{right}\t{value}"));
+    }
+}
+
+#[test]
+fn formal_integer_execution() {
+    for (x, y) in [(0u64, 1), (1, 3), (3, 3), (8, 3), (21, 4)] {
+        let src = format!("q = divide {x}\nmain = [{x} + {y}, {x} - {y}, {x} * {y}, q {y}]");
+        let values: [u64; 4] = serde_json::from_str(&eval(&src)).unwrap();
+        assert_eq!(values, [x + y, x.saturating_sub(y), x * y, x / y]);
+        for (op, value) in ["+", "-", "*"].into_iter().zip(values) {
+            formal_case(format_args!("arith\t{op}\t{x}\t{y}\t{value}"));
+        }
+        formal_case(format_args!("quot\t{x}\t{y}\t{}\t{}", y - 1, values[3]));
+    }
+}
+
+#[test]
+fn formal_compact_and_tree_eliminators_agree_on_positions_and_order() {
+    for digits in ["", "0", "1", "02", "210", "1002", "21200"] {
+        let n = digits.len();
+        let unary = (0..n).fold("Z".to_string(), |v, _| format!("(S {v})"));
+        let chain = digits
+            .chars()
+            .rev()
+            .fold("End".to_string(), |v, x| format!("(Link {x} {v})"));
+        let xs = digits
+            .chars()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src = format!(
+            r#"Unary ::= Z | S Unary
+Chain ::= End | Link Nat Chain
+size : Unary -> Nat
+size = foldUnary 0 (x => x + 1)
+count : Chain -> Nat
+count = foldChain 0 (x => k => k + 1)
+length : List Nat -> Nat
+length = iterList 0 (x => k => k + 1)
+ordinary = [recUnary (v => Nat) 1 (i => k => size i + 2 * k) {unary},
+  foldUnary 1 (k => 2 * k) {unary},
+  recChain (v => Nat) 0 (x => tail => k => x + count tail + 10 * k) {chain},
+  foldChain 0 (x => k => x + 10 * k) {chain}]
+compact = [recNat (v => Nat) 1 (i => k => i + 2 * k) {n},
+  iterNat 1 (k => 2 * k) {n},
+  recList (v => Nat) 0 (x => tail => k => x + length tail + 10 * k) [{xs}],
+  iterList 0 (x => k => x + 10 * k) [{xs}]]
+main = [ordinary, compact]"#
+        );
+        let [ordinary, compact]: [Vec<u64>; 2] = serde_json::from_str(&eval(&src)).unwrap();
+        assert_eq!(ordinary, compact, "{digits}");
+        formal_case(format_args!("eliminate\t{digits}\t{compact:?}"));
     }
 }
 

@@ -3,7 +3,6 @@
 //! proposed eliminator as if applying it to those same variables.
 use super::*;
 use Mode::{Explicit, Implicit};
-use inductive::Slot;
 
 struct Binder {
     mode: Mode,

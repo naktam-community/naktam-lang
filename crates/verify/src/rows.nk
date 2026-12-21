@@ -1,12 +1,8 @@
--- Private, type-level observations of a schema.
+-- Actual labels, never an executable enumeration of a type.
 schemaKeys : Schema -> List Text
 
--- Copy one field under the requested label, or return the empty row if
--- the source label is absent. The field never needs to leave its record.
-select : Schema -> Text -> Text -> Schema
-copy : {s : Schema} -> (source : Text) -> (target : Text)
-    -> Record s -> Record (select s source target)
-
--- Right-biased union on schemas and its implementation on record values.
-union : Schema -> Schema -> Schema
-overlay : {s : Schema} -> {t : Schema} -> Record s -> Record t -> Record (union s t)
+-- Read every source from the original patch. For each paired label, copy
+-- an existing binding into the base. Later writes to a target win.
+write : Schema -> Schema -> List Text -> List Text -> Schema
+transfer : {s : Schema} -> {t : Schema} -> (sources : List Text) -> (targets : List Text)
+         -> Record s -> Record t -> Record (write s t sources targets)

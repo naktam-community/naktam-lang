@@ -6,6 +6,7 @@ pub(super) struct Rows {
     pub operations: File,
     pub library: File,
     pub maps: File,
+    pub reads: Program,
 }
 
 // Resolve the operations, predicates and policy together. Check the record
@@ -19,15 +20,23 @@ fn row_files() -> anyhow::Result<Rows> {
         .extend(naktam_syntax::parse(include_str!("row-policy.nk"))?.items);
     let mut maps = naktam_syntax::parse(include_str!("maps.nk"))?;
     let mut policy = naktam_syntax::parse(include_str!("map-policy.nk"))?;
+    let mut reads = naktam_syntax::parse(include_str!("map-reads.nk"))?;
     let mut names = declarations(&operations, Some("#row"));
     names.extend(declarations(&library, Some("#row")));
     names.extend(declarations(&maps, Some("#map")));
     names.extend(declarations(&policy, Some("#map")));
+    names.extend(declarations(&reads, Some("#map")));
     for name in ["HasField", "Missing", "extend"] {
         names.remove(name);
     }
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
-    for file in [&mut operations, &mut library, &mut maps, &mut policy] {
+    for file in [
+        &mut operations,
+        &mut library,
+        &mut maps,
+        &mut policy,
+        &mut reads,
+    ] {
         resolver.items(file)?;
     }
     library.items.extend(policy.items);
@@ -35,9 +44,18 @@ fn row_files() -> anyhow::Result<Rows> {
         operations,
         library,
         maps,
+        reads: naktam_elab::elaborate(&reads, vec![])?,
     })
 }
 pub(super) static ROWS: LazyLock<Rows> = LazyLock::new(|| row_files().expect("record interfaces"));
+
+// Only a proposal: the checked policy requires equality to schemaKeys.
+fn schedule(fields: &Fields) -> Judgment {
+    (
+        List(fields.keys().cloned().map(Text).collect()),
+        call("List", [c("Text")]),
+    )
+}
 
 impl Checker {
     pub(super) fn map_read(
@@ -47,8 +65,25 @@ impl Checker {
         map: Judgment,
         key: Term,
     ) -> Result<Judgment> {
-        let (probe, ty) = self.operation(e, "#map.probe", [map, (key, c("Text"))])?;
-        self.operation(e, adapter, [(probe, self.zonk(&ty))])
+        let (term, ty) = self.operation(e, adapter, [map, (key, c("Text"))])?;
+        // Specialize the manifest binder, not the map or key. A normal
+        // closure would evaluate that inferred index eagerly. Replay checks
+        // the specialized body at its substituted type as an ordinary term.
+        let (Lam(i, _, body), Pi(Mode::Implicit, j, _, _, result), App(_, args)) =
+            (&self.defs[adapter], &self.globals[adapter].ty, term)
+        else {
+            return Err(self.error(e, "invalid map adapter"));
+        };
+        let mut args = args.into_iter();
+        let keys = self.zonk(
+            &args
+                .next()
+                .ok_or_else(|| self.error(e, "missing map index"))?,
+        );
+        let specialized = self
+            .subst(body, *i, &keys)
+            .annotated(self.subst(result, *j, &keys));
+        Ok((args.fold(specialized, Term::app), ty))
     }
     pub(super) fn record_expr(
         &mut self,
@@ -188,9 +223,10 @@ impl Checker {
                         subset.insert(key.clone(), ty.clone());
                     }
                     // The kernel needs the same expected types to replay lambdas.
+                    let keys = schedule(&subset);
                     let ty = call("Record", [Row(subset)]);
                     let r = self.check(y, &ty)?;
-                    return self.operation(y, "#row.override", [(l, left_type), (r, ty)]);
+                    return self.operation(y, "#row.override", [(l, left_type), (r, ty), keys]);
                 }
                 let (r, right_type) = self.judge(y, None)?;
                 let rt = self.nf(&right_type);
@@ -198,14 +234,18 @@ impl Checker {
                     return Err(err("expected a concrete override record"));
                 };
                 let op = match (n, lt.named()) {
-                    ("override", ("KnownMap", _)) => "#map.replace",
+                    ("override", ("KnownMap", _)) => {
+                        let (value, ty) =
+                            self.operation(y, "#map.replace", [(l, left_type), (r, right_type)])?;
+                        return Ok((value, self.nf(&ty)));
+                    }
                     ("merge", ("Record", [Row(_)])) => "#row.merge",
                     ("overlay", ("Record", [Row(_)])) => "#row.overlay",
                     ("override", ("Record", [Row(_)])) => "#row.override",
                     _ => return Err(err("expected a concrete record or package collection")),
                 };
                 let (value, result) = self
-                    .operation(y, op, [(l, left_type), (r, right_type)])
+                    .operation(y, op, [(l, left_type), (r, right_type), schedule(right)])
                     .map_err(|d| {
                         // Attribute a failed policy to a concrete field for diagnostics.
                         if let ("Record", [Row(left)]) = lt.named() {

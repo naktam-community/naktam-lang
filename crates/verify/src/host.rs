@@ -38,26 +38,6 @@ fn build_files() -> anyhow::Result<Interface> {
 pub(super) static BUILD: LazyLock<Interface> =
     LazyLock::new(|| build_files().expect("bundled build interface"));
 
-// Preserve indexed map membership for derivation-only collections.
-pub(super) fn inputs(keys: &[String], stores: &Stores) -> Term {
-    if !stores.is_empty() {
-        let fields = keys
-            .iter()
-            .map(|key| {
-                (
-                    key.clone(),
-                    c(naktam_core::objects::field_type(stores, key)),
-                )
-            })
-            .collect();
-        return call("Record", [Row(fields)]);
-    }
-    call(
-        "KnownMap",
-        [c("Drv"), List(keys.iter().cloned().map(Text).collect())],
-    )
-}
-
 impl Checker {
     // The checked input types are the registry. Only this private library
     // can supply adapters, never a user definition with a similar signature.

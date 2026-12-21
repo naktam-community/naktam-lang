@@ -1,6 +1,6 @@
 # What a `Verified` program guarantees
 
-`verify` first elaborates the source, then [replays](src/kernel.rs) the resulting
+`verify` first elaborates the source, then [replays](../kernel/src/lib.rs) the resulting
 [terms](../core/src/term.rs) in declaration order. Replay, not elaboration,
 produces the definitions and runtime layouts used by the evaluator. This is a
 second typing judgment, **not a machine-checked proof of kernel soundness** or
@@ -32,6 +32,23 @@ trusted base if replay actually uses it.
 
 ## Reduced replay
 
+Kernel XXIX moves the declaration checker, conversion, elimination, compact
+integer step compiler and primitive classification into the separate
+[`naktam-kernel` crate](../kernel/Cargo.toml). Its direct dependencies are
+`naktam-core`, `num-bigint` and `anyhow`. Core shares syntax data types;
+the kernel does not invoke a parser, elaborator, search or lowering pass.
+`cargo test --locked -p naktam-kernel` exercises raw submissions with no
+frontend. The verifier enables `test-support` only as a dev dependency for
+white-box probes of the same checker. `Verified` remains private to construct.
+
+The low-level API is **relative to a trusted seed**, not a validator of
+arbitrary Rust `State` values. `Kernel::new` takes its own snapshot, omitting
+locals, cached results, entry and pending signatures. Production supplies
+the admitted prefix, never the user's elaborated globals. Trusted bootstrap
+still selects the assumed declarations, seals theorems and authorizes
+compact equations. Moving the checkers across a crate boundary removes no
+rule, assumption, recognizer or shortcut; no library policy changed.
+
 The CLI, editor analysis, linked modules and bootstrap use a single checker.
 `check --reduced` and `verify_reduced` remain aliases. There is no alternative
 replay implementation, including in tests. The kernel rejects residual patterns,
@@ -53,6 +70,17 @@ IDs and checked domains. A checked let computing a literal text list may
 cache that result until the binder leaves scope. The temporary
 candidate probe used by elaboration never supplies this environment.
 
+[Logical reduction](../kernel/src/normalize.rs) owns beta, projection, recursor
+selection, reflexive substitution, unfolding depth and fuel. The separate
+[representation dispatcher](../kernel/src/representation.rs) sees declaration state,
+not the checker. It returns a value, a step to reduce, a neutral application,
+or a checked body to unfold. Open list spines can unfold; a stuck element
+comparison cannot retry by unfolding. The supplied callback retains the
+caller's mode and bounded budget. Literal manifest caches are separate for
+ordinary computation and elaboration with laws. This split removes no
+trusted reduction, recognizer or signature; the dispatcher can still affect
+conversion, even when only replay calls the logical rules.
+
 The [export traversal](../core/src/term.rs) moves admitted definitions, entry and result type into
 `Code` (`Term<Final>`). The three draft-only variants require an uninhabited
 payload in this phase. Export rejects a residual even inside an annotation;
@@ -64,6 +92,23 @@ Lowering and proof expansion are incomplete. Failure to construct an explicit
 term is not evidence of an invalid source judgment.
 
 ## Declaration boundary
+
+The [rule-by-rule audit](../kernel/AUDIT.md) maps each admission, typing
+and conversion path to regressions and proof gaps. Kernel XXX removes
+`Kernel::opaque`, which accepted a detached signature from bootstrap.
+`recheck_sealed` consumes the entire batch and returns the replayed signatures
+only after forming them again without transparent batch bodies. This narrows
+an authority, not a logical rule. No accepted source syntax, primitive count,
+compact shortcut, or execution binding changed. The trusted seed, arithmetic
+alias selection and contract authorization remain Rust responsibilities.
+
+Kernel XXXI adds [ordered batch correspondence](../../formal/Naktam/Batch.lean)
+for the logical fragment. The interface is checked opaquely and implementations
+are checked after substitution. `Batch.client` proves that a client typed at
+the opaque interface stays typed after inserting the implementations. Rust
+fixtures cover real sealed clients as well as invalid orders and false proofs.
+Slot projection, namespace checks and bootstrap publication remain outside
+the proof. No production rule, signature, recognizer or shortcut changed.
 
 Replay checks the item sequence, not the frontend's name tables. It records
 runtime definition order as each body is admitted, including the libraries
@@ -244,8 +289,16 @@ step and the six rewrites preserve evaluation, and that transporting through
 equal simplified indices and back preserves a dependent payload. This is a
 semantic model, not a proof of the Rust matcher or witness search.
 
-Afterwards conversion and evaluation share [compact operations](../core/src/compact.rs)
-on concrete inputs. Symbolic successor equations for `+`, `*` and `-` use the checked definitions;
+Only a complete contract batch publishes integer operations. Conversion looks
+up the contract, and executable export projects the same table to operation
+tags without equations or proofs. Without contracts, even definitions with
+the four expected names unfold ordinarily. This removes the evaluator's
+independent name test. Both consumers now use [one literal dispatcher](../core/src/compact.rs)
+for saturation, operand selection and computation. All four shortcuts still
+contribute to logical trust; neither signatures nor library definitions changed.
+[Lean](../../formal/Naktam/Arithmetic.lean) proves `literal_correct` against
+the modeled recursions, including neutral operands and arity mismatches.
+Symbolic successor equations for `+`, `*` and `-` use the checked definitions;
 large literal offsets and factors with a neutral operand stay compact.
 [Tests](../cli/tests/core.rs) compare both paths with an ordinary copy of
 the definitions. The use of these equalities in conversion, its termination
@@ -282,7 +335,7 @@ budget, and treats residual lets as large. This test is conservative, including
 for propositions quantified over large types.
 
 The [schema library](src/schema.nk) defines `Missing` and `HasField` as
-equalities of schemas. The private [selection operation](src/rows.nk) returns
+equalities of schemas. Its checked `select` function returns
 an empty row or a singleton with the source field's type under a requested
 destination label. The two predicates select a field under its own label. Selection
 skips a known distinct extension, stops at a matching label and stays neutral
@@ -298,14 +351,25 @@ The kernel projects only from a concrete row. For an abstract row `s`,
 field exists. If the selection is itself neutral, the elaborator supplies
 the local equation to [narrow](src/row-policy.nk), which uses `transport`
 to give that record a concrete singleton schema. Replay checks the equation
-as an ordinary term. Concrete
-selection and overlay share [one implementation](../core/src/compact.rs)
-across schema types, record terms and runtime bindings. These operations and
-selection through abstract unions are trusted; `narrow` is checked.
+as an ordinary term.
 
-The only binary record operation in the [row interface](src/rows.nk) is a
-right-biased overlay, returning a record indexed by right-biased schema
-union. The [checked policy](src/row-policy.nk) derives disjoint `merge` with
+Kernel XXV replaced four assumed operations (`select`, `copy`, `union`,
+`overlay`) by two [transfer signatures](src/rows.nk), reducing 21 assumptions
+to 19 and 11 executable bindings to 10. No new typing rule or optional shortcut
+was added. `write` on schemas and `transfer` on values share a
+[paired-label walk](../core/src/compact.rs). It stops at the shorter list,
+reads every source from the original patch, skips absent sources, and writes
+into a copy of the base in order. Later successful writes win. This walk,
+literal label extraction, symbolic selection through writes and actual key
+enumeration remain trusted. The [Lean model](../../formal/Naktam/Rows.lean)
+proves preservation of field typing for arbitrary schedules and right-biased
+lookup for a complete identity schedule, not Rust's symbolic reduction.
+
+The [checked policy](src/row-policy.nk) defines `copy` by transferring one
+binding to an empty base. `overlay` uses the same label list on both sides.
+The elaborator proposes an executable literal schedule; replay checks its
+equality to `schemaKeys` of the actual patch before transport to the union
+schema. This does not require evaluating a type at runtime. `merge` adds
 an `All` proof over the patch's keys. `override` requires equality of the
 union with the original schema and transports the overlay along that
 equality. Contextual typing for patch literals and diagnostics remain in
@@ -324,7 +388,7 @@ existing field binding rather than forcing an unused recipe.
 ## Inductive declarations
 
 The [elaborator](src/inductive.rs) generates eliminators. The
-[declaration rechecker](src/kernel/data.rs) does not call that generator.
+[declaration rechecker](../kernel/src/data.rs) does not call that generator.
 It checks the family and constructor types, opens them at fresh rigid variables,
 and verifies uniform parameters, direct strict positivity, result indices and
 the distinction between hidden and explicit fields. For each constructor
@@ -427,10 +491,12 @@ evaluator borrows the checked layout through partial applications and delays
 handlers, including nullary host computations.
 
 Export collects local occurrences in one pass, including those in types,
-witnesses and extension fields. It isolates the bound identity within each
-lambda body and product range, not the domain. Each lambda records a byte
-of unused-argument bits for itself and the next seven consecutive lambdas.
-A non-lambda ends the prefix. Missing bits never authorize skipping work.
+witnesses, erased substitution operands and extension fields. It isolates
+the bound identity within each lambda body and product range, not the domain.
+Each lambda records a byte of unused-argument bits for itself and the next
+seven consecutive lambdas.
+A non-lambda in the original tree ends the prefix, even if erasure exposes
+another lambda. Missing bits never authorize skipping work.
 
 The evaluator reads the actual closure's bits, without inspecting its body.
 `recNat` and `recList` consult positions 1 and 2 respectively (zero-based),
@@ -531,8 +597,13 @@ rule checks a carrier `A`, endpoints `x, y : A`, a
 sort `S` (`Type` or `Prop`), `P : A -> S`, a witness of `x === y` and a
 payload of type `P x`. The result has type `P y`. Conversion reduces this
 application only at definitionally equal endpoints, even for constant
-families. Execution instead takes the payload of the fully applied private
-rule without evaluating its other operands.
+families. Only after replay, [executable export](../core/src/term.rs) replaces
+each saturated `#subst` with its recursively exported payload. It still visits
+the other six operands to reject residual drafts and collect local uses.
+The evaluator no longer recognizes this application. This relocates one
+execution rule; it removes no typing rule, assumed signature or conversion
+shortcut. The [Lean model](../../formal/Naktam/Erasure.lean) proves that this
+specific transformation preserves and reflects pure literal observations.
 
 [Bootstrap](src/contracts.rs) derives erasure layouts only from the replayed
 equality and inverse wrapper batches. The first provides `transport`,
@@ -578,15 +649,27 @@ declaration but would be an invalid representation for polymorphic literals.
 
 The normalizer exposes one constructor at a time to the ordinary pattern and
 recursor rules. `NatSucc n` computes as `n + 1`; `ListCons x xs` prepends when
-`xs` is concrete. The evaluator uses integer and sequence loops for the same
-iterator and recursor layouts, and erases proposition-valued induction.
-[Conversion and execution tests](../../tests/compact.nk) compare these
-implementations on examples; the optimizations are not formally verified.
+`xs` is concrete. [Execution](../eval/src/eliminate.rs) installs only
+computational recursors and folds. Integer and sequence loops require the
+corresponding ordered pair of checked constructor names as well as the
+compact value. All other families follow the generic field schedule, even
+with two branches. A direct recursive child belongs to the same family.
+No replay rule, assumed signature, checked definition or conversion shortcut
+changed. Both compact loops remain trusted for execution. Lean proves their
+pure iteration order, not the Rust implementations or forcing behavior.
+[Conversion tests](../../tests/compact.nk) and [execution comparisons](../cli/tests/core.rs)
+cover both compact and ordinary data.
 
 ### Boolean comparison and text
 
-The elaborator chooses a comparator from the synthesized operand type.
-`Nat`, `Text`, `Bool`, `Option`, `List` and negation use [checked definitions](src/compare.nk).
+The elaborator indexes the [checked comparators](src/comparators.nk) by
+their replayed operand type heads and arities. It accepts a binary comparison
+on a closed carrier, or one on a unary family with a comparator for its
+element parameter. Duplicate entries fail bootstrap. This replaces five
+type-name cases in elaboration, not in replay. The hints are not submitted
+to the kernel. [Negation and list workers](src/compare.nk) are checked but
+not indexed: `pairs` has the same signature as `list`, and the assumed
+prefix observation has the same signature as the text comparator.
 Natural equality tests whether `(x - y) + (y - x)` is zero. This uses the
 trusted compact arithmetic operations and one ordinary match, not a separate
 comparison primitive. In particular `n == n` now reduces to `True` even for
@@ -601,41 +684,54 @@ This ordering matters for neutral comparisons and contextual text. It is
 part of the library, not an extra conversion rule for unequal lengths.
 
 [Bootstrap](src/contracts.rs) checks the [four constructor equations](src/pairs-steps.nk)
-against the admitted `pairs` definition with the shortcut disabled. Each case
-must compute by conversion on rigid arguments. In particular, the cons/cons
-case leaves the head test undecided and compares both branches, including the
-recursive call on the two tails. Checking only constant callbacks would miss
-an implementation that swaps the comparator arguments.
+against one admitted comparison worker with the shortcut disabled. Each case
+must compute by conversion on rigid arguments. The three empty-list cases
+determine three Boolean results. For cons/cons, bootstrap requires a neutral
+test of the two heads in order, recursion on both tails on success, and a
+fourth Boolean result on failure. Swapping the comparator arguments in both
+the equation and the worker does not authorize the loop.
 
 The fifth equation relates `sameLength` to `pairs` on two independent,
 unknown lists. Bootstrap also applies the specialization's callback to two
 fresh, distinct elements and requires it to compute `True`. No Rust code
 matches a lambda shape to authorize skipping comparisons. Bootstrap checks
-coverage and discards the temporary declarations. Only the joint success flag
-passes through the replay snapshot to `Verified`; submissions cannot set it.
-If the check fails, conversion and execution both use ordinary elimination.
+coverage and discards the temporary declarations. The resulting table binds
+both names to their roles and the same four results. Neither conversion nor
+execution selects these roles by spelling. Submissions cannot set this table.
+If the check fails, both paths use ordinary elimination.
 
 For two compact lists, `sameLength` compares the stored lengths directly.
-The [shared `pairs` loop](../core/src/compact.rs) always visits the common
+[ListOp::apply](../core/src/compact.rs) selects operands and dispatches both
+roles once for conversion and execution, over vectors and queues respectively.
+The `pairs` loop always visits the common
 prefix in order, propagating a mismatch, stuck test or error before deciding
-by length. Partial applications and open lists unfold the admitted definitions.
+by length. Conversion unfolds the admitted definitions for partial applications
+and open lists. Execution collects partial arguments but rejects non-list
+operands at saturation. Errors never fall back to the checked worker.
 Atomic `Nat` and `Text` literals need no reduction fuel.
 Conversion gives only the outermost loop a small fixed allowance per position.
-The fixed equations, their validation and both shortcuts remain trusted. Conversion
+The two fast paths and the contract compiler remain trusted. Their terminal
+policy now comes from the checked library, without any new signature or typing
+rule. This is not a general mechanism for user-supplied rewrites. Conversion
 alone does not establish the order of effects in an alternative implementation.
 [Lists.lean](../../formal/Naktam/Lists.lean) proves that the modeled loop agrees
-with any worker satisfying the four equations, and justifies the length pass
-and wrapper even with stuck comparisons. The cross-check compares Lean with
-both optimized and ordinary replay. [Execution tests](../cli/tests/soundness.rs)
+with any worker satisfying the four equations for any terminal table. It
+also justifies the length pass and the equality wrapper with stuck comparisons.
+The cross-check compares Lean with both optimized and ordinary replay, and
+exercises the loop on all 16 tables. [Execution tests](../cli/tests/soundness.rs)
 also compare an unoptimized copy, including errors from contextual text.
 
 The remaining [scalar operations](src/scalars.nk) test a prefix and concatenate
-a `List Text`. The text comparator takes the prefix test as an argument and
-checks both directions: a proper prefix is not equality. The build policy
+a `List Text`. The text comparator itself calls the prefix test in both
+directions: a proper prefix is not equality. The build policy
 uses the same observation for its `__` rule. Interpolation is a concatenation.
 Conversion only flattens literals. Execution preserves store references in
 concatenation and rejects comparison of contextual text, even when a literal
 part alone could decide the prefix test.
+These two observations remain assumptions: comparing plain text must not
+render store references, and joining text must not discard dependencies.
+Kernel XXVII adds no comparison primitive or reduction. The counts remain
+19 assumptions, 10 executable bindings and six compact shortcuts.
 
 ## Known maps and host erasure
 
@@ -646,7 +742,8 @@ at the actual key and manifest. The host must serve every promised key.
 The refutation has no valid argument at runtime and is represented by
 an erased value, not a constructor of the empty type.
 
-The [checked adapters](src/map-policy.nk) choose the return type and both
+The [checked adapters](src/map-reads.nk) apply the probe to the actual map
+and key and choose the return type and both
 branches. Static projection requires a membership proof, returns the value
 on a hit, and eliminates the empty family `Void` on a miss by applying the
 refutation to that proof. Dynamic lookup needs no proof; it constructs
@@ -654,19 +751,50 @@ refutation to that proof. Dynamic lookup needs no proof; it constructs
 adapter. The kernel checks the adapter against the whole probe type, so
 changing just the probed key invalidates an otherwise valid static read.
 
-Replacement requires `Requires` for the patch's own keys and an
-`All` proof that every replacement has the map's element type. The result
+Kernel XXVI removes probe construction from elaboration. The elaborator
+specializes the checked adapter's first (manifest) binder by capture-avoiding
+substitution, not the map or key. Replay checks the entire specialized lambda
+at its proposed annotation. This costs a copy of the adapter per use but
+keeps the manifest in erased positions even under eager execution. A key
+that computes a graph node is still evaluated exactly once.
+
+The [checked replacement predicates](src/map-policy.nk) require `Existing`
+(`Requires` for the patch's own keys) and `Uniform` (an `All` proof that
+every replacement has the map's element type). Moving the conditions out of
+the assumed telescope does not change their force. Neither host operation
+was removed: there are still 19 assumptions, 10 executable bindings, the
+same six optional shortcuts and no new replay rule. The result
 retains the original manifest. The elaborator selects the operation and
 infers its arguments. Replay checks ordinary applications; neither record
 projection nor the record overlay operation accepts a map. The host must supply
 the actual inputs promised by the entry telescope and implement these
 operations faithfully.
 
-At bootstrap the checked host signatures determine which arguments are
-implicit indices or evidence. The evaluator skips these positions before
-evaluating their expressions, so an inferred manifest mentioning a recipe
-does not register a derivation. This convention applies only to host calls,
-not general implicit parameters, which can be used at runtime.
+At bootstrap replay derives a mask from every assumed telescope, including
+all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
+classifies seven carriers, two schema observations and ten executable
+operations. Bootstrap rejects unknown names before publishing a batch,
+then checks completeness, uniqueness and explicit operand counts against
+the executable ABI. The [evaluator](../eval/src/host.rs) receives operation
+tags and checked masks, rather than choosing executable names. Conversion
+requires an installed, saturated telescope and uses the same classification
+for the five pure reductions (two schema, transfer, prefix and concatenation).
+A partial call borrows the remaining mask and
+collects explicit operands in order. It skips implicit indices and evidence
+before evaluation, so an inferred manifest mentioning a recipe does not
+register a derivation. Dispatch occurs only at saturation; `#map.replace`
+and `#row.transfer` share the paired-label walk. Only map replacement takes
+its labels directly from the runtime patch.
+This convention does not apply to ordinary functions, whose implicit
+parameters can be relevant, or to compact implementations of checked code.
+
+Kernel XXVIII removes a duplicate registry and restricts admission, not
+any signature, logical rule, library definition or compact shortcut. The
+[Lean model](../../formal/Naktam/Erasure.lean) proves that splitting a host
+call preserves explicit operand selection and that its count is the number
+of explicit slots. Counting cannot detect a changed domain or two exchanged
+modes. The inventory test checks ordered modes. Neither justifies the host
+implementations or establish that each assumed telescope is appropriate.
 
 ## Build boundary
 
@@ -697,6 +825,39 @@ that a builder is safe, or that a supplied hash matches downloaded bytes.
 
 ## Remaining trust inventory
 
+### Frozen interface (Kernel XXXII)
+
+The low-level replay surface is relative to the trusted seed described above.
+Program replay takes only a `Submission` (headers, symbolic input shape,
+types, signatures, definitions, proposed layouts and entry). The kernel
+constructor, disposable candidate check, bootstrap assumption/mask methods,
+and the three consuming replay methods are the reviewed `Kernel` entry points.
+Individual reduction steps and their fuel are private. No raw proposition
+installer is available. `test-support` exposes probes only for the verifier's
+development dependency; it is not part of the production call graph.
+
+- The [surface test](tests/kernel_api.rs) parses the Rust declarations and
+  compares them with [surface.txt](../kernel/surface.txt). It covers the
+  checker methods, submitted and exported fields, trait hooks, operation and
+  core-term variants, and simple string literals used as rule heads. It
+  discards function bodies after collecting literals. It is a change alarm,
+  not a semantic diff: changes inside methods, computed names and macros
+  still need review against the [audit](../kernel/AUDIT.md).
+- The [bootstrap test](src/audit.rs) independently locks [assumptions.txt](../kernel/assumptions.txt)
+  against the actual admitted types, primitive classes, four integer tags,
+  two list plans and five erased prefixes. `$0` denotes the nearest binder,
+  counting even anonymous products. Equal slot counts do not excuse a change
+  of domain, result, field schema or dependency.
+- The [dependency check](../../tests/kernel.sh) runs standalone kernel tests,
+  checks the crate graph and excludes test probes from production. The full
+  gate is `nix develop .#formal -c make verify`.
+
+Review any proposed expansion before updating either snapshot. Explain why
+checked Naktam cannot express it, update the rule audit and this inventory,
+add negative tests and a reference comparison, then rerun the gate. No
+snapshot is an input to replay. Freezing these boundaries removes no
+assumption or computation shortcut.
+
 This is an inventory of the prototype, not a claim that every row is
 fundamental. [Primitive signatures](src/primitives.nk) are assumptions;
 [prelude declarations](src/prelude.nk) and [lemmas](src/lemmas.nk) are checked.
@@ -721,10 +882,8 @@ calls. The signatures live in [primitives](src/primitives.nk),
 | `Schema` | `-` | Carrier for finite label-to-type rows with fields of either small sort. |
 | `Record` | `E` | Type of a heterogeneous value indexed by its row. |
 | `#row.schemaKeys` | `E` | Enumerate actual labels so a client cannot omit a field from a proof obligation. |
-| `#row.select` | `EEE` | Obtain the empty or singleton schema for a dynamic label without resizing its field. |
-| `#row.copy` | `IEEE` | Move the corresponding binding under a destination label without forcing its value. |
-| `#row.union` | `EE` | Compute the result type of a right-biased overlay on heterogeneous rows. |
-| `#row.overlay` | `IIEE` | Combine the corresponding bindings; disjointness and replacement policy are checked separately. |
+| `#row.write` | `EEEE` | Transfer paired labels from a heterogeneous patch to a base schema without resizing fields. |
+| `#row.transfer` | `IIEEEE` | Implement the same transfers on bindings, without forcing their values. |
 | `KnownMap` | `EE` | Carrier of host inputs with an element type and a possibly abstract manifest. |
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
 | `#map.replace` | `IIIPPEE` | Update opaque map bindings from a typed record while retaining the manifest. |
@@ -748,15 +907,23 @@ separate obligations are described above and below.
 
 ### Trusted rules and execution dependencies
 
+Kernel XXIV removed duplicate list dispatch and recursor position calculations,
+not their underlying trust. The [replayed layout](../kernel/src/eliminate.rs) supplies both
+handler ranges and the scrutinee offset, including any intervening indices.
+Conversion still substitutes into constructor telescopes for indexed children;
+execution still uses the fused child schedule. Neither is an oracle for the
+other. The trust count remains four integer and two list shortcuts, plus the
+literal representations and primitive reductions below.
+
 | Area | What is trusted and why it remains |
 | --- | --- |
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
-| [Conversion](src/normalize.rs) | Bounded unfolding, beta reduction, projection, recursor computation, alpha equivalence and the primitive reductions define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
+| [Conversion](../kernel/src/normalize.rs) | Bounded unfolding, beta reduction, projection, recursor computation, alpha equivalence and [representation reductions](../kernel/src/representation.rs) define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. [Index inversion and coverage](src/indices.rs) are elaboration only. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
-| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, selection and field copying, schema union and record overlay. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
+| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema and record transfer, and symbolic selection. Union and overlay are checked definitions. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
 | Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use exact record schemas checked again at replay. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

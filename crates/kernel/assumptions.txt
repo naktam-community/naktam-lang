@@ -1,0 +1,30 @@
+#cmp.concat Run(Concat) (E (List Text) Text)
+#cmp.hasPrefix Run(HasPrefix) (E Text (E Text Bool))
+#map.probe Run(Probe) (I Type (I (List Text) (E (KnownMap $1 $0) (E Text (E Type (E (E $4 $1) (E (E (E (Member $2 $4) #map.Void) $2) $2)))))))
+#map.replace Run(Replace) (I Type (I (List Text) (I Schema (P (#map.Existing $0 $1) (P (#map.Uniform $1 $3) (E (KnownMap $4 $3) (E (Record $3) (KnownMap $6 $5))))))))
+#nix.node Run(Node) (I Schema (P (#nix.TextFields $0) (P (#nix.AllowedKeys $1) (E Text (E Text (E Text (E (List Text) (E (Record $6) (E (Option Text) (E (List Text) Drv))))))))))
+#nix.render Run(Render) (E Store Text)
+#row.schemaKeys Keys (E Schema (List Text))
+#row.transfer Run(Transfer) (I Schema (I Schema (E (List Text) (E (List Text) (E (Record $3) (E (Record $3) (Record (#row.write $5 $4 $3 $2))))))))
+#row.write Write (E Schema (E Schema (E (List Text) (E (List Text) Schema))))
+Drv Carrier Type
+KnownMap Carrier (E Type (E (List Text) Type))
+NativeImage Carrier Type
+Record Carrier (E Schema Type)
+Schema Carrier Type
+Store Carrier Type
+Text Carrier Type
+imageChunks Run(Chunks) (E NativeImage (List Text))
+linuxX86_64 Run(Compile) (E Nat (E (List (Record {"body":(List (Record {"name":Text,"op":Text,"value":Nat})),"name":Text,"params":(List Text)})) NativeImage))
+output Run(Output) (E Drv (E Text Store))
+integer #nat.quotient Quotient
+integer * Multiply
+integer + Add
+integer - Subtract
+list #cmp.pairs Pairs(PairPlan { both_empty: true, left_empty: false, right_empty: false, mismatch: false })
+list #cmp.sameLength Lengths(PairPlan { both_empty: true, left_empty: false, right_empty: false, mismatch: false })
+payload #index.pull 5
+payload #index.pullProof 5
+payload cast 3
+payload rewrite 5
+payload transport 5

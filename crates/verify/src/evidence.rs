@@ -130,7 +130,7 @@ impl Checker {
         for name in ["sym", "trans"] {
             self.hints
                 .equality_bodies
-                .insert(name.into(), checked.defs[name].clone());
+                .insert(name.into(), checked[name].clone());
         }
         Ok(())
     }

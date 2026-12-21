@@ -1,3 +1,5 @@
+mod eliminate;
+mod host;
 mod native;
 pub use native::executable;
 
@@ -6,7 +8,7 @@ use naktam_core::{
     StoreInput, compact,
     term::{Binder, Code as T, Id},
 };
-use naktam_verify::{Elimination, Recursor, Verified};
+use naktam_verify::{Elimination, HostOp, Recursor, Verified};
 use num_bigint::BigUint;
 use serde::Serialize;
 use std::{
@@ -85,7 +87,11 @@ enum Value<'p> {
     Closure(Rc<Locals<'p>>, Binder, &'p T),
     Implicit(Box<Value<'p>>),
     Ctor(String, usize, Vec<Value<'p>>),
-    Builtin(String, Vec<Value<'p>>),
+    // A partial host call borrows its remaining checked slots. Only explicit
+    // operands enter the argument vector.
+    Host(HostOp, &'p [bool], Vec<Value<'p>>),
+    Integer(compact::Integer, Vec<Value<'p>>),
+    Lists(compact::ListOp, Vec<Value<'p>>),
     Eliminator(&'p Recursor, Vec<Value<'p>>),
     // Number of erased arguments before the payload (supports partial use).
     Transport(usize),
@@ -160,8 +166,6 @@ struct Machine<'p> {
     demand: bool,
     globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
-    host_layouts: BTreeMap<String, Vec<bool>>,
-    recursors: BTreeMap<&'p str, &'p Recursor>,
     nodes: Vec<Derivation>,
 }
 fn boolean<'p>(b: bool) -> Value<'p> {
@@ -214,102 +218,6 @@ impl<'p> Machine<'p> {
         self.optional_field(v, k)?
             .with_context(|| format!("missing field {k}"))
     }
-    fn eliminate(
-        &mut self,
-        rec: &Recursor,
-        handlers: &[Value<'p>],
-        value: Value<'p>,
-    ) -> Result<Value<'p>> {
-        // Stack-safe implementations of the checked two-branch eliminators.
-        if let [base, step] = handlers {
-            match value {
-                Nat(k) => {
-                    if k == BigUint::default() {
-                        return self.force(base);
-                    }
-                    let step = self.force(step)?;
-                    if rec.kind == Elimination::Rec && step.discards_hypothesis(1) {
-                        let f = self.apply(step, Nat(k - 1u8))?;
-                        return self.apply(f, Erased);
-                    }
-                    let mut acc = self.force(base)?;
-                    let mut i = BigUint::default();
-                    while i < k {
-                        let mut f = step.clone();
-                        if rec.kind == Elimination::Rec {
-                            f = self.apply(f, Nat(i.clone()))?;
-                        }
-                        acc = self.apply(f, acc)?;
-                        i += 1u8;
-                    }
-                    return Ok(acc);
-                }
-                Seq(xs) => {
-                    let Some(head) = xs.front() else {
-                        return self.force(base);
-                    };
-                    let step = self.force(step)?;
-                    if rec.kind == Elimination::Rec && step.discards_hypothesis(2) {
-                        let f = self.apply(step, head.clone())?;
-                        let tail = Seq(Rc::new(xs.iter().skip(1).cloned().collect()));
-                        let f = self.apply(f, tail)?;
-                        return self.apply(f, Erased);
-                    }
-                    let mut acc = self.force(base)?;
-                    let mut tail = Rc::new(VecDeque::new());
-                    for x in xs.iter().rev() {
-                        let mut f = self.apply(step.clone(), x.clone())?;
-                        if rec.kind == Elimination::Rec {
-                            f = self.apply(f, Seq(tail.clone()))?;
-                        }
-                        acc = self.apply(f, acc)?;
-                        if rec.kind == Elimination::Rec {
-                            Rc::make_mut(&mut tail).push_front(x.clone());
-                        }
-                    }
-                    return Ok(acc);
-                }
-                _ => (),
-            }
-        }
-        let Ctor(k, 0, fields) = value else {
-            bail!("recursor expects a constructor")
-        };
-        let Some((index, (_, recursive))) = rec.branches.iter().enumerate().find(|(_, b)| b.0 == k)
-        else {
-            bail!("invalid recursor branch")
-        };
-        let mut handler = self.force(&handlers[index])?;
-        let mut hypotheses = vec![];
-        let mut j = 0;
-        for field in fields.into_iter().skip(rec.implicit - 1) {
-            if let Implicit(hidden) = field {
-                handler = self.apply(handler, *hidden)?;
-                continue;
-            }
-            if recursive.contains(&j) {
-                if rec.kind == Elimination::Rec {
-                    handler = self.apply(handler, field.clone())?;
-                    hypotheses.push(field)
-                } else {
-                    let child = self.eliminate(rec, handlers, field)?;
-                    handler = self.apply(handler, child)?
-                }
-            } else {
-                handler = self.apply(handler, field)?
-            }
-            j += 1;
-        }
-        for field in hypotheses {
-            let ih = if handler.discards_hypothesis(0) {
-                Erased
-            } else {
-                self.eliminate(rec, handlers, field)?
-            };
-            handler = self.apply(handler, ih)?
-        }
-        Ok(handler)
-    }
     fn apply(&mut self, f: Value<'p>, x: Value<'p>) -> Result<Value<'p>> {
         match f {
             Transport(0) => Ok(x),
@@ -342,121 +250,57 @@ impl<'p> Machine<'p> {
                 Ok(Ctor(c, k - 1, args))
             }
             Eliminator(rec, mut args) => {
-                let end = rec.implicit + rec.branches.len();
-                if args.len() == end + rec.indices {
-                    return self.eliminate(rec, &args[rec.implicit..end], x);
+                if args.len() == rec.scrutinee() {
+                    return self.eliminate(rec, &args[rec.handlers()], x);
                 }
                 args.push(x);
                 Ok(Eliminator(rec, args))
             }
-            Builtin(n, mut args) => {
+            Host(op, slots, mut args) => {
+                let (explicit, rest) = slots.split_first().context("empty host layout")?;
+                if *explicit {
+                    args.push(x);
+                }
+                if rest.is_empty() {
+                    self.host(op, &args)
+                } else {
+                    Ok(Host(op, rest, args))
+                }
+            }
+            Integer(op, mut args) => {
                 args.push(x);
-                match (n.as_str(), args.as_slice()) {
-                    ("linuxX86_64", [arity, functions]) => native::compile(self, arity, functions),
-                    ("imageChunks", [Image(image, _)]) => Ok(native::chunks(image)),
-                    ("output", [Object(Export::Drv(d)), name]) => {
-                        let name = name.plain().context("output name must be context-free")?;
-                        Ok(Object(Export::Selected {
-                            drv: d.clone(),
-                            name,
-                        }))
-                    }
-                    ("#nix.render", [Object(artifact)]) => {
-                        let part = match artifact {
-                            Export::Store(k) => Part::Store(k.clone()),
-                            Export::Selected { drv, name } if name == "out" => {
-                                Part::Output(drv.clone())
-                            }
-                            Export::Selected { drv, name } => Part::Named {
-                                drv: drv.clone(),
-                                name: name.clone(),
-                            },
-                            Export::Drv(_) => bail!("select an output before rendering a Drv"),
-                        };
-                        Ok(Str(Rc::new(vec![part])))
-                    }
-                    ("#nix.node", [_, _, _, name, system, builder, args, vars, hash, outputs]) => {
-                        let Seq(vs) = args else {
-                            bail!("expected args list")
-                        };
-                        let Rec(vars) = vars else {
-                            bail!("expected environment record")
-                        };
-                        let env = vars
-                            .iter()
-                            .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
-                            .collect::<Result<_>>()?;
-                        let sha256 = match hash {
-                            Ctor(n, 0, _) if n == "None" => None,
-                            Ctor(n, 0, fields) if n == "Some" => Some(fields[1].plain()?),
-                            _ => bail!("expected optional hash"),
-                        };
-                        let Seq(outputs) = outputs else {
-                            bail!("expected outputs list")
-                        };
-                        let d = Derivation {
-                            outputs: outputs.iter().map(Value::plain).collect::<Result<_>>()?,
-                            sha256,
-                            env,
-                            name: name.plain()?,
-                            system: system.plain()?,
-                            builder: builder.text()?.clone(),
-                            args: vs
-                                .iter()
-                                .map(|v| v.text().cloned())
-                                .collect::<Result<_>>()?,
-                        };
-                        let index = self.nodes.len();
-                        self.nodes.push(d);
-                        Ok(Object(Export::Drv(Ref::Node(index))))
-                    }
-                    (op, [Nat(a), Nat(b)]) if let Some(v) = compact::calculate(op, a, b) => {
-                        Ok(Nat(v))
-                    }
-                    ("#cmp.hasPrefix", [prefix, value]) => Ok(boolean(
-                        value.plain_str()?.starts_with(prefix.plain_str()?.as_ref()),
-                    )),
-                    (compact::SAME_LENGTH, [_, Seq(xs), Seq(ys)]) => {
-                        Ok(boolean(xs.len() == ys.len()))
-                    }
-                    (compact::LIST_COMPARE, [_, compare, Seq(xs), Seq(ys)]) => {
-                        let same = compact::compare_pairs(xs.iter(), ys.iter(), |x, y| {
-                            let partial = self.apply(compare.clone(), x.clone())?;
-                            match self.apply(partial, y.clone())? {
-                                Ctor(n, 0, _) if n == "True" => Ok(true),
-                                Ctor(n, 0, _) if n == "False" => Ok(false),
-                                _ => bail!("invalid comparison result"),
-                            }
-                        })?;
-                        Ok(boolean(same))
-                    }
-                    ("#cmp.concat", [Seq(xs)]) => {
-                        let mut parts = vec![];
-                        for x in xs.iter() {
-                            parts.extend(x.text()?.iter().cloned());
+                if args.len() < op.arity() {
+                    return Ok(Integer(op, args));
+                }
+                let result = op.compute(&args, |v| match v {
+                    Nat(n) => Some(n),
+                    _ => None,
+                });
+                Ok(Nat(
+                    result.context("invalid integer operands or division by zero")?
+                ))
+            }
+            Lists(op, mut args) => {
+                use compact::ListCall;
+                args.push(x);
+                match op.apply(
+                    &args,
+                    |v| match v {
+                        Seq(xs) => Some(xs.iter()),
+                        _ => None,
+                    },
+                    |compare, x, y| {
+                        let partial = self.apply(compare.clone(), x.clone())?;
+                        match self.apply(partial, y.clone())? {
+                            Ctor(n, 0, _) if n == "True" => Ok(true),
+                            Ctor(n, 0, _) if n == "False" => Ok(false),
+                            _ => bail!("invalid comparison result"),
                         }
-                        Ok(Str(Rc::new(parts)))
-                    }
-                    ("#map.probe", [_, _, r, k, _, hit, miss]) => {
-                        match self.optional_field(r, &k.plain()?)? {
-                            Some(v) => self.apply(hit.clone(), v),
-                            // No valid membership witness exists on a miss.
-                            // The refutation has no executable application;
-                            // the empty eliminator rejects Erased as a value.
-                            None => self.apply(miss.clone(), Erased),
-                        }
-                    }
-                    (compact::QUOTIENT, [Nat(x), Nat(n), _, Nat(left)]) => Ok(Nat(
-                        compact::quotient(x, n, left).context("division by zero")?,
-                    )),
-                    ("#row.copy", [_, source, target, Rec(r)]) => Ok(Rec(Rc::new(
-                        compact::select(r, &source.plain()?, &target.plain()?),
-                    ))),
-                    ("#row.overlay", [_, _, Rec(a), Rec(b)])
-                    | ("#map.replace", [_, _, _, _, _, Rec(a), Rec(b)]) => {
-                        Ok(Rec(Rc::new(compact::overlay(a, b))))
-                    }
-                    _ => Ok(Builtin(n, args)),
+                    },
+                )? {
+                    ListCall::Value(b) => Ok(boolean(b)),
+                    ListCall::Partial => Ok(Lists(op, args)),
+                    ListCall::Open => bail!("invalid list operands"),
                 }
             }
             Erased => Ok(Erased),
@@ -480,35 +324,11 @@ impl<'p> Machine<'p> {
                     Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
                     Ctor(n.clone(), layout.len(), vec![])
-                } else if let Some(rec) = self.recursors.get(n.as_str()) {
-                    Eliminator(
-                        rec,
-                        Vec::with_capacity(rec.implicit + rec.branches.len() + rec.indices),
-                    )
-                } else if matches!(
-                    n.as_str(),
-                    "#nix.node"
-                        | "#nix.render"
-                        | "output"
-                        | "#row.copy"
-                        | "#row.overlay"
-                        | "linuxX86_64"
-                        | "imageChunks"
-                        | "#cmp.hasPrefix"
-                        | "#cmp.concat"
-                        | "#map.probe"
-                        | "#map.replace"
-                ) {
-                    Builtin(n.clone(), vec![])
                 } else {
                     Erased
                 }
             }
             T::Lam(binder, _, body) => Closure(env.clone(), *binder, body),
-            // Unlike the ordinary wrappers, the private rule is always saturated.
-            T::App(..) if let Some(payload) = t.substitution_payload() => {
-                self.eval(env, payload)?
-            }
             T::App(f, xs) => {
                 let mut value = self.eval(env, f)?;
                 for x in xs {
@@ -517,13 +337,10 @@ impl<'p> Machine<'p> {
                     }
                     // A type-level index may itself mention a derivation. It
                     // must not add a graph node just because it was inferred.
-                    let arg = if matches!(value, Transport(1..))
-                        || matches!(&value, Builtin(n, args) if self.host_layouts.get(n)
-                            .and_then(|layout| layout.get(args.len())) == Some(&false))
-                    {
+                    let arg = if matches!(value, Transport(1..) | Host(_, [false, ..], _)) {
                         Erased
                     } else if let Eliminator(rec, args) = &value
-                        && (rec.implicit..rec.implicit + rec.branches.len()).contains(&args.len())
+                        && rec.handlers().contains(&args.len())
                     {
                         // A flat match chooses one branch. Do not evaluate a
                         // nullary handler (or a host call in it) before selection.
@@ -559,21 +376,21 @@ impl<'p> Machine<'p> {
     }
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
         self.layouts = verified.layouts().clone();
-        self.host_layouts = verified.host_layouts().clone();
+        self.install_hosts(verified);
         // Proof and type eliminators are erased. In particular an
         // induction proof over a large literal must not iterate at runtime.
-        self.recursors = verified
-            .recursors()
-            .iter()
-            .filter(|(_, rec)| matches!(rec.kind, Elimination::Rec | Elimination::Fold))
-            .map(|(n, rec)| (n.as_str(), rec))
-            .collect();
+        for (name, rec) in verified.recursors() {
+            if matches!(rec.kind, Elimination::Rec | Elimination::Fold) {
+                self.globals
+                    .insert(name.clone(), Rc::new(Eliminator(rec, vec![])));
+            }
+        }
         let env = Rc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
-            let x = if matches!(name, "+" | "-" | "*" | compact::QUOTIENT)
-                || (verified.compact_pairs() && compact::list_operation(name))
-            {
-                Builtin(name.into(), vec![])
+            let x = if let Some(op) = verified.integer_operation(name) {
+                Integer(op, vec![])
+            } else if let Some(op) = verified.list_operation(name) {
+                Lists(op, vec![])
             } else if let Some(erased) = verified.erased_prefix(name) {
                 Transport(erased)
             } else {

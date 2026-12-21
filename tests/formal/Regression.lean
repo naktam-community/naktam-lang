@@ -53,3 +53,15 @@ private def one : Value := .node 1 (.plain (.lit 9) (.child (.node 0 .nil) .nil)
 #guard !Data.accepts 8 64 lists (.node 1 (.plain .nat (.child (.node 0 .nil) .nil)))
 #guard !Data.accepts 8 64 lists (.node 1 (.plain (.lit 9) (.child (.node 2 .nil) .nil)))
 #guard Data.accepts 8 64 (Lists.decl .nat) (Lists.expand [.lit 1, .lit 2])
+
+private def predicateDef : Batch.Decl :=
+  ⟨.pi .explicit .nat (.sort .prop), .lam (.eq .nat (.var 0) (.lit 5))⟩
+private def witnessDef : Batch.Decl := ⟨.app (.var 0) (.lit 5), .refl⟩
+private def sealedDefs := [predicateDef, witnessDef]
+#guard Batch.replay 8 64 empty var sealedDefs
+#guard !Batch.replay 8 64 empty var [witnessDef, predicateDef]
+#guard !Batch.replay 8 64 empty var [predicateDef, ⟨.app (.var 0) (.lit 6), .refl⟩]
+#guard !Batch.replay 8 64 empty var [⟨.nat, .lit 3⟩]
+-- The opaque interface exposes the witness, not definitional equality.
+#guard check 8 64 (Batch.context empty sealedDefs) (.var 0) (.app (.var 1) (.lit 5))
+#guard !check 8 64 (Batch.context empty sealedDefs) .refl (.app (.var 1) (.lit 5))

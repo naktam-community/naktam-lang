@@ -337,7 +337,7 @@ impl Checker {
                         // synthesized proofs, for example, erase to #proof.
                         (call("=", [ty, x, y]), c("Prop"))
                     } else {
-                        let eq = comparison(&self.simplify(&ty)).ok_or_else(|| {
+                        let eq = self.comparison(&self.simplify(&ty)).ok_or_else(|| {
                             self.error(e, "computational equality is not defined at this type")
                         })?;
                         let test = eq.app(x).app(y);
@@ -765,19 +765,97 @@ impl Checker {
             _ => return self.package_op(e, n, args),
         })
     }
-}
-// Comparator selection is elaboration, not a kernel notion of comparability.
-fn comparison(ty: &Term) -> Option<Term> {
-    Some(match ty.named() {
-        ("Nat", []) => c("#cmp.nat"),
-        ("Text", []) => c("#cmp.text").app(c("#cmp.hasPrefix")),
-        ("Bool", []) => c("#cmp.bool"),
-        ("List", [a]) => call("#cmp.list", [a.clone(), comparison(a)?]),
-        ("Option", [a]) => call("#cmp.option", [a.clone(), comparison(a)?]),
-        _ => return None,
-    })
+
+    // Only the checked methods file supplies comparators. The workers and
+    // scalar observations can have identical types but different semantics.
+    pub(super) fn comparators(&self) -> anyhow::Result<Self> {
+        use naktam_elab::resolve::{Resolver, declarations};
+        let mut helpers = naktam_syntax::parse(include_str!("compare.nk"))?;
+        let methods = naktam_syntax::parse(include_str!("comparators.nk"))?;
+        let entries = declarations(&methods, Some("#cmp"));
+        helpers.items.extend(methods.items);
+        let mut names = declarations(&helpers, Some("#cmp"));
+        names.extend(declarations(
+            &naktam_syntax::parse(include_str!("scalars.nk"))?,
+            Some("#cmp"),
+        ));
+        Resolver::new(0, names, BTreeMap::new()).items(&mut helpers)?;
+        let mut checked = self.checked_library(&naktam_elab::elaborate(&helpers, vec![])?)?;
+        for name in entries.into_values() {
+            checked.register_comparator(&name)?;
+        }
+        Ok(checked)
+    }
+
+    fn register_comparator(&mut self, name: &str) -> anyhow::Result<()> {
+        use Mode::{Explicit, Implicit};
+        use anyhow::{bail, ensure};
+        ensure!(self.defs.contains_key(name), "missing comparator `{name}`");
+        let (args, result) = inductive::peel(self.globals[name].ty.clone());
+        let [prefix @ .., (Explicit, .., left), (Explicit, .., right)] = args.as_slice() else {
+            bail!("invalid comparator `{name}`")
+        };
+        let (head, params) = left.named();
+        let valid = match (prefix, params) {
+            ([], []) => true,
+            ([(Implicit, i, _, t), (Explicit, .., cmp)], [a @ Local(j, _)]) => {
+                i == j
+                    && *t == c("Type")
+                    && self.defeq(cmp, &arrow(a.clone(), arrow(a.clone(), c("Bool"))))
+            }
+            _ => false,
+        };
+        ensure!(
+            valid && result == c("Bool") && left == right && !head.is_empty(),
+            "invalid comparator `{name}`"
+        );
+        let key = (head.into(), params.len());
+        ensure!(
+            !self.hints.comparators.contains_key(&key),
+            "duplicate comparator for `{head}`"
+        );
+        self.hints.comparators.insert(key, name.into());
+        Ok(())
+    }
+
+    fn comparison(&self, ty: &Term) -> Option<Term> {
+        let (head, args) = ty.named();
+        let name = self.hints.comparators.get(&(head.into(), args.len()))?;
+        match args {
+            [] => Some(c(name)),
+            [a] => Some(call(name, [a.clone(), self.comparison(a)?])),
+            _ => None,
+        }
+    }
 }
 
 fn binder(e: &Expr, n: &str) -> Option<Span> {
     if n.is_empty() { None } else { e.binder.clone() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comparison_selection_uses_only_the_registered_checked_telescope() {
+        let mut base = Checker::default();
+        base.prelude();
+        let extra = bundled("other : Text -> Text -> Bool\nother = x => y => False").unwrap();
+        let mut env = base.checked_library(&extra).unwrap();
+        assert_eq!(env.hints.comparators.len(), 5);
+        let ty = call("List", [call("Option", [c("Text")])]);
+        let selected = env.comparison(&ty).unwrap();
+        assert!(selected.references_global("#cmp.text"));
+        assert!(!selected.references_global("#cmp.hasPrefix"));
+        assert!(env.register_comparator("other").is_err());
+        assert!(env.register_comparator("#cmp.pairs").is_err());
+        assert!(env.register_comparator("#cmp.not").is_err());
+        assert!(env.register_comparator("#cmp.hasPrefix").is_err());
+        assert_eq!(env.comparison(&ty), Some(selected));
+        env.hints.comparators.remove(&("Text".into(), 0));
+        assert!(env.comparison(&ty).is_none());
+        env.register_comparator("other").unwrap();
+        assert!(env.comparison(&ty).unwrap().references_global("other"));
+    }
 }

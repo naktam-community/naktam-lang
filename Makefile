@@ -7,7 +7,10 @@ test: all
 	bash tests/objects.sh
 
 # Optional verification tools; neither the compiler nor make test needs Lean.
-.PHONY: formal crosscheck verify
+.PHONY: formal crosscheck kernel-boundary verify
+kernel-boundary:
+	bash tests/kernel.sh
+
 formal:
 	cd formal && lake build
 	cd formal && lake env lean -DwarningAsError=true Audit.lean
@@ -17,7 +20,9 @@ crosscheck: formal
 	@set -eu; cases=$$(mktemp); trap 'rm -f "$$cases"' EXIT; \
 	NAKTAM_FORMAL_CASES="$$cases" cargo test --locked -p naktam-verify --lib \
 		kernel::crosscheck::emit_formal_cases -- --ignored --exact; \
+	NAKTAM_FORMAL_CASES="$$cases" cargo test --locked -p naktam-cli --test core \
+		formal_ -- --test-threads=1; \
 	cd formal && lake env lean -DwarningAsError=true --run ../tests/formal/Crosscheck.lean "$$cases"
 
-verify: test crosscheck
+verify: test kernel-boundary crosscheck
 	cargo fmt --all -- --check

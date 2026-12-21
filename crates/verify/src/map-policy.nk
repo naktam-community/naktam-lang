@@ -1,12 +1,10 @@
--- A miss rules out membership. The empty family has no constructors,
--- so a static read can eliminate that branch with its membership proof.
+-- A miss rules out membership. The empty family has no constructors.
 Void ::= {}
 
-get : {a : Type} -> {p : Prop} -> ?{h : p}
-    -> ((b : Type) -> (a -> b) -> ((p -> Void) -> b) -> b) -> a
-get = probe => probe a (value => value) (missing => foldVoid (missing h))
+-- A replacement can neither add keys nor change their element type. Both
+-- obligations observe the actual patch, never a caller-supplied key list.
+Existing : Schema -> List Text -> Prop
+Existing = s => ks => Requires (schemaKeys s) ks
 
--- A dynamic read needs no membership proof, even for an unknown key.
-lookup : {a : Type} -> {p : Prop}
-       -> ((b : Type) -> (a -> b) -> ((p -> Void) -> b) -> b) -> Option a
-lookup = probe => probe (Option a) Some (missing => None)
+Uniform : Schema -> Type -> Prop
+Uniform = s => a => All (k => HasField s k a) (schemaKeys s)

@@ -24,4 +24,17 @@ theorem conversion_sound (h : convertible n a b = true) : Converts a b := by
   have e : normalize n a = normalize n b := of_decide_eq_true h
   exact ⟨_, normalize_red n a, e.symm ▸ normalize_red n b⟩
 
+/-- Replacing either side by a reduct preserves and reflects the logical
+    relation. The reduction premises are obligations, not a license for
+    arbitrary shortcuts. This does not assert equal fuel consumption. -/
+theorem Converts.after_steps (left : Red a a') (right : Red b b') :
+    Converts a' b' ↔ Converts a b := by
+  constructor
+  · rintro ⟨u, l, r⟩
+    exact ⟨u, left.trans l, right.trans r⟩
+  · intro h
+    have l : Converts a' a := ⟨_, .same, left⟩
+    have r : Converts b b' := ⟨_, right, .same⟩
+    exact (l.trans h).trans r
+
 end Naktam

@@ -1,0 +1,23 @@
+-- Both truncated differences vanish exactly when the operands agree.
+-- Match once, without recursing on the size of either natural.
+nat : Nat -> Nat -> Bool
+nat = x => y => \{ NatZero => True; NatSucc n => False; } ((x - y) + (y - x))
+
+-- A proper prefix matches in one direction only.
+text : Text -> Text -> Bool
+text = x => y => \{ False => False; True => hasPrefix y x; } (hasPrefix x y)
+
+bool : Bool -> Bool -> Bool
+bool = \{ True => b => b; False => not; }
+
+option : {a : Type} -> (a -> a -> Bool) -> Option a -> Option a -> Bool
+option = eq => \{
+  None => \{ None => True; Some y => False; };
+  Some x => \{ None => False; Some y => eq x y; };
+}
+
+list : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+list = eq => xs => ys => \{
+  True => pairs eq xs ys;
+  False => False;
+} (sameLength xs ys)

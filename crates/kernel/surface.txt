@@ -1,0 +1,163 @@
+[data.rs]
+impl Kernel { }
+    fn declare (& mut self , name : & str , core : & Submission < '_ >) -> Checked < Term > { }
+    fn open (& self , mut ty : Term) -> (Vec < Binder > , Term) { }
+    fn take (& self , ty : & mut Term , mode : & Mode , arg : & Term) -> Checked < Term > { }
+    fn consume (& self , ty : & mut Term , mode : & Mode , binders : & [Binder]) -> Checked < () > { }
+    pub (super) fn data (& mut self , name : & str , nparams : usize , ctors : & [& String] , core : & Submission < '_ > ,) -> Checked < () > { }
+    fn interface (& self , family : & Family , rule : Elimination , mut ty : Term) -> Checked < () > { }
+literals {"Nat", "Prop", "Type"}
+struct Binder { mode : Mode , domain : Term , var : Term , }
+struct Constructor < 'a > { name : & 'a str , fields : Vec < Binder > , result : Term , }
+struct Family < 'a > { name : & 'a str , params : Vec < Binder > , indices : Vec < Binder > , constructors : Vec < Constructor < 'a > > , }
+
+[eliminate.rs]
+# [derive (Clone , Copy , PartialEq , Eq)] pub enum Slot { Hidden , Plain , Child , }
+# [derive (Debug , Clone , Copy , PartialEq , Eq)] pub enum Elimination { Fold , Rec , Induct , Family , FamilyTable , }
+# [derive (Debug , Clone , PartialEq , Eq)] pub struct Recursor { pub branches : Vec < (String , Vec < usize >) > , pub implicit : usize , pub indices : usize , pub kind : Elimination , }
+impl < T : Normalize > Eliminate for T { }
+impl Elimination { }
+    pub const ALL : [Self ; 5] = [Self :: Rec , Self :: Induct , Self :: Fold , Self :: Family , Self :: FamilyTable ,] ;
+    pub fn is_family (self) -> bool { }
+    pub fn name (self , n : & str) -> String { }
+impl Recursor { }
+    pub fn parameters (& self) -> usize { }
+    pub fn handlers (& self) -> std :: ops :: Range < usize > { }
+    pub fn scrutinee (& self) -> usize { }
+impl Slot { }
+    pub fn children (slots : & [Self]) -> Vec < usize > { }
+literals {"fold", "induct", "iter", "rec"}
+pub fn lambdas (vars : impl DoubleEndedIterator < Item = Term > , body : Term) -> Term { }
+pub trait Eliminate : Normalize { }
+    fn fold_adapter (& self , family : & str , layout : & Recursor) -> Term { }
+    fn reduce_recursor (& self , n : & str , rec : & Recursor , args : & [Term] , value : & Term ,) -> Option < Term > { }
+
+[integer.rs]
+# [cfg (feature = "test-support")] impl Steps { }
+    pub fn test_successor_binders (& self , name : & str) -> Option < (Id , Id) > { }
+# [derive (Clone , Copy)] enum Input { Any (Id) , Zero , Succ (Id) , }
+impl Contract { }
+    pub fn literal (& self , args : & [Term]) -> Option < BigUint > { }
+    pub fn constructor_step (& self , env : & State , x : & Term , y : & Term) -> Option < Term > { }
+impl State { }
+    pub fn integer (& self , name : & str) -> Option < & Contract > { }
+    pub fn integer_operations (& self) -> BTreeMap < & 'static str , Integer > { }
+    pub fn offset < 'a > (& self , t : & 'a Term) -> Option < (& 'a Term , & 'a BigUint) > { }
+impl Steps { }
+    pub fn compile (env : & State , equations : impl IntoIterator < Item = (String , usize , Term , Term) > ,) -> Checked < Self > { }
+literals {"+"}
+pub struct Contract { op : Integer , binary : Vec < Step > , }
+pub struct Steps { operations : BTreeMap < & 'static str , Contract > , }
+struct Step { inputs : [Input ; 2] , result : Term , }
+
+[interface.rs]
+# [derive (Clone , Copy , Debug , Eq , PartialEq , Ord , PartialOrd)] pub enum HostOp { Compile , Chunks , Output , Render , Node , HasPrefix , Concat , Probe , Transfer , Replace , }
+# [derive (Clone , Copy , Debug , Eq , PartialEq)] pub enum Primitive { Carrier , Keys , Write , Run (HostOp) , }
+const INTERFACE : & [(& str , Primitive)] = & [("Text" , Carrier) , ("#cmp.concat" , Run (HostOp :: Concat)) , ("#cmp.hasPrefix" , Run (HostOp :: HasPrefix)) , ("Schema" , Carrier) , ("Record" , Carrier) , ("#row.schemaKeys" , Keys) , ("#row.write" , Write) , ("#row.transfer" , Run (HostOp :: Transfer)) , ("KnownMap" , Carrier) , ("#map.probe" , Run (HostOp :: Probe)) , ("#map.replace" , Run (HostOp :: Replace)) , ("Drv" , Carrier) , ("#nix.node" , Run (HostOp :: Node)) , ("Store" , Carrier) , ("output" , Run (HostOp :: Output)) , ("#nix.render" , Run (HostOp :: Render)) , ("NativeImage" , Carrier) , ("linuxX86_64" , Run (HostOp :: Compile)) , ("imageChunks" , Run (HostOp :: Chunks)) ,] ;
+impl Executable { }
+    pub fn host_bindings (& self) -> impl Iterator < Item = (& 'static str , HostOp , & [bool]) > { }
+impl HostOp { }
+    pub fn operands (self) -> usize { }
+literals {"#cmp.concat", "#cmp.hasPrefix", "#map.probe", "#map.replace", "#nix.node", "#nix.render", "#row.schemaKeys", "#row.transfer", "#row.write", "Drv", "KnownMap", "NativeImage", "Record", "Schema", "Store", "Text", "imageChunks", "linuxX86_64", "output"}
+pub fn primitive (name : & str) -> Option < Primitive > { }
+pub fn validate (layouts : & BTreeMap < String , Vec < bool > >) -> anyhow :: Result < () > { }
+
+[lib.rs]
+# [cfg (feature = "test-support")] pub mod testing ;
+# [derive (Debug)] pub struct Executable { pub integers : BTreeMap < & 'static str , naktam_core :: compact :: Integer > , pub list_operations : BTreeMap < String , ListOp > , pub erased_prefixes : BTreeMap < String , usize > , pub order : Vec < String > , pub keys : Vec < String > , pub stores : Stores , pub definitions : BTreeMap < String , Code > , pub entry : Option < Code > , pub entry_type : Option < Code > , pub recursors : BTreeMap < String , Recursor > , pub layouts : BTreeMap < String , Vec < bool > > , pub host_layouts : BTreeMap < String , Vec < bool > > , }
+# [derive (Default)] pub struct State { pub steps : Option < std :: sync :: Arc < Steps > > , pub list_operations : BTreeMap < String , ListOp > , pub erased_prefixes : BTreeMap < String , usize > , pub fresh : Cell < Id > , pub defs : BTreeMap < String , Term > , pub order : Vec < String > , pub text_lists : RefCell < BTreeMap < String , Term > > , pub signatures : BTreeMap < String , Term > , pub families : BTreeMap < String , Vec < String > > , pub constructors : BTreeMap < String , Vec < Slot > > , pub host_layouts : BTreeMap < String , Vec < bool > > , pub recursors : BTreeMap < String , Recursor > , pub entry : Option < Term > , pub let_values : BTreeMap < Id , Term > , }
+impl Kernel { }
+    pub fn new (seed : & State , globals : BTreeMap < String , Term >) -> Self { }
+    pub fn candidate (mut self , body : & Term , ty : & Term) -> bool { }
+    fn interface_sort (& mut self , name : & str , ty : & Term) -> Checked < Term > { }
+    pub fn host (& mut self , name : & str , ty : & Term) -> Checked < () > { }
+    pub fn host_layouts (self) -> BTreeMap < String , Vec < bool > > { }
+    fn reserve (& self , largest : Id) -> Checked < () > { }
+    fn replay (& mut self , core : & Submission < '_ >) -> Result < () > { }
+    pub fn recheck_library (mut self , core : & Submission < '_ >) -> Result < Environment > { }
+    pub fn recheck_sealed (mut self , core : & Submission < '_ >) -> Checked < SealedBatch > { }
+    pub fn recheck (mut self , core : & Submission < '_ >) -> Result < Executable > { }
+    fn declaration (& mut self , item : & Header < '_ > , core : & Submission < '_ >) -> Checked < () > { }
+    fn entry (& mut self , ty : & Term , entry : Option < & Term > , keys : & [String] , stores : & Stores ,) -> Checked < Term > { }
+    fn convert (& self , got : & Term , want : & Term) -> Checked < () > { }
+    fn form (& mut self , t : & Term) -> Checked < Term > { }
+    fn classifier (& mut self , ty : & Term) -> Checked < () > { }
+    fn small (& mut self , t : & Term) -> Checked < () > { }
+    fn bind (& mut self , name : & str , domain : & Term) -> (Id , Term) { }
+    fn check (& mut self , t : & Term , want : & Term) -> Checked < () > { }
+    fn let_body (& mut self , id : Id , name : & str , body : & Term , v : & Term , want : Option < & Term > ,) -> Checked < Term > { }
+    fn infer (& mut self , t : & Term) -> Checked < Term > { }
+    fn application (& mut self , mut ty : Term , args : & [Term]) -> Checked < Term > { }
+    fn record_type (& mut self , fs : & Fields) -> Checked < Term > { }
+    fn primitive (& mut self , n : & str , args : & [Term]) -> Checked < Term > { }
+impl Normalize for Environment { }
+    fn global_type (& self , name : & str) -> Option < & Term > { }
+impl State { }
+    pub fn snapshot (& self) -> Self { }
+    pub fn id (& self) -> Id { }
+impl std :: ops :: Deref for Environment { }
+    type Target = State ;
+    fn deref (& self) -> & State { }
+impl std :: ops :: DerefMut for Environment { }
+    fn deref_mut (& mut self) -> & mut State { }
+literals {"#Kind", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Pair", "Prop", "Record", "Refl", "Schema", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
+pub const ORDER : [(& str , & str) ; 4] = [("Greater" , ">") , ("Less" , "<") , ("AtLeast" , ">=") , ("AtMost" , "<=") ,] ;
+pub const SPECIAL : & [& str] = & ["Refl" , "evidence" , "drv" , "package" , "override" , "insert" , "merge" , "overlay" , "Sigma" , "Pair" , "certify" , "fst" , "snd" ,] ;
+pub enum Declaration < 'a > { Signature (& 'a String) , Def (& 'a String) , Data (& 'a String , usize , Vec < & 'a String >) , }
+pub fn inputs (keys : & [String] , stores : & Stores) -> Term { }
+pub fn special (n : & str) -> bool { }
+pub mod interface ;
+pub struct Environment { pub state : State , pub globals : BTreeMap < String , Term > , }
+pub struct Header < 'a > { pub name_span : Span , pub kind : Declaration < 'a > , }
+pub struct Kernel { env : Environment , locals : Vec < (Id , Term) > , entry_type : Option < Term > , }
+pub struct Sealed { pub name : String , pub ty : Term , pub body : Term , pub theorem : bool , }
+pub struct SealedBatch { pub exports : Vec < Sealed > , pub fresh : Id , }
+pub struct Submission < 'a > { pub headers : Vec < Header < 'a > > , pub keys : & 'a [String] , pub stores : & 'a Stores , pub types : BTreeMap < & 'a str , & 'a Term > , pub signatures : & 'a BTreeMap < String , Term > , pub defs : & 'a BTreeMap < String , Term > , pub recursors : & 'a BTreeMap < String , Recursor > , pub entry : Option < & 'a Term > , }
+pub use eliminate :: { Eliminate , Elimination , Recursor , Slot , lambdas } ;
+pub use integer :: Steps ;
+pub use interface :: HostOp ;
+pub use normalize :: Normalize ;
+type Result < T > = std :: result :: Result < T , Diagnostic > ;
+
+[normalize.rs]
+# [derive (Clone , Copy , PartialEq , Eq)] enum Reduction { Compute , WithLaws , }
+impl < T : Normalize > Reduce for T { }
+literals {"#Kind", "#proof", "#subst"}
+pub trait Normalize : std :: ops :: Deref < Target = State > + Sized { }
+    fn global_type (& self , name : & str) -> Option < & Term > ;
+    fn compact_enabled (& self) -> bool { }
+    fn solution (& self , _ : & Id) -> Option < & Term > { }
+    fn match_pattern (& self , _ : & [(Pattern , Term)] , _ : & Term) -> Option < Term > { }
+    fn equation (& self , _ : & str , _ : & [Term]) -> Option < Term > { }
+    fn has_rewrites (& self) -> bool { }
+    fn law_cache (& self) -> & RefCell < BTreeMap < String , Term > > { }
+    fn subst (& self , t : & Term , id : Id , value : & Term) -> Term { }
+    fn zonk (& self , t : & Term) -> Term { }
+    fn nf (& self , t : & Term) -> Term { }
+    fn simplify (& self , t : & Term) -> Term { }
+    fn open_both (& self , i : Id , x : & Term , j : Id , y : & Term) -> (Term , Term) { }
+    fn large (& self , t : & Term) -> bool { }
+    fn defeq (& self , a : & Term , b : & Term) -> bool { }
+    fn compatible (& self , a : & Term , b : & Term) -> bool { }
+struct Fuel { mode : Reduction , steps : usize , in_loop : bool , }
+trait Reduce : Normalize { }
+    fn reduce (& self , t : & Term , depth : usize , fuel : & mut Fuel) -> Term { }
+    fn logical_step (& self , op : & str , args : & [Term] , depth : usize , fuel : & mut Fuel) -> Option < Term > { }
+    fn same_nf (& self , a : & Term , b : & Term , depth : usize , fuel : & mut Fuel) -> bool { }
+
+[representation.rs]
+impl State { }
+    pub fn constructor < 'a > (& self , v : & 'a Term , element : Option < & Term > ,) -> Option < (& 'a str , Cow < 'a , [Term] >) > { }
+literals {"#row.write", "+", "False", "True"}
+pub (super) enum Action < 'a > { Value (Term) , Step (Term) , Neutral , Unfold (& 'a Term) , }
+
+[core/term.rs]
+# [derive (Clone , Debug , PartialEq , Eq)] pub enum Draft { }
+# [derive (Clone , Debug , PartialEq , Eq)] pub enum Final { }
+# [derive (Clone , Debug , PartialEq , Eq)] pub enum Term < P : Phase = Draft > { Const (String) , Local (Id , String) , Meta (P :: Hole) , Pi (Mode , Id , String , Box < Self > , Box < Self >) , Lam (P :: Binder , String , Box < Self >) , App (Box < Self > , Vec < Self >) , Ann (Box < Self > , Box < Self >) , Certificate (P :: Hole) , Case (P :: Match , Vec < (Pattern , Self) >) , Nat (BigUint) , Text (String) , List (Vec < Self >) , Row (Fields < P >) , Record (Fields < P >) , Proj (Box < Self > , String) , }
+# [derive (Debug , PartialEq , Eq)] pub enum Op < 'a > { Global (& 'a str) , Bound (usize) , Literal (& 'a BigUint) , Lam , Pi (& 'a Mode) , App , Ann , Equality , Transport , Extension , }
+
+[core/compact.rs]
+# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum Integer { Add , Subtract , Multiply , Quotient , }
+# [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum ListOp { Pairs (PairPlan) , Lengths (PairPlan) , }
+# [derive (Debug , PartialEq , Eq)] pub enum ListCall { Partial , Open , Value (bool) , }

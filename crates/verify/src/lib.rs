@@ -10,6 +10,9 @@ mod host;
 mod indices;
 mod inductive;
 mod infer;
+use naktam_kernel::{Eliminate, Normalize, ORDER, SPECIAL, State, interface, special};
+pub use naktam_kernel::{Elimination, HostOp, Recursor};
+#[cfg(test)]
 mod kernel;
 mod lower;
 mod normalize;
@@ -18,16 +21,15 @@ mod records;
 mod submit;
 
 use Term::*;
-use arithmetic::Integers;
 pub use diagnostics::diagnostics;
-use inductive::Eliminate;
 use naktam_core::{
-    Diagnostic, Expr, ExprKind as E, Item, ItemKind, Mode, Pattern, Program, Span, Stores, spine,
+    Diagnostic, Expr, ExprKind as E, Item, ItemKind, Mode, Pattern, Program, Span, Stores,
+    compact::ListOp,
+    spine,
     term::{Code, Id, Term, arrow, c, call},
 };
-use normalize::Normalize;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     sync::LazyLock,
 };
@@ -81,9 +83,6 @@ fn library() -> anyhow::Result<Program> {
     Resolver::new(0, declarations(&history, Some("#history")), BTreeMap::new())
         .items(&mut history)?;
     prelude.items.extend(history.items);
-    prelude
-        .items
-        .extend(comparison_file(include_str!("compare.nk"))?.items);
     prelude.items.extend(records::ROWS.library.items.clone());
     let pairs = naktam_syntax::parse(include_str!("pairs.nk"))?;
     let certify = naktam_syntax::parse(include_str!("certify.nk"))?;
@@ -112,14 +111,6 @@ fn comparison_file(source: &str) -> anyhow::Result<naktam_syntax::File> {
     Resolver::new(0, declarations(&file, Some("#cmp")), BTreeMap::new()).items(&mut file)?;
     Ok(file)
 }
-// Only the predicate spellings are part of linking. No proof names here.
-const ORDER: [(&str, &str); 4] = [
-    ("Greater", ">"),
-    ("Less", "<"),
-    ("AtLeast", ">="),
-    ("AtMost", "<="),
-];
-
 // Don't elaborate and recheck the bundled library on every editor change.
 // Each pass still gets its own fresh-ID counter and isolated solver state.
 thread_local! {
@@ -144,32 +135,10 @@ pub struct Analysis {
     pub info: Vec<Info>,
     pub types: BTreeMap<String, String>,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Elimination {
-    Fold,
-    Rec,
-    Induct,
-    /// Private constant result Type. There is no motive argument.
-    Family,
-    /// Private fixed result Nat -> Type for a finite table of family results.
-    FamilyTable,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Recursor {
-    pub branches: Vec<(String, Vec<usize>)>,
-    pub implicit: usize,
-    pub indices: usize,
-    pub kind: Elimination,
-}
-impl Recursor {
-    fn parameters(&self) -> usize {
-        self.implicit - usize::from(!self.kind.is_family())
-    }
-}
 #[derive(Debug)]
 pub struct Verified {
     program: Program,
-    core: kernel::Executable,
+    core: naktam_kernel::Executable,
     pub types: BTreeMap<String, String>,
 }
 impl Verified {
@@ -204,9 +173,16 @@ impl Verified {
             .iter()
             .map(|name| (name.as_str(), &self.core.definitions[name]))
     }
+    /// Only bootstrap operations with checked layouts and exhaustive equations.
+    pub fn integer_operation(&self, name: &str) -> Option<naktam_core::compact::Integer> {
+        self.core.integers.get(name).copied()
+    }
     /// Replay authorized both the list worker and its length specialization.
     pub fn compact_pairs(&self) -> bool {
-        self.core.compact_pairs
+        !self.core.list_operations.is_empty()
+    }
+    pub fn list_operation(&self, name: &str) -> Option<ListOp> {
+        self.core.list_operations.get(name).copied()
     }
     /// Number of erased arguments before a checked equality wrapper's payload.
     pub fn erased_prefix(&self, name: &str) -> Option<usize> {
@@ -215,10 +191,13 @@ impl Verified {
     pub fn layouts(&self) -> &BTreeMap<String, Vec<bool>> {
         &self.core.layouts
     }
-    /// Explicit argument positions of primitive operations with erased
-    /// parameters. Not used for user code, whose implicits can be relevant.
+    /// Explicit positions of all assumed telescopes, including type-only
+    /// signatures. Not used for user code, whose implicits can be relevant.
     pub fn host_layouts(&self) -> &BTreeMap<String, Vec<bool>> {
         &self.core.host_layouts
+    }
+    pub fn host_bindings(&self) -> impl Iterator<Item = (&'static str, HostOp, &[bool])> {
+        self.core.host_bindings()
     }
 }
 // Erased theorem application and local evidence are different authorities.
@@ -245,6 +224,7 @@ struct Hints {
     equality_bodies: BTreeMap<String, Term>,
     introductions: BTreeMap<String, Vec<proof::Rule>>,
     adapters: BTreeMap<BTreeSet<String>, String>,
+    comparators: BTreeMap<(String, usize), String>,
 }
 #[derive(Default)]
 struct Checker {
@@ -265,27 +245,6 @@ struct Checker {
     builtin: bool,
     arithmetic_laws: Vec<arithmetic::Law>,
 }
-// Computational declarations and per-pass local reductions. No binding
-// roles, unifier state, proof hints or theorem rewrites live here.
-#[derive(Default)]
-struct State {
-    steps: Option<std::sync::Arc<arithmetic::Steps>>,
-    compact_pairs: bool,
-    erased_prefixes: BTreeMap<String, usize>,
-    fresh: Cell<Id>,
-    defs: BTreeMap<String, Term>,
-    // Only replay appends to this order. Generated fold adapters are
-    // conversion definitions; execution uses the admitted fused layout.
-    order: Vec<String>,
-    text_lists: RefCell<BTreeMap<String, Term>>,
-    signatures: BTreeMap<String, Term>,
-    families: BTreeMap<String, Vec<String>>,
-    constructors: BTreeMap<String, Vec<inductive::Slot>>,
-    host_layouts: BTreeMap<String, Vec<bool>>,
-    recursors: BTreeMap<String, Recursor>,
-    entry: Option<Term>,
-    let_values: BTreeMap<Id, Term>,
-}
 impl std::ops::Deref for Checker {
     type Target = State;
     fn deref(&self) -> &State {
@@ -295,29 +254,6 @@ impl std::ops::Deref for Checker {
 impl std::ops::DerefMut for Checker {
     fn deref_mut(&mut self) -> &mut State {
         &mut self.state
-    }
-}
-impl State {
-    fn snapshot(&self) -> Self {
-        Self {
-            steps: self.steps.clone(),
-            compact_pairs: self.compact_pairs,
-            erased_prefixes: self.erased_prefixes.clone(),
-            defs: self.defs.clone(),
-            order: self.order.clone(),
-            recursors: self.recursors.clone(),
-            families: self.families.clone(),
-            constructors: self.constructors.clone(),
-            host_layouts: self.host_layouts.clone(),
-            fresh: self.fresh.clone(),
-            ..Self::default()
-        }
-    }
-
-    fn id(&self) -> Id {
-        let id = self.fresh.get() + 1;
-        self.fresh.set(id);
-        id
     }
 }
 impl Checker {
@@ -479,6 +415,9 @@ impl Checker {
             .expect("invalid row operations");
         self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"))
             .expect("invalid scalar operations");
+        *self = self
+            .comparators()
+            .unwrap_or_else(|e| panic!("invalid comparators: {e:#}"));
         self.order()
             .unwrap_or_else(|e| panic!("invalid order library: {e:#}"));
         *self = self
@@ -495,13 +434,17 @@ impl Checker {
             .unwrap_or_else(|e| panic!("invalid bundled prelude: {e:#}"));
         // Optional optimization only: on a mismatch both consumers keep
         // the admitted definition. No contract declarations are installed.
-        self.compact_pairs = self.check_pairs(contracts::PAIRS).is_ok();
+        self.list_operations = self.check_pairs(contracts::PAIRS).unwrap_or_default();
         self.assume(&host::BUILD.operations)
             .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
             .unwrap_or_else(|e| panic!("invalid build adapters: {e:#}"));
         self.assume(&records::ROWS.maps)
             .expect("invalid map operations");
+        interface::validate(&self.host_layouts).expect("invalid primitive interface");
+        *self = self
+            .checked_library(&records::ROWS.reads)
+            .unwrap_or_else(|e| panic!("invalid map reads: {e:#}"));
         self.offset_lemmas()
             .unwrap_or_else(|e| panic!("invalid index lemma: {e:#}"));
         self.builtin = false;
@@ -570,12 +513,16 @@ impl Checker {
         anyhow::ensure!(remaining.is_empty(), "missing layouts: {remaining:?}");
         Ok(())
     }
-    fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
+    fn propose_library(&self, p: &Program) -> anyhow::Result<Self> {
         let mut lib = self.prelude_context();
         lib.elaborate(p);
         if !lib.report.errors.is_empty() {
             return Err(diagnostics::Errors(lib.report.errors).into());
         }
+        Ok(lib)
+    }
+    fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
+        let lib = self.propose_library(p)?;
         // Keep only the replayed environment, never elaborator state or spans.
         let checked = self.kernel().recheck_library(&lib.submission(p))?;
         let mut next = Self {
@@ -627,40 +574,35 @@ impl Checker {
         }
         Ok(())
     }
-    fn seal(&mut self, p: &Program) -> anyhow::Result<Self> {
-        let checked = self.checked_library(p)?;
-        let mut interface = self.kernel();
-        let mut exports = Vec::new();
-        for item in &p.items {
-            let ItemKind::Def(name, _) = &item.kind else {
-                continue;
-            };
-            let ty = checked
-                .signatures
-                .get(name)
-                .ok_or_else(|| anyhow::anyhow!("missing sealed signature `{name}`"))?;
-            let sort = interface.opaque(name, ty)?;
-            anyhow::ensure!(
-                sort == c("Prop") || inductive::peel(ty.clone()).1 == c("Prop"),
-                "{name} is not a proof or predicate"
-            );
-            let role = if sort == c("Prop") {
+    fn sealed_batch(&self, p: &Program) -> anyhow::Result<naktam_kernel::SealedBatch> {
+        let lib = self.propose_library(p)?;
+        self.kernel().recheck_sealed(&lib.submission(p))
+    }
+    fn seal(&mut self, p: &Program) -> anyhow::Result<BTreeMap<String, Term>> {
+        let batch = self.sealed_batch(p)?;
+        self.fresh.set(batch.fresh);
+        let mut templates = BTreeMap::new();
+        for naktam_kernel::Sealed {
+            name,
+            ty,
+            body,
+            theorem,
+        } in batch.exports
+        {
+            let role = if theorem {
                 Role::Theorem
             } else {
                 Role::Predicate
             };
-            exports.push((name, ty, role));
-        }
-        self.fresh.set(checked.fresh.get());
-        for (name, ty, role) in exports {
-            self.install(name, ty.clone(), None, role);
-            if role == Role::Theorem {
-                self.index_introduction(name, ty);
+            self.install(&name, ty.clone(), None, role);
+            if theorem {
+                self.index_introduction(&name, &ty);
             }
+            templates.insert(name, body);
         }
-        Ok(checked)
+        Ok(templates)
     }
-    fn run(p: &Program, collect_info: bool) -> (Analysis, Option<kernel::Executable>) {
+    fn run(p: &Program, collect_info: bool) -> (Analysis, Option<naktam_kernel::Executable>) {
         let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
         s.collect_info = collect_info;
@@ -681,7 +623,7 @@ impl Checker {
                 [List(p.keys.iter().cloned().map(Text).collect())],
             )
         } else {
-            host::inputs(&p.keys, &p.stores)
+            naktam_kernel::inputs(&p.keys, &p.stores)
         };
         for item in &p.items {
             if let ItemKind::Def(n, _) = &item.kind
@@ -831,14 +773,6 @@ impl Checker {
         Ok(())
     }
 }
-const SPECIAL: &[&str] = &[
-    "Refl", "evidence", "drv", "package", "override", "insert", "merge", "overlay", "Sigma",
-    "Pair", "certify", "fst", "snd",
-];
-fn special(n: &str) -> bool {
-    SPECIAL.contains(&n)
-}
-
 /// Only actual globals can be re-exported by reference, not special forms.
 pub fn is_prelude_global(name: &str) -> bool {
     PRELUDE.with(|p| p.globals.contains_key(name))

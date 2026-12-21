@@ -1,0 +1,8 @@
+-- Bind the real map and key once. A miss on a static read contradicts
+-- membership at that key; a dynamic read needs no such evidence.
+get : {ks : List Text} -> {a : Type} -> KnownMap a ks -> (k : Text)
+    -> ?{h : Member k ks} -> a
+get = m => k => probe m k a (value => value) (missing => foldVoid (missing h))
+
+lookup : {ks : List Text} -> {a : Type} -> KnownMap a ks -> Text -> Option a
+lookup = m => k => probe m k (Option a) Some (missing => None)

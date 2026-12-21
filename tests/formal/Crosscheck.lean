@@ -66,12 +66,49 @@ private def render : Arithmetic.Expr → String
   | .times a b => s!"(* {render a} {render b})"
   | .minus a b => s!"(- {render a} {render b})"
 
+private def positions : Nat → Nat
+  | 0 => 1
+  | n+1 => n + 2 * positions n
+
+private def suffixes : List Nat → Nat
+  | [] => 0
+  | x :: xs => x + xs.length + 10 * suffixes xs
+
+private def batch (entries : List String) : Option (List Batch.Decl) := do
+  guard (!entries.isEmpty)
+  entries.mapM fun entry => do
+    let [a, t] := entry.splitOn ";" | none
+    return Batch.Decl.mk (← parseTerm a) (← parseTerm t)
+
 private def compareCase (fields : List String) : Option Bool := do
   match fields with
+  | ["eliminate", input, got] =>
+    let xs ← digits input
+    return toString [positions xs.length, 2^xs.length, suffixes xs,
+      xs.foldr (fun x k => x + 10*k) 0] == got
   | ["check", result, t, a] =>
     return toString (check 8 64 empty (← parseTerm t) (← parseTerm a)) == result
+  | "batch" :: result :: entries =>
+    return toString (Batch.replay 8 64 empty var (← batch entries)) == result
+  | "client" :: result :: t :: a :: entries =>
+    let ds ← batch entries
+    guard (Batch.replay 8 64 empty var ds)
+    return toString (check 8 64 (Batch.context empty ds) (← parseTerm t) (← parseTerm a)) == result
   | ["payload", count, result, t] =>
     return toString (erase (← parseTerm t) == Payload.projection (← count.toNat?)) == result
+  | ["export", t, got] =>
+    return stripTransport (← parseTerm t) == (← parseTerm got)
+  | ["abi", arity, slots, result] =>
+    guard (slots.toList.all fun c => "EIP".toList.contains c)
+    return toString (slots.toList.count 'E' == (← arity.toNat?)) == result
+  | ["host", slots, kept] =>
+    let modes ← slots.toList.mapM fun c => match c with
+      | 'E' => some Mode.explicit
+      | 'I' => some Mode.implicit
+      | 'P' => some Mode.evidence
+      | _ => none
+    let args := Host.arguments (modes.zip (List.range modes.length))
+    return String.intercalate "," (args.map toString) == kept
   | ["usage", position, result, t] =>
     return toString (Handler.discards (← position.toNat?) (← parseTerm t)) == result
   | ["subst", body, arg, got] =>
@@ -136,6 +173,14 @@ private def compareCase (fields : List String) : Option Bool := do
     return agree (Rows.copy (← row input) src dst) (← row got)
   | ["overlay", l, r, got] =>
     return agree (Rows.overlay (← row l) (← row r)) (← row got)
+  | ["transfer", l, r, src, dst, got] =>
+    let labels := fun (s : String) => s.toList.map String.singleton
+    let moves := (labels src).zip (labels dst)
+    return agree (Rows.transfer (← row l) (← row r) moves) (← row got)
+  | ["map-read", patch, key, got] =>
+    let m := Rows.overlay (← row "a:0,b:1,c:2") (← row patch)
+    let value := Rows.probe m key some (fun _ => Rows.lookup "c" m)
+    return value == some (.lit (← got.toNat?))
   | ["covered", result, tags] =>
     let arms ← tags.toList.mapM fun c => match c with
       | '0' => some (some 0)
@@ -149,6 +194,21 @@ private def compareCase (fields : List String) : Option Bool := do
   | ["stride", input, got] => return stride (← digits input) == (← got.toNat?)
   | ["fold", input, got] =>
     return (← digits input).foldr (fun x acc => x + 10 * acc) 0 == (← got.toNat?)
+  | ["text-eq", left, right, got] =>
+    return got == (if Lists.textEq left.toList right.toList then "True" else "False")
+  | ["list-eq", left, right, got] =>
+    let same ← Lists.guarded (fun x y => some (x == y)) (← digits left) (← digits right)
+    return got == (if same then "True" else "False")
+  | ["scan", bits, input, count, got, lengths] =>
+    let n ← bits.toNat?
+    guard (n < 16)
+    let plan : Lists.Plan := ⟨n.testBit 0, n.testBit 1, n.testBit 2, n.testBit 3⟩
+    let xs ← digits input
+    let ys := List.replicate (← count.toNat?) 0
+    let cmp : Nat → Nat → Option Bool := fun x _ => if x == 2 then none else some (x == 1)
+    let r := Lists.scan plan cmp xs ys
+    let pass := Lists.scan plan (fun _ _ => some true) xs ys
+    return (r.map toString).getD "none" == got && pass.map toString == some lengths
   | ["pairs", mode, input, count, got] =>
     let cmp : Nat → Nat → Option Bool := fun x _ => if x == 2 then none else some (x == 1)
     let xs ← digits input
@@ -160,6 +220,22 @@ private def compareCase (fields : List String) : Option Bool := do
       | "guarded" => some (Lists.guarded cmp xs ys)
       | _ => none
     return (r.map toString).getD "none" == got
+  | ["conversion", x, y, v, answer, ok] =>
+    let sum := Arithmetic.add (← x.toNat?) (← y.toNat?)
+    let same ← Lists.guarded (fun a b => some (a == b)) [sum] [← v.toNat?]
+    let goal := Term.eq .nat (.lit (if same then 1 else 0)) (.lit (← answer.toNat?))
+    return toString (check 8 64 empty .refl goal) == ok
+  | ["integer", name, count, hole, got] =>
+    let op : Arithmetic.Operation ← match name with
+      | "+" => some .add
+      | "-" => some .subtract
+      | "*" => some .multiply
+      | "#nat.quotient" => some .quotient
+      | _ => none
+    let neutral ← hole.toNat?
+    let args := (List.range (← count.toNat?)).map fun i =>
+      if i == neutral then none else some (7-i)
+    return ((Arithmetic.literal op args).map toString).getD "none" == got
   | ["arith", op, a, b, got] =>
     let x ← a.toNat?
     let y ← b.toNat?

@@ -49,12 +49,22 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   [conversion test](Naktam/Conversion.lean) compares the actual residuals
   after at most `fuel` complete developments. Running out of fuel is not an
   equality rule. `depth` separately bounds bidirectional checking.
+  `Converts.after_steps` preserves and reflects conversion when each endpoint
+  takes modeled reduction steps. It does not establish that a Rust compact
+  shortcut implements such steps.
 - **Typing.** [Beta inversion](Naktam/Beta.lean) handles a lambda checked by
   conversion. [Preservation and regularity](Naktam/Soundness.lean) show that
   every modeled reduction preserves typing and, in a well-formed context,
   every assigned type is either the internal classifier or itself has a sort.
   Application requires a formed range before substitution. The checker
   constructs derivations on success; Lean erases those proofs at execution.
+- **Ordered proof libraries.** [Batch](Naktam/Batch.lean) checks each signed
+  interface in a context of opaque earlier declarations and each body with
+  earlier implementations substituted transparently. `Batch.sound` proves
+  the resulting context is well formed and the closing substitution is typed.
+  `Batch.client` shows a checked client's term and dependent type stay in
+  the typing relation after substituting all implementations. The model uses
+  ordered slots, not a Rust name table or the full bootstrap environment.
 - **Universes.** [Sort inversion](Naktam/Universe.lean) excludes a type for
   `#Kind`. `no_resize` applies even to expressions convertible to `Type`.
   `small_product` excludes such ranges and allows such domains in small
@@ -78,10 +88,14 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   In the pure call-by-name semantics, `erase_observation` proves that the
   original and erased terms evaluate to exactly the same natural literals,
   in both directions. Transport evaluates its payload, not the witness.
+  `stripTransport_observation` proves the same equivalence for the narrower
+  export step, which removes transport but retains annotations and types.
   For a wrapper whose erasure projects the final argument, `Payload.partial_apply`
   proves that supplying a prefix leaves the remaining projection without
   evaluating those arguments. `Payload.observation` proves the saturated call
-  has exactly the payload's literal results. `Handler.partial_apply` proves
+  has exactly the payload's literal results. `Host.partial_apply` shows that
+  splitting a host call preserves explicit operand selection, not that an
+  arbitrary implicit parameter can be erased. `Handler.partial_apply` proves
   that after supplying the preceding fields, substituting any two values
   for an unused argument gives identical bodies, even in a closure with
   captured variables. `Handler.observation` therefore permits replacing an
@@ -102,7 +116,8 @@ constructors or reduction rules in `HasType`.
 | [Nested index proofs](Naktam/Inductive.lean) | `Indexed.select_payload` proves that passing cancelled index equalities through nested splits preserves the leaf payload at any depth and positive literal step size. | A separate indexed spine model, not a proof of the Rust matrix compiler or general index inversion. |
 | [Descendant history](Naktam/History.lean) | `history_read` and `Dependent.history_read` prove that a table built by `eliminate` with suffix-closed keys returns the descendant's own result at every requested path that matched. `compileTypes_select` relates the two suspended arguments of `push` to list lookup. `selectType_history` relates the nested Nat selector to integer slots for matched paths. The dependent version compares both the selected node and its result at that node's type. `ProofHistory.induction` shows how to combine the finitely many child tables under a proposition-valued continuation without extracting data from a proof. | The value model has no explicit family indices. Not a proof of Rust's path discovery, record or selector encoding, or matrix specialization. |
 | [Lists](Naktam/Lists.lean) | Expansion of a well-typed list is a valid constructor tree. The derived fold agrees with `foldr` for every step and base. `loop_of_contract` proves zipped comparison agrees with any worker satisfying the [four modeled equations](../crates/verify/src/pairs-steps.nk). `length_of_contract` justifies comparing lengths whenever the callback always succeeds. `guarded_correct` covers the wrapper including stuck results. | Does not verify Rust contract validation, runtime allocation, sharing or callback effects. |
-| [Rows](Naktam/Rows.lean) | Field-by-field typing and absence are preserved by selection with renaming and right-biased overlay. Projection returns a typed value and a field cannot hide `Type` behind conversion. | Finite association lists observed by lookup, not symbolic rows, key ordering, maps, thunks or host inputs. |
+| [Rows](Naktam/Rows.lean) | Field-by-field typing and absence are preserved by paired transfers. A complete identity schedule agrees with right-biased overlay by lookup. Projection returns a typed value and a field cannot hide `Type` behind conversion. | Finite association lists observed by lookup, not symbolic rows, key ordering, thunks or host inputs. |
+| [Map reads](Naktam/Rows.lean) | For an exact manifest, a patch confined to existing keys preserves the manifest. The static probe returns the promised value; the dynamic probe agrees with lookup. | No proof that host inputs match the manifest. Execution fixtures compare symbolic input identities for hits, misses and swaps. |
 
 ## Trust and correspondence
 
@@ -124,7 +139,18 @@ dedicated opcodes. Other globals must be resolved against the modeled signature.
 An unsupported extension fails projection, not replay. The theorem concerns
 typed opcodes in Lean, **not** the Rust traversal or textual tokenization.
 
-The [Rust test](../crates/verify/src/kernel/crosscheck.rs) runs the actual
+The [Rust test](../crates/verify/src/kernel/crosscheck.rs) also submits
+single closed declarations directly to `naktam-kernel` with only `Type`
+and `Nat` in the seed. Lean checks the enclosed dependent reflexivity
+judgments, not the surrounding declaration stream. Signed batches similarly
+compare `recheck_sealed` on closed natural equalities with the Lean proof
+judgment, including unequal endpoints and non-proof bodies. Multi-definition
+fixtures project earlier names to slots, with forward and self references
+outside the current context. They test all binder modes, false proofs,
+non-predicate data and clients of actually sealed definitions. `Batch.replay`
+models this ordered logical fragment, not duplicate-name detection or Rust's
+in-memory publication protocol. The other fixtures use the same replay
+implementation with a full bootstrap environment. The test runs the actual
 kernel on closed judgments, including the elaborated `cast`, `transport` and
 `rewrite` definitions and malformed variants of core terms. It converts
 binder identities to de Bruijn slots, flattens curried applications into
@@ -137,7 +163,7 @@ types, interrupted lambda prefixes and the projected equality wrappers.
 It also compares open substitutions with colliding IDs, equality
 proofs (explicit terms in Rust, expanded evidence in Lean), symbolic pattern
 selection including overlapping and unmatched operands, arithmetic including
-multi-word integers, row lookups and flat `Nat` coverage. For open arithmetic
+multi-word integers, row lookups and flat `Nat` coverage. Transfer fixtures include swapped labels, collisions, absent keys and unequal schedule lengths. For open arithmetic
 it compares one replay step before further normalization, including stuck
 applications, with `NatSucc x` and `x + 1` encoded alike. For a binary tree with
 an intervening `Nat` payload, Lean reconstructs both private family signatures
@@ -151,16 +177,49 @@ proof itself.
 For all five forward and inverse equality wrappers, Lean type-checks the
 projected body and compares its erasure with the projection specified by
 the Rust layout. The fixtures also try one fewer and one more erased argument.
+For accepted judgments containing transport, Lean compares `stripTransport`
+with the actual exported Rust tree, including nested transports and a
+function-valued payload. Usage bits are compared against the original tree.
+For every nonempty prefix of an assumed telescope, Lean selects explicit
+positions from the original modes and compares them with replay's mask.
+`Host.operand_count` relates the selected length to counting explicit slots.
+The ABI fixtures compare the Rust registry check on each executable layout
+and on every single-slot erasure flip against that count.
+The frozen-boundary fixtures also vary explicit, implicit and evidence
+domains and independently corrupt transport endpoints, witnesses and
+payloads. Malformed arities have no corresponding Lean opcode and are
+tested directly in the standalone Rust kernel.
 
-Arithmetic cases exercise the Rust dispatcher as well as
-compact operations, with an additional unoptimized recursor comparison for
+`Arithmetic.loop_rec` relates a left fold over the predecessors to `Nat.rec`.
+`Lists.loop_rec` relates a reverse traversal rebuilding the suffix to `List.rec`.
+The [CLI test](../crates/cli/tests/core.rs) appends actual evaluator results
+for compact and ordinary two-constructor types after checking they agree.
+Lean checks the predecessor, suffix and iterator results independently.
+
+`Arithmetic.literal_correct` proves the shared literal dispatch model agrees
+with all four recursive workers. Fixtures include partial and excess calls,
+neutral operands, and an opaque proof. Arithmetic cases exercise conversion
+and execution, with an additional unoptimized recursor comparison for
 small inputs. List cases exercise a position-sensitive derived fold, the
 comparison worker with both variable and constant tests, the separate
-`sameLength` shortcut and the guarded wrapper.
+`sameLength` shortcut and the guarded wrapper. The loop and length theorems
+are parameterized by all four terminal results. The cross-check also tests
+all 16 tables through the shared list dispatcher against `Lists.scan`,
+including a mismatch before or after a stuck element. Actual evaluator
+results for empty, mismatched and equal lists are compared to `Lists.guarded`.
+`Lists.textEq_correct` proves mutual prefix testing characterizes equality
+of character lists. Plain text fixtures compare nested `List (Option Text)`
+execution and direct conversion, including proper prefixes and distinct
+Unicode sequences. They do not model contextual store references.
 The exporter runs each comparison with and without the shortcut on prefixes
 containing success, failure and stuck tests. For a stuck result it checks
 that ordinary elimination blocks on the unknown head and the compact path
 retains the worker application.
+For mixed conversion goals Rust checks reflexivity with arithmetic and list
+shortcuts independently enabled and disabled. Lean computes the projected
+endpoints via addition and guarded list comparison, then checks reflexivity
+at `Nat`. The fixtures cover false as well as true judgments, not the Rust
+unfolding strategy or its budget.
 The `stride` cases also check real Rust lowering of overlapping list patterns
 and a recursive call three tails down against direct Lean equations. The
 exporter requires a checked `recList` body without a self-reference or residual

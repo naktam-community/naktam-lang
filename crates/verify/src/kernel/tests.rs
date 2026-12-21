@@ -103,12 +103,7 @@ fn comparison_and_interpolation_require_typed_applications() {
         "main = True",
         call(
             "#cmp.list",
-            [
-                c("Nat"),
-                c("#cmp.text").app(c("#cmp.hasPrefix")),
-                List(vec![]),
-                List(vec![]),
-            ],
+            [c("Nat"), c("#cmp.text"), List(vec![]), List(vec![])],
         ),
         "expected Nat",
     );
@@ -141,18 +136,12 @@ fn comparison_and_interpolation_require_typed_applications() {
 }
 
 #[test]
-fn text_comparison_uses_the_checked_body_and_supplied_prefix_test() {
+fn text_comparison_uses_the_checked_body_and_plain_prefix_observation() {
     let mut env = Checker::default();
     env.prelude();
-    let compare = |prefix| call("#cmp.text", [prefix, Text("a".into()), Text("ab".into())]);
-    let different = compare(c("#cmp.hasPrefix"));
+    let different = call("#cmp.text", [Text("a".into()), Text("ab".into())]);
+    assert!(env.defs["#cmp.text"].references_global("#cmp.hasPrefix"));
     assert_eq!(env.nf(&different), c("False"));
-    let always = Lam(
-        env.id(),
-        "x".into(),
-        Box::new(Lam(env.id(), "y".into(), Box::new(c("True")))),
-    );
-    assert_eq!(env.nf(&compare(always)), c("True"));
     env.defs.remove("#cmp.text").unwrap();
     assert_eq!(env.nf(&different), different);
 }
@@ -172,8 +161,8 @@ fn length_specialization_preserves_open_spines_and_partial_applications() {
     use naktam_core::compact::{CONS, SAME_LENGTH};
     let mut env = Checker::default();
     env.prelude();
-    let mut ordinary = env.kernel().env;
-    ordinary.compact_pairs = false;
+    let mut ordinary = env.kernel().into_environment();
+    ordinary.list_operations.clear();
     let xs = Local(env.id(), "xs".into());
     let ys = Local(env.id(), "ys".into());
     let cons = |tail| call(CONS, [c("Bool"), c("True"), tail]);
@@ -396,21 +385,27 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
 fn opaque_interfaces_reserve_their_own_binder_identities() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut k = prelude.kernel();
-    let sig = |i| {
-        Pi(
+    let program = bundled("op : (x : Nat) -> x === x\nop = x => Refl").unwrap();
+    let mut core = prelude.propose_library(&program).unwrap();
+    let id = prelude.fresh.get() + 100;
+    for i in [id, Id::MAX] {
+        let x = Local(i, "x".into());
+        let ty = Pi(
             Mode::Explicit,
             i,
             "x".into(),
             Box::new(c("Nat")),
-            Box::new(c("Nat")),
-        )
-    };
-    let id = k.env.fresh.get() + 100;
-    k.opaque("op", &sig(id)).unwrap();
-    assert!(k.env.id() > id);
-    assert!(k.opaque("bad", &sig(Id::MAX)).is_err());
-    assert!(!k.env.globals.contains_key("bad"));
+            Box::new(call("=", [c("Nat"), x.clone(), x])),
+        );
+        core.signatures.insert("op".into(), ty.clone());
+        core.globals.get_mut("op").unwrap().ty = ty;
+        let result = prelude.kernel().recheck_sealed(&core.submission(&program));
+        if i == id {
+            assert!(result.unwrap().fresh > i);
+        } else {
+            assert!(result.is_err());
+        }
+    }
 }
 
 #[test]
@@ -505,6 +500,37 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
 }
 
 #[test]
+fn record_schedule_must_match_the_patch_even_when_the_result_schema_is_unchanged() {
+    for op in ["overlay", "override", "merge"] {
+        let left = if op == "merge" {
+            "{}"
+        } else {
+            "{ a = 1, b = 2 }"
+        };
+        let src = format!("main = {op} {left} {{ a = 3, b = 4 }}");
+        for keys in [
+            vec!["a"],
+            vec!["b", "a"],
+            vec!["a", "b", "b"],
+            vec!["a", "c"],
+        ] {
+            reject(
+                &src,
+                |core| {
+                    let App(_, args) = core.defs.get_mut("main").unwrap() else {
+                        panic!()
+                    };
+                    let schedule = args.len() - 2;
+                    assert!(matches!(args[schedule], List(_)));
+                    args[schedule] = List(keys.iter().map(|k| Text((*k).into())).collect());
+                },
+                "cannot establish evidence",
+            );
+        }
+    }
+}
+
+#[test]
 fn record_policy_requires_actual_patch_evidence_before_overlay() {
     for (src, policy, label, ty) in [
         (
@@ -563,58 +589,56 @@ fn record_policy_requires_actual_patch_evidence_before_overlay() {
 
 #[test]
 fn map_replay_checks_keys_element_types_and_the_entire_patch() {
-    fn args<'a>(core: &'a mut Checker, op: &str) -> &'a mut [Term] {
+    fn read(core: &mut Checker) -> (&mut Term, &mut Vec<Term>) {
         let Lam(_, _, body) = core.defs.get_mut("f").unwrap() else {
             panic!()
         };
         let App(head, args) = &mut **body else {
             panic!()
         };
-        assert_eq!(**head, c(op));
-        args
+        (&mut **head, args)
     }
-    fn probe<'a>(core: &'a mut Checker, adapter: &str) -> &'a mut [Term] {
-        let Some(App(head, inputs)) = args(core, adapter).last_mut() else {
+    fn probe(core: &mut Checker) -> &mut [Term] {
+        let (Ann(body, _), _) = read(core) else {
             panic!()
         };
+        let mut t = &mut **body;
+        while let Lam(_, _, next) = t {
+            t = next;
+        }
+        let App(head, inputs) = t else { panic!() };
         assert_eq!(**head, c("#map.probe"));
         inputs
     }
     let get = r#"f : Packages ["cc"] -> Drv
 f = p => p.cc"#;
+    // Keep the valid membership proof but change the key at the call,
+    // and independently alter the checked template's own probe.
+    reject(get, |core| read(core).1[2] = Text("ld".into()), "expected");
+    reject(get, |core| probe(core)[3] = Text("ld".into()), "expected");
     reject(
         get,
-        |core| {
-            args(core, "#map.get")[1] =
-                call("Member", [Text("ld".into()), List(vec![Text("cc".into())])]);
-            probe(core, "#map.get")[3] = Text("ld".into());
-        },
-        "expected",
-    );
-    // Keep the valid membership proof but attach it to a different probe.
-    reject(
-        get,
-        |core| probe(core, "#map.get")[3] = Text("ld".into()),
-        "Member",
+        |core| probe(core)[1] = List(vec![Text("ld".into())]),
+        "expected KnownMap",
     );
     reject(
         get,
         |core| {
-            // Supply a matching proof for the forged manifest. The map
-            // operand itself must still have that manifest.
-            args(core, "#map.get")[2] = call("#list.here", [Text("ld".into()), List(vec![])]);
-            args(core, "#map.get")[1] =
-                call("Member", [Text("ld".into()), List(vec![Text("ld".into())])]);
-            let args = probe(core, "#map.get");
-            args[1] = List(vec![Text("ld".into())]);
-            args[3] = Text("ld".into());
+            // A correctly specialized template and proof for a forged manifest
+            // cannot accept a map with a different manifest.
+            let keys = List(vec![Text("ld".into())]);
+            let (head, args) = read(core);
+            *head = c("#map.get");
+            args[2] = Text("ld".into());
+            args[3] = call("#list.here", [Text("ld".into()), List(vec![])]);
+            args.insert(0, keys);
         },
         "expected KnownMap",
     );
     reject(
         r#"f : Packages ["cc"] -> Option Drv
 f = p => p["cc"]"#,
-        |core| probe(core, "#map.lookup")[0] = c("Nat"),
+        |core| probe(core)[0] = c("Nat"),
         "expected KnownMap",
     );
     let replace = r#"f : Packages ["cc"] -> Packages ["cc"]
@@ -623,7 +647,7 @@ f = p => override p { cc = p.cc }"#;
         reject(
             replace,
             |core| {
-                let args = args(core, "#map.replace");
+                let args = read(core).1;
                 args[2] = Row(Fields::from([(key.into(), ty)]));
             },
             "expected",
@@ -632,7 +656,7 @@ f = p => override p { cc = p.cc }"#;
     reject(
         replace,
         |core| {
-            args(core, "#map.replace")[6] = Record(Fields::from([("cc".into(), Nat(1u8.into()))]));
+            read(core).1[6] = Record(Fields::from([("cc".into(), Nat(1u8.into()))]));
         },
         "expected Drv",
     );
@@ -710,8 +734,8 @@ fn requires_lemmas(src: &str, names: &[&str]) {
     prelude.kernel().recheck(&core.submission(&p)).unwrap();
     for &name in names {
         let mut kernel = prelude.kernel();
-        assert!(!kernel.env.defs.contains_key(name));
-        kernel.env.globals.remove(name).unwrap();
+        assert!(!kernel.environment().defs.contains_key(name));
+        kernel.environment().globals.remove(name).unwrap();
         let d = kernel.recheck(&core.submission(&p)).expect_err(name);
         assert!(d.message.contains(name), "{name}: {d:?}");
     }
@@ -1082,7 +1106,12 @@ fn only_bootstrap_can_supply_payload_layouts() {
     core.erased_prefixes.clear();
     core.erased_prefixes.insert("pick".into(), 1);
     core.erased_prefixes.insert("cast".into(), 0);
+    core.host_layouts.clear();
+    core.host_layouts.insert("pick".into(), vec![false, true]);
+    core.list_operations.clear();
     let result = base.kernel().recheck(&core.submission(&program)).unwrap();
+    assert_eq!(result.list_operations, base.list_operations);
+    assert_eq!(result.host_layouts, base.host_layouts);
     assert_eq!(result.erased_prefixes, base.erased_prefixes);
     assert_eq!(result.erased_prefixes.len(), 5);
     for (name, n) in [
@@ -1161,8 +1190,11 @@ fn field_copy_uses_the_source_type_and_the_destination_label() {
         let output = |x: Option<Term>| x.into_iter().map(|v| ("new".into(), v)).collect();
         let term = copy(source, "new");
         let inferred = kernel.infer(&term).unwrap();
-        assert_eq!(kernel.env.nf(&inferred), call("Record", [Row(output(ty))]));
-        assert_eq!(kernel.env.nf(&term), Record(output(value)));
+        assert_eq!(
+            kernel.environment().nf(&inferred),
+            call("Record", [Row(output(ty))])
+        );
+        assert_eq!(kernel.environment().nf(&term), Record(output(value)));
     }
     for (source, target) in [("new", "new"), ("absent", "new"), ("old", "other")] {
         replace("main = { new = 7 }", copy(source, target), "expected");
@@ -1185,10 +1217,11 @@ fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
     let other = Text("other".into());
     assert_eq!(
         env.nf(&select(patch.clone(), other.clone())),
-        select(base, other)
+        env.nf(&select(base, other))
     );
-    let stuck = select(patch, unknown);
-    assert_eq!(env.nf(&stuck), stuck);
+    let stuck = env.nf(&select(patch, unknown.clone()));
+    assert_eq!(stuck.named().0, "#row.write");
+    assert!(stuck.any(&|t| t == &unknown));
     let keys = call("#row.schemaKeys", [stuck]);
     assert_eq!(env.nf(&keys), keys);
 }
@@ -1795,8 +1828,8 @@ fn replay_locals_and_let_values_are_scoped_even_on_failure() {
         Box::new(Lam(2, "y".into(), Box::new(c("True"))).app(Local(1, "x".into()))),
     );
     assert!(k.check(&bad, &arrow(c("Nat"), c("Nat"))).is_err());
-    assert!(k.locals.is_empty());
-    assert!(k.env.let_values.is_empty());
+    assert!(k.locals_empty());
+    assert!(k.environment().let_values.is_empty());
 }
 
 #[test]
@@ -1812,7 +1845,7 @@ fn substitution_requires_the_payload_at_the_witness_carrier() {
     let goal = eq("Nat", xs.clone());
     let (_, h) = k.bind("h", &goal);
     let (_, other) = k.bind("other", &eq("Bool", List(vec![])));
-    let id = k.env.id();
+    let id = k.environment().id();
     let motive = Lam(
         id,
         String::new(),
@@ -1838,7 +1871,7 @@ fn large_carrier_substitutions_follow_the_supplied_direction() {
     let (_, xy) = k.bind("xy", &eq(&x, &y));
     let (_, yx) = k.bind("yx", &eq(&y, &x));
     for (a, b, h) in [(&x, &y, xy), (&y, &x, yx)] {
-        let id = k.env.id();
+        let id = k.environment().id();
         let motive = Lam(
             id,
             String::new(),

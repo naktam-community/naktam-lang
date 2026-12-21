@@ -2,6 +2,15 @@
    nonzero argument is represented by the premise on the theorems. -/
 namespace Naktam.Arithmetic
 
+/-- The compact loop visits predecessors in increasing order. Ignoring
+    the predecessor specializes this result to iteration. -/
+theorem loop_rec (step : Nat → α → α) (z : α) (n : Nat) :
+    (List.range n).foldl (fun acc i => step i acc) z =
+      Nat.rec (motive := fun _ => α) z step n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [List.range_succ, List.foldl_append, ih]; rfl
+
 def add (x : Nat) : Nat → Nat
   | 0 => x
   | y+1 => (add x y).succ
@@ -87,5 +96,30 @@ theorem compact_correct (x n left : Nat) :
   by_cases h : left + 1 = n
   · rw [ite_eq_left h, show left = n - 1 by omega, divide_correct x hp]
   · rw [ite_eq_right h, worker x left hp]; rfl
+
+inductive Operation where
+  | add | subtract | multiply | quotient
+
+/-- `none` as an operand is neutral, not a zero. Only the quotient proof
+    slot may be skipped. Partial calls do not compute a literal. -/
+def literal : Operation → List (Option Nat) → Option Nat
+  | .add, [some x, some y] => some (x+y)
+  | .subtract, [some x, some y] => some (if x > y then x-y else 0)
+  | .multiply, [some x, some y] => some (x*y)
+  | .quotient, [some x, some n, _, some k] => compact x n k
+  | _, _ => none
+
+def recursive : Operation → List (Option Nat) → Option Nat
+  | .add, [some x, some y] => some (add x y)
+  | .subtract, [some x, some y] => some (subtract x y)
+  | .multiply, [some x, some y] => some (multiply x y)
+  | .quotient, [some x, some n, _, some k] =>
+    if n = 0 then none else some (quotient x n k)
+  | _, _ => none
+
+theorem literal_correct (op : Operation) (args : List (Option Nat)) :
+    literal op args = recursive op args := by
+  unfold literal recursive
+  split <;> simp_all [add_correct, subtract_correct, multiply_correct, compact_correct]
 
 end Naktam.Arithmetic

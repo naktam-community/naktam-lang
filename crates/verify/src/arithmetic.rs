@@ -1,10 +1,10 @@
 //! Check integer definitions and rewrite laws with the shortcuts disabled.
 use super::*;
 use anyhow::{Context, Result as Checked, ensure};
-use naktam_core::compact::{QUOTIENT, SUCC, calculate, quotient};
+use naktam_core::compact::{Integer, QUOTIENT};
 use naktam_elab::resolve::Resolver;
+use naktam_kernel::Steps;
 use num_bigint::BigUint;
-use std::borrow::Cow;
 
 fn resolve(source: &str) -> Checked<naktam_syntax::File> {
     let mut file = naktam_syntax::parse(source)?;
@@ -54,10 +54,10 @@ impl Law {
         let ("=", [carrier, lhs, rhs]) = body.named() else {
             return None;
         };
-        let (op @ ("+" | "-" | "*"), [x, y]) = lhs.named() else {
+        let (op, [x, y]) = lhs.named() else {
             return None;
         };
-        if **domain != c("Nat") || carrier != domain.as_ref() {
+        if Integer::named(op)?.arity() != 2 || **domain != c("Nat") || carrier != domain.as_ref() {
             return None;
         }
         let atom = |t: &Term| match t {
@@ -97,112 +97,20 @@ impl Law {
     }
 }
 
-// Only the fixed bootstrap contracts can supply computational steps. No
-// pattern trees, proof search, or propositional rewrites enter conversion.
-pub(super) struct Steps {
-    binary: BTreeMap<String, Vec<Step>>,
-}
-struct Step {
-    inputs: [Input; 2],
-    result: Term,
-}
-
-#[derive(Clone, Copy)]
-enum Input {
-    Any(Id),
-    Zero,
-    Succ(Id),
-}
-impl Input {
-    fn read(t: &Term, variables: &mut BTreeSet<Id>) -> Checked<Self> {
-        let (i, input) = match t {
-            Local(i, _) => (i, Self::Any(*i)),
-            Nat(n) if *n == BigUint::default() => return Ok(Self::Zero),
-            _ if let (SUCC, [Local(i, _)]) = t.named() => (i, Self::Succ(*i)),
-            _ => anyhow::bail!("invalid constructor input {t}"),
-        };
-        ensure!(variables.insert(*i), "repeated parameter: {t}");
-        Ok(input)
+fn check_steps(env: &Checker, contracts: &Program) -> Checked<Steps> {
+    ensure!(!env.compact_enabled(), "arithmetic already enabled");
+    env.check_layouts(
+        &resolve(include_str!("integer-layouts.nk"))?,
+        &Integer::ALL.map(Integer::name),
+    )?;
+    let verified = env.checked_library(contracts).context("invalid equation")?;
+    let mut equations = Vec::new();
+    for (name, ty) in &verified.signatures {
+        let (params, goal) = inductive::peel(ty.clone());
+        let (lhs, rhs) = verified.computation(name, &goal, "Nat")?;
+        equations.push((name.clone(), params.len(), lhs.clone(), rhs.clone()));
     }
-
-    fn bind<'a>(&self, env: &impl Normalize, t: &'a Term) -> Option<(Id, Cow<'a, Term>)> {
-        match self {
-            Self::Any(i) => Some((*i, Cow::Borrowed(t))),
-            // Zero binds nothing. ID zero never occurs in a checked RHS.
-            Self::Zero if matches!(t, Nat(n) if *n == BigUint::default()) => {
-                Some((0, Cow::Borrowed(t)))
-            }
-            Self::Zero => None,
-            Self::Succ(i) => {
-                let (SUCC, args) = env.constructor(t, None)? else {
-                    return None;
-                };
-                let pred = match args {
-                    Cow::Borrowed([x]) => Cow::Borrowed(x),
-                    Cow::Owned(mut xs) if xs.len() == 1 => Cow::Owned(xs.pop()?),
-                    _ => return None,
-                };
-                Some((*i, pred))
-            }
-        }
-    }
-}
-
-impl Steps {
-    fn check(env: &Checker, contracts: &Program) -> Checked<Self> {
-        ensure!(!env.compact_enabled(), "arithmetic already enabled");
-        let verified = env.checked_library(contracts).context("invalid equation")?;
-        let mut binary: BTreeMap<String, Vec<Step>> = BTreeMap::new();
-        for (name, ty) in &verified.signatures {
-            let (params, goal) = inductive::peel(ty.clone());
-            let (lhs, rhs) = verified.computation(name, &goal, "Nat")?;
-            let (op, args) = lhs.named();
-            let mut variables = BTreeSet::new();
-            let inputs = args
-                .iter()
-                .map(|t| Input::read(t, &mut variables))
-                .collect::<Checked<Vec<_>>>()?;
-            let inputs = match (op, inputs.as_slice()) {
-                ("+" | "-" | "*", [x, y]) => [*x, *y],
-                (QUOTIENT, [x, Input::Any(_), Input::Any(_), y]) => [*x, *y],
-                _ => anyhow::bail!("invalid equation head: {name}"),
-            };
-            ensure!(
-                variables.len() == params.len()
-                    && !rhs.any(&|t| match t {
-                        Local(i, _) => !variables.contains(i),
-                        Const(n) => !matches!(n.as_str(), "+" | "-" | "*" | SUCC | QUOTIENT),
-                        Nat(_) | App(..) => false,
-                        _ => true,
-                    }),
-                "invalid template: {name}"
-            );
-            binary.entry(op.into()).or_default().push(Step {
-                inputs,
-                result: rhs.clone(),
-            });
-        }
-        // Flat linear inputs: the four constructor pairs exhaust all cases.
-        // The quotient splits on dividend and countdown, not divisor or proof.
-        for op in ["+", "-", "*", QUOTIENT] {
-            let cases = binary.get(op).context("missing constructor equations")?;
-            let values = [Nat(0u8.into()), Nat(1u8.into())];
-            for x in &values {
-                for y in &values {
-                    let count = cases
-                        .iter()
-                        .filter(|s| {
-                            s.inputs[0].bind(env, x).is_some() && s.inputs[1].bind(env, y).is_some()
-                        })
-                        .count();
-                    ensure!(count == 1, "missing or overlapping equation for {op}");
-                }
-            }
-        }
-        // Countdowns are checked for the literal bridge only.
-        binary.remove(QUOTIENT);
-        Ok(Self { binary })
-    }
+    Steps::compile(env, equations)
 }
 
 impl Checker {
@@ -217,31 +125,23 @@ impl Checker {
     // variables, not a sample of machine integers. The other rewrites need
     // induction. Compile only their rechecked statements, never user equations.
     fn enable_arithmetic(&mut self, laws: &Program) -> Checked<()> {
-        self.check_layouts(
-            &resolve(include_str!("integer-layouts.nk"))?,
-            &["+", "-", "*", QUOTIENT],
-        )?;
-        let steps = Steps::check(self, &program(STEPS)?)?;
-        let checked = self.checked_library(laws)?;
-        // Validate every alias before modifying the environment. Only
-        // the signatures of checked proofs, never their bodies, escape.
-        let mut interface = self.kernel();
+        let steps = check_steps(self, &program(STEPS)?)?;
+        let batch = self.sealed_batch(laws)?;
+        // Only a closed Nat equation is eligible for the private alias.
         let mut rules = vec![];
         let mut aliases = vec![];
-        for item in &laws.items {
-            if let ItemKind::Def(name, _) = &item.kind {
-                let ty = &checked.globals[name].ty;
-                let rule = Law::read(name, ty)
-                    .ok_or_else(|| anyhow::anyhow!("invalid law `{name}`: {ty}"))?;
-                ensure!(
-                    interface.opaque(&rule.theorem, ty)? == c("Prop"),
-                    "not a theorem"
-                );
-                aliases.push((rule.theorem.clone(), ty.clone()));
-                rules.push(rule);
-            }
+        for export in batch.exports {
+            let (name, ty) = (export.name, export.ty);
+            let rule = Law::read(&name, &ty)
+                .ok_or_else(|| anyhow::anyhow!("invalid law `{name}`: {ty}"))?;
+            ensure!(
+                export.theorem && !self.globals.contains_key(&rule.theorem),
+                "invalid law alias `{name}`"
+            );
+            aliases.push((rule.theorem.clone(), ty));
+            rules.push(rule);
         }
-        self.fresh.set(checked.fresh.get());
+        self.fresh.set(batch.fresh);
         for (name, ty) in aliases {
             self.install(&name, ty, None, Role::Theorem);
         }
@@ -365,76 +265,10 @@ impl Checker {
             .find_map(|law| Some(law.apply(op, x, y)?.1))
     }
 }
-impl<T: Normalize> Integers for T {}
-pub(super) trait Integers: Normalize {
-    // The same constructor equations checked above, keeping the recursive
-    // result named rather than exposing the entire recursor in an open index.
-    fn constructor_step(&self, op: &str, x: &Term, y: &Term) -> Option<Term> {
-        // Simultaneous substitution: the contract and the caller can use
-        // the very same IDs. Never descend into a substituted operand.
-        fn instantiate(t: &Term, args: &[(Id, Cow<'_, Term>); 2]) -> Term {
-            if let Local(i, _) = t {
-                return args
-                    .iter()
-                    .find(|(j, _)| i == j)
-                    .expect("checked input variable")
-                    .1
-                    .as_ref()
-                    .clone();
-            }
-            t.map_children(|child| instantiate(child, args))
-        }
-        self.steps
-            .as_ref()?
-            .binary
-            .get(op)?
-            .iter()
-            .find_map(|step| {
-                let args = [step.inputs[0].bind(self, x)?, step.inputs[1].bind(self, y)?];
-                Some(instantiate(&step.result, &args))
-            })
-    }
-
-    // Keep a neutral application compact when unfolding would expand a
-    // literal offset, factor or dividend.
-    fn integer(&self, op: &str, args: &[Term]) -> Option<Term> {
-        self.compact_enabled().then_some(())?;
-        if op == QUOTIENT {
-            if let [Nat(x), Nat(n), _, Nat(left)] = args
-                && let Some(result) = quotient(x, n, left)
-            {
-                return Some(Nat(result));
-            }
-            return Some(call(op, args.iter().cloned()));
-        }
-        let [x, y] = args else { return None };
-        if !matches!(op, "+" | "-" | "*") {
-            return None;
-        }
-        if let (Nat(a), Nat(b)) = (x, y) {
-            return Some(Nat(calculate(op, a, b)?));
-        }
-        let neutral = || call(op, [x.clone(), y.clone()]);
-        match (op, y) {
-            ("+", Nat(b)) if *b != BigUint::default() => Some(neutral()),
-            ("*", Nat(b)) if b > &1u8.into() => Some(neutral()),
-            _ => None,
-        }
-    }
-
-    // Inversion, coverage and constructor views must not assume anything
-    // about addition while the definitions and proofs are being checked.
-    fn offset<'a>(&self, t: &'a Term) -> Option<(&'a Term, &'a BigUint)> {
-        match t.named() {
-            ("+", [x, Nat(k)]) if self.compact_enabled() => Some((x, k)),
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use naktam_core::compact::SUCC;
 
     const LAWS: &str = include_str!("natural-laws.nk");
 
@@ -446,6 +280,26 @@ mod tests {
             .checked_library(&bundled(include_str!("data.nk")).unwrap())
             .unwrap();
         data.checked_library(&program(source).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn export_uses_only_the_replay_environments_arithmetic_contracts() {
+        let mut base = arithmetic(OPERATIONS);
+        let empty = program("").unwrap();
+        let mut staged = arithmetic(OPERATIONS);
+        staged.enable_arithmetic(&program(LAWS).unwrap()).unwrap();
+        // The same operation names and bodies exist in both environments.
+        // Even a valid contract in the proposal must not enable a shortcut.
+        let export = base.kernel().recheck(&staged.submission(&empty)).unwrap();
+        assert!(export.integers.is_empty());
+        base.enable_arithmetic(&program(LAWS).unwrap()).unwrap();
+        staged.steps = None;
+        let export = base.kernel().recheck(&staged.submission(&empty)).unwrap();
+        assert_eq!(export.integers.len(), Integer::ALL.len());
+        for op in Integer::ALL {
+            assert_eq!(export.integers[op.name()], op);
+            assert!(export.definitions[op.name()].references_global("recNat"));
+        }
     }
 
     #[test]
@@ -463,7 +317,7 @@ mod tests {
             let p = program(source).unwrap();
             // Each variant is valid as an ordinary library, not as computation.
             env.checked_library(&p).unwrap();
-            assert!(Steps::check(&env, &p).is_err());
+            assert!(check_steps(&env, &p).is_err());
         }
         assert!(!env.compact_enabled());
     }
@@ -474,14 +328,8 @@ mod tests {
         // A convertible but syntactically different RHS distinguishes the
         // compiled step from a hardcoded implementation of addition.
         let alternate = STEPS.replace("NatSucc (x + y)", "NatSucc ((x + y) + 0)");
-        let steps = Steps::check(&env, &program(&alternate).unwrap()).unwrap();
-        let (i, j) = steps.binary["+"]
-            .iter()
-            .find_map(|step| match step.inputs {
-                [Input::Any(i), Input::Succ(j)] => Some((i, j)),
-                _ => None,
-            })
-            .unwrap();
+        let steps = check_steps(&env, &program(&alternate).unwrap()).unwrap();
+        let (i, j) = steps.test_successor_binders("+").unwrap();
         let x = Local(j, "outer".into());
         let y = Local(i, "inner".into());
         env.steps = Some(steps.into());
@@ -489,7 +337,11 @@ mod tests {
             .kernel()
             .recheck_library(&env.submission(&program("").unwrap()))
             .unwrap();
-        let step = replay.constructor_step("+", &x, &c(SUCC).app(y.clone()));
+        let step =
+            replay
+                .integer("+")
+                .unwrap()
+                .constructor_step(&replay, &x, &c(SUCC).app(y.clone()));
         let sum = call("+", [x, y]);
         assert_eq!(step, Some(c(SUCC).app(call("+", [sum, Nat(0u8.into())]))));
         assert!(!replay.globals.contains_key("addSucc"));

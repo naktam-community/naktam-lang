@@ -107,6 +107,14 @@ impl Term {
     pub fn annotated(self, ty: Term) -> Term {
         Ann(Box::new(self), Box::new(ty))
     }
+    /// Recognize the saturated private rule for wrapper layouts and export.
+    /// Conversion additionally requires matching endpoints.
+    pub fn substitution_payload(&self) -> Option<&Self> {
+        match self.named() {
+            ("#subst", [_, _, _, _, _, _, payload]) => Some(payload),
+            _ => None,
+        }
+    }
     /// Move a replayed tree across the execution boundary without copying
     /// strings or literals. Fail closed even if replay missed a residual.
     pub fn into_code(self) -> Result<Code, &'static str> {
@@ -153,9 +161,12 @@ impl Term {
                 b.export_body(i, used)?.0,
             ),
             Lam(i, n, b) => {
+                // Erasure can expose a lambda. Only look ahead through
+                // consecutive binders in the admitted tree.
+                let consecutive = matches!(*b, Lam(..));
                 let (body, unused) = b.export_body(i, used)?;
                 let rest = match &*body {
-                    Lam(next, ..) => next.unused,
+                    Lam(next, ..) if consecutive => next.unused,
                     _ => 0,
                 };
                 let binder = Binder {
@@ -163,6 +174,14 @@ impl Term {
                     unused: u8::from(unused) | (rest << 1),
                 };
                 Lam(binder, n, body)
+            }
+            App(_, mut xs) if self.substitution_payload().is_some() => {
+                let payload = xs.pop().expect("saturated substitution");
+                // Check for residuals and count uses even in erased operands.
+                for operand in xs {
+                    operand.export(used)?;
+                }
+                payload.export(used)?
             }
             App(f, xs) => App(Box::new(f.export(used)?), terms(xs, used)?),
             Ann(x, a) => Ann(Box::new(x.export(used)?), Box::new(a.export(used)?)),
@@ -234,14 +253,6 @@ impl<P: Phase> Term<P> {
             (n, xs)
         } else {
             ("", xs)
-        }
-    }
-    /// Runtime projection only. Replay admits the private substitution rule
-    /// fully saturated; conversion additionally requires matching endpoints.
-    pub fn substitution_payload(&self) -> Option<&Self> {
-        match self.named() {
-            ("#subst", [_, _, _, _, _, _, payload]) => Some(payload),
-            _ => None,
         }
     }
     pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Self)) {
@@ -378,6 +389,19 @@ impl Term {
     }
 }
 impl<P: Phase> Term<P> {
+    fn selection(&self) -> Option<(&Self, &Self, &Self)> {
+        match self.named() {
+            ("#row.select", [s, src, dst]) => Some((s, src, dst)),
+            ("#row.write", [Row(base), s, List(src), List(dst)]) if base.is_empty() => {
+                let ([x], [y]) = (src.as_slice(), dst.as_slice()) else {
+                    return None;
+                };
+                Some((s, x, y))
+            }
+            _ => None,
+        }
+    }
+
     // Recover the public spelling for display, even with an unknown label.
     fn singleton(&self) -> Option<(Self, &Self)> {
         if let Row(fs) = self
@@ -386,15 +410,14 @@ impl<P: Phase> Term<P> {
             let (key, ty) = fs.first_key_value()?;
             return Some((Text(key.clone()), ty));
         }
-        if let ("#row.select", [Row(fs), Text(source), target]) = self.named() {
+        if let Some((Row(fs), Text(source), target)) = self.selection() {
             return Some((target.clone(), fs.get(source)?));
         }
         None
     }
     fn comparison(&self) -> Option<(&Self, &Self)> {
         match self.named() {
-            ("#cmp.nat" | "#cmp.bool", [x, y])
-            | ("#cmp.text", [_, x, y])
+            ("#cmp.nat" | "#cmp.bool" | "#cmp.text", [x, y])
             | ("#cmp.option" | "#cmp.list", [_, _, x, y]) => Some((x, y)),
             _ => None,
         }
@@ -446,19 +469,19 @@ impl<P: Phase> fmt::Display for Term<P> {
                     ("#row.union", [s, patch]) if let Some((k, a)) = patch.singleton() => {
                         return call("extend", [k, a.clone(), s.clone()]).fmt(f);
                     }
-                    ("#row.overlay", [_, _, l, r]) => return write!(f, "overlay {l} {r}"),
-                    ("#row.merge", [_, _, _, l, r]) => return write!(f, "merge {l} {r}"),
-                    ("#row.override", [_, _, _, l, r]) => return write!(f, "override {l} {r}"),
-                    ("#map.get", [_, _, _, probe])
-                        if let ("#map.probe", [_, _, map, Text(k)]) = probe.named() =>
+                    ("#row.write", [s, Row(patch), List(src), List(dst)])
+                        if let ([Text(source)], [target]) = (src.as_slice(), dst.as_slice())
+                            && let Some(ty) = patch.get(source) =>
                     {
-                        return write!(f, "{map}.{k}");
+                        return call("extend", [target.clone(), ty.clone(), s.clone()]).fmt(f);
                     }
-                    ("#map.lookup", [_, _, probe])
-                        if let ("#map.probe", [_, _, map, k]) = probe.named() =>
-                    {
-                        return write!(f, "{map}[{k}]");
+                    ("#row.overlay", [_, _, l, r, _, _]) => return write!(f, "overlay {l} {r}"),
+                    ("#row.merge", [_, _, _, l, r, _, _]) => return write!(f, "merge {l} {r}"),
+                    ("#row.override", [_, _, _, l, r, _, _]) => {
+                        return write!(f, "override {l} {r}");
                     }
+                    ("#map.get", [_, _, map, Text(k), _]) => return write!(f, "{map}.{k}"),
+                    ("#map.lookup", [_, _, map, k]) => return write!(f, "{map}[{k}]"),
                     ("#map.probe", [_, _, map, Text(k), _, Lam(..), _]) => {
                         return write!(f, "{map}.{k}");
                     }
@@ -471,7 +494,7 @@ impl<P: Phase> fmt::Display for Term<P> {
                 if let ("=", [_, a, b]) = self.named() {
                     // Keep the public schema predicate in goals and hovers
                     // when conversion leaves an abstract selection stuck.
-                    if let ("#row.select", [s, k, target]) = a.named()
+                    if let Some((s, k, target)) = a.selection()
                         && k == target
                     {
                         if matches!(b, Row(fs) if fs.is_empty()) {
@@ -561,6 +584,35 @@ mod canonical_tests {
             let term = c("x").annotated(arrow(c("Nat"), List(vec![residual])));
             assert!(term.into_code().is_err());
         }
+    }
+
+    #[test]
+    fn substitution_export_visits_every_operand_before_erasure() {
+        for slot in 0..7 {
+            for residual in [Meta(1), Certificate(2), Case((), vec![])] {
+                let mut args = vec![c("Nat"); 7];
+                args[slot] = c("x").annotated(List(vec![residual]));
+                assert!(call("#subst", args).into_code().is_err(), "slot {slot}");
+            }
+        }
+    }
+
+    #[test]
+    fn substitution_export_preserves_usage_and_lambda_boundaries() {
+        let lam = |i, b| Lam(i, String::new(), Box::new(b));
+        let mut args = vec![c("Nat"); 6];
+        args[5] = Local(1, "witness".into());
+        let body = call("#subst", args).app(lam(2, Nat(7u8.into())));
+        let Lam(outer, _, payload) = lam(1, body).into_code().unwrap() else {
+            panic!()
+        };
+        assert!(!outer.discards(0)); // used only in the erased witness
+        assert!(!outer.discards(1)); // substitution interrupted the chain
+        let Lam(inner, _, value) = *payload else {
+            panic!()
+        };
+        assert!(inner.discards(0));
+        assert_eq!(*value, Nat(7u8.into()));
     }
 
     #[test]

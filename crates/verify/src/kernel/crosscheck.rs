@@ -28,12 +28,31 @@ fn encode(t: &Term, scope: &[Id]) -> String {
         .join(" ")
 }
 
+// Reuse the canonical encoder on actual exported syntax. Drop only the
+// binder metadata (checked separately), without projecting any applications.
+fn syntax(t: Code) -> Term {
+    match t {
+        Const(n) => Const(n),
+        Nat(n) => Nat(n),
+        Local(i, n) => Local(i, n),
+        Lam(b, n, body) => Lam(b.id, n, Box::new(syntax(*body))),
+        Pi(m, i, n, a, b) => Pi(m, i, n, Box::new(syntax(*a)), Box::new(syntax(*b))),
+        App(f, xs) => App(Box::new(syntax(*f)), xs.into_iter().map(syntax).collect()),
+        Ann(x, a) => syntax(*x).annotated(syntax(*a)),
+        _ => panic!("outside Lean fragment: {t:?}"),
+    }
+}
+
 fn judgment(out: &mut String, base: &Checker, t: &Term, a: &Term) -> bool {
     assert!(t.closed() && a.closed());
     let mut k = base.kernel();
     k.reserve(highest(t).max(highest(a))).unwrap();
     let ok = k.classifier(a).and_then(|_| k.check(t, a)).is_ok();
     writeln!(out, "check\t{ok}\t{}\t{}", encode(t, &[]), encode(a, &[])).unwrap();
+    if ok && t.references_global("#subst") {
+        let got = syntax(t.clone().into_code().unwrap());
+        writeln!(out, "export\t{}\t{}", encode(t, &[]), encode(&got, &[])).unwrap();
+    }
     ok
 }
 
@@ -69,6 +88,317 @@ fn handlers(out: &mut String) {
             usage(out, &lam(1, lam(2, lam(3, t))));
         }
         usage(out, &lam(1, lam(2, lam(3, body).annotated(c("Nat")))));
+    }
+}
+
+// Compare every prefix of the actual masks to the modes in the original
+// telescopes. Operand numbers distinguish equal-length but shifted layouts.
+fn host_layouts(out: &mut String, base: &Checker) {
+    for (name, mask) in &base.host_layouts {
+        let (params, _) = inductive::peel(base.globals[name].ty.clone());
+        assert_eq!(params.len(), mask.len());
+        let mut modes = String::new();
+        let mut kept = vec![];
+        for (i, (mode, ..)) in params.iter().enumerate() {
+            modes.push(match mode {
+                Mode::Explicit => 'E',
+                Mode::Implicit => 'I',
+                Mode::Evidence => 'P',
+            });
+            if mask[i] {
+                kept.push(i.to_string());
+            }
+            writeln!(out, "host\t{modes}\t{}", kept.join(",")).unwrap();
+        }
+        if let Some(interface::Primitive::Run(op)) = interface::primitive(name) {
+            for i in 0..=mask.len() {
+                let mut layouts = base.host_layouts.clone();
+                let mut candidate = modes.clone();
+                if i < mask.len() {
+                    layouts.get_mut(name).unwrap()[i] = !mask[i];
+                    candidate.replace_range(i..i + 1, if mask[i] { "I" } else { "E" });
+                }
+                let ok = interface::validate(&layouts).is_ok();
+                writeln!(out, "abi\t{}\t{candidate}\t{ok}", op.operands()).unwrap();
+            }
+        }
+    }
+}
+
+// Exercise the independent crate's public declaration path, without a
+// frontend or the white-box probe used by open judgments below.
+fn standalone(out: &mut String) {
+    use naktam_kernel::{Declaration, Header, Kernel, Submission};
+    let globals = BTreeMap::from([("Type".into(), c("#Kind")), ("Nat".into(), c("Type"))]);
+    let name = String::from("example");
+    for id in [1, 17, 815] {
+        let var = Local(id, "x".into());
+        let identity = Lam(id + 1, "y".into(), Box::new(Local(id + 1, "y".into())));
+        let applied = identity
+            .annotated(arrow(c("Nat"), c("Nat")))
+            .app(var.clone());
+        for rhs in [var.clone(), applied, Nat(0u8.into())] {
+            let ty = Pi(
+                Mode::Explicit,
+                id,
+                "x".into(),
+                Box::new(c("Nat")),
+                Box::new(call("=", [c("Nat"), var.clone(), rhs])),
+            );
+            let term = Lam(id, "x".into(), Box::new(c("#proof")));
+            let ok = Kernel::new(&State::default(), globals.clone())
+                .recheck(&Submission {
+                    headers: vec![Header {
+                        name_span: 0..0,
+                        kind: Declaration::Def(&name),
+                    }],
+                    keys: &[],
+                    stores: &Stores::new(),
+                    types: BTreeMap::from([(name.as_str(), &ty)]),
+                    signatures: &BTreeMap::new(),
+                    defs: &BTreeMap::from([(name.clone(), term.clone())]),
+                    recursors: &BTreeMap::new(),
+                    entry: None,
+                })
+                .is_ok();
+            writeln!(
+                out,
+                "check\t{ok}\t{}\t{}",
+                encode(&term, &[]),
+                encode(&ty, &[])
+            )
+            .unwrap();
+        }
+    }
+}
+
+// Ordinary closed equality propositions with explicit headers and proofs.
+// Lean checks the proof judgment; header validation has separate Rust tests.
+fn sealed(out: &mut String, base: &Checker) {
+    use naktam_kernel::{Declaration, Header, Submission};
+    let name = String::from("example");
+    for x in 0..3u8 {
+        for y in 0..3u8 {
+            let ty = call("=", [c("Nat"), Nat(x.into()), Nat(y.into())]);
+            for term in [c("#proof"), Nat(x.into())] {
+                let result = base.kernel().recheck_sealed(&Submission {
+                    headers: vec![
+                        Header {
+                            name_span: 0..0,
+                            kind: Declaration::Signature(&name),
+                        },
+                        Header {
+                            name_span: 0..0,
+                            kind: Declaration::Def(&name),
+                        },
+                    ],
+                    keys: &[],
+                    stores: &Stores::new(),
+                    types: BTreeMap::from([(name.as_str(), &ty)]),
+                    signatures: &BTreeMap::from([(name.clone(), ty.clone())]),
+                    defs: &BTreeMap::from([(name.clone(), term.clone())]),
+                    recursors: &BTreeMap::new(),
+                    entry: None,
+                });
+                let ok = result.is_ok();
+                if let Ok(batch) = result {
+                    assert!(batch.exports[0].theorem);
+                    assert_eq!(batch.exports[0].ty, ty);
+                }
+                writeln!(
+                    out,
+                    "check\t{ok}\t{}\t{}",
+                    encode(&term, &[]),
+                    encode(&ty, &[])
+                )
+                .unwrap();
+            }
+        }
+    }
+}
+
+// Project preceding global names to external slots, newest first in Lean.
+// A forward or self-reference gets the single out-of-scope slot, never a
+// later declaration's body. Global names are not part of the Lean calculus.
+fn batch_term(t: &Term, names: &[String], before: usize) -> String {
+    fn project(t: &Term, names: &[String], slots: &[Id]) -> Term {
+        if let Const(n) = t
+            && let Some(i) = names.iter().position(|name| name == n)
+        {
+            return Local(*slots.get(i + 1).unwrap_or(&slots[0]), n.clone());
+        }
+        t.map_children(|child| project(child, names, slots))
+    }
+    let start = highest(t) + 1;
+    let slots: Vec<_> = (start..=start + before as Id).collect();
+    encode(&project(t, names, &slots), &slots)
+}
+
+fn batch(out: &mut String, base: &Checker, entries: &[(&str, Term, Term)]) -> bool {
+    use naktam_kernel::{Declaration, Header, Submission};
+    let names: Vec<_> = entries.iter().map(|(n, ..)| n.to_string()).collect();
+    let mut headers = vec![];
+    let mut defs = BTreeMap::new();
+    let mut signatures = BTreeMap::new();
+    let mut types = BTreeMap::new();
+    let mut pairs = vec![];
+    for (i, (name, (_, ty, body))) in names.iter().zip(entries).enumerate() {
+        for kind in [Declaration::Signature(name), Declaration::Def(name)] {
+            headers.push(Header {
+                name_span: 0..0,
+                kind,
+            });
+        }
+        types.insert(name.as_str(), ty);
+        defs.insert(name.clone(), body.clone());
+        signatures.insert(name.clone(), ty.clone());
+        pairs.push(format!(
+            "{};{}",
+            batch_term(ty, &names, i),
+            batch_term(body, &names, i)
+        ));
+    }
+    let ok = base
+        .kernel()
+        .recheck_sealed(&Submission {
+            headers,
+            types,
+            keys: &[],
+            stores: &Stores::new(),
+            signatures: &signatures,
+            defs: &defs,
+            recursors: &BTreeMap::new(),
+            entry: None,
+        })
+        .is_ok();
+    writeln!(out, "batch\t{ok}\t{}", pairs.join("\t")).unwrap();
+    ok
+}
+
+fn batches(out: &mut String, base: &Checker) {
+    for x in 0..3u8 {
+        let p = |n: u8| c("Pred").app(Nat(n.into()));
+        // Clients see the sealed signatures, not the implementation of Pred.
+        let mut sealed = base.prelude_context();
+        let declarations = bundled(&format!(
+            "Pred : Nat -> Prop\nPred = v => v === {x}\nwitness : Pred {x}\nwitness = Refl"
+        ))
+        .unwrap();
+        let bodies = sealed.seal(&declarations).unwrap();
+        let names = [String::from("Pred"), String::from("witness")];
+        let pairs = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                format!(
+                    "{};{}",
+                    batch_term(&sealed.globals[name].ty, &names, i),
+                    batch_term(&bodies[name], &names, i)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\t");
+        for y in 0..3u8 {
+            for term in [c("witness"), c("#proof")] {
+                let ok = sealed.kernel().check(&term, &p(y)).is_ok();
+                assert_eq!(ok, x == y && term == c("witness"));
+                writeln!(
+                    out,
+                    "client\t{ok}\t{}\t{}\t{pairs}",
+                    batch_term(&term, &names, names.len()),
+                    batch_term(&p(y), &names, names.len())
+                )
+                .unwrap();
+            }
+        }
+        let v = Local(1, "v".into());
+        let predicate = (
+            "Pred",
+            arrow(c("Nat"), c("Prop")),
+            Lam(
+                1,
+                "v".into(),
+                Box::new(call("=", [c("Nat"), v.clone(), Nat(x.into())])),
+            ),
+        );
+        let witness = ("witness", p(x), c("#proof"));
+        assert!(!batch(out, base, &[witness.clone(), predicate.clone()]));
+        assert!(!batch(
+            out,
+            base,
+            &[predicate.clone(), ("witness", p(x), c("witness"))]
+        ));
+        for mode in [Mode::Explicit, Mode::Implicit, Mode::Evidence] {
+            let keep = (
+                "keep",
+                Pi(mode, 0, String::new(), Box::new(p(x)), Box::new(p(x))),
+                Lam(1, "v".into(), Box::new(v.clone())),
+            );
+            for y in 0..3u8 {
+                let declarations = [
+                    predicate.clone(),
+                    witness.clone(),
+                    keep.clone(),
+                    ("client", p(y), c("keep").app(c("witness"))),
+                ];
+                assert_eq!(batch(out, base, &declarations), x == y);
+            }
+        }
+    }
+    // A data definition cannot become an opaque theorem, even when typed.
+    assert!(!batch(out, base, &[("value", c("Nat"), Nat(0u8.into()))]));
+}
+
+#[test]
+fn ordered_batch_replay_checks_dependencies_before_sealing() {
+    let mut base = Checker::default();
+    base.prelude();
+    batches(&mut String::new(), &base);
+}
+
+// Freeze judgments at the logical boundary, independently of how the
+// frontend fills implicit arguments or constructs reflexivity witnesses.
+fn boundary(out: &mut String, base: &Checker) {
+    let nat = c("Nat");
+    let zero = Nat(0u8.into());
+    let eq = call("=", [nat.clone(), zero.clone(), zero.clone()]);
+    for mode in [Mode::Explicit, Mode::Implicit, Mode::Evidence] {
+        for domain in [&nat, &eq] {
+            let ty = Pi(
+                mode.clone(),
+                3,
+                "x".into(),
+                Box::new(domain.clone()),
+                Box::new(domain.clone()),
+            );
+            let id = Lam(3, "x".into(), Box::new(Local(3, "x".into())));
+            assert_eq!(
+                judgment(out, base, &id, &ty),
+                mode != Mode::Evidence || domain == &eq
+            );
+        }
+    }
+    for endpoint in [zero.clone(), Nat(1u8.into())] {
+        for witness in [c("#proof"), zero.clone()] {
+            for value in [zero.clone(), c("#proof")] {
+                let v = call(
+                    "#subst",
+                    [
+                        nat.clone(),
+                        zero.clone(),
+                        endpoint.clone(),
+                        c("Type"),
+                        Lam(1, "x".into(), Box::new(nat.clone())),
+                        witness.clone(),
+                        value.clone(),
+                    ],
+                );
+                assert_eq!(
+                    judgment(out, base, &v, &nat),
+                    endpoint == zero && witness == c("#proof") && value == zero
+                );
+            }
+        }
     }
 }
 
@@ -111,6 +441,32 @@ family = a => x => x === x
         .clone()
         .annotated(core.globals["identity"].ty.clone());
     let eq = |x, y| call("=", [c("Nat"), x, y]);
+    // Nested substitutions under an annotation and in a function position.
+    // The payload binder must not extend the outside lambda's usage prefix.
+    let move_value = |ty, v| {
+        call(
+            "#subst",
+            [
+                c("Nat"),
+                var(1),
+                var(1),
+                c("Type"),
+                lam(2, ty),
+                c("#proof"),
+                v,
+            ],
+        )
+    };
+    let fun = arrow(c("Nat"), c("Nat"));
+    let f = move_value(fun.clone(), lam(3, lit(7)));
+    let x = move_value(c("Nat"), lit(4)).annotated(c("Nat"));
+    let applied = f.clone().annotated(fun.clone()).app(x);
+    let nested = move_value(c("Nat"), move_value(c("Nat"), applied));
+    for (body, ty) in [(f, fun), (nested, c("Nat"))] {
+        let t = lam(1, body);
+        assert!(judgment(out, base, &t, &arrow(c("Nat"), ty)));
+        usage(out, &t);
+    }
     // Only erased substitution admits proof and large family carriers.
     // In each case the rejected Type motive would otherwise be valid.
     for a in [eq(lit(1), lit(1)), arrow(c("Nat"), c("Type"))] {
@@ -434,7 +790,7 @@ fn dependent_transport(out: &mut String, base: &Checker) {
         let mut k = base.kernel();
         let (i, n) = k.bind("n", &c("Nat"));
         let (p, family) = k.bind("P", &arrow(c("Nat"), c("Type")));
-        let h = k.env.id();
+        let h = k.environment().id();
         let expr = family.clone().app(call("-", [n.clone(), n]));
         let zero = family.app(Nat(0u8.into()));
         let (from, to) = if forward { (expr, zero) } else { (zero, expr) };
@@ -467,8 +823,8 @@ fn equality_proofs(out: &mut String, base: &Checker) {
     let zero = Nat(0u8.into());
     let eq = |x, y| call("=", [c("Nat"), x, y]);
     let (_, h) = k.bind("p", &eq(x.clone(), zero.clone()));
-    let subst = |left| {
-        let id = k.env.id();
+    let mut subst = |left| {
+        let id = k.environment().id();
         let v = Local(id, String::new());
         let body = if left {
             eq(v, x.clone())
@@ -523,7 +879,32 @@ fn rows(out: &mut String) {
     ];
     for left in &inputs {
         for right in &inputs {
-            let result = compact::overlay(left, right);
+            for (src, dst) in [
+                ("ab", "ba"),
+                ("ab", "cc"),
+                ("ac", "bb"),
+                ("aba", "cc"),
+                ("b", "ab"),
+                ("", "a"),
+            ] {
+                let keys = |s: &str| s.chars().map(|c| c.to_string()).collect::<Vec<_>>();
+                let result = compact::transfer(
+                    left,
+                    right,
+                    keys(src).iter().map(String::as_str),
+                    keys(dst).iter().map(String::as_str),
+                );
+                writeln!(
+                    out,
+                    "transfer\t{}\t{}\t{src}\t{dst}\t{}",
+                    text(left),
+                    text(right),
+                    text(&result)
+                )
+                .unwrap();
+            }
+            let keys = right.keys().map(String::as_str);
+            let result = compact::transfer(left, right, keys.clone(), keys);
             writeln!(
                 out,
                 "overlay\t{}\t{}\t{}",
@@ -535,7 +916,7 @@ fn rows(out: &mut String) {
         }
         for src in ["a", "b", "c"] {
             for dst in ["a", "b", "c"] {
-                let result = compact::select(left, src, dst);
+                let result = compact::transfer(&BTreeMap::new(), left, [src], [dst]);
                 writeln!(out, "copy\t{}\t{src}\t{dst}\t{}", text(left), text(&result)).unwrap();
             }
         }
@@ -607,7 +988,7 @@ fn constructor_steps(out: &mut String, base: &Checker) {
             },
         }
     }
-    let env = base.kernel().env;
+    let env = base.kernel().into_environment();
     let x = Local(1, "x".into());
     let y = Local(2, "y".into());
     let product = call("*", [y.clone(), x.clone()]);
@@ -624,7 +1005,7 @@ fn constructor_steps(out: &mut String, base: &Checker) {
     for op in ["+", "-", "*"] {
         for (i, a) in inputs.iter().enumerate() {
             for (j, b) in inputs.iter().enumerate() {
-                let step = env.constructor_step(op, a, b);
+                let step = env.integer(op).unwrap().constructor_step(&env, a, b);
                 let result = step.as_ref().map_or_else(|| "none".into(), render);
                 writeln!(out, "step\t{op}\t{i}\t{j}\t{result}").unwrap();
             }
@@ -632,18 +1013,107 @@ fn constructor_steps(out: &mut String, base: &Checker) {
     }
 }
 
+// The same checker with all four combinations of optional shortcuts. Check
+// the proof, not just the normal form: a stale value must not admit Refl.
+fn conversion(out: &mut String, base: &Checker) {
+    let lit = |n: u32| Nat(n.into());
+    for x in 0..=3 {
+        for y in 0..=3 {
+            let sum = call("+", [lit(x), lit(y)]);
+            let against = |v| {
+                call(
+                    "#cmp.list",
+                    [
+                        c("Nat"),
+                        c("#cmp.nat"),
+                        List(vec![sum.clone()]),
+                        List(vec![lit(v)]),
+                    ],
+                )
+            };
+            for v in [x + y, x + y + 1] {
+                let value = call(
+                    "recBool",
+                    [
+                        Lam(1, "b".into(), Box::new(c("Nat"))),
+                        lit(1),
+                        lit(0),
+                        against(v),
+                    ],
+                );
+                for answer in [0, 1] {
+                    let goal = call("=", [c("Nat"), value.clone(), lit(answer)]);
+                    for integers in [true, false] {
+                        for lists in [true, false] {
+                            let mut k = base.kernel();
+                            if !integers {
+                                k.environment().steps = None;
+                            }
+                            if !lists {
+                                k.environment().list_operations.clear();
+                            }
+                            k.classifier(&goal).unwrap();
+                            let ok = k.check(&c("#proof"), &goal).is_ok();
+                            assert_eq!(
+                                ok,
+                                (x + y == v) == (answer == 1),
+                                "integers={integers} lists={lists}: {goal}"
+                            );
+                        }
+                    }
+                    let ok = base.kernel().check(&c("#proof"), &goal).is_ok();
+                    writeln!(out, "conversion\t{x}\t{y}\t{v}\t{answer}\t{ok}").unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn optional_shortcuts_preserve_small_mixed_judgments() {
+    let mut base = Checker::default();
+    base.prelude();
+    conversion(&mut String::new(), &base);
+}
+
 fn numbers(out: &mut String, base: &Checker) {
     // Also exercise the actual conversion dispatcher and, where unary
     // reduction fits the budget, the checked recursor bodies without it.
-    let mut reference = base.kernel().env;
+    let mut reference = base.kernel().into_environment();
     reference.steps = None;
     let nz = Local(reference.id(), "nz".into());
+    // Prefixes, excess arguments and one neutral slot at a time. Only the
+    // quotient proof slot can be opaque in a successful literal operation.
+    for (name, op) in base.integer_operations() {
+        let contract = base.integer(name).unwrap();
+        for len in 0..=op.arity() + 1 {
+            for hole in 0..=len {
+                let args: Vec<_> = (0..len)
+                    .map(|i| {
+                        if i == hole {
+                            nz.clone()
+                        } else {
+                            Nat((7 - i).into())
+                        }
+                    })
+                    .collect();
+                let got = contract
+                    .literal(&args)
+                    .map_or("none".into(), |n| n.to_string());
+                writeln!(out, "integer\t{name}\t{len}\t{hole}\t{got}").unwrap();
+                if op == compact::Integer::Quotient && len > 0 && len < op.arity() {
+                    let partial = call(name, args);
+                    assert_eq!(base.nf(&partial), partial);
+                }
+            }
+        }
+    }
     let big = (BigUint::from(1u8) << 257usize) + 19u8;
     for x in (0u32..=16).map(BigUint::from).chain([big.clone()]) {
         for n in (0u32..=7).map(BigUint::from).chain([big.clone()]) {
             for op in ["+", "-", "*"] {
-                let got = compact::calculate(op, &x, &n).unwrap();
                 let expr = call(op, [Nat(x.clone()), Nat(n.clone())]);
+                let got = base.integer(op).unwrap().literal(expr.named().1).unwrap();
                 assert_eq!(base.nf(&expr), Nat(got.clone()));
                 if x.bits() <= 3 && n.bits() <= 3 {
                     assert_eq!(reference.nf(&expr), Nat(got.clone()), "{expr}");
@@ -663,7 +1133,10 @@ fn numbers(out: &mut String, base: &Checker) {
                         Nat(left.clone()),
                     ],
                 );
-                let got = compact::quotient(&x, &n, &left);
+                let got = base
+                    .integer(compact::QUOTIENT)
+                    .unwrap()
+                    .literal(expr.named().1);
                 assert_eq!(
                     base.nf(&expr),
                     got.clone().map(Nat).unwrap_or_else(|| expr.clone())
@@ -736,6 +1209,52 @@ fn vector(out: &mut String, env: &Checker, digits: &[u8], input: &str) {
     writeln!(out, "vector\t{input}\t{swapped}\t{tail}").unwrap();
 }
 
+// Exercise the generic loop independently of the equality plan installed by
+// bootstrap. Include mismatches before and after a neutral element.
+fn terminal_tables(out: &mut String) {
+    use compact::{ListCall, ListOp};
+    for bits in 0u8..16 {
+        let plan = compact::PairPlan {
+            both_empty: bits & 1 != 0,
+            left_empty: bits & 2 != 0,
+            right_empty: bits & 4 != 0,
+            mismatch: bits & 8 != 0,
+        };
+        for input in ["", "1", "11", "10", "02", "12", "20"] {
+            for count in 0..=3 {
+                let xs = List(input.bytes().map(|b| Nat((b - b'0').into())).collect());
+                let ys = List(vec![Nat(0u8.into()); count]);
+                let mut args = [c("Nat"), c("test"), xs, ys];
+                let run = |op: ListOp, args: &[Term]| match op.apply(
+                    args,
+                    |v| match v {
+                        List(items) => Some(items.iter()),
+                        _ => None,
+                    },
+                    |f, x, y| {
+                        assert_eq!(f, &c("test"));
+                        assert_eq!(y, &Nat(0u8.into()));
+                        if x == &Nat(2u8.into()) {
+                            Err(())
+                        } else {
+                            Ok(x == &Nat(1u8.into()))
+                        }
+                    },
+                ) {
+                    Ok(ListCall::Value(b)) => Some(b),
+                    Err(()) => None,
+                    other => panic!("expected a saturated call, got {other:?}"),
+                };
+                let got = run(ListOp::Pairs(plan), &args);
+                let value = got.map_or("none".into(), |b| b.to_string());
+                args[1] = c("Nat");
+                let lengths = run(ListOp::Lengths(plan), &args[1..]).unwrap();
+                writeln!(out, "scan\t{bits}\t{input}\t{count}\t{value}\t{lengths}").unwrap();
+            }
+        }
+    }
+}
+
 fn lists(out: &mut String, base: &Checker) {
     let indexed = vectors(base);
     // Exercise actual lowering, not a Rust copy of the history algorithm.
@@ -760,10 +1279,10 @@ stride = \{
     let always = lam(1, lam(2, c("True")));
     let first = lam(1, lam(2, Local(1, String::new())));
     let unknown = Local(base.id(), "unknown".into());
-    let fast = base.kernel().env;
-    assert!(fast.compact_pairs);
-    let mut reference = base.kernel().env;
-    reference.compact_pairs = false;
+    let fast = base.kernel().into_environment();
+    assert_eq!(fast.list_operations.len(), 2);
+    let mut reference = base.kernel().into_environment();
+    reference.list_operations.clear();
     let step = lam(
         1,
         lam(
@@ -852,8 +1371,13 @@ fn emit_formal_cases() {
     let mut base = Checker::default();
     base.prelude();
     let mut out = String::new();
+    standalone(&mut out);
+    sealed(&mut out, &base);
+    batches(&mut out, &base);
+    boundary(&mut out, &base);
     judgments(&mut out, &base);
     handlers(&mut out);
+    host_layouts(&mut out, &base);
     families(&mut out, &base);
     indexed_families(&mut out, &base);
     selectors(&mut out, &base);
@@ -861,7 +1385,9 @@ fn emit_formal_cases() {
     equality_proofs(&mut out, &base);
     symbolic(&mut out, &base);
     constructor_steps(&mut out, &base);
+    conversion(&mut out, &base);
     numbers(&mut out, &base);
+    terminal_tables(&mut out);
     lists(&mut out, &base);
     rows(&mut out);
     coverage(&mut out, &base);

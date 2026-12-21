@@ -8,11 +8,17 @@ schemaOf = r => s
 shape : {s : Schema} -> (Record s -> Record s) -> Schema
 shape = identity => s
 
+select : Schema -> Text -> Text -> Schema
+select = s => src => dst => write (schemaOf {}) s [src] [dst]
+
+union : Schema -> Schema -> Schema
+union = s => t => write s t (schemaKeys t) (schemaKeys t)
+
 field : Text -> Type -> Schema
 field = k => a => select (shape ((r : { value : a }) => r)) "value" k
 
 extend : Text -> Type -> Schema -> Schema
-extend = k => a => s => union s (field k a)
+extend = k => a => s => write s (shape ((r : { value : a }) => r)) ["value"] [k]
 
 HasField : Schema -> Text -> Type -> Prop
 HasField = s => k => a => select s k k === field k a
