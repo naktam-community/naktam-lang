@@ -1,6 +1,6 @@
 !{
   Boot = "Bootstrap.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk",
-  TC = "Std/Toolchain.nk", C = "Std/C.nk", A = "Std/Action.nk",
+  TC = "Std/Toolchain.nk", C = "Std/C.nk", A = "Std/Operation.nk",
   P = "Std/Path.nk", Cmd = "Std/Process.nk", L = "Std/List.nk",
 }
 

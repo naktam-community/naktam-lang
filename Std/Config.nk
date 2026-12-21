@@ -1,4 +1,4 @@
-!{
+!{ Op = "Std/Operation.nk",
   T = "Std/Platform.nk", C = "Std/C.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   A = "Std/Action.nk", L = "Std/List.nk",
 }
@@ -39,14 +39,17 @@ header = defs => {
   foldList (d => rest => "${line d}${rest}") "" defs
 }
 
-probe : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List A.Action
-probe = cc => requirements => {
+checks : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List Op.Operation
+checks = cc => requirements => {
   file = P.file P.work "naktam-probe.c";
   text = foldList (r => rest => "${source r.feature}${rest}") "" requirements;
-  [A.WriteWork file text, A.run (Cmd.append (C.invocation cc) ["-fsyntax-only", P.render file])]
+  [Op.WriteWork file text, Op.run (Cmd.append (C.invocation cc) ["-fsyntax-only", P.render file])]
 }
 
+probe : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List A.Action
+probe = cc => requirements => L.map A.legacy (checks cc requirements)
+
 {
-  Feature = Feature, Requirement = Requirement, Header = Header, Function = Function,
+  checks = checks, Feature = Feature, Requirement = Requirement, Header = Header, Function = Function,
   SSE2 = SSE2, Neon = Neon, definitions = definitions, header = header, probe = probe,
 }

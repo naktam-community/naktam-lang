@@ -1,0 +1,21 @@
+!{ BoolOps = "Std/Bool.nk" }
+
+Effects : Type
+Effects = { readWork : Bool, writeWork : Bool, writeOutput : Bool, process : Bool, parallel : Bool }
+none : Effects
+none = { readWork = False, writeWork = False, writeOutput = False, process = False, parallel = False }
+build : Effects
+build = { readWork = True, writeWork = True, writeOutput = True, process = True, parallel = True }
+
+-- A computation can request fewer effects than its enclosing scope. Joining
+-- the two budgets must not add a single capability to the larger one.
+join : Effects -> Effects -> Effects
+join = x => y => {
+  readWork = BoolOps.or x.readWork y.readWork,
+  writeWork = BoolOps.or x.writeWork y.writeWork,
+  writeOutput = BoolOps.or x.writeOutput y.writeOutput,
+  process = BoolOps.or x.process y.process,
+  parallel = BoolOps.or x.parallel y.parallel,
+}
+
+{ Effects = Effects, none = none, build = build, join = join }

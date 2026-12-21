@@ -1,0 +1,43 @@
+!{ P = "Std/Path.nk", Cmd = "Std/Process.nk", F = "Std/File.nk",
+   Perm = "Std/Permission.nk", B = "Std/Build.nk" }
+
+-- Closed steps in an inspectable software plan. Unlike a staged IO program
+-- this data retains command roots, file kinds and installation intent.
+Operation ::= {
+  Execute : {root : P.Root} -> Cmd.Command root -> List Cmd.Binding -> Operation;
+  Rewrite : F.Rewrite -> Operation;
+  Copy : P.Path P.Work P.File -> P.Path P.Work P.File -> Operation;
+  Install : P.Path P.Work P.File -> P.Path P.Output P.File -> Operation;
+  InstallLibrary : P.Path P.Work P.File -> P.Path P.Output P.File -> Operation;
+  Publish : P.Path P.Work P.Executable -> P.Path P.Output P.Executable -> Operation;
+  InstallScript : P.Path P.Work P.File -> P.Path P.Output P.Executable -> Operation;
+  Write : P.Path P.Output P.File -> Text -> Operation;
+  WriteWork : P.Path P.Work P.File -> Text -> Operation;
+  Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Operation;
+  Symlink : P.Path P.Output P.File -> P.Path P.Output P.File -> Operation;
+  Alias : P.Path P.Output P.Executable -> P.Path P.Output P.Executable -> Operation;
+}
+
+run : {root : P.Root} -> Cmd.Command root -> Operation
+run = cmd => Execute cmd []
+
+build : Operation -> Build (B.Step Perm.build)
+build = \{
+  Execute cmd vars => Cmd.execute Perm.build cmd vars;
+  Rewrite edit => F.rewrite edit;
+  Copy src dest => F.copy Perm.build src dest;
+  Install src dest => F.install Perm.build src dest;
+  InstallLibrary src dest => F.library src dest;
+  Publish src dest => F.executable Perm.build src dest;
+  InstallScript src dest => F.script src dest;
+  Write dest data => F.outputText Perm.build dest data;
+  WriteWork dest data => F.writeText Perm.build dest data;
+  Directory src dest exclude => F.files src dest exclude;
+  Symlink src dest => F.link src dest;
+  Alias src dest => F.link src dest;
+}
+
+{ Operation = Operation, Binding = Cmd.Binding, Set = Cmd.Set, Execute = Execute, run = run,
+  Rewrite = Rewrite, Copy = Copy, Install = Install, InstallLibrary = InstallLibrary,
+  Publish = Publish, InstallScript = InstallScript, Write = Write, WriteWork = WriteWork,
+  Directory = Directory, Symlink = Symlink, Alias = Alias, build = build }

@@ -1,6 +1,6 @@
 !{
   GNU = "GNU.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk",
-  A = "Std/Action.nk", C = "Std/C.nk", Config = "Std/Config.nk", F = "Std/File.nk",
+  A = "Std/Operation.nk", C = "Std/C.nk", Config = "Std/Config.nk", F = "Std/File.nk",
   L = "Std/List.nk", P = "Std/Path.nk",
 }
 

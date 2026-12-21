@@ -1,6 +1,6 @@
 !{
   Linux = "Linux.nk",
-  A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
+  A = "Std/Operation.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -52,7 +52,7 @@ files = {
 }
 
 -- Upstream embeds a standalone test driver in each translation unit.
-selfTest : Text -> List A.Action
+selfTest : Text -> List A.Operation
 selfTest = stem => {
   driver = Linux.gcc (override options {
     definitions = [C.Define "_V_SELFTEST"],

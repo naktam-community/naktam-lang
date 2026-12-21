@@ -25,18 +25,28 @@ Objects ::= Exports (List ObjectEntry)
 -- A typed reader only sees bytes. The reference determines the read edge.
 Ref : Type -> Type
 Ref ::= {
+  -- Product readers describe an interface on the selected identity. They
+  -- cannot observe bytes or obtain a store identity from plain text.
+  ProductRef : {a : Type} -> Drv -> (Store -> a) -> Ref a;
+  ProvidedRef : {a : Type} -> Store -> (Store -> a) -> Ref a;
   TextRef : Store -> Ref Text;
   DataRef : {a : Type} -> Store -> (List Nat -> Option a) -> Ref a;
 }
 
 refStore : {a : Type} -> Ref a -> Store
-refStore = \{ TextRef s => s; DataRef s _ => s; }
+refStore = \{
+  TextRef s => s; DataRef s _ => s;
+  ProductRef d _ => output d "out";
+  ProvidedRef s _ => s;
+}
 
 store : Build Text -> Build (Ref Text)
 store = m => bind (persistText m) (s => pure (TextRef s))
 
 load : {a : Type} -> Ref a -> Build a
 load = \{
+  ProductRef d view => pure (view (output d "out"));
+  ProvidedRef s view => pure (view s);
   TextRef s => readText s;
   DataRef s decode => bind (readBytes s) (xs =>
     (\{ Some x => pure x; None => failBuild "invalid persisted data"; }) (decode xs));

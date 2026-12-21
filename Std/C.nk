@@ -1,4 +1,4 @@
-!{
+!{ Scope = "Std/Scope.nk", F = "Std/File.nk", Perm = "Std/Permission.nk",
   T = "Std/Platform.nk", P = "Std/Path.nk", Process = "Std/Process.nk",
   Task = "Std/Task.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -29,8 +29,9 @@ cxxDefaults = { standard = Cxx17, definitions = [], flags = [] }
 
 -- Preserve the language even after lowering the driver options. A C link
 -- must not silently omit the C++ runtime needed by a C++ translation unit.
-Frontend : T.Platform -> Language -> Type
-Frontend target lang ::= { Driver : Process.Command P.Search -> Frontend target lang; }
+DriverFor : P.Root -> T.Platform -> Language -> Type
+DriverFor root target lang ::= { Driver : Process.Command root -> DriverFor root target lang; }
+Frontend = DriverFor P.Search
 Compiler = target => Frontend target C
 CxxCompiler = target => Frontend target Cxx
 
@@ -151,7 +152,7 @@ relocationFlags = \{ Ordinary => []; PIC => ["-fPIC"]; }
 
 driver : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
        -> Translation target lang mode -> Process.Command P.Search
-driver = \{ Compiled (Driver cmd) _ => Process.append cmd (relocationFlags mode); }
+driver = \{ Compiled cc _ => Process.append (invocation cc) (relocationFlags mode); }
 
 compileCommand : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
                -> Translation target lang mode -> Process.Command P.Search
@@ -202,7 +203,134 @@ schedule = exe => {
 commands : {target : T.Platform} -> {lang : Language} -> Binary target lang -> List (Process.Command P.Search)
 commands = exe => Task.flatten (schedule exe)
 
+-- The same checked frontend can be resolved through PATH or provided by an
+-- immutable toolchain. Execution platform is not inferred from the target.
+Tool : P.Root -> T.Platform -> Language -> Type
+Tool root target lang ::= { ToolAt : T.Platform -> DriverFor root target lang -> Tool root target lang; }
+
+search : {target : T.Platform} -> {lang : Language} -> T.Platform -> Frontend target lang -> Tool P.Search target lang
+search = host => cc => ToolAt host cc
+
+ccAt : T.Platform -> (target : T.Platform) -> P.Path P.Store P.Executable -> Options -> Tool P.Store target C
+ccAt = host => target => exe => opts => ToolAt host (Driver (Process.command exe (options standardFlag opts)))
+
+cxxAt : T.Platform -> (target : T.Platform) -> P.Path P.Store P.Executable -> CxxOptions -> Tool P.Store target Cxx
+cxxAt = host => target => exe => opts => ToolAt host (Driver (Process.command exe (options cxxFlag opts)))
+
+native = T.Linux T.X86_64
+gcc : Store -> Tool P.Store native C
+gcc = root => ccAt native native (P.bin (P.artifact root) "gcc") defaults
+
+-- Store files may be separately named outputs with no filename suffix.
+-- Always choose the frontend explicitly, including for those files.
+Input : P.Root -> Language -> Type
+Input root lang ::= { InputFile : Text -> P.Path root P.File -> Input root lang; }
+
+sourceFile : (lang : Language) -> Text -> Store -> Build (Input P.Store lang)
+sourceFile = lang => name => file => (\{
+  True => pure (InputFile name (P.artifact file));
+  False => failBuild "invalid source name";
+}) (P.moduleName name)
+
+generated : (lang : Language) -> Text -> Ref (P.Path P.Store P.File) -> Build (Input P.Store lang)
+generated = lang => name => file => sourceFile lang name (refStore file)
+
+source : (lang : Language) -> Store -> Text -> Build (Input P.Store lang)
+source = lang => root => name => (\{
+  True => pure (InputFile name (P.file (P.artifact root) "${name}.${suffix lang}"));
+  False => failBuild "invalid source name";
+}) (P.moduleName name)
+
+-- Explicit extraction establishes a separate producer but still depends on
+-- the parent directory. Use sourceFile for genuinely independent inputs.
+selectSource : B.Environment Perm.build -> (lang : Language) -> Store -> Text -> Build (Ref (P.Path P.Store P.File))
+selectSource = env => lang => root => name => bind (source lang root name) (\{ InputFile _ file => {
+  local = P.file P.work "source";
+  B.product env "source-${name}" P.File [F.importFile Perm.build file local, F.install Perm.build local P.outputFile]
+}; })
+
+localSource : (lang : Language) -> Source -> Input P.Work lang
+localSource = lang => \{ Unit dir name => InputFile name (P.file dir "${name}.${suffix lang}"); }
+
+ObjectFile : T.Platform -> Language -> Relocation -> Type
+ObjectFile target lang mode ::= { ObjectAt : Store -> ObjectFile target lang mode; }
+SharedLibrary : T.Platform -> Language -> Type
+SharedLibrary target lang ::= { SharedAt : Store -> SharedLibrary target lang; }
+
+objectSpec : (target : T.Platform) -> (lang : Language) -> (mode : Relocation) -> B.ArtifactSpec (ObjectFile target lang mode)
+objectSpec = target => lang => mode => ObjectAt
+
+compileAt : {root : P.Root} -> {target : T.Platform} -> {lang : Language} -> Tool root target lang
+          -> (mode : Relocation) -> {src : P.Root} -> Input src lang -> Text -> Process.Command root
+compileAt = \{ ToolAt _ (Driver cmd) => mode => \{ InputFile _ path => dest => {
+  language = (\{ C => "c"; Cxx => "c++"; }) lang;
+  Process.append cmd (L.append (relocationFlags mode) ["-x", language, "-c", P.render path, "-o", dest])
+}; }; }
+
+LocalObject : T.Platform -> Language -> Relocation -> Type
+LocalObject target lang mode ::= { Local : P.Path P.Work P.File -> B.Step Perm.build -> LocalObject target lang mode; }
+
+compileLocal : {root : P.Root} -> {target : T.Platform} -> {lang : Language} -> Tool root target lang
+             -> (mode : Relocation) -> {src : P.Root} -> Input src lang -> P.Path P.Work P.File
+             -> Build (LocalObject target lang mode)
+compileLocal = cc => mode => input => dest => {
+  host : Tool root target lang -> T.Platform = \{ ToolAt platform _ => platform; };
+  cmd = compileAt cc mode input (P.render dest);
+  B.map (step => Local dest (Scope.onPlatform (host cc) step)) (Process.execute Perm.build cmd [])
+}
+
+localStep : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+          -> LocalObject target lang mode -> B.Step Perm.build
+localStep = \{ Local _ step => step; }
+
+localPath : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+          -> LocalObject target lang mode -> P.Path P.Work P.File
+localPath = \{ Local path _ => path; }
+
+-- Publish a local object without re-declaring its target or relocation.
+publishLocal : {target : T.Platform} -> {lang : Language} -> {mode : Relocation}
+             -> B.Environment Perm.build -> Text -> List (Build (B.Step Perm.build))
+             -> Build (LocalObject target lang mode) -> Build (Ref (ObjectFile target lang mode))
+publishLocal = env => name => prefix => job => bind job (obj => {
+  steps = L.append prefix [pure (localStep obj), F.install Perm.build (localPath obj) P.outputFile];
+  B.publish (objectSpec target lang mode) (B.construct env name steps)
+})
+
+-- A lone immutable driver can be its own builder. No shell, workspace
+-- launcher, or extra derivation is needed for this publication policy.
+persistObject : {target : T.Platform} -> {lang : Language} -> Tool P.Store target lang
+              -> (mode : Relocation) -> Input P.Store lang -> Build (Ref (ObjectFile target lang mode))
+persistObject = cc => mode => input => {
+  host : Tool P.Store target lang -> Text = \{ ToolAt platform _ => T.system platform; };
+  label : Input P.Store lang -> Text = \{ InputFile name _ => "compile-${name}"; };
+  cmd = compileAt cc mode input (B.destination P.outputFile);
+  B.publish (objectSpec target lang mode) (pure (package (B.process (host cc) (label input) cmd)))
+}
+
+compileStored : {target : T.Platform} -> {lang : Language} -> Tool P.Store target lang
+              -> Input P.Store lang -> Build (Ref (ObjectFile target lang Ordinary))
+compileStored = cc => persistObject cc Ordinary
+
+compileStoredPIC : {target : T.Platform} -> {lang : Language} -> Tool P.Store target lang
+                 -> Input P.Store lang -> Build (Ref (ObjectFile target lang PIC))
+compileStoredPIC = cc => persistObject cc PIC
+
+linkShared : {target : T.Platform} -> {lang : Language} -> Tool P.Store target lang -> Text
+           -> List (Ref (ObjectFile target lang PIC)) -> Build (Ref (SharedLibrary target lang))
+linkShared = \{ ToolAt platform (Driver driver) => name => refs => {
+  files = L.map (r => (refStore r).path) refs;
+  cmd = Process.command driver.executable (L.append ["-shared", "-o", B.destination P.outputFile] files);
+  (\{ ListNil => failBuild "no objects to link";
+     ListCons _ _ => B.publish SharedAt (pure (package (B.process (T.system platform) name cmd)));
+  }) refs
+}; }
+
 {
+  Tool = Tool, search = search, ccAt = ccAt, cxxAt = cxxAt, gcc = gcc,
+  selectSource = selectSource, Input = Input, source = source, sourceFile = sourceFile, generated = generated, localSource = localSource,
+  ObjectFile = ObjectFile, objectSpec = objectSpec, SharedLibrary = SharedLibrary,
+  publishLocal = publishLocal, LocalObject = LocalObject, compileLocal = compileLocal, localPath = localPath, localStep = localStep,
+  compileStored = compileStored, compileStoredPIC = compileStoredPIC, linkShared = linkShared,
   Language = Language, C = C, Cxx = Cxx, Frontend = Frontend, Translation = Translation, Binary = Binary,
   CxxStandard = CxxStandard, Cxx17 = Cxx17, GnuCxx17 = GnuCxx17, GnuCxx20 = GnuCxx20,
   CxxOptions = CxxOptions, cxxDefaults = cxxDefaults, CxxCompiler = CxxCompiler,

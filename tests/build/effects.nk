@@ -1,0 +1,17 @@
+!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
+
+-- Discovery resumes twice. Each completed process is an immutable child,
+-- not an instruction in the replayed generator.
+main = p => {
+  caps = Perm.build;
+  bash = P.bin (P.artifact p.shell) "bash";
+  env = B.environment caps (T.Linux T.X86_64) bash (P.artifact p.tools) "";
+  echo = name => data => {
+    file = P.file P.work "with space";
+    cmd = Cmd.command bash ["-ec", "printf '%s' \"$LABEL\" \"$(<\"$1\")\"", "echo", P.render file];
+    bind (F.writeBytes caps file data) (step => Cmd.capture env name [step] cmd [Cmd.Set "LABEL" "!"])
+  };
+  job = bind (F.readBytes p.input) (bytes => bind (echo "first-effect" bytes) (echo "second-effect"));
+  bind (X.persist job) (result => pure { default = refStore result })
+}

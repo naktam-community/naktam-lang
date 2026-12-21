@@ -1,4 +1,4 @@
-!{ C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
+!{ S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Composition is independent of recipe shape and of when values become known.
 map : {a : Type} -> {b : Type} -> (a -> b) -> Build a -> Build b
@@ -50,10 +50,52 @@ withOutputs : {s : Schema} -> ?{Missing s "outputs"} -> List Text -> Record s
             -> Record (extend "outputs" (List Text) s)
 withOutputs = names => r => insert "outputs" names r
 
--- Nix substitutes builtins.placeholder "out" in argv before execution.
--- Unlike the literal "$out", this also works when no shell is involved.
+-- A product spec interprets an existing immutable identity; it never
+-- serializes a directory or copies a producer to change its interface.
+ArtifactSpec : Type -> Type
+ArtifactSpec = a => Store -> a
+
+file : ArtifactSpec (Path.Path Path.Store Path.File)
+file = Path.artifact
+executable : ArtifactSpec (Path.Path Path.Store Path.Executable)
+executable = Path.artifact
+directory : ArtifactSpec (Path.Path Path.Store Path.Directory)
+directory = Path.artifact
+
+provided : {a : Type} -> ArtifactSpec a -> Store -> Ref a
+provided = view => source => ProvidedRef source view
+
+select : {a : Type} -> ArtifactSpec a -> Drv -> Text -> Ref a
+select = view => d => key => provided view (output d key)
+
+publish : {a : Type} -> ArtifactSpec a -> Build Drv -> Build (Ref a)
+publish = view => job => map (d => ProductRef d view) job
+
+-- Export whole producers for independently published defaults. Keep a
+-- named selection or externally supplied store as the original Store.
+exportRef : {a : Type} -> Text -> Ref a -> ObjectEntry
+exportRef = name => r => (\{
+  ProductRef d _ => ExportDrv name d;
+  _ => ExportStore name (refStore r);
+}) r
+
+construct : {caps : Perm.Effects} -> S.Environment caps -> Text -> List (Build (S.Step caps)) -> Build Drv
+construct = env => name => steps => map (xs => package (S.plan env name xs)) (sequence steps)
+
+constructOutputs : {caps : Perm.Effects} -> S.Environment caps -> Text -> List Text
+                 -> List (Build (S.Step caps)) -> Build Drv
+constructOutputs = env => name => keys => steps =>
+  map (xs => package (withOutputs keys (S.plan env name xs))) (sequence steps)
+
+-- A single construction with an observed filesystem postcondition. This
+-- checks the kind, not ABI, language or other provider declarations.
+product : {caps : Perm.Effects} -> S.Environment caps -> Text -> (kind : Path.Kind)
+        -> List (Build (S.Step caps)) -> Build (Ref (Path.Path Path.Store kind))
+product = env => name => kind => steps =>
+  publish Path.artifact (construct env name (List.append steps [pure (S.expect caps kind)]))
+
 destination : {kind : Path.Kind} -> Path.Path Path.Output kind -> Text
-destination = path => Path.resolveOutput "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9" path
+destination = S.destination
 
 -- Direct execution: the program receives $out in its environment.
 process : Text -> Text -> Process.Command Path.Store -> Recipe
@@ -80,6 +122,10 @@ runCommand : {keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Tex
 runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
 
 {
+  ArtifactSpec = ArtifactSpec, file = file, executable = executable, directory = directory,
+  provided = provided, select = select, publish = publish, exportRef = exportRef,
+  Environment = S.Environment, environment = S.environment, Step = S.Step,
+  construct = construct, constructOutputs = constructOutputs, product = product,
   Build = Build, Ref = Ref, store = store, load = load, artifact = refStore,
   storeWith = storeWith, reference = reference, readBytes = readBytes, storeBytes = storeBytes,
   pure = pure, bind = bind, readText = readText, fail = failBuild,

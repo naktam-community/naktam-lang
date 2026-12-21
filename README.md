@@ -7,8 +7,8 @@ Ordinary modules can compute arbitrary checked values. Recipes and policy are
 ordinary Naktam data; opaque references preserve identity and dependencies.
 
 Evaluation computes values, graphs and programs without consulting the store.
-`Std.IO` describes staged operations, not host IO. Generating a native ELF
-computes an artifact; only explicit realization executes a builder. Neither
+Use `Build` for file and process operations as well as pure composition.
+Only explicit realization executes a builder. Neither
 checking nor building requires a Nix-language evaluator.
 
 See [Build semantics, supported native operations and backend tests](BUILD.md)
@@ -38,7 +38,22 @@ CLI alone use `nix shell .` or `nix run . -- --help`. With Rust and no Nix,
 try `cargo run --locked -p naktam-cli -- eval tests/tree.nk`. Only `lock`,
 `add` and `build` invoke Nix.
 
-### Compile a standalone executable
+### Write a construction
+
+Start with a function such as `label = s => "source: ${s}"`. Given an
+immutable input `p.source`, `bind (readText p.source) (s => pure (label s))`
+describes how to obtain the labelled text. `store` gives that result its
+own identity. Pass `refStore r` to a consumer without reading the file.
+See [a complete project](examples/persist.nk) and the [authoring guide](BUILD.md#authoring-a-construction)
+for scoped files, structured commands and persistent software products.
+
+The [static module example](examples/modules/static.nk) and [runtime version](examples/modules/main.nk)
+use the same checked [compile and link functions](examples/modules/Modules.nk).
+Try `naktam graph examples/modules/static.nk cc=store:/nix/store/cc sources=store:/nix/store/src`
+with symbolic inputs. [The unified catalog](pkgs/unified.nk) applies the
+same Build model to six packages, including zlib and its consumers.
+
+### Compile a standalone executable (advanced)
 
 On Linux x86-64, [examples/native.nk](examples/native.nk) prints a greeting using a native write to stdout. It needs no Nix store, external assembler, linker, system headers or C/C++ compiler:
 
@@ -144,6 +159,14 @@ naktam build examples/modular.nk --output modular
 ```
 
 ## Building a nixpkgs subset from source
+
+[unified.nk](pkgs/unified.nk) is the Build-native entry for `tree`, `zlib`,
+`libpng`, `libdeflate`, `libogg` and `libvorbis`. It uses the catalog's
+existing plans and pins. `S.program` and `S.library` consume those plans in
+a workspace, without generating package-specific machine programs. Try
+`naktam build pkgs/unified.nk --output tree` or `python3 tests/unified.py`
+for the opt-in realization and manifest checks. The full catalog below
+remains the compatibility baseline.
 
 [Catalog.nk](pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The [Build entry](pkgs/main.nk) composes indexed artifacts without discarding program, library, linkage or header evidence. The graph has **15 package builds, 15 fixed-output downloads, 15 native builder images and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
 
@@ -277,7 +300,12 @@ ls -l result/lib
 
 The full benchmark obtains CMake separately from the pinned nixpkgs revision **only for consumer testing**. It checks version selection, runs the exported `xxHash::xxhsum` target, and compiles and runs C clients of `Ogg::ogg`, `xxHash::xxhash` and both libdeflate targets. `--verify` skips this test and does not need a CMake pin.
 
-### Staged IO: a pure description, a native build
+### Staged IO (compatibility)
+
+For new software prefer [Build workspaces](BUILD.md#bytes-local-files-and-commands).
+This lower-level path is retained for the original catalog and standalone
+native programs. The staged buffer helpers formerly in `Std.Bytes` are now
+in `Std.Buffer`; `Std.IO.Bytes` is still a symbolic buffer.
 
 [Std.IO](Std/IO.nk) represents a computation as `IO effects a`. `effects` is a closed record of permissions, and `a` describes the result passed to the next step. `IO.pure` introduces a value; `IO.bind` sequences two computations under the same permissions. For example, save this as `copy.nk` and run `naktam eval copy.nk`:
 
@@ -310,7 +338,7 @@ This is a **trusted local compiler cache**, separate from the registration index
 
 The operating-system routines are staged Naktam functions, not package-specific compiler primitives:
 
-- [Std.Memory](Std/Memory.nk) allocates from the process heap and rewinds temporary storage after closed serial steps. [Std.Bytes](Std/Bytes.nk) stores an address and length, preserving NULs in files and doing non-overlapping replacement without modifying the original.
+- [Std.Memory](Std/Memory.nk) allocates from the process heap and rewinds temporary storage after closed serial steps. [Std.Buffer](Std/Buffer.nk) stores an address and length, preserving NULs in files and doing non-overlapping replacement without modifying the original.
 - [Std.LinuxFile](Std/LinuxFile.nk) handles rooted paths, short transfers, links and permissions. Its `Descriptor` index separates readers from writers. [Std.Directory](Std/Directory.nk) copies immediate regular files, excluding names with byte-oriented `*`, `?`, bracket ranges and escapes. It does not implement locale-specific glob classes.
 - [Std.LinuxProcess](Std/LinuxProcess.nk) implements environment overrides, executable lookup without shell fallback, fork/exec, waiting and bounded pools. The child receives the original argv boundaries and only its own environment changes.
 
@@ -591,7 +619,12 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Equality](Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
-| [Std.C](Std/C.nk) | `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
+| [Std.Bytes](Std/Bytes.nk) | `Bytes`, `empty`, `fromOctets`, `toOctets`, `length`, `append`, `slice`, `encodeUtf8`, `decodeUtf8`, `read`, `persist` |
+| [Std.Codec](Std/Codec.nk) | `Codec`, `binary`, `text`, `natural`, `list`, `encode`, `decode` |
+| [Std.Permission](Std/Permission.nk) | `Effects`, `none`, `build`, `join` |
+| [Std.Scope](Std/Scope.nk) | `Environment`, `Step`, `plan` (workspace implementation) |
+| [Std.Operation](Std/Operation.nk) | Inspectable software operations and their `build` interpretation |
+| [Std.C](Std/C.nk) | `gcc`, `ccAt`, `source`, `sourceFile`, `generated`, `compileLocal`, `compileStored`, `compileStoredPIC`, `linkShared`, `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Config](Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `header`, `probe` |
 | [Std.ELF](Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
 | [Std.Library](Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
@@ -599,7 +632,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Archive](Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
 | [Std.Machine](Std/Machine.nk) | `Word`, `Statement`, `Function`, `Program`, `function`, `call`, `sys`, `when`, `branch`, `loop`, `compile` |
 | [Std.Memory](Std/Memory.nk) | `alloc`, `mark`, `reset`, `strlen`, `check`, `functions` |
-| [Std.Bytes](Std/Bytes.nk) | `buffer`, `data`, `size`, `text`, `slice`, `replace`, `routines` |
+| [Std.Buffer](Std/Buffer.nk) | `buffer`, `data`, `size`, `text`, `slice`, `replace`, `routines` |
 | [Std.LinuxFile](Std/LinuxFile.nk) | `Descriptor`, `stdout`, `readInto`, `writeFrom`, `path`, `read`, `write`, `link`, `routines` |
 | [Std.Directory](Std/Directory.nk) | `install`, `routines` |
 | [Std.LinuxProcess](Std/LinuxProcess.nk) | `getenv`, `execute`, `parallel`, `routines` |
@@ -607,9 +640,9 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Action](Std/Action.nk) | `run`, `Execute`, `Set`, `Rewrite`, `Copy`, `Install`, `InstallLibrary`, `InstallScript`, `Publish`, `Write`, `WriteWork`, `Directory`, `Symlink`, `Alias`, `program` |
 | [Std.Toolchain](Std/Toolchain.nk) | `Tool`, `Kit`, `kit`, `manifest`, `resolve`, `compiler`, `cxxCompiler`, `archiver`, `Hardening`, `hardened`, `nixHardening` |
 | [Std.Task](Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
-| [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv` |
-| [Std.File](Std/File.nk) | `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |
-| [Std.Build](Std/Build.nk) | `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `capture`, `bash`, `runCommand`, `fetchurl` |
+| [Std.Process](Std/Process.nk) | `Command root`, `command`, `append`, `argv`, `Set`, `execute`, `capture` |
+| [Std.File](Std/File.nk) | `readText`, `readBytes`, `writeText`, `writeBytes`, `mkdir`, `copy`, `install`, `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |
+| [Std.Build](Std/Build.nk) | `pure`, `bind`, `map`, `traverse`, `both`, `environment`, `construct`, `product`, `publish`, `select`, `provided`, `exportRef`, `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `capture`, `bash`, `runCommand`, `fetchurl` |
 
 `V.head` and `V.tail` require a vector of length `n + 1`, so `V.head V.Nil` fails at check time. `V.reindex` takes an equality proof, not a new length. See [tests/stdlib.nk](tests/stdlib.nk) for a complete program and [the library tests](crates/cli/tests/stdlib.rs) for rejected examples.
 

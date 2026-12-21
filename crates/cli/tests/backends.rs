@@ -934,3 +934,73 @@ main = p => {
         "expected shell=/nix/store/",
     );
 }
+
+#[test]
+fn unified_software_graphs_need_no_store_or_toolchain() {
+    use serde_json::Value;
+    let graph = |path: &str, inputs: &[&str]| -> Value {
+        let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .env("PATH", "")
+            .args(["graph", path])
+            .args(inputs)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    };
+    let mut inputs = vec!["cc=store:/nix/store/cc", "sources=store:/nix/store/src"];
+    let known = graph("examples/modules/static.nk", &inputs);
+    assert!(known.get("generator").is_none());
+    assert_eq!(known["nodes"].as_array().unwrap().len(), 5);
+    let node =
+        |project: &Value, key: &str| project["outputs"][key]["Node"].as_u64().unwrap() as usize;
+    let args = known["nodes"][node(&known, "default")]["args"]
+        .as_array()
+        .unwrap();
+    for (i, key) in ["object-A", "object-B", "object-C"].iter().enumerate() {
+        assert_eq!(args[i + 3][0]["Output"], known["outputs"][*key]);
+    }
+    inputs.push("modules=store:/nix/store/modules");
+    let discovered = graph("examples/modules/main.nk", &inputs);
+    assert_eq!(discovered["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        discovered["deferred"]["ReadBytes"]["Selected"]["drv"]["Node"],
+        0
+    );
+    let catalog = graph("pkgs/unified.nk", &[]);
+    assert_eq!(catalog["outputs"]["tree"], catalog["outputs"]["default"]);
+    let nodes = catalog["nodes"].as_array().unwrap();
+    assert_eq!(
+        nodes
+            .iter()
+            .filter(|n| n["name"].as_str().unwrap().ends_with("-builder"))
+            .count(),
+        2
+    );
+    for (key, dependency) in [
+        ("libpng", "zlib"),
+        ("libdeflate", "zlib"),
+        ("libvorbis", "libogg"),
+    ] {
+        let args = nodes[node(&catalog, key)]["args"].as_array().unwrap();
+        let uses = |name: &str| {
+            args.iter().any(|a| {
+                a.as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["Output"] == catalog["outputs"][name])
+            })
+        };
+        assert!(uses(dependency));
+        assert!(!uses(if dependency == "zlib" {
+            "libogg"
+        } else {
+            "zlib"
+        }));
+    }
+}

@@ -1,5 +1,5 @@
 !{
-  A = "Std/Action.nk", B = "Std/Build.nk", C = "Std/C.nk", Config = "Std/Config.nk",
+  A = "Std/Operation.nk", B = "Std/Build.nk", C = "Std/C.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", L = "Std/List.nk", P = "Std/Path.nk",
   Linux = "Linux.nk", Native = "Native.nk", S = "Stdenv.nk",
 }
@@ -9,7 +9,7 @@
 Module : Type
 Module = {
   units : List Text, definitions : List C.Definition, declarations : Text,
-  generate : List A.Action, requires : List (Config.Requirement Linux.host),
+  generate : List A.Operation, requires : List (Config.Requirement Linux.host),
 }
 moduleFor : List Text -> Module
 moduleFor = units => { units = units, definitions = [], declarations = "", generate = [], requires = [] }
@@ -103,7 +103,7 @@ Release = {
 
 -- The template supplies the release's own compiler and attribute macros.
 -- Neutralize autoheader's placeholders, then include it under our definitions.
-configure : C.Compiler Linux.host -> Release -> Text -> List Module -> List A.Action
+configure : C.Compiler Linux.host -> Release -> Text -> List Module -> List A.Operation
 configure = cc => spec => version => modules => {
   name = spec.name;
   title = spec.title;
@@ -115,7 +115,7 @@ configure = cc => spec => version => modules => {
   defs = L.concat [metadata, Config.definitions requirements, L.concat (L.map (m => m.definitions) modules)];
   declarations = foldList (m => rest => "${m.declarations}\n${rest}") "" modules;
   header = "#pragma once\n${Config.header defs}#include \"gnulib-config.h\"\n${declarations}";
-  L.concat [Config.probe cc requirements, [
+  L.concat [Config.checks cc requirements, [
     A.Rewrite (F.Template spec.template (work "gnulib-config.h") [F.Change "#undef " "// #undef "]),
     A.WriteWork (work "config.h") header, A.WriteWork (work "configmake.h") "#include <config.h>\n"],
     L.concat (L.map (m => m.generate) modules)]

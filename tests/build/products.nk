@@ -1,0 +1,30 @@
+!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
+
+main = p => {
+  caps = Perm.build;
+  bash = P.bin (P.store p.shell) "bash";
+  env = B.environment caps (T.Linux T.X86_64) bash (P.store p.tools) "";
+  tmp = P.dir P.work "src dir";
+  blob = P.file tmp "file";
+  bytes = (\{ Some data => pure data; None => failBuild "invalid bytes"; }) (X.fromOctets [0, 255, 1]);
+  executable = B.product env "tool" P.Executable [
+    F.mkdir caps tmp, F.writeText caps blob "#!${P.render bash}\nprintf '%s' \"$LABEL\" \"$@\" > \"$out\"\n",
+    F.script blob P.outputExecutable,
+  ];
+  data = B.product env "data" P.Directory [
+    F.mkdir caps tmp, bind bytes (F.writeBytes caps blob),
+    F.copy caps blob (P.file tmp "copy"), F.directory caps P.output,
+    F.install caps (P.file tmp "copy") (P.file P.output "payload"),
+  ];
+  pair = B.constructOutputs env "split" ["out", "dev"] [
+    Cmd.execute caps (Cmd.command bash ["-ec", "printf header > \"$dev\"; printf body > \"$out\""]) [],
+  ];
+  bind data (dir => bind executable (exe => bind (load exe) (tool => bind pair (d => {
+    dev = B.select B.file d "dev";
+    cmd = Cmd.command tool ["a b", "", "$(literal)", (refStore dev).path];
+    bind (B.product env "result" P.File [Cmd.execute caps cmd [Cmd.Set "LABEL" "ok:"]]) (result =>
+      pure (Exports [B.exportRef "default" result, B.exportRef "tool" exe, B.exportRef "data" dir,
+        B.exportRef "header" dev, B.exportRef "runtime" (B.select B.file d "out")]))
+  }))))
+}

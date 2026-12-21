@@ -1,4 +1,4 @@
-!{ Object = "Std/Object.nk" }
+!{ L = "Std/List.nk", Bool = "Std/Bool.nk", Object = "Std/Object.nk" }
 
 -- The root describes where a path may be resolved. Only store paths
 -- are already absolute; Work and Output need a build phase to resolve them.
@@ -50,6 +50,9 @@ output = At (base => base)
 outputFile : Path Output File
 outputFile = At (base => base)
 
+outputExecutable : Path Output Executable
+outputExecutable = At (base => base)
+
 child : {root : Root} -> {kind : Kind} -> Path root Directory -> Text -> Path root kind
 child = parent => name => At (base => "${at base parent}/${name}")
 
@@ -65,10 +68,26 @@ executable = parent => name => child parent name
 bin : {root : Root} -> Path root Directory -> Text -> Path root Executable
 bin = parent => name => executable (dir parent "bin") name
 
+-- A single relative component. The narrower module policy also excludes
+-- compiler options, extension overrides, whitespace and non-ASCII names.
+component : Text -> Bool
+component = name => Bool.and (Bool.not (L.any (x => x == name) ["", ".", ".."]))
+  (L.all (b => Bool.not (Bool.or (b == 0) (b == 47))) (utf8Bytes name))
+
+moduleName : Text -> Bool
+moduleName = name => {
+  letter = b => {
+    between = lo => hi => ((lo - b) + (b - hi)) == 0;
+    Bool.or (between 65 90) (between 97 122)
+  };
+  Bool.and (component name) (L.all letter (utf8Bytes name))
+}
+
 {
+  component = component, moduleName = moduleName,
   Root = Root, Store = Store, Work = Work, Output = Output, Search = Search, tool = tool,
   Kind = Kind, Directory = Directory, File = File, Executable = Executable,
   Path = Path, artifact = artifact, store = store, storeFile = storeFile, storeExecutable = storeExecutable, work = work, output = output,
-  outputFile = outputFile, resolveOutput = resolveOutput, resolve = resolve,
+  outputFile = outputFile, outputExecutable = outputExecutable, resolveOutput = resolveOutput, resolve = resolve,
   dir = dir, file = file, executable = executable, bin = bin, render = render,
 }

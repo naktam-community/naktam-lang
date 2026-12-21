@@ -384,14 +384,30 @@ answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }
         );
         let bundle = link(&db, ws, root);
         bundle.verify().unwrap();
-        assert_eq!(bundle.files.len(), 10); // root, List, Bool, Nat, Build, Codec, Option, Process, Path, Object
+        let mut modules: Vec<_> = bundle
+            .files
+            .iter()
+            .map(|f| f.path.rsplit('/').next().unwrap())
+            .collect();
+        modules.sort_unstable();
         assert_eq!(
-            bundle
-                .files
-                .iter()
-                .filter(|f| f.path.ends_with("/List.nk"))
-                .count(),
-            1
+            modules,
+            [
+                "Bool.nk",
+                "Build.nk",
+                "Bytes.nk",
+                "Codec.nk",
+                "List.nk",
+                "Nat.nk",
+                "Object.nk",
+                "Option.nk",
+                "Path.nk",
+                "Permission.nk",
+                "Platform.nk",
+                "Process.nk",
+                "Root.nk",
+                "Scope.nk"
+            ]
         );
         assert!(bundle.exports["L"].contains("map"));
         assert!(!bundle.exports.contains_key("Bool"));

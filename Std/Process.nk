@@ -1,4 +1,4 @@
-!{ Path = "Std/Path.nk", L = "Std/List.nk" }
+!{ S = "Std/Scope.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk", Path = "Std/Path.nk", L = "Std/List.nk" }
 
 -- A command is data, not a shell string. The executable determines when
 -- it can run. Arguments keep their original boundaries and store references.
@@ -14,4 +14,20 @@ append = cmd => args => override cmd { args = L.append cmd.args args }
 argv : {root : Path.Root} -> Command root -> List Text
 argv = cmd => listCons (Path.render cmd.executable) cmd.args
 
-{ Command = Command, command = command, append = append, argv = argv }
+Binding ::= { Set : Text -> Text -> Binding; }
+
+bindings : List Binding -> List Text
+bindings = L.map (\{ Set key value => "${key}=${value}"; })
+
+execute : (caps : Perm.Effects) -> ?{caps.process === True} -> {root : Path.Root}
+        -> Command root -> List Binding -> Build (S.Step caps)
+execute = caps => cmd => vars => pure (S.run caps cmd.executable cmd.args (bindings vars))
+
+-- Reading stdout introduces a value dependency. Commit the whole local
+-- prefix together, so discovery can replay only the pure description.
+capture : {caps : Perm.Effects} -> S.Environment caps -> ?{caps.process === True}
+        -> Text -> List (S.Step caps) -> {root : Path.Root} -> Command root -> List Binding -> Build X.Bytes
+capture = env => name => steps => cmd => vars => X.read (S.capture env name steps cmd.executable cmd.args (bindings vars))
+
+{ Command = Command, command = command, append = append, argv = argv,
+  Binding = Binding, Set = Set, execute = execute, capture = capture }

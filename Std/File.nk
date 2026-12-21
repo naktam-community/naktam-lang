@@ -1,4 +1,4 @@
-!{ Path = "Std/Path.nk" }
+!{ L = "Std/List.nk", Perm = "Std/Permission.nk", S = "Std/Scope.nk", X = "Std/Bytes.nk", Path = "Std/Path.nk" }
 
 -- Descriptions of changes to an unpacked source tree. Store inputs and
 -- the installation directory cannot be targets of these operations.
@@ -17,7 +17,20 @@ Rewrite ::= {
            -> List Substitution -> Rewrite;
 }
 
+rewrite : Rewrite -> Build (S.Step Perm.build)
+rewrite = edit => {
+  changes : List Substitution -> List { before : Text, after : Text } = L.map (\{ Change before after => { before = before, after = after }; });
+  (\{
+    InPlace file xs => S.rewrite file file (changes xs);
+    Template src dest xs => S.rewrite src dest (changes xs);
+  }) edit
+}
+
 {
+  rewrite = rewrite, script = S.script, library = S.library, link = S.link, files = S.files,
+  readText = readText, readBytes = X.read, writeText = S.write, writeBytes = S.binary,
+  outputText = S.writeOutput, outputBytes = S.binaryOutput, mkdir = S.mkdir, directory = S.directory,
+  importFile = S.importFile, copy = S.copy, install = S.install, executable = S.executable,
   Edit = Edit, MakeDir = MakeDir, Write = Write, Replace = Replace,
   Substitution = Substitution, Change = Change,
   Rewrite = Rewrite, InPlace = InPlace, Template = Template,

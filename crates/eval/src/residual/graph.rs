@@ -201,6 +201,7 @@ impl Inputs {
         mut vars: BTreeMap<String, String>,
         names: Vec<String>,
         hash: Option<String>,
+        recipe: bool,
     ) -> Artifact {
         let generator = name.ends_with(".drv");
         assert!(
@@ -228,6 +229,15 @@ impl Inputs {
             );
             if generator {
                 outputs.insert(k.clone(), r#"{"method":"text","hashAlgo":"sha256"}"#.into());
+                continue;
+            }
+            // For a recipe with only direct inputs the RPC store can compute
+            // the same input-addressed identity as static registration. A
+            // child referring to newly submitted drvs cannot inspect those
+            // drvs here; keep floating outputs for it and RPC payloads.
+            if recipe && self.drvs.is_empty() && hash.is_none() {
+                vars.insert(k.clone(), String::new());
+                outputs.insert(k.clone(), "{}".into());
                 continue;
             }
             vars.insert(k.clone(), placeholder(&format!("nix-output:{k}")));
@@ -291,7 +301,16 @@ fn node(a: &[V]) -> V {
         objects::derivation_name(&plain(&a[0])),
         "invalid derivation name"
     );
-    Object(inputs.add(plain(&a[0]), plain(&a[1]), builder, args, vars, names, hash))
+    Object(inputs.add(
+        plain(&a[0]),
+        plain(&a[1]),
+        builder,
+        args,
+        vars,
+        names,
+        hash,
+        true,
+    ))
 }
 fn payload(name: &str, args: Vec<String>, mode: &str, mut inputs: Inputs) -> Artifact {
     let builder = var("builder");
@@ -307,6 +326,7 @@ fn payload(name: &str, args: Vec<String>, mode: &str, mut inputs: Inputs) -> Art
         BTreeMap::from([("naktamWrite".into(), mode.into())]),
         vec!["out".into()],
         None,
+        false,
     )
 }
 fn writer(name: &str, bytes: Vec<u8>, inputs: Inputs) -> Artifact {
@@ -476,6 +496,7 @@ fn readable(a: Artifact) -> String {
         vars,
         vec!["out".into()],
         None,
+        false,
     );
     let mut inputs = Inputs::default();
     inputs

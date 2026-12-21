@@ -1,6 +1,6 @@
 !{
   S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
-  A = "Std/Action.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
+  A = "Std/Operation.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
 }
 
@@ -49,7 +49,7 @@ local = names => Lib.localLibrary Native.host names (Lib.useShared Lib.Shared)
 
 -- The upstream check targets are a standalone sharedbook self-test and
 -- an encode/decode test across sample rates, qualities and channel counts.
-checks : C.Options -> C.Library Native.host -> Lib.Layout -> List A.Action
+checks : C.Options -> C.Library Native.host -> Lib.Layout -> List A.Operation
 checks = opts => ogg => names => {
   driver = Linux.gcc (override opts { definitions = listCons (C.Define "_V_SELFTEST") opts.definitions });
   cc = Linux.gcc opts;
@@ -89,7 +89,7 @@ plan = ogg => {
     abi = core.abi, binaryVersion = v => LT.version core,
     products = Lib.Dependent cc Lib.defaults objects [math, dep],
     extra = override S.noExtras {
-      generate = Config.probe cc features, propagates = [S.Link (S.artifact ogg)],
+      generate = Config.checks cc features, propagates = [S.Link (S.artifact ogg)],
       companions = names => L.map (companion names) [file, encoder],
     },
     suites = [], files = resources (S.version src), exports = [], configure = configure, check = checks opts dep,

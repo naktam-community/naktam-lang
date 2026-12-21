@@ -1,33 +1,20 @@
-!{
+!{ Perm = "Std/Permission.nk",
   P = "Std/Path.nk", Cmd = "Std/Process.nk", B = "Std/Build.nk",
-  M = "Std/Machine.nk", Mem = "Std/Memory.nk", BytesOps = "Std/Bytes.nk",
+  M = "Std/Machine.nk", Mem = "Std/Memory.nk", BytesOps = "Std/Buffer.nk",
   F = "Std/LinuxFile.nk", Dir = "Std/Directory.nk", Proc = "Std/LinuxProcess.nk",
-  BoolOps = "Std/Bool.nk", L = "Std/List.nk", Task = "Std/Task.nk",
+  L = "Std/List.nk", Task = "Std/Task.nk",
 }
 
 -- A staged computation. Only this module introduces IO values and names
 -- byte buffers. Evaluation emits a program, never performing its effects.
-Effects : Type
-Effects = { readWork : Bool, writeWork : Bool, writeOutput : Bool, process : Bool, parallel : Bool }
-none : Effects
-none = { readWork = False, writeWork = False, writeOutput = False, process = False, parallel = False }
-build : Effects
-build = { readWork = True, writeWork = True, writeOutput = True, process = True, parallel = True }
-
--- A computation can request fewer effects than its enclosing scope. Joining
--- the two budgets must not add a single capability to the larger one.
-join : Effects -> Effects -> Effects
-join = x => y => {
-  readWork = BoolOps.or x.readWork y.readWork,
-  writeWork = BoolOps.or x.writeWork y.writeWork,
-  writeOutput = BoolOps.or x.writeOutput y.writeOutput,
-  process = BoolOps.or x.process y.process,
-  parallel = BoolOps.or x.parallel y.parallel,
-}
+Effects = Perm.Effects
+none = Perm.none
+build = Perm.build
+join = Perm.join
 
 Unit ::= { Done : Unit; }
 Bytes ::= { Local : Text -> Bytes; }
-Binding ::= { Set : Text -> Text -> Binding; }
+Binding = Cmd.Binding
 
 Fragment : Type -> Type
 Fragment = a => { next : Text, result : a, code : List M.Statement, args : List Text }
@@ -114,7 +101,7 @@ directory : (caps : Effects) -> ?{caps.readWork === True} -> ?{caps.writeOutput 
 directory = caps => src => dest => exclude => statement caps Dir.install [P.render src, P.render dest, exclude]
 
 binding : Binding -> List Text
-binding = \{ Set key val => [key, val]; }
+binding = \{ Cmd.Set key val => [key, val]; }
 
 execute : (caps : Effects) -> ?{caps.process === True} -> {root : P.Root}
         -> Cmd.Command root -> List Binding -> IO caps Unit
@@ -163,7 +150,7 @@ compileBuild = job => B.map compile job
 
 {
   Effects = Effects, none = none, build = build,
-  IO = IO, Unit = Unit, Done = Done, Bytes = Bytes, Binding = Binding, Set = Set,
+  IO = IO, Unit = Unit, Done = Done, Bytes = Bytes, Binding = Binding, Set = Cmd.Set,
   pure = pure, bind = bind, bindWith = bindWith, join = join, weaken = weaken, read = read, replace = replace, text = text,
   write = write, writeWork = writeWork, makeExecutable = makeExecutable,
   readExecutable = readExecutable, writeExecutable = writeExecutable, link = link, alias = alias,

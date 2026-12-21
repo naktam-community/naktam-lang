@@ -1,6 +1,6 @@
 !{
   Linux = "Linux.nk",
-  A = "Std/Action.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
+  A = "Std/Operation.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
   Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
   File = "Std/File.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -40,7 +40,7 @@ configure = version => [
 
 -- Exercise both installed products and the 64-bit file-offset variant
 -- with upstream's example and minigzip programs. Compare the round-trip.
-checkVariant : Text -> List Text -> List A.Action
+checkVariant : Text -> List Text -> List A.Operation
 checkVariant = filename => flags => {
   include = B.destination (P.dir P.output "include");
   driver = Linux.gcc (override options {
@@ -63,7 +63,7 @@ checkVariant = filename => flags => {
   ]]
 }
 
-check : Lib.Layout -> List A.Action
+check : Lib.Layout -> List A.Operation
 check = names => L.concat [checkVariant names.archive [], checkVariant names.shared [],
   checkVariant names.archive ["-D_FILE_OFFSET_BITS=64"]]
 

@@ -1,6 +1,6 @@
 !{
   Linux = "Linux.nk", Runtime = "Runtime.nk", ELF = "Std/ELF.nk",
-  A = "Std/Action.nk", Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk",
+  A = "Std/Operation.nk", Lib = "Std/Library.nk", B = "Std/Build.nk", C = "Std/C.nk",
   L = "Std/List.nk", P = "Std/Path.nk", Task = "Std/Task.nk", Process = "Std/Process.nk",
 }
 
@@ -18,10 +18,10 @@ Resource ::= {
   Directory : P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Resource;
 }
 
-tool : P.Path P.Search P.Executable -> List Text -> A.Action
+tool : P.Path P.Search P.Executable -> List Text -> A.Operation
 tool = exe => args => A.run (Process.command exe args)
 
-installResource : Resource -> List A.Action
+installResource : Resource -> List A.Operation
 installResource = \{
   Copy file => [A.Install file.source file.destination];
   Script src dest => [A.InstallScript src dest];
@@ -35,7 +35,7 @@ installResource = \{
 -- Linux-specific output policy is part of the plan, not the interpreter.
 publish = name => src => {
   exe = ELF.Executable src (P.bin P.output name);
-  [ELF.install exe, ELF.shrink Linux.kit exe, ELF.strip Linux.kit exe]
+  [ELF.installStep exe, ELF.shrinkStep Linux.kit exe, ELF.stripStep Linux.kit exe]
 }
 
 -- A test script is source data, never a shell command string. Run it only
@@ -59,7 +59,7 @@ checkUsing = dir => helpers => script => args => SuiteScript script args [] (Som
 sourceTest : ?{Member "bash" Runtime.checkTools} -> P.Path P.Work P.File -> Check
 sourceTest = script => SuiteScript script [] [A.Set "srcdir" (P.render P.work)] None
 
-runCheck : {tools : List Text} -> Runtime.Runtime host tools -> Check -> A.Action
+runCheck : {tools : List Text} -> Runtime.Runtime host tools -> Check -> A.Operation
 runCheck = engine => \{
   Version exe => A.run (Process.command exe ["--version"]);
   SuiteScript script args env extra => {
@@ -71,7 +71,7 @@ runCheck = engine => \{
 }
 
 schedule : {tools : List Text} -> Runtime.Runtime host tools -> Text -> {lang : C.Language} -> C.Binary host lang
-         -> List Check -> List Resource -> Task.Plan A.Action
+         -> List Check -> List Resource -> Task.Plan A.Operation
 schedule = engine => name => exe => checks => files => {
   install = L.append (publish name (C.executable exe)) (L.concat (L.map installResource files));
   L.concat [Task.map A.run (C.schedule exe), Task.serial (L.map (runCheck engine) checks), Task.serial install]
@@ -79,7 +79,7 @@ schedule = engine => name => exe => checks => files => {
 
 -- Relative symlinks keep the installed directory relocatable. The same
 -- layout is used by the linker, the installation and the test programs.
-installLibraries : Lib.Linkage -> Lib.Layout -> List A.Action
+installLibraries : Lib.Linkage -> Lib.Layout -> List A.Operation
 installLibraries = kind => names => {
   lib = P.dir P.output "lib";
   dest = P.file lib;
@@ -87,8 +87,8 @@ installLibraries = kind => names => {
   links = (\{ True => []; False => [alias names.soname]; }) (names.shared == names.soname);
   ar = ELF.Static (P.file P.work names.archive) (dest names.archive);
   so = ELF.Library (P.file P.work names.shared) (dest names.shared);
-  archive = [ELF.install ar, ELF.strip Linux.kit ar];
-  shared = L.append [ELF.install so, ELF.shrink Linux.kit so, ELF.strip Linux.kit so, alias names.link] links;
+  archive = [ELF.installStep ar, ELF.stripStep Linux.kit ar];
+  shared = L.append [ELF.installStep so, ELF.shrinkStep Linux.kit so, ELF.stripStep Linux.kit so, alias names.link] links;
   L.append ((\{ True => archive; False => []; }) (Lib.hasArchive kind))
     ((\{ True => shared; False => []; }) (Lib.hasShared kind))
 }
@@ -98,7 +98,7 @@ installLibraries = kind => names => {
 Companion : Type
 Companion = { names : Lib.Layout, products : Lib.Plan host Lib.Shared }
 
-companion : Companion -> Task.Plan A.Action
+companion : Companion -> Task.Plan A.Operation
 companion = spec => L.append (Task.map A.run (Lib.schedule spec.names spec.products))
   (Task.serial (installLibraries Lib.Shared spec.names))
 
@@ -120,7 +120,7 @@ Suite = kind => {
   first : Program, rest : List Program,
 }
 
-finish : Program -> List A.Action
+finish : Program -> List A.Operation
 finish = prog => {
   path = P.executable P.work prog.name;
   alias = name => A.Alias (P.bin P.output prog.name) (P.bin P.output name);
@@ -131,7 +131,7 @@ finish = prog => {
   }) prog.purpose
 }
 
-programs : {kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan A.Action
+programs : {kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan A.Operation
 programs = names => suite => {
   first = suite.first;
   all = listCons first suite.rest;

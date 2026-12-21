@@ -1,0 +1,4 @@
+!{ Modules = "Modules.nk", C = "Std/C.nk" }
+
+names = ["A", "B", "C"]
+main = p => Modules.project p.cc (C.source C.C p.sources) (Modules.Known names)

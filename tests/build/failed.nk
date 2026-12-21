@@ -1,0 +1,16 @@
+!{ B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
+   Perm = "Std/Permission.nk", T = "Std/Platform.nk", X = "Std/Bytes.nk" }
+
+main = p => {
+  caps = Perm.build;
+  bash = P.bin (P.store p.shell) "bash";
+  env = B.environment caps (T.Linux T.X86_64) bash (P.store p.tools) "";
+  bad = Cmd.command bash ["-ec", "printf partial; exit 7"];
+  captured = X.persist (Cmd.capture env "unsuccessful" [] bad []);
+  action = B.construct env "abort" [Cmd.execute caps bad [], F.outputText caps P.outputFile "not reached"];
+  wrong = B.product env "wrong-kind" P.Directory [F.outputText caps P.outputFile "not a directory"];
+  escape = B.construct env "escape" [F.writeText caps (P.file P.work "../outside") "bad",
+    F.outputText caps P.outputFile "not reached"];
+  bind captured (r => bind action (a => bind wrong (w => bind escape (e =>
+    pure { capture = refStore r, execute = a, kind = refStore w, traversal = e }))))
+}

@@ -1,4 +1,4 @@
-!{
+!{ Op = "Std/Operation.nk",
   P = "Std/Path.nk", Cmd = "Std/Process.nk", F = "Std/File.nk",
   IO = "Std/IO.nk", L = "Std/List.nk", Task = "Std/Task.nk",
 }
@@ -38,11 +38,28 @@ script = src => dest => IO.weaken caps (IO.bindWith (IO.read reading src) (IO.wr
 writeWork = dest => content => IO.bind (IO.text caps content) (IO.writeWork caps dest)
 write = dest => content => IO.bind (IO.text caps content) (IO.write caps dest)
 
+-- Compatibility interpreter for the original native-image catalog.
+legacy : Op.Operation -> Action
+legacy = \{
+  Op.Execute cmd env => execute cmd env;
+  Op.Rewrite edit => rewriteEdit edit;
+  Op.Copy src dest => copy src dest;
+  Op.Install src dest => install src dest;
+  Op.InstallLibrary src dest => installLibrary src dest;
+  Op.Publish src dest => publish src dest;
+  Op.InstallScript src dest => script src dest;
+  Op.Write dest data => write dest data;
+  Op.WriteWork dest data => writeWork dest data;
+  Op.Directory src dest exclude => IO.directory caps src dest exclude;
+  Op.Symlink src dest => IO.link caps src dest;
+  Op.Alias src dest => IO.alias caps src dest;
+}
+
 program : Task.Plan Action -> Action
 program = steps => IO.schedule caps steps
 
 {
-  Action = Action, Binding = IO.Binding, Set = IO.Set, Execute = execute, run = run,
+  legacy = legacy, Action = Action, Binding = IO.Binding, Set = IO.Set, Execute = execute, run = run,
   Rewrite = rewriteEdit, Copy = copy, Install = install, InstallLibrary = installLibrary,
   Publish = publish, InstallScript = script, Write = write, WriteWork = writeWork, Directory = IO.directory caps,
   Symlink = IO.link caps, Alias = IO.alias caps, program = program,

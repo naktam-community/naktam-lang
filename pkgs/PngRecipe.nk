@@ -1,6 +1,6 @@
 !{
   S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
-  A = "Std/Action.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
+  A = "Std/Operation.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
 }
 
@@ -15,7 +15,7 @@ features = [
 
 -- Run the release generators with the selected zlib headers. In particular,
 -- neither PNG_ZLIB_VERNUM nor the public PNG16_0 symbol list is copied by hand.
-generate : Text -> C.Compiler Native.host -> List A.Action
+generate : Text -> C.Compiler Native.host -> List A.Operation
 generate = version => cc => {
   awk = script => out => args => A.run (Cmd.command Linux.gawk
     (L.append ["-f", "./scripts/${script}.awk", "out=${out}"] args));
@@ -24,7 +24,7 @@ generate = version => cc => {
       "-DSYMBOL_PREFIX=", "-DPNG_NO_USE_READ_MACROS", "-DPNG_BUILDING_SYMBOL_TABLE", src, "-o", "${out}.i"]),
     awk "dfn" out ["${out}.i"],
   ];
-  L.concat [Config.probe cc features, [
+  L.concat [Config.checks cc features, [
     awk "options" "pnglibconf.dfa" ["version=search", "./pngconf.h", "./scripts/pnglibconf.dfa", "./pngusr.dfa"],
     awk "options" "pnglibconf.c" ["pnglibconf.dfa"],
   ], define "pnglibconf.c" "pnglibconf.h", define "scripts/vers.c" "libpng.vers"]
@@ -82,7 +82,7 @@ suite = cc => deps => {
 }
 
 -- Unlike pngfix, png-fix-itxt only depends on zlib and libm.
-itxt : C.Compiler Native.host -> List (C.Library Native.host) -> List A.Action
+itxt : C.Compiler Native.host -> List (C.Library Native.host) -> List A.Operation
 itxt = cc => deps => {
   name = "png-fix-itxt";
   path = P.executable P.work name;

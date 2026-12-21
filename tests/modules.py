@@ -13,6 +13,8 @@ CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/modules'
 CLIENT = Path(os.environ.get('NAKTAM_RPC_CLIENT') or Path(shutil.which('nix')).resolve())
 CC = Path(shutil.which('gcc')).parent.parent
+BASH = Path(shutil.which('bash')).parent.parent
+TOOLS = Path(shutil.which('env')).parent.parent
 
 
 def run(tmp):
@@ -23,7 +25,7 @@ def run(tmp):
         subprocess.run(['rustc', '-', '-o', tmp / 'probe'], input=b'fn main(){}', check=True)
         libs = subprocess.check_output(['ldd', tmp / 'probe'], text=True)
         roots = sorted(set(re.findall('/nix/store/[^/ ]+', libs)))
-        subprocess.run(['nix', 'copy', '--to', store, CC, CLIENT.parent.parent, *roots], check=True)
+        subprocess.run(['nix', 'copy', '--to', store, CC, BASH, TOOLS, CLIENT.parent.parent, *roots], check=True)
     config = f'''store = {store}
 extra-experimental-features = nix-command ca-derivations dynamic-derivations
 extra-system-features = builder-rpc-v0
@@ -49,6 +51,27 @@ allow-import-from-derivation = false'''
     forward.write_text('main : Objects -> Build Objects\nmain = pure\n')
     copy = tmp / 'copy.nk'
     copy.write_text('main = p => bind (store (readText p.manifest)) (r => pure { default = refStore r })\n')
+    static = [PROJECT / 'static.nk', f'cc=store:{CC}', f'sources=store:{sources}']
+    graph = json.loads(call(CLI, 'graph', *static))
+    assert 'deferred' not in graph and len(graph['nodes']) == 5
+    known = json.loads(call(CLI, 'add', *static))
+    reference = ctypes.CDLL(str(artifact(call(CLI, 'build', *static))))
+    for key in 'ABC':
+        assert getattr(reference, 'module_' + key)() == ord(key)
+
+    # Separate inputs, not multiple selections on a changed source tree.
+    files = [PROJECT / 'files.nk', f'cc=store:{CC}']
+    for key in 'ABC':
+        path = call('nix', 'store', 'add', PROJECT / 'src' / (key + '.c'))
+        files.append(f'{key.lower()}=store:{path}')
+    before = json.loads(call(CLI, 'add', *files))
+    changed = tmp / 'B.c'
+    changed.write_text('int module_B(void) { return 123; }')
+    files[3] = 'b=store:' + call('nix', 'store', 'add', changed)
+    after = json.loads(call(CLI, 'add', *files))
+    assert {k for k in before if before[k] != after[k]} == {'object-B', 'default'}
+    assert ctypes.CDLL(str(artifact(call(CLI, 'build', *files)))).module_B() == 123
+
     previous = None
     for names in ('ABC', 'AC'):
         modules.write_text('\n'.join(names) + '\n')
@@ -78,6 +101,9 @@ allow-import-from-derivation = false'''
         objects = {k: exports['object-' + k] for k in names}
         deps = show(exports['default'])['inputs']['drvs']
         assert set(deps) == {Path(path).name for path in objects.values()}
+        if names == 'ABC':
+            assert objects == {k: known['object-' + k] for k in names}
+            assert deps == show(known['default'])['inputs']['drvs']
         for k, path in objects.items():
             assert show(path)['name'] == 'compile-' + k
             assert deps[Path(path).name]['outputs'] == ['out']
@@ -101,11 +127,25 @@ allow-import-from-derivation = false'''
         assert artifact(result).read_text() == expected
         print('dynamic continuation:', name, expected, flush=True)
 
-    modules.write_text('../invalid\n')
-    bad = call('nix', 'store', 'add', modules)
-    project[-1] = f'modules=store:{bad}'
-    failed = subprocess.run([CLI, 'build', *project], cwd=tmp, env=env, capture_output=True, text=True)
-    assert failed.returncode and 'invalid module list' in failed.stderr, failed.stderr
+    # Use a fresh input so the first run cannot hit cached effects. The
+    # second result depends on the first; the generator restarts twice.
+    modules.write_text(tmp.name)
+    src = call('nix', 'store', 'add', modules)
+    effects = subprocess.run([CLI, 'build', fixtures / 'effects.nk', f'input=store:{src}',
+                              f'shell=store:{BASH}', f'tools=store:{TOOLS}'], cwd=tmp,
+                             env=env, text=True, capture_output=True)
+    assert effects.returncode == 0, effects.stderr
+    assert artifact(effects.stdout.strip()).read_text() == '!!' + tmp.name
+    for name in ('first-effect', 'second-effect'):
+        assert sum(line.startswith('building ') and f'-{name}.drv' in line
+                   for line in effects.stderr.splitlines()) == 1, effects.stderr
+
+    for malformed in ('', 'A\nA', 'A\n\nB', '../invalid\n', '-flag', 'é'):
+        modules.write_text(malformed)
+        bad = call('nix', 'store', 'add', modules)
+        project[-1] = f'modules=store:{bad}'
+        failed = subprocess.run([CLI, 'build', *project], cwd=tmp, env=env, capture_output=True, text=True)
+        assert failed.returncode and 'invalid module list' in failed.stderr, failed.stderr
 
 
 with TemporaryDirectory() as directory:

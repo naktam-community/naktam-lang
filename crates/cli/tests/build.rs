@@ -140,6 +140,36 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
     let dir = tempfile::tempdir().unwrap();
     let file = |name: &str| dir.path().join(name);
     let bin = file("builder");
+    // Route the very same function through the general compiler by requesting
+    // raw bytes. The extra pure bind must not change the observable result.
+    let bytes_src = format!(
+        r#"{defs}main = p => {{
+        m = bind (readText (output p.tool "out")) pure;
+        bind (persistBytes (B.map (x => utf8Bytes (transform x)) m)) (s => pure {{ default = s }})
+    }}"#
+    );
+    let general = naktam_nix::lower(&checked(&bytes_src)).unwrap();
+    assert_eq!(g.nodes[0].args[0], general.nodes[0].args[0]);
+    fs::write(
+        file("general.rs"),
+        &general.nodes[0].native.as_ref().unwrap().source,
+    )
+    .unwrap();
+    assert!(
+        Command::new("rustc")
+            .args(["--edition=2024", "general.rs"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let general_run = || {
+        Command::new(file("general"))
+            .arg(file("input"))
+            .env("out", file("bytes"))
+            .output()
+            .unwrap()
+    };
     fs::write(&bin, g.nodes[0].image.as_ref().unwrap()).unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
     let run = |data: &[u8]| {
@@ -157,6 +187,12 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
             format!("{:?}", fs::read_to_string(file("output")).unwrap()),
             expected
         );
+        assert!(general_run().status.success());
+        assert_eq!(
+            fs::read(file("bytes")).unwrap(),
+            fs::read(file("output")).unwrap()
+        );
+        fs::remove_file(file("bytes")).unwrap();
         fs::remove_file(file("output")).unwrap();
     }
     for bad in [
@@ -167,6 +203,8 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
         &[0xe2, 0x80],
     ] {
         assert_eq!(run(bad).code(), Some(65));
+        assert!(!general_run().status.success());
+        assert!(!file("bytes").exists());
         assert!(!file("output").exists());
     }
 }
@@ -304,4 +342,124 @@ main = IO.compileBuild (IO.scheduleBuild IO.build (T.serial [pure (IO.pure IO.bu
     );
     let restricted = program.replace("IO.build", "IO.none");
     assert!(verify(naktam_db::compile(restricted, vec![]).unwrap()).is_err());
+}
+
+#[test]
+fn ordinary_bytes_validate_and_clip() {
+    let run = |body: &str| eval(&format!("!{{ X = \"Std/Bytes.nk\" }}\nmain = {body}"));
+    assert_eq!(run("X.fromOctets [0,256]"), "None");
+    assert_eq!(run("X.length X.empty"), "0");
+    assert_eq!(
+        run(r#"X.decodeUtf8 (X.slice 0 1 (X.encodeUtf8 "é"))"#),
+        "None"
+    );
+    assert_eq!(
+        run(r#"X.toOctets (X.slice 1 999999999999999999999999 (X.encodeUtf8 "a漢"))"#),
+        "[230, 188, 162]"
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn ordinary_bytes_differential() {
+    use std::{fs, process::Command};
+    let defs = r#"!{ X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk" }
+transform : X.Bytes -> Build X.Bytes
+transform = input => {
+  pair = { original = input, n = X.length input + 184467440737095516170 };
+  part = start => b => X.slice start (pair.n - 184467440737095516170) b;
+  f = part 0;
+  xs = L.map f [pair.original, X.empty];
+  (\{ True => failBuild "stopped"; False => pure (foldList X.append X.empty xs); }) (X.toOctets input == [33])
+}
+"#;
+    let src = format!(
+        r#"{defs}main = p => bind (X.persist (bind (X.read (output p.tool "dev")) transform)) (r => pure {{ default = refStore r, alias = refStore r }})"#
+    );
+    let graph = naktam_nix::lower(&checked(&src)).unwrap();
+    assert_eq!(graph.outputs["default"], graph.outputs["alias"]);
+    assert_eq!(graph.nodes.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let file = |s: &str| dir.path().join(s);
+    fs::write(
+        file("builder.rs"),
+        &graph.nodes[0].native.as_ref().unwrap().source,
+    )
+    .unwrap();
+    assert!(
+        Command::new("rustc")
+            .args(["--edition=2024", "builder.rs"])
+            .current_dir(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    for data in [&[][..], &[0], &[0xff, 0, 0x80], "é漢".as_bytes(), b"!"] {
+        fs::write(file("input"), data).unwrap();
+        let result = Command::new(file("builder"))
+            .env("out", file("output"))
+            .arg(file("input"))
+            .output()
+            .unwrap();
+        let reference = evaluate(&checked(&format!(
+            r#"{defs}main = (\{{ Some x => B.map X.toOctets (transform x); None => failBuild "bad"; }}) (X.fromOctets {data:?})"#
+        )));
+        if data == b"!" {
+            assert!(reference.unwrap_err().to_string().contains("stopped"));
+            assert!(!result.status.success() && !file("output").exists());
+            assert!(String::from_utf8_lossy(&result.stderr).contains("stopped"));
+        } else {
+            assert!(result.status.success(), "{result:?}");
+            assert_eq!(
+                reference.unwrap(),
+                format!("{:?}", fs::read(file("output")).unwrap())
+            );
+            fs::remove_file(file("output")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn products_forward_names_and_keep_generated_sources_opaque() {
+    let src = r#"!{ B = "Std/Build.nk", C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk" }
+main = p => {
+  host = T.Linux T.X86_64;
+  cc = C.ccAt host (T.Linux T.AArch64) (P.bin (P.store p.tool) "cross-gcc") C.defaults;
+  source = B.select B.file p.tool "dev";
+  bind (C.generated C.C "A" source) (input => bind (C.compileStoredPIC cc input) (obj =>
+    bind (C.linkShared cc "linked" [obj]) (lib => pure (Exports [B.exportRef "file" source,
+      B.exportRef "first" obj, B.exportRef "alias" obj, B.exportRef "default" lib]))))
+}"#;
+    let g = naktam_nix::lower(&checked(src)).unwrap();
+    assert!(g.deferred.is_none());
+    assert_eq!(g.nodes.len(), 2);
+    assert_eq!(g.nodes[0].system, "x86_64-linux");
+    assert_eq!(g.outputs["first"], g.outputs["alias"]);
+    assert_eq!(
+        g.outputs["file"],
+        Export::Selected {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }
+    );
+    assert!(
+        g.nodes[0]
+            .args
+            .iter()
+            .flatten()
+            .any(|p| matches!(p,Part::Named{name,..} if name == "dev"))
+    );
+    assert_eq!(
+        g.nodes[1].args.last().unwrap(),
+        &[Part::Output(Ref::Node(0))]
+    );
+    for bad in ["", "..", "../a", "a/b", "-o", "A.c", "B C", "é"] {
+        let invalid = src.replace("C.C \"A\" source", &format!("C.C {bad:?} source"));
+        assert!(
+            naktam_nix::lower(&checked(&invalid))
+                .unwrap_err()
+                .to_string()
+                .contains("invalid source name")
+        );
+    }
 }

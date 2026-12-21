@@ -1,0 +1,57 @@
+!{ B = "Std/Build.nk", Codec = "Std/Codec.nk", C = "Std/C.nk", P = "Std/Path.nk", L = "Std/List.nk", Bool = "Std/Bool.nk", Task = "Std/Task.nk" }
+
+-- One ASCII identifier per line. Do not pass config text to the shell or
+-- let a module name choose an arbitrary directory or a compiler option.
+Lines : Type
+Lines = { line : List Nat, names : List Text, valid : Bool }
+
+finish : Lines -> Lines
+finish = s => (\{
+  ListNil => override s { valid = False };
+  ListCons _ _ => (\{
+    Some name => { line = [], names = listCons name s.names, valid = Bool.and (P.moduleName name) s.valid };
+    None => { line = [], names = s.names, valid = False };
+  }) (decodeUtf8 s.line);
+}) s.line
+
+parse : Text -> Build (List Text)
+parse = source => {
+  step : Nat -> Lines -> Lines = b => s => (\{
+    True => finish s;
+    False => { line = listCons b s.line, names = s.names, valid = s.valid };
+  }) (b == 10);
+  initial : Lines = { line = [], names = [], valid = True };
+  -- The right fold sees the optional final newline first.
+  input = L.reverse (utf8Bytes source);
+  trimmed = (\{ ListNil => []; ListCons b rest => (\{ True => rest; False => input; }) (b == 10); }) input;
+  end = foldList step initial (L.reverse trimmed);
+  result = finish end;
+  ok = Bool.and result.valid (Bool.and (Bool.not (L.length result.names == 0)) (Task.distinct result.names));
+  (\{ True => pure result.names; False => failBuild "invalid module list"; }) ok
+}
+
+application = cc => (select : Text -> Build (C.Input P.Store C.C)) => names => {
+  compiler = C.gcc cc;
+  compile = name => bind (select name) (src =>
+    B.map (object => { key = name, object = object }) (C.compileStoredPIC compiler src));
+  bind (B.traverse compile names) (objects =>
+    B.map (library => { library = library, objects = objects })
+      (C.linkShared compiler "modules" (L.map (x => x.object) objects)))
+}
+
+Names ::= { Known : List Text -> Names; Discover : Store -> Names; }
+
+project : Store -> (Text -> Build (C.Input P.Store C.C)) -> Names -> Build Objects
+project = cc => select => origin => {
+  modules = (\{ Known xs => pure xs; Discover file => bind (readText file) parse; }) origin;
+  resolve : Ref (List Text) -> Build (List Text) = index =>
+    (\{ Known xs => pure xs; Discover _ => load index; }) origin;
+  bind (B.storeWith (Codec.list Codec.text) modules) (index =>
+    bind (resolve index) (names => bind (application cc select names) (result => {
+      objects = L.map (x => B.exportRef "object-${x.key}" x.object) result.objects;
+      pure (Exports (L.append [B.exportRef "default" result.library, B.exportRef "index" index] objects))
+    })))
+
+}
+
+{ Known = Known, Discover = Discover, project = project }

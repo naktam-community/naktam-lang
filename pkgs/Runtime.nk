@@ -67,9 +67,5 @@ prepare : {tools : List Text} -> Runtime host tools -> Text
         -> {caps : IO.Effects} -> IO.IO caps IO.Unit -> Cmd.Command P.Store
 prepare = runtime => name => program => command runtime name (IO.compile program)
 
-prepareBuild : {tools : List Text} -> Runtime host tools -> Text
-             -> {caps : IO.Effects} -> Build (IO.IO caps IO.Unit) -> Build (Cmd.Command P.Store)
-prepareBuild = runtime => name => job => B.map (command runtime name) (IO.compileBuild job)
-
-{ Runtime = Runtime, build = build, prepare = prepare, prepareBuild = prepareBuild, searchPath = searchPath,
+{ Runtime = Runtime, build = build, prepare = prepare, searchPath = searchPath,
   checkPath = checkPath, checkTools = Boot.checkTools }

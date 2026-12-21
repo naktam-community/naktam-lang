@@ -29,6 +29,8 @@ pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
                     | "persistBytes"
                     | "utf8Bytes"
                     | "decodeUtf8"
+                    | "ProductRef"
+                    | "ProvidedRef"
                     | "DataRef"
                     | "readText"
                     | "persistText"

@@ -104,3 +104,47 @@ NK
 if "$cli" build b/main.nk index="store:$src" 2>error; then exit 1; fi
 grep -q 'invalid persisted data' error
 echo 'typed persistence and invalid input rejection passed'
+
+# Local writes, argv, permissions and observed filesystem products. An
+# independent producer is exported as a Drv, a selection always as a Store.
+tools=$(sed -n 's/^filesystem=drv://p' "$root/pkgs/naktam.lock")
+"$cli" add "$root/tests/build/products.nk" shell="$shell" tools="$tools" --manifest products.lock >products.json
+cat >b/main.nk <<'NK'
+!{ B = "Std/Build.nk" }
+main = p => {
+  header = B.provided B.file p.header;
+  pure (Exports [B.exportRef "header" header, ExportStore "runtime" p.runtime,
+    ExportDrv "data" p.data, ExportDrv "tool" p.tool, ExportDrv "default" p.default])
+}
+NK
+"$cli" add b/main.nk --inputs products.lock --manifest returned.lock >returned.json
+cmp returned.lock products.lock
+product() { "$cli" build b/main.nk --inputs products.lock --output "$1"; }
+header=$(product header)
+[[ $(cat "$header") == header && $(cat "$(product runtime)") == body ]]
+[[ $(cat "$(product default)") == 'ok:a b$(literal)'"$header" && -x $(product tool) ]]
+printf '\000\377\001' | cmp - "$(product data)/payload"
+python3 - <<'PY'
+import json
+obj = json.load(open('products.json'))
+assert obj['runtime'].removesuffix('^out') == obj['header'].removesuffix('^dev')
+PY
+echo 'workspace and typed product interchange passed'
+for bad in capture execute kind traversal; do
+  if "$cli" build "$root/tests/build/failed.nk" shell="$shell" tools="$tools" --output "$bad" 2>error; then
+    echo "unexpected success for $bad" >&2; exit 1
+  fi
+  grep -q 'nix build failed' error
+done
+echo 'workspace failures stop publication'
+
+# Static local and persistent compilation share the checked C interface.
+cc=$(sed -n 's/^compiler=drv://p' "$root/pkgs/naktam.lock")
+sources=$(nix store add "$root/examples/modules/src")
+combined=$("$cli" build "$root/tests/build/local.nk" cc="$cc" shell="$shell" tools="$tools" sources="store:$sources")
+python3 - "$combined" <<'PY'
+import ctypes, sys
+lib = ctypes.CDLL(sys.argv[1])
+assert lib.local() == 17 and lib.module_A() == ord('A')
+PY
+echo 'local and generated source compilation passed'

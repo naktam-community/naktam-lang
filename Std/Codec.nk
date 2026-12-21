@@ -1,4 +1,4 @@
-!{ L = "Std/List.nk", O = "Std/Option.nk", Bool = "Std/Bool.nk" }
+!{ X = "Std/Bytes.nk", L = "Std/List.nk", O = "Std/Option.nk", Bool = "Std/Bool.nk" }
 
 -- Each codec describes plain data. References remain outside the wire format.
 Bytes : Type
@@ -12,10 +12,14 @@ text = { tag = [1], encode = utf8Bytes, decode = decodeUtf8 }
 octet : Nat -> Bool
 octet = b => (b - 255) == 0
 
+binary : Codec X.Bytes
+binary = { tag = [3], encode = X.toOctets, decode = X.fromOctets }
+
+-- The original list adapter uses the same wire format.
 bytes : Codec Bytes
 bytes = {
   tag = [3], encode = xs => xs,
-  decode = xs => (\{ True => Some xs; False => None; }) (L.all octet xs),
+  decode = xs => O.map X.toOctets (X.fromOctets xs),
 }
 
 -- Little endian, with no redundant high zero. Zero has an empty payload.
@@ -97,6 +101,6 @@ decode = c => xs => {
 }
 
 {
-  Codec = Codec, Bytes = Bytes, text = text, list = list, bytes = bytes, natural = natural,
+  Codec = Codec, Bytes = Bytes, text = text, list = list, bytes = bytes, binary = binary, natural = natural,
   encode = encode, decode = decode,
 }

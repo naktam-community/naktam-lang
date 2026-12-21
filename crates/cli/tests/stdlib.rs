@@ -801,3 +801,60 @@ main = Config.header [C.Define "ENABLED", C.DefineAs "EMPTY" "", C.DefineAs "SIZ
         r##""#define ENABLED 1\n#define EMPTY \n#define SIZE (1 + 2)\n""##
     );
 }
+
+#[test]
+fn workspaces_require_permission_and_writable_paths() {
+    let src = |body: &str| {
+        format!(
+            r#"!{{ P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
+  B = "Std/Build.nk", Perm = "Std/Permission.nk" }}
+main = (d : Drv) => {body}"#
+        )
+    };
+    for expr in [
+        r#"F.writeText Perm.build (P.storeFile d) "bad""#,
+        r#"F.outputText Perm.build (P.file P.work "file") "bad""#,
+        r#"F.mkdir Perm.build (P.store d)"#,
+        r#"F.importFile Perm.build (P.storeFile d) P.outputFile"#,
+        r#"Cmd.command (P.storeFile d) []"#,
+        r#"B.provided B.executable d.out"#,
+    ] {
+        reject(&src(expr), "Type mismatch");
+    }
+    for expr in [
+        r#"F.writeText Perm.none (P.file P.work "file") "bad""#,
+        r#"Cmd.execute Perm.none (Cmd.command (P.storeExecutable d) []) []"#,
+    ] {
+        reject(&src(expr), "cannot establish evidence");
+    }
+}
+
+#[test]
+fn persistent_link_checks_target_language_and_relocation() {
+    let src = |body: &str| {
+        format!(
+            r#"!{{ P = "Std/Path.nk", C = "Std/C.nk", T = "Std/Platform.nk", B = "Std/Build.nk" }}
+host = T.Linux T.X86_64
+arm = T.Linux T.AArch64
+example = (s : Store) => {{
+  cc = C.ccAt host arm (P.bin (P.artifact s) "cross") C.defaults;
+  obj = B.provided (C.objectSpec arm C.C C.PIC) s;
+  {body}
+}}
+main = 0"#
+        )
+    };
+    check(&src(r#"C.linkShared cc "lib" [obj]"#)).unwrap();
+    for wrong in ["host C.C C.PIC", "arm C.Cxx C.PIC", "arm C.C C.Ordinary"] {
+        reject(
+            &src(&format!(
+                r#"C.linkShared cc "lib" [B.provided (C.objectSpec {wrong}) s]"#
+            )),
+            "Type mismatch",
+        );
+    }
+    reject(
+        &src("bind (C.source C.Cxx s \"A\") (C.compileStoredPIC cc)"),
+        "Type mismatch",
+    );
+}
