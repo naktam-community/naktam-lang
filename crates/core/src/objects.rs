@@ -2,6 +2,10 @@
 //! kinds and named selections are supplied to elaboration and kernel replay.
 use std::collections::BTreeMap;
 
+pub fn valid_key(key: &str) -> bool {
+    !key.is_empty() && !key.starts_with('-') && !key.contains(['=', '\r', '\n', '\0'])
+}
+
 pub fn store_name(path: &str) -> Option<&str> {
     path.strip_prefix("/nix/store/").filter(|s| {
         !s.is_empty()
@@ -53,4 +57,77 @@ pub fn field_type(stores: &Stores, key: &str) -> &'static str {
     } else {
         "Drv"
     }
+}
+
+// Canonical SRI: 32 bytes, so the final base64 digit has two zero pad bits.
+pub fn valid_sha256(hash: &str) -> bool {
+    let Some(payload) = hash.strip_prefix("sha256-") else {
+        return false;
+    };
+    let bytes = payload.as_bytes();
+    bytes.len() == 44
+        && bytes[43] == b'='
+        && b"AEIMQUYcgkosw048".contains(&bytes[42])
+        && bytes[..42]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(b))
+}
+
+pub fn derivation_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 211
+        && !name.starts_with('.')
+        && !name.ends_with(".drv")
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"+-._?=".contains(&c))
+}
+pub fn derivation_output(name: &str) -> bool {
+    output_name(name)
+        && !matches!(name, "name" | "system" | "builder" | "args" | "outputs")
+        && !name.starts_with("__")
+}
+
+/// Root and (possibly empty) chain of derivation-producing output selectors.
+/// The terminal Store selection is carried separately in Object::Output.
+pub fn deriving_path(path: &str) -> Option<&str> {
+    let mut pieces = path.split('^');
+    let root = pieces.next()?;
+    (store_name(root)?.ends_with(".drv") && pieces.all(output_name)).then_some(root)
+}
+
+// Shared with the standalone RPC builder. `drv` is an already validated
+// store basename followed by zero or more generating output selections.
+fn nix32(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
+    (0..(bytes.len() * 8).div_ceil(5))
+        .rev()
+        .map(|n| {
+            let i = n * 5 / 8;
+            let word = u16::from_le_bytes([bytes[i], bytes.get(i + 1).copied().unwrap_or(0)]);
+            ALPHABET[((word >> (n * 5 % 8)) & 31) as usize] as char
+        })
+        .collect()
+}
+
+pub fn placeholder(drv: &str, name: &str, hash_bytes: impl Fn(String) -> [u8; 32]) -> String {
+    let mut parts = drv.split('^');
+    let (hash, basename) = parts.next().unwrap().split_once('-').unwrap();
+    let stem = basename.strip_suffix(".drv").unwrap();
+    let mut chain = parts.chain([name]);
+    let first = chain.next().unwrap();
+    let output = if first == "out" {
+        stem.to_string()
+    } else {
+        format!("{stem}-{first}")
+    };
+    let mut digest = hash_bytes(format!("nix-upstream-output:{hash}:{output}"));
+    for next in chain {
+        let mut compressed = [0; 20];
+        for (i, b) in digest.iter().enumerate() {
+            compressed[i % 20] ^= b;
+        }
+        digest = hash_bytes(format!("nix-computed-output:{}:{next}", nix32(&compressed)));
+    }
+    format!("/{}", nix32(&digest))
 }

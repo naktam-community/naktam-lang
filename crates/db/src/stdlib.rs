@@ -25,6 +25,7 @@ modules!(
     "Build",
     "Bytes",
     "C",
+    "Codec",
     "Config",
     "Directory",
     "ELF",

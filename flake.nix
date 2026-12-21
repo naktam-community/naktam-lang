@@ -31,7 +31,7 @@
         cargoLock.lockFile = ./Cargo.lock;
         nativeBuildInputs = [ pkgs.makeWrapper ];
         postInstall = ''
-          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix ]}
+          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix pkgs.rustc pkgs.stdenv.cc pkgs.glibc.bin ]}
         '';
       };
     };

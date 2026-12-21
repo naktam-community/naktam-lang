@@ -51,14 +51,14 @@ pub struct Steps { operations : BTreeMap < & 'static str , Contract > , }
 struct Step { inputs : [Input ; 2] , result : Term , }
 
 [interface.rs]
-# [derive (Clone , Copy , Debug , Eq , PartialEq , Ord , PartialOrd)] pub enum HostOp { Compile , Chunks , Output , Render , Node , HasPrefix , Concat , Probe , Transfer , Replace , }
+# [derive (Clone , Copy , Debug , Eq , PartialEq , Ord , PartialOrd)] pub enum HostOp { Pure , Bind , ReadText , ReadBytes , PersistBytes , Utf8Bytes , DecodeUtf8 , PersistText , FailBuild , Independent , Compile , Chunks , Output , Render , Node , HasPrefix , Concat , Probe , Transfer , Replace , }
 # [derive (Clone , Copy , Debug , Eq , PartialEq)] pub enum Primitive { Carrier , Keys , Write , Run (HostOp) , }
-const INTERFACE : & [(& str , Primitive)] = & [("Text" , Carrier) , ("#cmp.concat" , Run (HostOp :: Concat)) , ("#cmp.hasPrefix" , Run (HostOp :: HasPrefix)) , ("Schema" , Carrier) , ("Record" , Carrier) , ("#row.schemaKeys" , Keys) , ("#row.write" , Write) , ("#row.transfer" , Run (HostOp :: Transfer)) , ("KnownMap" , Carrier) , ("#map.probe" , Run (HostOp :: Probe)) , ("#map.replace" , Run (HostOp :: Replace)) , ("Drv" , Carrier) , ("#nix.node" , Run (HostOp :: Node)) , ("Store" , Carrier) , ("output" , Run (HostOp :: Output)) , ("#nix.render" , Run (HostOp :: Render)) , ("NativeImage" , Carrier) , ("linuxX86_64" , Run (HostOp :: Compile)) , ("imageChunks" , Run (HostOp :: Chunks)) ,] ;
+const INTERFACE : & [(& str , Primitive)] = & [("Build" , Carrier) , ("pure" , Run (HostOp :: Pure)) , ("bind" , Run (HostOp :: Bind)) , ("persistText" , Run (HostOp :: PersistText)) , ("readBytes" , Run (HostOp :: ReadBytes)) , ("persistBytes" , Run (HostOp :: PersistBytes)) , ("utf8Bytes" , Run (HostOp :: Utf8Bytes)) , ("decodeUtf8" , Run (HostOp :: DecodeUtf8)) , ("readText" , Run (HostOp :: ReadText)) , ("failBuild" , Run (HostOp :: FailBuild)) , ("independent" , Run (HostOp :: Independent)) , ("Text" , Carrier) , ("#cmp.concat" , Run (HostOp :: Concat)) , ("#cmp.hasPrefix" , Run (HostOp :: HasPrefix)) , ("Schema" , Carrier) , ("Record" , Carrier) , ("#row.schemaKeys" , Keys) , ("#row.write" , Write) , ("#row.transfer" , Run (HostOp :: Transfer)) , ("KnownMap" , Carrier) , ("#map.probe" , Run (HostOp :: Probe)) , ("#map.replace" , Run (HostOp :: Replace)) , ("Drv" , Carrier) , ("#nix.node" , Run (HostOp :: Node)) , ("Store" , Carrier) , ("output" , Run (HostOp :: Output)) , ("#nix.render" , Run (HostOp :: Render)) , ("NativeImage" , Carrier) , ("linuxX86_64" , Run (HostOp :: Compile)) , ("imageChunks" , Run (HostOp :: Chunks)) ,] ;
 impl Executable { }
     pub fn host_bindings (& self) -> impl Iterator < Item = (& 'static str , HostOp , & [bool]) > { }
 impl HostOp { }
     pub fn operands (self) -> usize { }
-literals {"#cmp.concat", "#cmp.hasPrefix", "#map.probe", "#map.replace", "#nix.node", "#nix.render", "#row.schemaKeys", "#row.transfer", "#row.write", "Drv", "KnownMap", "NativeImage", "Record", "Schema", "Store", "Text", "imageChunks", "linuxX86_64", "output"}
+literals {"#cmp.concat", "#cmp.hasPrefix", "#map.probe", "#map.replace", "#nix.node", "#nix.render", "#row.schemaKeys", "#row.transfer", "#row.write", "Build", "Drv", "KnownMap", "NativeImage", "Record", "Schema", "Store", "Text", "bind", "decodeUtf8", "failBuild", "imageChunks", "independent", "linuxX86_64", "output", "persistBytes", "persistText", "pure", "readBytes", "readText", "utf8Bytes"}
 pub fn primitive (name : & str) -> Option < Primitive > { }
 pub fn validate (layouts : & BTreeMap < String , Vec < bool > >) -> anyhow :: Result < () > { }
 
@@ -100,7 +100,7 @@ impl std :: ops :: Deref for Environment { }
     fn deref (& self) -> & State { }
 impl std :: ops :: DerefMut for Environment { }
     fn deref_mut (& mut self) -> & mut State { }
-literals {"#Kind", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Pair", "Prop", "Record", "Refl", "Schema", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
+literals {"#Kind", "#objects", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Objects", "Pair", "Prop", "Record", "Refl", "Schema", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
 pub const ORDER : [(& str , & str) ; 4] = [("Greater" , ">") , ("Less" , "<") , ("AtLeast" , ">=") , ("AtMost" , "<=") ,] ;
 pub const SPECIAL : & [& str] = & ["Refl" , "evidence" , "drv" , "package" , "override" , "insert" , "merge" , "overlay" , "Sigma" , "Pair" , "certify" , "fst" , "snd" ,] ;
 pub enum Declaration < 'a > { Signature (& 'a String) , Def (& 'a String) , Data (& 'a String , usize , Vec < & 'a String >) , }

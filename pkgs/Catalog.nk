@@ -4,7 +4,7 @@
   Png = "PngRecipe.nk", Vorbis = "VorbisRecipe.nk", Ogg = "OggRecipe.nk", Zlib = "ZlibRecipe.nk",
   C = "Std/C.nk", L = "Std/List.nk", Native = "Native.nk",
   S = "Stdenv.nk", GNU = "GNU.nk", Recipes = "GNURecipes.nk", Src = "Sources.nk",
-  Path = "Std/Path.nk",
+  Path = "Std/Path.nk", B = "Std/Build.nk",
 }
 
 -- Plans are ordinary values. Recipes needing another package take that
@@ -124,10 +124,41 @@ build = (tools : S.NativeTools) => {
   }
 }
 
+-- Keep role, linkage, header and tool indices until the final projection.
+-- The compatibility entry above remains an independent graph oracle.
+construct = (tools : S.NativeTools) => {
+  seed = Seed.build tools;
+  runtime = seed.stage;
+  toolsForEd = B.both (S.constructNative runtime lzip) (S.constructNative runtime gnused);
+  libraries = B.both (S.constructLibrary runtime zlib) (S.constructLibrary runtime libogg);
+  bind (B.both toolsForEd libraries) (deps => {
+    zip = deps.first.first;
+    sed = deps.first.second;
+    z = deps.second.first;
+    ogg = deps.second.second;
+    editors = B.both (S.constructNative runtime (ed zip sed)) (S.constructNative runtime (gnum4 tools.bash));
+    helloPkg = S.constructNative runtime hello;
+    compression = B.both (S.constructLibrary runtime (Deflate.plan z)) (S.constructLibrary runtime (Png.plan z));
+    audio = S.constructLibrary runtime (Vorbis.plan ogg);
+    programs = B.both (S.constructNative runtime tree) (S.constructNative runtime which);
+    hash = S.constructLibrary runtime xxhash;
+    bind (B.both editors helloPkg) (apps =>
+      bind (B.both compression audio) (libs =>
+        B.map (rest => {
+          bzip2 = S.output seed.bzip2, patchelf = S.output seed.patchelf,
+          hello = S.output apps.second, tree = S.output rest.first.first, which = S.output rest.first.second,
+          gnused = S.output sed, gnum4 = S.output apps.first.second, lzip = S.output zip, ed = S.output apps.first.first,
+          zlib = S.output (S.artifact z), libpng = S.output (S.artifact libs.first.second),
+          libogg = S.output (S.artifact ogg), libvorbis = S.output (S.artifact libs.second),
+          libdeflate = S.output (S.artifact libs.first.first), xxhash = S.output (S.artifact rest.second),
+        }) (B.both programs hash)))
+  })
+}
+
 {
   hello = hello, tree = tree, which = which, gnused = gnused,
   gnum4 = gnum4, lzip = lzip, ed = ed, zlib = zlib,
   libpng = Png.plan, libdeflate = Deflate.plan, xxhash = xxhash, libogg = libogg,
   libvorbis = Vorbis.plan,
-  build = build,
+  build = build, construct = construct,
 }

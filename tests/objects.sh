@@ -78,3 +78,29 @@ if "$cli" lock missing=store:/nix/store/00000000000000000000000000000000-missing
 grep -q 'cannot access store inputs' error
 cmp objects.lock naktam.lock
 echo 'mixed object interchange passed'
+
+# Build boundaries introduce producers, not host reads. The next project can
+# forward the two named selections using the ordinary manifest adapter.
+"$cli" add "$root/examples/persist.nk" source="store:$src" --manifest text.lock >text.json
+printf 'main : Objects -> Build Objects\nmain = pure\n' >b/main.nk
+"$cli" add b/main.nk --inputs text.lock --manifest forwarded.lock >forwarded.json
+cmp text.lock forwarded.lock
+[[ $(cat "$("$cli" build b/main.nk --inputs forwarded.lock)") == 'copy: source: payload' ]]
+echo 'native text persistence passed'
+
+# No experimental Nix features are needed for a typed persistence chain.
+"$cli" add "$root/tests/build/typed.nk" source="store:$src" --manifest typed.lock > typed.json
+[[ $(cat "$("$cli" build b/main.nk --inputs typed.lock)") == 'loaded: payload' ]]
+index=$("$cli" build b/main.nk --inputs typed.lock --output index)
+cat >b/main.nk <<'NK'
+!{ B = "Std/Build.nk", C = "Std/Codec.nk" }
+main = p => {
+  r = B.reference (C.list C.text) p.index;
+  join = xs => foldList (x => y => "${x}${y}") "" xs;
+  bind (store (B.map join (load r))) (s => pure { default = refStore s })
+}
+NK
+[[ $(cat "$("$cli" build b/main.nk index="store:$index")") == 'loaded: payload' ]]
+if "$cli" build b/main.nk index="store:$src" 2>error; then exit 1; fi
+grep -q 'invalid persisted data' error
+echo 'typed persistence and invalid input rejection passed'

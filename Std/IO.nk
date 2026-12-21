@@ -152,6 +152,15 @@ compile = program => {
   M.compile routines plan.args (listCons (M.set "limit" (M.call "cores" [])) plan.code)
 }
 
+-- Construction can choose a plan but cannot widen its effect index. The
+-- only executable result of staging is still a closed unit computation.
+scheduleBuild : (caps : Effects) -> ?{caps.parallel === True}
+              -> Task.Plan (Build (IO caps Unit)) -> Build (IO caps Unit)
+scheduleBuild = caps => steps => B.map (schedule caps) (Task.sequence steps)
+
+compileBuild : {caps : Effects} -> Build (IO caps Unit) -> Build M.Program
+compileBuild = job => B.map compile job
+
 {
   Effects = Effects, none = none, build = build,
   IO = IO, Unit = Unit, Done = Done, Bytes = Bytes, Binding = Binding, Set = Set,
@@ -159,5 +168,5 @@ compile = program => {
   write = write, writeWork = writeWork, makeExecutable = makeExecutable,
   readExecutable = readExecutable, writeExecutable = writeExecutable, link = link, alias = alias,
   directory = directory, execute = execute, serial = serial, parallel = parallel,
-  schedule = schedule, compile = compile,
+  scheduleBuild = scheduleBuild, compileBuild = compileBuild, schedule = schedule, compile = compile,
 }

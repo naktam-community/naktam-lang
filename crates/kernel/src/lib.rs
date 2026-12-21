@@ -525,8 +525,13 @@ impl Kernel {
                 bail!("extra entry argument")
             };
             if mode == Mode::Explicit {
-                ensure!(!supplied && arg == &c("#inputs"), "invalid entry argument");
-                self.convert(&a, &packages)?;
+                ensure!(!supplied, "invalid entry argument");
+                if arg == &c("#objects") {
+                    self.convert(&a, &c("Objects"))?;
+                } else {
+                    ensure!(arg == &c("#inputs"), "invalid entry argument");
+                    self.convert(&a, &packages)?;
+                }
                 supplied = true;
             } else {
                 self.check(arg, &a)?;

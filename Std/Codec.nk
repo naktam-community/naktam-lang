@@ -1,0 +1,102 @@
+!{ L = "Std/List.nk", O = "Std/Option.nk", Bool = "Std/Bool.nk" }
+
+-- Each codec describes plain data. References remain outside the wire format.
+Bytes : Type
+Bytes = List Nat
+Codec : Type -> Type
+Codec = a => { tag : Bytes, encode : a -> Bytes, decode : Bytes -> Option a }
+
+text : Codec Text
+text = { tag = [1], encode = utf8Bytes, decode = decodeUtf8 }
+
+octet : Nat -> Bool
+octet = b => (b - 255) == 0
+
+bytes : Codec Bytes
+bytes = {
+  tag = [3], encode = xs => xs,
+  decode = xs => (\{ True => Some xs; False => None; }) (L.all octet xs),
+}
+
+-- Little endian, with no redundant high zero. Zero has an empty payload.
+increment : Bytes -> Bytes
+increment = \{
+  ListNil => [1];
+  ListCons b rest => (\{
+    True => listCons 0 (increment rest);
+    False => listCons (b + 1) rest;
+  }) (b == 255);
+}
+
+natural : Codec Nat
+natural = {
+  tag = [4], encode = n => foldNat [] (i => increment) n,
+  decode = xs => {
+    digit : Nat -> Nat -> Option Nat = b => high => {
+      n = b + 256 * high;
+      (\{ True => Some n; False => None; }) (Bool.and (octet b) (Bool.not (n == 0)))
+    };
+    foldList (x => O.bind (digit x)) (Some 0) xs
+  },
+}
+
+-- End each element with 0, mark every payload octet with a following 1.
+-- Reading right to left makes every byte (even 0 or 1) unambiguous.
+frame : Bytes -> Bytes -> Bytes
+frame = xs => rest => foldList (x => tail => listCons x (listCons 1 tail)) (listCons 0 rest) xs
+
+State : Type
+State = { payload : Bool, parts : List Bytes }
+
+unframe : Bytes -> Option (List Bytes)
+unframe = xs => {
+  step : Nat -> State -> Option State = b => s => (\{
+    True => (\{
+      ListNil => None;
+      ListCons part rest => Some { payload = False, parts = listCons (listCons b part) rest };
+    }) s.parts;
+    False => (\{
+      True => Some { payload = False, parts = listCons [] s.parts };
+      False => (\{ True => Some { payload = True, parts = s.parts }; False => None; }) (b == 1);
+    }) (b == 0);
+  }) s.payload;
+  initial : State = { payload = False, parts = [] };
+  end = foldList (b => O.bind (step b)) (Some initial) xs;
+  O.bind (s => (\{ True => None; False => Some s.parts; }) s.payload) end
+}
+
+list : {a : Type} -> Codec a -> Codec (List a)
+list = codec => {
+  encode : List a -> Bytes = xs => foldList (x => frame (codec.encode x)) [] xs;
+  decodePart : Bytes -> Option (List a) -> Option (List a) = part => rest =>
+    O.bind (x => O.map (listCons x) rest) (codec.decode part);
+  decode : Bytes -> Option (List a) = xs => O.bind (parts => foldList decodePart (Some []) parts) (unframe xs);
+  { tag = listCons 2 codec.tag, encode = encode, decode = decode }
+}
+
+-- The framed header identifies both the envelope version and the schema.
+header : {a : Type} -> Codec a -> Bytes
+header = c => L.append [78, 75, 1] c.tag
+
+encode : {a : Type} -> Codec a -> a -> Bytes
+encode = c => x => frame (header c) (frame (c.encode x) [])
+
+decode : {a : Type} -> Codec a -> Bytes -> Option a
+decode = c => xs => {
+  payload : List Bytes -> Option a = \{
+    ListCons h tail => (\{
+      ListCons body rest => (\{
+        True => c.decode body;
+        False => None;
+      }) (Bool.and (h == header c) (L.length rest == 0));
+      ListNil => None;
+    }) tail;
+    ListNil => None;
+  };
+  O.bind payload (unframe xs)
+}
+
+{
+  Codec = Codec, Bytes = Bytes, text = text, list = list, bytes = bytes, natural = natural,
+  encode = encode, decode = decode,
+}

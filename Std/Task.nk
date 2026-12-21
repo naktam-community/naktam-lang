@@ -1,4 +1,4 @@
-!{ L = "Std/List.nk", B = "Std/Bool.nk" }
+!{ BuildOps = "Std/Build.nk", L = "Std/List.nk", B = "Std/Bool.nk" }
 
 -- A plan is a sequence of barriers. Every stage is nonempty and completes
 -- before the next one starts. Keep the actions typed until interpretation.
@@ -40,6 +40,19 @@ map = f => steps => {
   L.map stage steps
 }
 
+-- Sequence construction barriers without flattening a parallel stage.
+-- The batch accumulates independent frontiers, not a left-to-right bind.
+sequence : {a : Type} -> Plan (Build a) -> Build (Plan a)
+sequence = steps => {
+  cons : Build a -> Build (List a) -> Build (List a) = x => xs =>
+    BuildOps.map (pair => listCons pair.first pair.second) (independent x xs);
+  stage : Stage (Build a) -> Build (Stage a) = \{
+    One x => BuildOps.map One x;
+    Batch x xs => BuildOps.map (pair => Batch pair.first pair.second) (independent x (foldList cons (pure []) xs));
+  };
+  BuildOps.traverse stage steps
+}
+
 -- Separate interpreters can preserve the barriers or choose serial execution.
 interpret : {a : Type} -> {b : Type} -> (a -> List b) -> (a -> List a -> List b)
           -> Plan a -> List b
@@ -52,6 +65,6 @@ flatten : {a : Type} -> Plan a -> List a
 flatten = steps => interpret (x => [x]) listCons steps
 
 {
-  Stage = Stage, Plan = Plan, serial = serial, parallelBy = parallelBy,
-  map = map, interpret = interpret, flatten = flatten,
+  Stage = Stage, Plan = Plan, serial = serial, parallelBy = parallelBy, distinct = distinct,
+  sequence = sequence, map = map, interpret = interpret, flatten = flatten,
 }

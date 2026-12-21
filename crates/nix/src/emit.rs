@@ -41,7 +41,7 @@ fn render(parts: &ContextText) -> String {
     for part in parts {
         match part {
             Part::Literal(s) => literal(&mut out, s),
-            Part::Named { .. } | Part::Store(_) => {
+            Part::Named { .. } | Part::Store(_) | Part::Producer(_) => {
                 unreachable!("legacy graph checked before rendering")
             }
             Part::Output(r) => write!(out, "${{{}.outPath}}", reference(r)).unwrap(),
@@ -56,7 +56,9 @@ pub fn emit(program: &Verified) -> Result<String> {
     ensure!(
         !graph.outputs.is_empty()
             && program.stores().is_empty()
-            && graph.nodes.iter().all(|d| d.outputs == ["out"]
+            && graph.nodes.iter().all(|d| d.image.is_none()
+                && d.native.is_none()
+                && d.outputs == ["out"]
                 && super::parts(d).all(|p| matches!(p, Part::Literal(_) | Part::Output(_)))),
         "emit supports only derivations with default out dependencies; use add --manifest"
     );

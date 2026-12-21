@@ -1,0 +1,431 @@
+// Runtime linked into a native continuation, not into the evaluator. This file
+// plus natural.rs and graph.rs have no dependencies outside the Rust sysroot.
+#![allow(dead_code, unused_variables, unused_imports)]
+use std::{
+    cell::OnceCell,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    env, fs,
+    rc::Rc,
+};
+
+type Env = BTreeMap<u32, V>;
+type Code = fn(&Env) -> V;
+#[derive(Clone)]
+enum V {
+    Unit,
+    Lazy(Rc<(OnceCell<V>, Env, Code)>),
+    Function(u8, Rc<dyn Fn(V) -> V>),
+    Hidden(Rc<V>),
+    Tag(&'static str, Vec<V>),
+    Fields(Rc<BTreeMap<String, V>>),
+    Number(Natural),
+    Sequence(Rc<VecDeque<V>>),
+    Text(String, Vec<Artifact>),
+    Object(Artifact),
+    Job(Rc<dyn Fn() -> V>),
+}
+use V::*;
+fn delayed(e: &Env, f: Code) -> V {
+    Lazy(Rc::new((OnceCell::new(), e.clone(), f)))
+}
+fn force(v: &V) -> V {
+    match v {
+        Lazy(cell) => cell.0.get_or_init(|| force(&(cell.2)(&cell.1))).clone(),
+        x => x.clone(),
+    }
+}
+fn function(f: impl Fn(V) -> V + 'static) -> V {
+    Function(0, Rc::new(f))
+}
+fn lambda(e: Env, id: u32, mask: u8, f: Code) -> V {
+    Function(
+        mask,
+        Rc::new(move |v| {
+            let mut e = e.clone();
+            e.insert(id, v);
+            f(&e)
+        }),
+    )
+}
+fn apply(f: V, x: V) -> V {
+    match force(&f) {
+        Function(_, f) => f(x),
+        Unit => Unit,
+        _ => panic!("not a function"),
+    }
+}
+fn unused(v: &V, n: u8) -> bool {
+    matches!(v, Function(mask,_) if mask & (1<<n)!=0)
+}
+fn transport(n: usize) -> V {
+    function(move |x| if n == 0 { force(&x) } else { transport(n - 1) })
+}
+fn record(fs: Vec<(&str, V)>) -> V {
+    Fields(Rc::new(
+        fs.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+    ))
+}
+fn fields(v: &V) -> Rc<BTreeMap<String, V>> {
+    let Fields(r) = force(v) else {
+        panic!("expected record")
+    };
+    r
+}
+fn field(v: V, k: &str) -> V {
+    force(&fields(&v)[k])
+}
+fn list(xs: Vec<V>) -> V {
+    Sequence(Rc::new(xs.into()))
+}
+fn items(v: &V) -> Rc<VecDeque<V>> {
+    let Sequence(xs) = force(v) else {
+        panic!("expected list")
+    };
+    xs
+}
+fn text(x: &str) -> V {
+    Text(x.into(), vec![])
+}
+fn plain(v: &V) -> String {
+    let Text(s, refs) = force(v) else {
+        panic!("expected Text")
+    };
+    assert!(refs.is_empty(), "expected context-free text");
+    s
+}
+fn concat(xs: Vec<V>) -> V {
+    let mut out = String::new();
+    let mut refs = vec![];
+    for x in xs {
+        let Text(s, ctx) = force(&x) else {
+            panic!("expected Text")
+        };
+        out += &s;
+        refs.extend(ctx);
+    }
+    Text(out, refs)
+}
+fn boolean(b: bool) -> V {
+    Tag(if b { "True" } else { "False" }, vec![])
+}
+fn constructor(k: &'static str, mask: &'static [bool], args: Vec<V>) -> V {
+    if args.len() == mask.len() {
+        return match k {
+            "NatZero" => num(0),
+            "NatSucc" => Number(nat(&args[0]).add(&one())),
+            "ListNil" => list(vec![]),
+            "ListCons" => {
+                let mut xs = items(&args[2]);
+                Rc::make_mut(&mut xs).push_front(force(&args[1]));
+                Sequence(xs)
+            }
+            _ => Tag(k, args),
+        };
+    }
+    function(move |x| {
+        let mut a = args.clone();
+        let x = force(&x);
+        a.push(if mask[a.len()] { x } else { Hidden(Rc::new(x)) });
+        constructor(k, mask, a)
+    })
+}
+struct Layout {
+    rec: bool,
+    implicit: usize,
+    index: usize,
+    branches: &'static [(&'static str, &'static [usize])],
+}
+fn eliminator(r: &'static Layout, args: Vec<V>) -> V {
+    function(move |x| {
+        if args.len() == r.index {
+            return eliminate(
+                r,
+                &args[r.implicit..r.implicit + r.branches.len()],
+                force(&x),
+            );
+        }
+        let mut a = args.clone();
+        a.push(x);
+        eliminator(r, a)
+    })
+}
+fn eliminate(r: &Layout, h: &[V], x: V) -> V {
+    match x {
+        Number(n) => {
+            assert_eq!(r.branches[0].0, "NatZero");
+            if n == zero() {
+                return force(&h[0]);
+            }
+            let step = force(&h[1]);
+            if r.rec && unused(&step, 1) {
+                return apply(apply(step, Number(n.sub(&one()))), Unit);
+            }
+            let mut i = zero();
+            let mut acc = force(&h[0]);
+            while i != n {
+                let f = if r.rec {
+                    apply(step.clone(), Number(i.clone()))
+                } else {
+                    step.clone()
+                };
+                acc = apply(f, acc);
+                i = i.add(&one());
+            }
+            acc
+        }
+        Sequence(xs) => {
+            assert_eq!(r.branches[0].0, "ListNil");
+            let Some(head) = xs.front() else {
+                return force(&h[0]);
+            };
+            let step = force(&h[1]);
+            if r.rec && unused(&step, 2) {
+                return apply(
+                    apply(
+                        apply(step, head.clone()),
+                        list(xs.iter().skip(1).cloned().collect()),
+                    ),
+                    Unit,
+                );
+            }
+            let mut acc = force(&h[0]);
+            let mut tail = Rc::new(VecDeque::new());
+            for x in xs.iter().rev() {
+                let mut f = apply(step.clone(), x.clone());
+                if r.rec {
+                    f = apply(f, Sequence(tail.clone()));
+                }
+                acc = apply(f, acc);
+                if r.rec {
+                    Rc::make_mut(&mut tail).push_front(x.clone());
+                }
+            }
+            acc
+        }
+        Tag(k, fields) => {
+            let i = r
+                .branches
+                .iter()
+                .position(|b| b.0 == k)
+                .expect("invalid constructor");
+            let mut f = force(&h[i]);
+            let mut hypotheses = vec![];
+            let mut j = 0;
+            for x in fields.into_iter().skip(r.implicit - 1) {
+                if let Hidden(v) = x {
+                    f = apply(f, (*v).clone());
+                    continue;
+                }
+                let child = r.branches[i].1.contains(&j);
+                j += 1;
+                if r.rec && child {
+                    hypotheses.push(x.clone());
+                }
+                f = apply(
+                    f,
+                    if !r.rec && child {
+                        eliminate(r, h, x)
+                    } else {
+                        x
+                    },
+                );
+            }
+            for x in hypotheses {
+                let ih = if unused(&f, 0) {
+                    Unit
+                } else {
+                    eliminate(r, h, x)
+                };
+                f = apply(f, ih);
+            }
+            f
+        }
+        _ => panic!("invalid scrutinee"),
+    }
+}
+#[derive(Clone, Copy)]
+struct PairPlan {
+    both_empty: bool,
+    left_empty: bool,
+    right_empty: bool,
+    mismatch: bool,
+}
+#[derive(Clone, Copy)]
+enum OpList {
+    Pairs(PairPlan),
+    Lengths(PairPlan),
+}
+fn comparison(op: OpList, args: Vec<V>) -> V {
+    let (len, p) = match op {
+        OpList::Pairs(p) => (4, p),
+        OpList::Lengths(p) => (3, p),
+    };
+    if args.len() < len {
+        return function(move |x| {
+            let mut a = args.clone();
+            a.push(x);
+            comparison(op, a)
+        });
+    }
+    let a = items(&args[len - 2]);
+    let b = items(&args[len - 1]);
+    if len == 4 {
+        for (x, y) in a.iter().zip(b.iter()) {
+            if !matches!(
+                apply(apply(args[1].clone(), x.clone()), y.clone()),
+                Tag("True", _)
+            ) {
+                return boolean(p.mismatch);
+            }
+        }
+    }
+    boolean(if a.len() < b.len() {
+        p.left_empty
+    } else if a.len() > b.len() {
+        p.right_empty
+    } else {
+        p.both_empty
+    })
+}
+fn bytes(data: &[u8]) -> V {
+    list(data.iter().map(|b| num(*b)).collect())
+}
+fn octets(v: &V) -> Option<Vec<u8>> {
+    items(v).iter().map(|x| nat(x).byte()).collect()
+}
+fn run(m: &V) -> V {
+    let Job(f) = force(m) else {
+        panic!("expected Build")
+    };
+    force(&f())
+}
+fn pure(x: V) -> V {
+    Job(Rc::new(move || x.clone()))
+}
+fn failed(msg: &str) -> V {
+    let s = msg.to_string();
+    Job(Rc::new(move || panic!("build failed: {s}")))
+}
+fn read(v: V, binary: bool) -> V {
+    Job(Rc::new(move || {
+        let path = readable(artifact(&v));
+        let data = fs::read(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+        if binary {
+            bytes(&data)
+        } else {
+            text(std::str::from_utf8(&data).expect("invalid UTF-8"))
+        }
+    }))
+}
+fn bind(m: V, k: V) -> V {
+    Job(Rc::new(move || run(&apply(k.clone(), run(&m)))))
+}
+fn both(a: V, b: V) -> V {
+    Job(Rc::new(move || {
+        record(vec![("first", run(&a)), ("second", run(&b))])
+    }))
+}
+#[derive(Clone, Copy)]
+enum Op {
+    Pure,
+    Bind,
+    FailBuild,
+    ReadText,
+    ReadBytes,
+    PersistText,
+    PersistBytes,
+    Independent,
+    Utf8Bytes,
+    DecodeUtf8,
+    Concat,
+    HasPrefix,
+    Node,
+    Output,
+    Render,
+    Replace,
+    Transfer,
+    Probe,
+}
+fn host(op: Op, slots: &'static [bool], args: Vec<V>) -> V {
+    if let Some((&explicit, rest)) = slots.split_first() {
+        return function(move |x| {
+            let mut a = args.clone();
+            if explicit {
+                a.push(force(&x));
+            }
+            host(op, rest, a)
+        });
+    }
+    use Op::*;
+    match (op, args.as_slice()) {
+        (Pure, [x]) => pure(x.clone()),
+        (Bind, [m, k]) => bind(m.clone(), k.clone()),
+        (FailBuild, [s]) => failed(&plain(s)),
+        (Independent, [a, b]) => both(a.clone(), b.clone()),
+        (ReadText | ReadBytes, [x]) => read(x.clone(), matches!(op, ReadBytes)),
+        (PersistText | PersistBytes, [m]) => persist(m.clone(), matches!(op, PersistBytes)),
+        (Utf8Bytes, [x]) => bytes(plain(x).as_bytes()),
+        (DecodeUtf8, [xs]) => match octets(xs).and_then(|b| String::from_utf8(b).ok()) {
+            None => Tag("None", vec![Unit]),
+            Some(s) => Tag("Some", vec![Unit, text(&s)]),
+        },
+        (Concat, [xs]) => concat(items(xs).iter().cloned().collect()),
+        (HasPrefix, [prefix, x]) => boolean(plain(x).starts_with(&plain(prefix))),
+        (Render, [x]) => render(x.clone()),
+        (Output, [d, k]) => Object(artifact(d).select(plain(k))),
+        (Node, _) => node(&args),
+        (Probe, [r, k, _, yes, no]) => match fields(r).get(&plain(k)) {
+            Some(x) => apply(yes.clone(), x.clone()),
+            None => apply(no.clone(), Unit),
+        },
+        (Replace, [a, b]) => {
+            let mut r = fields(a);
+            Rc::make_mut(&mut r).extend((*fields(b)).clone());
+            Fields(r)
+        }
+        (Transfer, [src, dst, a, b]) => {
+            let mut r = fields(a);
+            let patch = fields(b);
+            for (k, v) in items(src).iter().zip(items(dst).iter()) {
+                if let Some(x) = patch.get(&plain(k)) {
+                    Rc::make_mut(&mut r).insert(plain(v), x.clone());
+                }
+            }
+            Fields(r)
+        }
+        _ => panic!("unsupported native operation"),
+    }
+}
+fn data(v: &V, binary: bool) -> Vec<u8> {
+    if binary {
+        octets(v).expect("byte outside 0..255")
+    } else {
+        let Text(s, _) = force(v) else {
+            panic!("expected text")
+        };
+        s.into_bytes()
+    }
+}
+enum Product {
+    Exports,
+    Text,
+    Bytes,
+}
+fn main() {
+    if env::var_os("naktamWrite").is_some() {
+        write_payload();
+        return;
+    }
+    let value = run(&program());
+    match PRODUCT {
+        Product::Exports => publish(value),
+        kind => {
+            let binary = matches!(kind, Product::Bytes);
+            if env::var_os("naktamClient").is_some() {
+                submit(store_value(&result_name(), &value, binary));
+            } else {
+                fs::write(var("out"), data(&value, binary)).unwrap();
+            }
+        }
+    }
+}

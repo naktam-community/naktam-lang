@@ -1,0 +1,112 @@
+"""End-to-end Build acceptance: no Nix expressions or host realization loop."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / 'target/debug/naktam'
+PROJECT = ROOT / 'examples/modules'
+CLIENT = Path(os.environ.get('NAKTAM_RPC_CLIENT') or Path(shutil.which('nix')).resolve())
+CC = Path(shutil.which('gcc')).parent.parent
+
+
+def run(tmp):
+    # A provisioned private store can be reused on runners whose daemon is
+    # older than the local-store Nix client. Never modify daemon settings.
+    store = Path(os.environ.get('NAKTAM_TEST_STORE', tmp / 'store'))
+    if 'NAKTAM_TEST_STORE' not in os.environ:
+        subprocess.run(['rustc', '-', '-o', tmp / 'probe'], input=b'fn main(){}', check=True)
+        libs = subprocess.check_output(['ldd', tmp / 'probe'], text=True)
+        roots = sorted(set(re.findall('/nix/store/[^/ ]+', libs)))
+        subprocess.run(['nix', 'copy', '--to', store, CC, CLIENT.parent.parent, *roots], check=True)
+    config = f'''store = {store}
+extra-experimental-features = nix-command ca-derivations dynamic-derivations
+extra-system-features = builder-rpc-v0
+substituters =
+allow-import-from-derivation = false'''
+    env = dict(os.environ, NIX_CONFIG=config, NAKTAM_RPC_CLIENT=str(CLIENT))
+
+    def call(*args):
+        return subprocess.check_output(args, cwd=tmp, env=env, text=True).strip()
+
+    def artifact(path):
+        path = store / path.lstrip('/')
+        while path.is_symlink():
+            path = store / os.readlink(path).lstrip('/')
+        return path
+
+    def show(drv):
+        return json.loads(call('nix', 'derivation', 'show', drv))['derivations'][Path(drv).name]
+
+    sources = call('nix', 'store', 'add', PROJECT / 'src')
+    modules = tmp / 'modules.txt'
+    forward = tmp / 'forward.nk'
+    forward.write_text('main : Objects -> Build Objects\nmain = pure\n')
+    copy = tmp / 'copy.nk'
+    copy.write_text('main = p => bind (store (readText p.manifest)) (r => pure { default = refStore r })\n')
+    previous = None
+    for names in ('ABC', 'AC'):
+        modules.write_text('\n'.join(names) + '\n')
+        src = call('nix', 'store', 'add', modules)
+        project = [PROJECT / 'main.nk', f'cc=store:{CC}', f'sources=store:{sources}', f'modules=store:{src}']
+        graph = json.loads(call(CLI, 'graph', *project))
+        assert graph['deferred']['ReadBytes']['Selected']['drv'] == {'Node': 0}
+        assert graph['outputs'] == {} and len(graph['nodes']) == 1
+        # This is the sole realization request needed for the library.
+        linked = artifact(call(CLI, 'build', *project))
+        library = ctypes.CDLL(str(linked))
+        for letter in 'ABC':
+            symbol = getattr(library, 'module_' + letter, None)
+            assert (symbol() if symbol else None) == (ord(letter) if letter in names else None)
+
+        # Independently exercise manifest registration, recursive v3 paths,
+        # direct selection and using a generated artifact as a dependency.
+        targets = json.loads(call(CLI, 'add', *project, '--manifest', 'targets.lock'))
+        target = targets['manifest'].removeprefix('drv:')
+        assert target.endswith('.drv^out^out')
+        assert json.loads(call(CLI, 'add', forward, '--inputs', 'targets.lock')) == targets
+        manifest = artifact(call(CLI, 'build', copy, '--inputs', 'targets.lock'))
+        exports = json.loads(call(CLI, 'add', forward, '--inputs', manifest))
+        assert set(exports) == {'index', 'default', *('object-' + k for k in names)}
+        assert exports['index'].endswith('.drv^out')
+        assert artifact(call(CLI, 'build', forward, '--inputs', manifest)) == linked
+        objects = {k: exports['object-' + k] for k in names}
+        deps = show(exports['default'])['inputs']['drvs']
+        assert set(deps) == {Path(path).name for path in objects.values()}
+        for k, path in objects.items():
+            assert show(path)['name'] == 'compile-' + k
+            assert deps[Path(path).name]['outputs'] == ['out']
+            if previous:
+                assert previous['object-' + k] == path
+        if previous:
+            assert all(previous[k] != exports[k] for k in ('index', 'default'))
+        previous = exports
+        print('module discovery:', names, linked.name, flush=True)
+
+    # A runtime-generated read must use the named edge, not out. The
+    # second case allocates and loads a new Ref inside a pending bind.
+    fixtures = ROOT / 'tests/build'
+    call(CLI, 'native', fixtures / 'dual.nk', '--output', 'dual')
+    builder = call('nix', 'store', 'add', tmp / 'dual')
+    modules.write_text('pair')
+    src = call('nix', 'store', 'add', modules)
+    for name, expected, extra in [('named', 'header:B', [f'builder=store:{builder}']),
+                                  ('nested', 'pairpair', [])]:
+        result = call(CLI, 'build', fixtures / f'{name}.nk', f'input=store:{src}', *extra)
+        assert artifact(result).read_text() == expected
+        print('dynamic continuation:', name, expected, flush=True)
+
+    modules.write_text('../invalid\n')
+    bad = call('nix', 'store', 'add', modules)
+    project[-1] = f'modules=store:{bad}'
+    failed = subprocess.run([CLI, 'build', *project], cwd=tmp, env=env, capture_output=True, text=True)
+    assert failed.returncode and 'invalid module list' in failed.stderr, failed.stderr
+
+
+with TemporaryDirectory() as directory:
+    run(Path(directory))

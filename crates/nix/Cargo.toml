@@ -11,3 +11,4 @@ naktam-eval.workspace = true
 naktam-verify.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+sha2 = "0.10"

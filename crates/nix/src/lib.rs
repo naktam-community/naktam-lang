@@ -9,9 +9,11 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod derived;
 mod emit;
 mod hints;
 mod inspect;
+mod native;
 pub use emit::emit;
 pub use inspect::inspect;
 
@@ -22,19 +24,7 @@ fn parts(d: &Derivation) -> impl Iterator<Item = &Part> {
         .flatten()
 }
 
-// Canonical SRI: 32 bytes, so the final base64 digit has two zero pad bits.
-fn valid_sha256(hash: &str) -> bool {
-    let Some(payload) = hash.strip_prefix("sha256-") else {
-        return false;
-    };
-    let bytes = payload.as_bytes();
-    bytes.len() == 44
-        && bytes[43] == b'='
-        && b"AEIMQUYcgkosw048".contains(&bytes[42])
-        && bytes[..42]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(b))
-}
+use naktam_core::objects::{derivation_name, derivation_output, valid_sha256};
 
 pub fn lower(program: &Verified) -> Result<Graph> {
     validate(program, naktam_eval::graph(program)?)
@@ -58,6 +48,7 @@ impl<'a> From<&'a Export> for Edge<'a> {
 fn edge(part: &Part) -> Option<Edge<'_>> {
     match part {
         Part::Store(k) => Some(Edge::Source(k)),
+        Part::Producer(r) => Some(Edge::Producer(r, None)),
         Part::Output(r) => Some(Edge::Producer(r, Some("out"))),
         Part::Named { drv, name } => Some(Edge::Producer(drv, Some(name))),
         Part::Literal(_) => None,
@@ -101,18 +92,17 @@ fn validate(program: &Verified, g: Graph) -> Result<Graph> {
         }
         Ok(())
     };
+    if let Some(frontier) = &g.deferred {
+        for dep in frontier.inputs() {
+            check(dep.into(), g.nodes.len())?;
+        }
+    }
     for export in g.outputs.values() {
         check(export.into(), g.nodes.len())?;
     }
-    for (i, d) in g.nodes.iter().enumerate() {
+    for (i, d) in g.nodes.iter().chain(&g.generator).enumerate() {
         ensure!(
-            !d.name.is_empty()
-                && d.name.len() <= 211
-                && !d.name.starts_with('.')
-                && !d.name.ends_with(".drv")
-                && d.name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"+-._?=".contains(&c)),
+            derivation_name(&d.name),
             "invalid derivation name: {}",
             d.name
         );
@@ -142,12 +132,7 @@ fn validate(program: &Verified, g: Graph) -> Result<Graph> {
         let mut seen = BTreeSet::new();
         for name in &d.outputs {
             ensure!(
-                output_name(name)
-                    && !matches!(
-                        name.as_str(),
-                        "name" | "system" | "builder" | "args" | "outputs"
-                    )
-                    && !name.starts_with("__"),
+                derivation_output(name),
                 "{}: invalid output name {name:?}",
                 d.name
             );
@@ -186,23 +171,25 @@ struct Path {
 }
 impl Path {
     fn read(drv: &str, d: &Value) -> Result<Self> {
-        ensure!(
-            !d["inputs"]["drvs"]
-                .as_object()
-                .is_some_and(|drvs| drvs.values().any(|dep| dep["dynamicOutputs"]
-                    .as_object()
-                    .is_some_and(|outputs| !outputs.is_empty()))),
-            "{drv}: unsupported dynamic derivation dependencies"
-        );
         let mut outputs = BTreeMap::new();
         for name in d["outputs"]
             .as_object()
             .with_context(|| format!("missing derivation {drv}"))?
             .keys()
         {
-            let path = static_output(d, name).with_context(|| {
-                format!("{drv}^{name}: unsupported floating or dynamic output (no static path)")
-            })?;
+            ensure!(output_name(name), "invalid output name in {drv}");
+            let path = if let Some(path) = static_output(d, name) {
+                path
+            } else {
+                let output = &d["outputs"][name];
+                ensure!(
+                    output.is_object()
+                        && output.get("path").is_none()
+                        && output.get("hash").is_none(),
+                    "{drv}^{name}: invalid static output path"
+                );
+                derived::placeholder(drv, name)
+            };
             outputs.insert(name.clone(), path);
         }
         ensure!(!outputs.is_empty(), "no outputs in {drv}");
@@ -230,7 +217,7 @@ fn static_output(d: &Value, name: &str) -> Option<String> {
         return Some(full);
     }
     // JSON v4 encodes fixed outputs (fetchurl, fetchFromGitHub, ...) by
-    // hash and method instead of path. Never accept a floating CA output.
+    // hash and method instead of path. Floating outputs need placeholders.
     out["hash"].as_str()?;
     let path = d["env"][name].as_str()?;
     concrete_name(path)?;
@@ -261,7 +248,7 @@ fn inspect_drvs<K: Ord + Clone + std::fmt::Display>(
     for (key, path) in paths {
         ensure!(
             concrete_name(path).is_some_and(|s| s.ends_with(".drv")),
-            "input `{key}`: expected {key}=/nix/store/….drv with static outputs"
+            "input `{key}`: expected {key}=/nix/store/….drv with valid output selectors"
         );
     }
     let data = show(paths.values())?;
@@ -282,7 +269,13 @@ fn inspect_inputs(objects: &Objects) -> Result<BTreeMap<String, Path>> {
     for (key, obj) in objects {
         match obj {
             Object::Drv(drv) | Object::Output { drv, .. } => {
-                drvs.insert(key.clone(), drv.clone());
+                let root = naktam_core::objects::deriving_path(drv)
+                    .with_context(|| format!("expected {key}=/nix/store/….drv"))?;
+                ensure!(
+                    root == drv || matches!(obj, Object::Output { .. }),
+                    "a recursive path needs a final output selection"
+                );
+                drvs.insert(key.clone(), root.to_string());
             }
             Object::Store(path) => {
                 ensure!(
@@ -305,12 +298,18 @@ fn inspect_inputs(objects: &Objects) -> Result<BTreeMap<String, Path>> {
             String::from_utf8_lossy(&check.stderr)
         );
     }
-    let paths = inspect_drvs(&drvs)?;
+    let mut paths = inspect_drvs(&drvs)?;
     for (key, obj) in objects {
-        if let Object::Output { name, .. } = obj {
-            paths[key]
-                .get(name)
-                .with_context(|| format!("input `{key}`"))?;
+        if let Object::Output { drv, name } = obj {
+            ensure!(output_name(name), "invalid output selector");
+            let path = paths.get_mut(key).unwrap();
+            let first = drv.split('^').nth(1).unwrap_or(name);
+            path.get(first).with_context(|| format!("input `{key}`"))?;
+            if drv.contains('^') {
+                path.drv = drv.strip_prefix("/nix/store/").unwrap().into();
+                path.outputs =
+                    BTreeMap::from([(name.clone(), derived::placeholder(&path.drv, name))]);
+            }
         }
     }
     Ok(paths)
@@ -321,12 +320,17 @@ pub fn validate_inputs(objects: &Objects) -> Result<()> {
 }
 
 pub fn register(program: &Verified, paths: Objects) -> Result<Objects> {
-    register_graph(lower(program)?, program, paths, false)
+    register_graph(lower(program)?, program, paths, false, None)
+}
+
+pub fn register_selected(program: &Verified, paths: Objects, output: &str) -> Result<Objects> {
+    let graph = validate(program, naktam_eval::selected_graph(program, output)?)?;
+    register_graph(graph, program, paths, false, Some(output))
 }
 
 pub fn build(program: &Verified, paths: Objects, output: &str) -> Result<()> {
     let graph = validate(program, naktam_eval::selected_graph(program, output)?)?;
-    let objects = register_graph(graph, program, paths, true)?;
+    let objects = register_graph(graph, program, paths, true, Some(output))?;
     let target = match &objects[output] {
         Object::Drv(drv) => format!("{drv}^out"),
         Object::Output { drv, name } => format!("{drv}^{name}"),
@@ -380,6 +384,35 @@ fn schedule(g: &Graph) -> Schedule<'_> {
     plan
 }
 
+#[cfg(unix)]
+fn register_image(image: &[u8]) -> Result<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(image)?;
+    file.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+    let result = Command::new("nix")
+        .args(["store", "add", "--name", "naktam-builder"])
+        .arg(file.path())
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "cannot register native builder: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let path = String::from_utf8(result.stdout)?.trim().to_owned();
+    ensure!(
+        concrete_name(&path).is_some(),
+        "invalid native builder path"
+    );
+    Ok(path)
+}
+
+#[cfg(not(unix))]
+fn register_image(_: &[u8]) -> Result<String> {
+    anyhow::bail!("native registration requires Unix")
+}
+
 fn specification(
     d: &Derivation,
     inputs: &BTreeMap<String, Path>,
@@ -387,7 +420,7 @@ fn specification(
     objects: &Objects,
 ) -> Result<Value> {
     let mut requirements: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-    let mut srcs = BTreeSet::new();
+    let mut srcs = BTreeSet::<String>::new();
     let mut render = |parts: &ContextText| -> Result<String> {
         let mut text = String::new();
         for p in parts {
@@ -397,8 +430,17 @@ fn specification(
                     let Object::Store(path) = &objects[k] else {
                         anyhow::bail!("expected store input `{k}`")
                     };
-                    srcs.insert(store_name(path).context("invalid source path")?);
+                    srcs.insert(store_name(path).context("invalid source path")?.into());
                     text += path;
+                }
+                Part::Producer(r) => {
+                    let path = match r {
+                        Ref::Input(k) => &inputs[k],
+                        Ref::Node(i) => &nodes[i],
+                    };
+                    text += "/nix/store/";
+                    text += &path.drv;
+                    srcs.insert(path.drv.clone());
                 }
                 Part::Output(r) | Part::Named { drv: r, .. } => {
                     let name = match p {
@@ -419,23 +461,73 @@ fn specification(
         }
         Ok(text)
     };
-    let builder = render(&d.builder)?;
+    let mut builder = render(&d.builder)?;
     let args = d.args.iter().map(&mut render).collect::<Result<Vec<_>>>()?;
-    let mut env = json!({"name":d.name,"system":d.system,"builder":builder});
+    let mut env = json!({"name":d.name,"system":d.system});
     for (k, v) in &d.env {
         env[k] = json!(render(v)?);
     }
+    if let Some(image) = &d.image {
+        builder = register_image(image)?;
+        srcs.insert(
+            store_name(&builder)
+                .context("invalid native builder path")?
+                .into(),
+        );
+    }
+    let generator = d.native.as_ref().is_some_and(|n| n.generator);
+    let name = if generator {
+        format!("{}.drv", d.name)
+    } else {
+        d.name.clone()
+    };
+    env["name"] = json!(name);
+    if let Some(native) = &d.native {
+        let (exe, libs) = native::link(native)?;
+        builder = exe;
+        srcs.insert(store_name(&builder).unwrap().into());
+        for lib in &libs {
+            srcs.insert(store_name(lib).unwrap().into());
+        }
+        if generator {
+            let client = native::client()?;
+            srcs.insert(
+                store_name(client.strip_suffix("/bin/nix").unwrap())
+                    .unwrap()
+                    .into(),
+            );
+            env["requiredSystemFeatures"] = json!("builder-rpc-v0");
+            env["naktamClient"] = json!(client);
+            env["naktamLibraries"] = json!(libs.into_iter().collect::<Vec<_>>().join(" "));
+        }
+        for (i, r) in native.captures.iter().enumerate() {
+            if let Edge::Producer(r, selected) = r.into() {
+                let producer = match r {
+                    Ref::Node(j) => &nodes[j],
+                    Ref::Input(k) => &inputs[k],
+                };
+                let mut info = format!("/nix/store/{} {}", producer.drv, selected.unwrap_or(""));
+                if selected.is_none() {
+                    for (k, v) in &producer.outputs {
+                        info += &format!(" {k} {v}");
+                    }
+                }
+                env[format!("naktamRef{i}")] = json!(info);
+            }
+        }
+    }
+    env["builder"] = json!(builder);
     for name in &d.outputs {
         env[name] = json!("");
     }
     if d.outputs != ["out"] {
         env["outputs"] = json!(d.outputs.join(" "));
     }
-    let drvs: BTreeMap<_, _> = requirements
-        .into_iter()
-        .map(|(drv, outputs)| (drv, json!({"outputs":outputs,"dynamicOutputs":{}})))
-        .collect();
-    let output = if let Some(hash) = &d.sha256 {
+    let drvs = derived::dependencies(requirements);
+    let output = if generator {
+        env.as_object_mut().unwrap().remove("out");
+        json!({"method":"text","hashAlgo":"sha256"})
+    } else if let Some(hash) = &d.sha256 {
         env["outputHash"] = json!(hash);
         env["outputHashAlgo"] = json!("sha256");
         env["outputHashMode"] = json!("flat");
@@ -445,7 +537,7 @@ fn specification(
     };
     let outputs: BTreeMap<_, _> = d.outputs.iter().map(|name| (name, &output)).collect();
     Ok(
-        json!({"version":4,"name":d.name,"system":d.system,"args":args,"builder":builder,"env":env,"inputs":{"drvs":drvs,"srcs":srcs},"outputs":outputs}),
+        json!({"version":4,"name":name,"system":d.system,"args":args,"builder":builder,"env":env,"inputs":{"drvs":drvs,"srcs":srcs},"outputs":outputs}),
     )
 }
 
@@ -469,15 +561,46 @@ fn add_node(spec: &Value) -> Result<String> {
     Ok(drv)
 }
 
-fn register_graph(g: Graph, program: &Verified, paths: Objects, realize: bool) -> Result<Objects> {
+fn register_graph(
+    mut g: Graph,
+    program: &Verified,
+    paths: Objects,
+    realize: bool,
+    selection: Option<&str>,
+) -> Result<Objects> {
+    let dynamic = g.generator.is_some();
+    if let Some(mut generator) = g.generator.take() {
+        if let Some(key) = selection {
+            ensure!(
+                naktam_core::objects::valid_key(key),
+                "invalid dynamic export key"
+            );
+        }
+        generator.env.insert(
+            "naktamSelect".into(),
+            vec![Part::Literal(selection.unwrap_or("").into())],
+        );
+        g.outputs.insert(
+            selection.unwrap_or("manifest").into(),
+            Export::Drv(Ref::Node(g.nodes.len())),
+        );
+        g.nodes.push(generator);
+    }
     for key in program.input_keys() {
-        let obj = paths
-            .get(key)
-            .with_context(|| format!("missing input path for `{key}`"))?;
+        let obj = paths.get(key).with_context(|| {
+            format!(
+                "{}missing input path for `{key}`",
+                if dynamic { "deferred Build: " } else { "" }
+            )
+        })?;
         ensure!(
             program.stores().get(key) == obj.store_input().as_ref(),
             "input `{key}` does not match checked kind"
         );
+    }
+    let generates = |id: usize| g.nodes[id].native.as_ref().is_some_and(|n| n.generator);
+    if (0..g.nodes.len()).any(generates) {
+        native::client()?;
     }
     // Keep the checked input names, but unrelated pins need not be in the
     // local store (e.g. CMake when building only ed).
@@ -533,7 +656,16 @@ fn register_graph(g: Graph, program: &Verified, paths: Objects, realize: bool) -
             })?;
         }
         if depth > 0 {
-            nodes.extend(inspect_drvs(&batch)?);
+            for (id, mut producer) in inspect_drvs(&batch)? {
+                if generates(id) {
+                    producer.drv.push_str("^out");
+                    producer.outputs = BTreeMap::from([(
+                        "out".into(),
+                        derived::placeholder(&producer.drv, "out"),
+                    )]);
+                }
+                nodes.insert(id, producer);
+            }
         }
         registered.extend(batch);
     }
@@ -545,9 +677,14 @@ fn register_graph(g: Graph, program: &Verified, paths: Objects, realize: bool) -
         .map(|(name, r)| {
             let producer = |r: Ref| match r {
                 Ref::Input(k) => format!("/nix/store/{}", inputs[&k].drv),
+                Ref::Node(i) if generates(i) => format!("{}^out", registered[&i]),
                 Ref::Node(i) => registered[&i].clone(),
             };
             let object = match r {
+                Export::Drv(d) if dynamic => Object::Output {
+                    drv: producer(d),
+                    name: "out".into(),
+                },
                 Export::Drv(d) => Object::Drv(producer(d)),
                 Export::Store(k) => paths[&k].clone(),
                 Export::Selected { drv, name } => Object::Output {
@@ -565,7 +702,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_static_outputs_can_be_pinned() {
+    fn floating_outputs_require_downstream_placeholders() {
         let path = "/nix/store/wj7phsmi7ncidl8k00p489krqss7n9sd-hello-2.12.3.tar.gz";
         let mut d =
             json!({"outputs":{"out":{"method":"flat","hash":"sha256-test"}},"env":{"out":path}});
@@ -582,6 +719,9 @@ mod tests {
     #[test]
     fn registration_takes_the_longest_path_and_skips_unused_nodes() {
         let node = |refs: &[usize]| Derivation {
+            native: None,
+            image: None,
+            persistence: None,
             sha256: None,
             outputs: vec!["out".into()],
             name: "test".into(),
@@ -594,6 +734,8 @@ mod tests {
             )]),
         };
         let mut g = Graph {
+            generator: None,
+            deferred: None,
             inputs: BTreeMap::new(),
             nodes: vec![
                 node(&[]),

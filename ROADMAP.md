@@ -1,5 +1,7 @@
 # Rust reduction roadmap
 
+See [Build](BUILD.md) for native continuations, typed persistence, dynamic derivations, catalog compatibility and the acceptance suite.
+
 **Complete through Kernel XXXII.** The [kernel interface](crates/verify/TRUST.md#frozen-interface-kernel-xxxii)
 is frozen. Future changes to trusted rules require review against the
 [rule audit](crates/kernel/AUDIT.md), not just updated snapshots.

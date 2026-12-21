@@ -14,6 +14,15 @@ pub fn inspect(program: &Verified) -> Result<String> {
         Ref::Node(i) => format!("#{i} {}", graph.nodes[*i].name),
     };
     for (label, objects) in [("inputs", &graph.inputs), ("exports", &graph.outputs)] {
+        if label == "exports"
+            && let Some(request) = &graph.deferred
+        {
+            writeln!(
+                report,
+                "exports: deferred\n  value dependencies: {request:?}"
+            )?;
+            continue;
+        }
         writeln!(report, "{label}:")?;
         for (key, object) in objects {
             let description = match object {
@@ -24,8 +33,14 @@ pub fn inspect(program: &Verified) -> Result<String> {
             writeln!(report, "  {key}: {description}")?;
         }
     }
-    for (i, d) in graph.nodes.iter().enumerate() {
+    for (i, d) in graph.nodes.iter().chain(&graph.generator).enumerate() {
         writeln!(report, "#{i} {} ({})", d.name, d.system)?;
+        if d.native.as_ref().is_some_and(|n| n.generator) {
+            writeln!(report, "  native generator (builder-rpc-v0)")?;
+        }
+        if let Some(codec) = d.persistence {
+            writeln!(report, "  persistence: {codec} (native)")?;
+        }
         let mut sources = BTreeSet::new();
         let mut drvs: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for dependency in parts(d).filter_map(edge) {
@@ -36,7 +51,9 @@ pub fn inspect(program: &Verified) -> Result<String> {
                 Edge::Producer(r, Some(name)) => {
                     drvs.entry(producer(r)).or_default().insert(name);
                 }
-                Edge::Producer(_, None) => unreachable!("text references always select an output"),
+                Edge::Producer(r, None) => {
+                    writeln!(report, "  producer: {}", producer(r))?;
+                }
             }
         }
         for source in sources {

@@ -749,13 +749,17 @@ impl Checker {
                     let Pi(Mode::Explicit, i, _, a, b) = fun else {
                         return Err(bad("main must accept a package collection".into()));
                     };
-                    let actual = inputs.clone();
-                    if !self.unify(&a, &actual) {
-                        return Err(bad(format!("main expects {a}, provided {actual}")));
-                    }
+                    let argument = if self.nf(&a) == c("Objects") {
+                        c("#objects")
+                    } else {
+                        if !self.unify(&a, inputs) {
+                            return Err(bad(format!("main expects {a}, provided {inputs}")));
+                        }
+                        c("#inputs")
+                    };
                     let (entry, result) = self.instantiate(
-                        entry.app(c("#inputs")),
-                        self.subst(&b, i, &c("#inputs")),
+                        entry.app(argument.clone()),
+                        self.subst(&b, i, &argument),
                         &mut obligations,
                     );
                     self.discharge(&obligations, e)?;

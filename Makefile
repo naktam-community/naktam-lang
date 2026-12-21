@@ -26,3 +26,11 @@ crosscheck: formal
 
 verify: test kernel-boundary crosscheck
 	cargo fmt --all -- --check
+	rustfmt --edition 2024 --check crates/eval/src/residual/*.rs
+
+# Required on a provisioned Linux x86-64 Nix >= 2.36 runner.
+.PHONY: test-dynamic
+test-dynamic: all
+	python3 tests/dynamic.py
+	python3 tests/dynamic.py --rpc
+	python3 tests/modules.py

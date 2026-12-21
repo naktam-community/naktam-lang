@@ -1,0 +1,7 @@
+!{ M = "Std/Machine.nk" }
+file = s => M.block [
+  M.set "fd" (M.sys 2 [M.arg, M.constant 193, M.constant 420]),
+  M.run (M.sys 1 [M.get "fd", M.string s, M.constant 1]),
+  M.run (M.sys 3 [M.get "fd"]),
+]
+main = M.compile [] ["", ""] [file "A", file "B"]

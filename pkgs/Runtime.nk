@@ -1,5 +1,5 @@
 !{
-  L = "Std/List.nk", IO = "Std/IO.nk", T = "Std/Platform.nk",
+  M = "Std/Machine.nk", L = "Std/List.nk", IO = "Std/IO.nk", T = "Std/Platform.nk",
   B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk", Boot = "Bootstrap.nk",
 }
 
@@ -55,15 +55,21 @@ checkPath = \{ Built root => P.dir root "checks"; }
 
 -- Only the shape of the computation enters the image derivation. The
 -- arguments belong to the final build, including source and output references.
-prepare : {tools : List Text} -> Runtime (T.Linux T.X86_64) tools -> Text
-        -> {caps : IO.Effects} -> IO.IO caps IO.Unit -> Cmd.Command P.Store
-prepare = \{ Built root => name => program => {
-  code = IO.compile program;
+command : {tools : List Text} -> Runtime host tools -> Text -> M.Program -> Cmd.Command P.Store
+command = \{ Built root => name => code => {
   cmd = Cmd.command (P.bin root "materialize") (imageChunks code.image);
   env = { PATH = P.render (P.dir root "bin") };
   binary = package (B.withEnv env (B.process (T.system (T.Linux T.X86_64)) "${name}-builder" cmd));
   Cmd.command (P.storeExecutable binary) code.args
 }; }
 
-{ Runtime = Runtime, build = build, prepare = prepare, searchPath = searchPath,
+prepare : {tools : List Text} -> Runtime host tools -> Text
+        -> {caps : IO.Effects} -> IO.IO caps IO.Unit -> Cmd.Command P.Store
+prepare = runtime => name => program => command runtime name (IO.compile program)
+
+prepareBuild : {tools : List Text} -> Runtime host tools -> Text
+             -> {caps : IO.Effects} -> Build (IO.IO caps IO.Unit) -> Build (Cmd.Command P.Store)
+prepareBuild = runtime => name => job => B.map (command runtime name) (IO.compileBuild job)
+
+{ Runtime = Runtime, build = build, prepare = prepare, prepareBuild = prepareBuild, searchPath = searchPath,
   checkPath = checkPath, checkTools = Boot.checkTools }

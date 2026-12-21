@@ -83,7 +83,11 @@ pub(super) fn chunks<'p>(image: &[u8]) -> Value<'p> {
 /// it. Programs referring to store outputs belong in a derivation instead.
 pub fn executable(verified: &Verified) -> Result<(Vec<u8>, Vec<String>)> {
     let mut m = Machine::default();
-    let result = m.run(verified)?;
+    let result = m.result(verified)?;
+    ensure!(
+        !matches!(result, Value::Build(_)),
+        "native requires a closed program; use build for deferred values"
+    );
     let Value::Image(image, arity) = m
         .field(&result, "image")
         .context("expected a compiled native program")?

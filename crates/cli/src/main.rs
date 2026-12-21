@@ -11,12 +11,15 @@ const HELP: &str = "Usage: naktam COMMAND ...
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
   graph|inspect [FILE] [KEY ...]       Print JSON graph or readable dependencies
   emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
-  add [FILE] [KEY=OBJECT ...]          Register and print objects as JSON
+  add [FILE] [KEY=OBJECT ...] [--output NAME]
+                                        Register and print objects as JSON
   std [Std.MODULE]                      List or print bundled modules
 
 FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
+Recursive selectors use drv:/nix/store/….drv^out^NAME (manifest v3).
+For deferred exports, add registers a manifest target unless --output is given.
 Bare .drv paths are also accepted. Names alone denote symbolic Drv inputs.";
 
 fn write_manifest(path: &Path, text: &str) -> Result<()> {
@@ -63,7 +66,7 @@ fn main() -> Result<()> {
     let mut manifest = None;
     let mut source = None;
     while let Some(input) = args.next() {
-        if matches!(cmd.as_str(), "build" | "native") && input == "--output" {
+        if matches!(cmd.as_str(), "build" | "native" | "add") && input == "--output" {
             ensure!(output.is_none(), "duplicate --output");
             output = Some(args.next().context("expected --output NAME")?);
             continue;
@@ -156,7 +159,10 @@ fn main() -> Result<()> {
             serde_json::to_string_pretty(&naktam_nix::lower(&verified)?)?
         ),
         "add" => {
-            let objects = naktam_nix::register(&verified, inputs)?;
+            let objects = match output {
+                Some(name) => naktam_nix::register_selected(&verified, inputs, &name)?,
+                None => naktam_nix::register(&verified, inputs)?,
+            };
             if let Some(path) = manifest {
                 write_manifest(Path::new(&path), &lock::encode(&objects)?)?;
             }

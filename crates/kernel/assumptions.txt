@@ -7,6 +7,7 @@
 #row.schemaKeys Keys (E Schema (List Text))
 #row.transfer Run(Transfer) (I Schema (I Schema (E (List Text) (E (List Text) (E (Record $3) (E (Record $3) (Record (#row.write $5 $4 $3 $2))))))))
 #row.write Write (E Schema (E Schema (E (List Text) (E (List Text) Schema))))
+Build Carrier (E Type Type)
 Drv Carrier Type
 KnownMap Carrier (E Type (E (List Text) Type))
 NativeImage Carrier Type
@@ -14,9 +15,19 @@ Record Carrier (E Schema Type)
 Schema Carrier Type
 Store Carrier Type
 Text Carrier Type
+bind Run(Bind) (I Type (I Type (E (Build $1) (E (E $2 (Build $2)) (Build $2)))))
+decodeUtf8 Run(DecodeUtf8) (E (List Nat) (Option Text))
+failBuild Run(FailBuild) (I Type (E Text (Build $1)))
 imageChunks Run(Chunks) (E NativeImage (List Text))
+independent Run(Independent) (I Type (I Type (E (Build $1) (E (Build $1) (Build (Record {"first":$3,"second":$2}))))))
 linuxX86_64 Run(Compile) (E Nat (E (List (Record {"body":(List (Record {"name":Text,"op":Text,"value":Nat})),"name":Text,"params":(List Text)})) NativeImage))
 output Run(Output) (E Drv (E Text Store))
+persistBytes Run(PersistBytes) (E (Build (List Nat)) (Build Store))
+persistText Run(PersistText) (E (Build Text) (Build Store))
+pure Run(Pure) (I Type (E $0 (Build $1)))
+readBytes Run(ReadBytes) (E Store (Build (List Nat)))
+readText Run(ReadText) (E Store (Build Text))
+utf8Bytes Run(Utf8Bytes) (E Text (List Nat))
 integer #nat.quotient Quotient
 integer * Multiply
 integer + Add

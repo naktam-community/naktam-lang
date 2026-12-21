@@ -772,7 +772,7 @@ operations faithfully.
 
 At bootstrap replay derives a mask from every assumed telescope, including
 all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
-classifies seven carriers, two schema observations and ten executable
+classifies eight carriers, two schema observations and twenty executable
 operations. Bootstrap rejects unknown names before publishing a batch,
 then checks completeness, uniqueness and explicit operand counts against
 the executable ABI. The [evaluator](../eval/src/host.rs) receives operation
@@ -822,6 +822,20 @@ The kernel checks that primitive and host signatures are closed, well-formed
 types. It assumes that the host implements them faithfully. It does not prove
 that the policy rejects every attribute a particular Nix version may reserve,
 that a builder is safe, or that a supplied hash matches downloaded bytes.
+
+The [checked reference eliminator](src/prelude.nk) obtains the bytes of
+its own `Store` before applying the stored decoder. Codecs do not receive a
+store handle from the decoder input. An external artifact may be malformed;
+`load` fails instead of manufacturing an inhabitant of the target type. User
+codecs need not be injective, canonical, or inverses. The versioned envelope
+and standard codecs are checked library functions, not conversion rules.
+
+The [native compiler](../eval/src/residual.rs) closes over replayed code,
+masks and captured values, not syntax or concrete input paths. Its generated
+runtime, big-natural arithmetic, calling conventions, Nix placeholders and
+RPC registration are trusted for execution, not proved equivalent by the
+Lean cross-check. Only explicit registration links the builder. Dynamic reads
+expand the graph inside Nix, never during type checking or graph inspection.
 
 ## Remaining trust inventory
 
@@ -876,6 +890,17 @@ calls. The signatures live in [primitives](src/primitives.nk),
 
 | Primitive | Slots | Why the interface remains |
 | --- | --- | --- |
+| `Build` | `E` | Opaque computation; no elimination or conversion rule. |
+| `pure` | `IE` | Suspend a checked result without allocating an object. |
+| `bind` | `IIEE` | Sequence checked closures without exposing a result outside Build. |
+| `independent` | `IIEE` | Pair independent computations, retaining both requests. |
+| `persistText` | `E` | Lower a checked text computation to an immutable producer, not a host write. |
+| `readBytes` | `E` | Describe raw file bytes, each a natural less than 256. |
+| `persistBytes` | `E` | Produce a file from checked byte values, rejecting out-of-range values. |
+| `utf8Bytes` | `E` | Encode plain text only; never discard context. |
+| `decodeUtf8` | `E` | Validate octet range and UTF-8, returning None on malformed input. |
+| `readText` | `E` | Describe an unavailable UTF-8 artifact; never read it in evaluation. |
+| `failBuild` | `IE` | Signal a failed computation, never inhabit its result type. |
 | `Text` | `-` | Carrier for literal strings and opaque store references. |
 | `#cmp.concat` | `E` | Join text without losing the identity of contextual parts. |
 | `#cmp.hasPrefix` | `EE` | Inspect plain strings; Naktam derives equality and reserved-prefix policy. |
@@ -902,7 +927,7 @@ come from the local telescope. This check excludes direct proof postulates,
 not every inconsistent assumption: an arbitrary data-producing function
 could still have an uninhabited result. The exact types and implementations
 of these interfaces remain trusted. The sorts, equality rules, entry value
-`#inputs` and computation rules are not extra signature declarations; their
+`#inputs` / `#objects` and computation rules are not extra signature declarations; their
 separate obligations are described above and below.
 
 ### Trusted rules and execution dependencies

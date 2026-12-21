@@ -5,6 +5,16 @@ use anyhow::ensure;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum HostOp {
+    Pure,
+    Bind,
+    ReadText,
+    ReadBytes,
+    PersistBytes,
+    Utf8Bytes,
+    DecodeUtf8,
+    PersistText,
+    FailBuild,
+    Independent,
     Compile,
     Chunks,
     Output,
@@ -21,8 +31,23 @@ impl HostOp {
     // The executable ABI consumes this many values, not this many binders.
     pub fn operands(self) -> usize {
         match self {
-            Self::Chunks | Self::Render | Self::Concat => 1,
-            Self::Compile | Self::Output | Self::HasPrefix | Self::Replace => 2,
+            Self::Pure
+            | Self::PersistText
+            | Self::ReadBytes
+            | Self::PersistBytes
+            | Self::Utf8Bytes
+            | Self::DecodeUtf8
+            | Self::ReadText
+            | Self::FailBuild
+            | Self::Chunks
+            | Self::Render
+            | Self::Concat => 1,
+            Self::Bind
+            | Self::Independent
+            | Self::Compile
+            | Self::Output
+            | Self::HasPrefix
+            | Self::Replace => 2,
             Self::Transfer => 4,
             Self::Probe => 5,
             Self::Node => 7,
@@ -40,6 +65,17 @@ pub enum Primitive {
 
 use Primitive::*;
 const INTERFACE: &[(&str, Primitive)] = &[
+    ("Build", Carrier),
+    ("pure", Run(HostOp::Pure)),
+    ("bind", Run(HostOp::Bind)),
+    ("persistText", Run(HostOp::PersistText)),
+    ("readBytes", Run(HostOp::ReadBytes)),
+    ("persistBytes", Run(HostOp::PersistBytes)),
+    ("utf8Bytes", Run(HostOp::Utf8Bytes)),
+    ("decodeUtf8", Run(HostOp::DecodeUtf8)),
+    ("readText", Run(HostOp::ReadText)),
+    ("failBuild", Run(HostOp::FailBuild)),
+    ("independent", Run(HostOp::Independent)),
     ("Text", Carrier),
     ("#cmp.concat", Run(HostOp::Concat)),
     ("#cmp.hasPrefix", Run(HostOp::HasPrefix)),

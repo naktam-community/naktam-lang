@@ -384,7 +384,7 @@ answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }
         );
         let bundle = link(&db, ws, root);
         bundle.verify().unwrap();
-        assert_eq!(bundle.files.len(), 8); // root, List, Bool, Nat, Build, Process, Path, Object
+        assert_eq!(bundle.files.len(), 10); // root, List, Bool, Nat, Build, Codec, Option, Process, Path, Object
         assert_eq!(
             bundle
                 .files

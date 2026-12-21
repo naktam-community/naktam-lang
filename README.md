@@ -11,6 +11,9 @@ Evaluation computes values, graphs and programs without consulting the store.
 computes an artifact; only explicit realization executes a builder. Neither
 checking nor building requires a Nix-language evaluator.
 
+See [Build semantics, supported native operations and backend tests](BUILD.md)
+for typed persistence and the [module-discovery project](examples/modules/main.nk).
+
 ## Quick start
 
 With `naktam`, a Nix CLI supporting derivation JSON v4 and the two
@@ -45,7 +48,7 @@ target/release/naktam native examples/native.nk --output ./hello-native
 ./hello-native   # Hello, Naktam!
 ```
 
-`native` writes the ELF atomically and prints its argument list as JSON (`[]` here). It does **not** run the result. `main` must return a compiled `Std.Machine.Program`, for example from `Std.IO.compile`. Programs with store references in their arguments need a Nix derivation instead. Only execute trusted programs: standalone binaries run with your permissions, outside the Nix sandbox.
+`native` writes the ELF atomically and prints its argument list as JSON (`[]` here). It does **not** run the result. `main` must return a compiled `Std.Machine.Program`, for example from `Std.IO.compile`, or a closed pure `Build` of one. Programs with store references in their arguments need a Nix derivation instead. Only execute trusted programs: standalone binaries run with your permissions, outside the Nix sandbox.
 
 ### Pin a project's inputs
 
@@ -68,7 +71,11 @@ source=store:/nix/store/…-source.txt
 
 The `drv:` form without a selection denotes a `Drv`; the other two bindings
 are `Store`. Even a `.drv` **file used as data** is `store:`, not `drv:`.
-`naktam lock` validates availability and selections, then atomically replaces
+Repeated selectors such as `drv:/nix/store/…-generator.drv.drv^out^dev`
+use a v3 manifest. Only the final selector describes the artifact. See
+[dynamic exports](BUILD.md#dynamic-exports-and-selectors) for the distinction
+between registering a selector and realizing a manifest of original identities.
+`naktam lock` validates the available roots and their selections, then atomically replaces
 `naktam.lock`. Bare `KEY=/nix/store/….drv` arguments and v1 locks remain
 valid derivation inputs. Pure commands use names and kinds, not store contents.
 
@@ -122,7 +129,7 @@ local selections; validating an external selection requires an explicit store
 command. The legacy `emit` command is restricted to default-output derivation
 graphs; use manifests for interchange.
 
-`build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is an object, the evaluator checks its value too. `graph`, `emit` and `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.
+`build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is an object, the evaluator checks its value too. For static results, `graph`, `emit` and unselected `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.
 
 Useful commands from the repository root:
 
@@ -138,7 +145,7 @@ naktam build examples/modular.nk --output modular
 
 ## Building a nixpkgs subset from source
 
-[Catalog.nk](pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The graph has **15 package builds, 15 fixed-output downloads, 15 native builder images and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
+[Catalog.nk](pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](flake.lock) to `x86_64-linux`. The [Build entry](pkgs/main.nk) composes indexed artifacts without discarding program, library, linkage or header evidence. The graph has **15 package builds, 15 fixed-output downloads, 15 native builder images and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
 
 [pkgs/naktam.lock](pkgs/naktam.lock) pins 11 explicit bootstrap providers in place of the previous `bash` and opaque `stdenv` pair. This exposes more direct inputs, not a bootstrap from scratch: the pinned compiler and linker are still nixpkgs wrappers with transitive dependencies. [base.nk](pkgs/base.nk) remains a compatibility entry for [main.nk](pkgs/main.nk). Use the sibling lock for either entry; passing just `bash stdenv` no longer works. `bench.py --verify` audits the actual provider paths, builder images and direct package edges in Nix.
 
@@ -735,7 +742,7 @@ Complete bundled filenames after `"Std/` in the import map and exported members 
 
 Run `nix develop` then `make test` for the Rust suite and [integration tests](tests/integration.sh). These compare the CLI and generated `.drv` paths and build all three example outputs in pure mode with import-from-derivation disabled. For just the Rust workspace use `cargo build --locked --workspace` and `cargo test --locked --workspace`. For the release package run `nix build .` and use `result/bin`.
 
-`bash tests/objects.sh` is a separate consumer suite using the debug CLI (or a binary passed as its first argument), Bash, standard shell utilities, Python 3 and provisioned example objects. It restricts Nix calls to direct store operations. `python3 tests/dynamic.py` is an opt-in backend experiment, not a language feature. On Nix 2.35.6 an isolated local store with `ca-derivations` and `dynamic-derivations` enabled realized a text-addressed derivation and its `^out^out` result. Nix still warned about missing-path queries; enabling client flags alone did not enable the system daemon. The public backend rejects dynamic and floating references instead of realizing them during evaluation.
+`bash tests/objects.sh` is a separate consumer suite using the debug CLI (or a binary passed as its first argument), Bash, standard shell utilities, Python 3, Nix-provisioned Rust and provisioned example objects. It restricts Nix calls to direct store operations. See [dynamic backend tests](BUILD.md#verification) for the separate nested, RPC and module-discovery suite.
 
 For the optional [Lean reference checker and proofs](formal/README.md), run `nix develop .#formal -c make formal`. Use `make crosscheck` in that shell to compare selected Rust and Lean judgments, or `make verify` for all gates. Lean is not needed to build, check or execute Naktam programs.
 
@@ -770,4 +777,4 @@ The [soundness regression suite](crates/cli/tests/soundness.rs) pairs invalid pr
 - There is no general tactic engine, unbounded conversion or complete inference. Explicit signatures or motive annotations may be needed. Equality and evidence are deliberately distinct from runtime comparison.
 - Inductives support direct, strictly positive recursive fields with uniform parameters. Mutual recursion, higher-order recursive fields, and general well-founded recursion are not supported. Index refinement is conservative. A match that binds a large field (such as an existential `Type`) must have a small result; a type index already determined by the scrutinee introduces no such binding. Naturals and lists retain `foldNat`, `foldList`, `inductNat` and `inductList`.
 - Outside the bundled `Std.*` namespace, modules are sibling files, not a package registry. Incremental checks are cached per importing root, not per expression. References cover open projects and their imported files. Incomplete documents use best-effort completion.
-- Interpolation does not support nested braces. The Nix backend targets `/nix/store` with static output paths: input-addressed builds or single flat SHA-256 fixed outputs. Treat fixed-output builders as trusted code: they can have network access.
+- Interpolation does not support nested braces. The Nix backend targets `/nix/store`. Static builds support input-addressed and single flat SHA-256 fixed outputs. Generated graphs use content-addressed derivations and require [additional Nix features](BUILD.md#dynamic-exports-and-selectors). Treat fixed-output builders as trusted code: they can have network access.

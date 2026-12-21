@@ -138,17 +138,34 @@ nativeSource = source => {
 version : {role : Role} -> {name : Text} -> NativeSource role name -> Text
 version = \{ Prepared src _ => src.version; }
 
-realize : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
-            -> NativeSource role name -> Task.Plan A.Action -> Drv
-realize = stage => ldflags => \{ Prepared src extract => steps => {
+-- Both interfaces use exactly the same checked plan and final recipe.
+prepare : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
+        -> NativeSource role name -> Task.Plan A.Action
+        -> { action : A.Action, finish : Process.Command Path.Store -> Drv }
+prepare = stage => ldflags => \{ Prepared src extract => steps => {
   file = B.fetchurl src.file src.url src.sha256;
   env = merge (Linux.environment (search stage) name ldflags) {
     src = file.out, pname = name, version = src.version,
   };
   plan = L.append (Task.serial [A.run (extract (Path.storeFile file))]) steps;
-  recipe = B.process (T.system Native.host) "${name}-${src.version}" (Runtime.prepare (baseRuntime stage) name (A.program plan));
-  package (B.withEnv env recipe)
+  finish = cmd => package (B.withEnv env (B.process (T.system Native.host) "${name}-${src.version}" cmd));
+  { action = A.program plan, finish = finish }
 }; }
+
+realize : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
+        -> NativeSource role name -> Task.Plan A.Action -> Drv
+realize = stage => ldflags => src => steps => {
+  prepared = prepare stage ldflags src steps;
+  prepared.finish (Runtime.prepare (baseRuntime stage) name prepared.action)
+}
+
+construct : Stage Native.host Linux.tools -> {role : Role} -> {name : Text}
+          -> NativeSource role name -> Task.Plan A.Action -> Build (Artifact role name)
+construct = stage => src => steps => {
+  prepared = prepare stage Linux.rpath src steps;
+  command = Runtime.prepareBuild (baseRuntime stage) name (pure prepared.action);
+  B.map (cmd => Built (prepared.finish cmd)) command
+}
 
 nativeBuild : Stage Native.host Linux.tools -> {role : Role} -> {name : Text}
             -> NativeSource role name -> Task.Plan A.Action -> Drv
@@ -189,10 +206,18 @@ native = src => exe => files => {
   src = src, executable = exe, binaryName = name, prepare = [], checks = [], files = files,
 }
 
+programSteps : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
+             -> ProgramPlan name lang -> Task.Plan A.Action
+programSteps = engine => spec => L.append (Task.serial spec.prepare)
+  (Native.schedule (baseRuntime engine) spec.binaryName spec.executable spec.checks spec.files)
+
 buildNative : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
             -> ProgramPlan name lang -> Artifact Program name
-buildNative = engine => spec => Built (nativeBuild engine spec.src
-  (L.append (Task.serial spec.prepare) (Native.schedule (baseRuntime engine) spec.binaryName spec.executable spec.checks spec.files)))
+buildNative = engine => spec => Built (nativeBuild engine spec.src (programSteps engine spec))
+
+constructNative : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
+                -> ProgramPlan name lang -> Build (Artifact Program name)
+constructNative = engine => spec => construct engine spec.src (programSteps engine spec)
 
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
@@ -247,9 +272,9 @@ sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind
               -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
 sharedLibrary = pkg => C.storeShared Native.host (Path.dir (Path.store (output (artifact pkg))) "lib") (Lib.linkName stem)
 
-buildLibrary : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
-             -> LibraryPlan name stem headers kind -> Installed name stem headers kind
-buildLibrary = engine => spec => {
+librarySteps : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+             -> LibraryPlan name stem headers kind -> Task.Plan A.Action
+librarySteps = engine => spec => {
   v = version spec.src;
   names = Lib.layout stem spec.abi (spec.binaryVersion v);
   include = Path.dir Path.output "include";
@@ -277,8 +302,16 @@ buildLibrary = engine => spec => {
     L.concat (L.map Native.companion (extra.companions names)),
     L.concat (L.map (Native.programs names) spec.suites), Task.serial (spec.check names),
     Task.serial (L.map (Native.runCheck (baseRuntime engine)) extra.tests)];
-  Provided (Built (nativeBuild engine spec.src steps))
+  steps
 }
+
+buildLibrary : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+             -> LibraryPlan name stem headers kind -> Installed name stem headers kind
+buildLibrary = engine => spec => Provided (Built (nativeBuild engine spec.src (librarySteps engine spec)))
+
+constructLibrary : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+             -> LibraryPlan name stem headers kind -> Build (Installed name stem headers kind)
+constructLibrary = engine => spec => B.map (pkg => Provided pkg) (construct engine spec.src (librarySteps engine spec))
 
 build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
 build = tools => spec => {
@@ -313,5 +346,6 @@ build = tools => spec => {
   NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native, buildNative = buildNative,
   Stage = Stage, Tool = Tool, initial = initial, buildTool = buildTool,
   NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
+  constructNative = constructNative, constructLibrary = constructLibrary,
   Plan = Plan, plan = plan, build = build,
 }

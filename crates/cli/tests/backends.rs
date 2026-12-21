@@ -128,7 +128,7 @@ fn project_defaults_and_overrides_work_without_store_access() {
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), pins);
     }
     for bad in [
-        "# naktam.lock v3\n".to_owned(),
+        "# naktam.lock v4\n".to_owned(),
         format!("{pins}{}\n", pins.lines().nth(1).unwrap()),
         format!("{pins}oops=./file.drv\n"),
     ] {

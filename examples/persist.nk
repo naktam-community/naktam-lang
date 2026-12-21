@@ -1,0 +1,9 @@
+!{ B = "Std/Build.nk" }
+
+prefix : Text -> Text -> Text
+prefix = label => contents => "${label}: ${contents}"
+
+main = p =>
+  bind (store (B.map (prefix "source") (readText p.source))) (description =>
+  bind (store (B.map (prefix "copy") (load description))) (copy =>
+    pure { default = refStore copy, description = refStore description }))

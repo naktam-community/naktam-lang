@@ -12,6 +12,41 @@ impl<'p> Machine<'p> {
 
     pub(super) fn host(&mut self, op: HostOp, args: &[Value<'p>]) -> Result<Value<'p>> {
         match (op, args) {
+            (HostOp::Pure, [x]) => Ok(Build(Rc::new(Computation::Pure(x.clone())))),
+            (HostOp::Bind, [Build(first), k]) => self.chain(first, k),
+            (HostOp::Independent, [Build(a), Build(b)]) => Ok(Self::both(a, b)),
+            (HostOp::PersistText, [Build(m)]) => self.persist(m, false),
+            (HostOp::PersistBytes, [Build(m)]) => self.persist(m, true),
+            (HostOp::ReadBytes, [Object(r)]) => {
+                Ok(Build(Rc::new(Computation::ReadBytes(r.clone()))))
+            }
+            (HostOp::Utf8Bytes, [s]) => Ok(Seq(Rc::new(
+                s.plain_str()?.bytes().map(|b| Nat(b.into())).collect(),
+            ))),
+            (HostOp::DecodeUtf8, [Seq(xs)]) => {
+                let bytes: Option<Vec<u8>> = xs
+                    .iter()
+                    .map(|v| match v {
+                        Nat(n) => n.try_into().ok(),
+                        _ => None,
+                    })
+                    .collect();
+                Ok(match bytes.and_then(|b| String::from_utf8(b).ok()) {
+                    Some(s) => Ctor(
+                        "Some".into(),
+                        0,
+                        vec![
+                            Implicit(Box::new(Erased)),
+                            Str(Rc::new(vec![Part::Literal(s)])),
+                        ],
+                    ),
+                    None => Ctor("None".into(), 0, vec![Implicit(Box::new(Erased))]),
+                })
+            }
+            (HostOp::ReadText, [Object(r)]) => Ok(Build(Rc::new(Computation::ReadText(r.clone())))),
+            (HostOp::FailBuild, [message]) => {
+                Ok(Build(Rc::new(Computation::Failed(message.plain()?))))
+            }
             (HostOp::Compile, [arity, functions]) => native::compile(self, arity, functions),
             (HostOp::Chunks, [Image(image, _)]) => Ok(native::chunks(image)),
             (HostOp::Output, [Object(Export::Drv(d)), name]) => {
@@ -34,6 +69,7 @@ impl<'p> Machine<'p> {
                 Ok(Str(Rc::new(vec![part])))
             }
             (HostOp::Node, [name, system, builder, args, vars, hash, outputs]) => {
+                ensure!(!self.specializing, "recipe requires general lowering");
                 let Seq(vs) = args else {
                     bail!("expected args list")
                 };
@@ -53,6 +89,9 @@ impl<'p> Machine<'p> {
                     bail!("expected outputs list")
                 };
                 let d = Derivation {
+                    native: None,
+                    image: None,
+                    persistence: None,
                     outputs: outputs.iter().map(Value::plain).collect::<Result<_>>()?,
                     sha256,
                     env,
@@ -71,6 +110,13 @@ impl<'p> Machine<'p> {
             (HostOp::HasPrefix, [prefix, value]) => Ok(boolean(
                 value.plain_str()?.starts_with(prefix.plain_str()?.as_ref()),
             )),
+            (HostOp::Concat, [Seq(xs)]) if xs.iter().any(|x| matches!(x, RuntimeText(_))) => {
+                let mut parts = vec![];
+                for x in xs.iter() {
+                    persist::extend(&mut parts, x)?;
+                }
+                Ok(RuntimeText(Rc::new(parts)))
+            }
             (HostOp::Concat, [Seq(xs)]) => {
                 let mut parts = vec![];
                 for x in xs.iter() {
@@ -129,11 +175,12 @@ mod tests {
         .unwrap();
         let mut m = Machine::default();
         m.install_hosts(&program);
-        assert_eq!(m.globals.len(), 10);
+        assert_eq!(m.globals.len(), 20);
         for (name, mask) in program.host_layouts() {
             if matches!(
                 name.as_str(),
-                "Text"
+                "Build"
+                    | "Text"
                     | "Schema"
                     | "Record"
                     | "KnownMap"

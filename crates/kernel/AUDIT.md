@@ -12,12 +12,12 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | Source and decision | Required invariant | Regression / outstanding trust |
 | --- | --- | --- |
 | [Verifier](../verify/src/lib.rs) `prelude`, `run`; [kernel](src/lib.rs) `new` | Seed `Prop : Type`, `Type : #Kind` and previously admitted declarations. Copy types and computational state, never the final elaborator, its locals, solutions, entry, signatures or reduction caches. | [Snapshot test](src/tests.rs), `no_forward_definitions_or_elaborator_solutions`. Seed assembly and freshness are trusted. The low-level crate accepts caller-selected seeds; it cannot manufacture `Verified`. |
-| `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 19 names, validate ten execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
+| `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 30 names, validate twenty execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
 | `recheck_sealed`, [sealing and indexing](../verify/src/lib.rs) | Replay the bodies transparently first. Require signatures, reject data, and form the exact signatures again with earlier batch bodies hidden. Export only propositions' proofs or predicates ending in `Prop`, atomically. | `sealed_signatures_cannot_be_detached_from_their_replayed_proofs` in the [audit tests](../verify/src/audit.rs). Lean [Batch](../../formal/Naktam/Batch.lean) covers ordered logical declarations, not Rust name resolution or publication. Templates are elaboration inputs only. |
 | [Arithmetic bootstrap](../verify/src/arithmetic.rs), [list bootstrap](../verify/src/contracts.rs) | Laws must be sealed before private renaming; `Law::read` admits only closed single-variable Nat equations with fixed atoms. Their witnesses must type-check again. Computational contracts instead require definitional equality with the optimization disabled. | `dependent_laws_do_not_authorize_reflexivity_in_replay`; contract tests cover corrupt equations and circular rewrites. Equation selection, arity and enabling order remain trusted. |
 | `declarations`, `highest`, `reserve`, [term walk](../core/src/term.rs) | No duplicate keys, orphan stores, missing or repeated declarations, reserved names, free/zero locals, repeated live IDs, metas or malformed spines. Reserve above every submitted ID. Scope is not a typing judgment: residual cases and evidence slots also fail typing or export. | `replay_checks_scope_before_opening_binders`, `replay_rejects_duplicate_inputs_and_orphan_entries`. Canonical encoding is tested against Lean, not proved to implement the Rust walk. |
 | `replay`, `declaration`, `recheck_library`, `recheck` | A signature alone never supplies a global. Check each type and body against the preceding environment before installation. No self-reference. Use only replayed order and layouts. Candidate probes cannot publish anything. | `checks_signatures_ascriptions_and_unused_lets`, `residual_matches_and_recursion_are_rejected_even_in_signed_definitions`, `only_bootstrap_can_supply_payload_layouts`. Unconsumed proposal maps are not executable definitions. |
-| `entry`, `inputs`, [input kinds](../core/src/objects.rs) | A function entry must supply exactly one explicit `#inputs` at the checked map or mixed row type. Check hidden arguments, substitute through the result. No concrete paths or realization are needed. | `entry_uses_the_actual_input_set_and_package_evidence`, `replay_rejects_forged_store_handles_and_changed_input_kinds`. Host fulfillment and concrete identity remain external. |
+| `entry`, `inputs`, [input kinds](../core/src/objects.rs) | A function entry must supply exactly one explicit argument: `#inputs` at the checked map or mixed row type, or `#objects` at the checked `Objects` type. The latter exposes only the declared keys and typed object constructors, never membership evidence. Check hidden arguments, substitute through the result. No concrete paths or realization are needed. | `entry_uses_the_actual_input_set_and_package_evidence`, `replay_rejects_forged_store_handles_and_changed_input_kinds`. Host fulfillment and concrete identity remain external. |
 
 ## Logical rules in [lib.rs](src/lib.rs)
 
@@ -47,3 +47,24 @@ consumption, evaluator recursion, native output and Nix interchange affect
 **what runs**, not which equalities replay admits. They remain dependencies
 of execution. No theorem here establishes external IO safety, compiler
 correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
+
+### Build execution boundary
+
+`Build` is an opaque carrier, not an inductive with a relaxed positivity
+check. Its eight operations have no reduction, proof, evidence or extraction
+rule in replay. `bind` consumes the actual checked function at the argument
+and result types in the telescope. `independent` produces a record with
+exactly the two declared fields. Neither a failed computation nor an
+unavailable artifact supplies a value of the parameter type. Execution is
+responsible for these invariants; the kernel never consults a store. See the
+slot inventory in TRUST.md and the frozen types in assumptions.txt.
+
+
+The two additional file operations (`readBytes`, `persistBytes`) describe
+raw octets as `List Nat`. Execution must reject non-octets on write. The two
+plain conversions (`utf8Bytes`, `decodeUtf8`) have no conversion rule. They
+must reject contextual input and return `None` on invalid octets or UTF-8,
+respectively. The framing, codecs, typed references and readers are checked
+definitions, not new host authorities. No assumed operation decodes a `Store`
+or a `Drv` from plain data. The native continuation compiler, Rust toolchain,
+Nix RPC protocol and derivation identities are execution trust, not replay.

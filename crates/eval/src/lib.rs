@@ -1,7 +1,13 @@
+mod build;
+use build::Computation;
+pub use build::Frontier;
 mod eliminate;
 mod host;
 mod native;
+mod persist;
+mod residual;
 pub use native::executable;
+pub use residual::Native;
 
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
@@ -28,6 +34,7 @@ pub enum Part {
     Literal(String),
     // Keep the original default-output encoding for graph clients.
     Output(Ref),
+    Producer(Ref),
     Named { drv: Ref, name: String },
     Store(String),
 }
@@ -51,6 +58,12 @@ impl PartialEq<Ref> for Export {
 pub type ContextText = Vec<Part>;
 #[derive(Debug, Serialize)]
 pub struct Derivation {
+    #[serde(skip)]
+    pub native: Option<Native>,
+    #[serde(skip)]
+    pub image: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistence: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     pub name: String,
@@ -62,6 +75,10 @@ pub struct Derivation {
 }
 #[derive(Debug, Serialize)]
 pub struct Graph {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generator: Option<Derivation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deferred: Option<Frontier>,
     pub inputs: BTreeMap<String, Export>,
     pub nodes: Vec<Derivation>,
     pub outputs: BTreeMap<String, Export>,
@@ -80,6 +97,7 @@ enum Value<'p> {
     Deferred(Rc<RefCell<Suspension<'p>>>),
     Nat(BigUint),
     Str(Rc<ContextText>),
+    RuntimeText(Rc<Vec<persist::Chunk>>),
     Image(Rc<Vec<u8>>, u32),
     Seq(Rc<VecDeque<Value<'p>>>),
     Rec(Rc<Env<'p>>),
@@ -95,6 +113,7 @@ enum Value<'p> {
     Eliminator(&'p Recursor, Vec<Value<'p>>),
     // Number of erased arguments before the payload (supports partial use).
     Transport(usize),
+    Build(Rc<Computation<'p>>),
     Object(Export),
     Erased,
 }
@@ -154,6 +173,7 @@ impl<'p> Value<'p> {
                 .fold(naktam_core::surface_name(n).to_owned(), |s, x| {
                     format!("{s} {}", x.show())
                 }),
+            Build(_) => "<Build>".into(),
             Erased => "<erased>".into(),
             Object(Export::Drv(r)) => format!("{r:?}"),
             Object(r) => format!("{r:?}"),
@@ -164,6 +184,7 @@ impl<'p> Value<'p> {
 #[derive(Default)]
 struct Machine<'p> {
     demand: bool,
+    specializing: bool,
     globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
     nodes: Vec<Derivation>,
@@ -203,7 +224,11 @@ impl<'p> Machine<'p> {
             Suspension::Ready(v) => Ok(v.clone()),
             Suspension::Pending(env, term) => {
                 let v = self.eval(env, term)?;
-                *state = Suspension::Ready(v.clone());
+                // A speculative text specialization owns its file slots;
+                // do not leak them into the surrounding lexical environment.
+                if !self.specializing {
+                    *state = Suspension::Ready(v.clone());
+                }
                 Ok(v)
             }
         }
@@ -345,7 +370,10 @@ impl<'p> Machine<'p> {
                         // A flat match chooses one branch. Do not evaluate a
                         // nullary handler (or a host call in it) before selection.
                         Self::delay(env, x)?
-                    } else if self.demand && matches!(value, Closure(..)) {
+                    } else if self.demand
+                        && matches!(value, Closure(..) | Host(HostOp::Pure, ..))
+                        && !matches!(x,T::Const(name) if name=="#inputs")
+                    {
                         // Semicolon blocks elaborate to lambda applications.
                         self.bind(env, x)?
                     } else {
@@ -400,13 +428,38 @@ impl<'p> Machine<'p> {
             self.globals.insert(name.into(), Rc::new(x));
         }
         if let Some(entry) = verified.entry() {
-            let inputs = Rec(Rc::new(
-                symbolic_inputs(verified)
+            let inputs = symbolic_inputs(verified);
+            if entry
+                .named()
+                .1
+                .iter()
+                .any(|arg| matches!(arg,T::Const(name) if name=="#objects"))
+            {
+                let entries = inputs
+                    .into_iter()
+                    .map(|(key, object)| {
+                        let tag = if matches!(object, Export::Drv(_)) {
+                            "ExportDrv"
+                        } else {
+                            "ExportStore"
+                        };
+                        Ctor(
+                            tag.into(),
+                            0,
+                            vec![Str(Rc::new(vec![Part::Literal(key)])), Object(object)],
+                        )
+                    })
+                    .collect();
+                let objects = Ctor("Exports".into(), 0, vec![Seq(Rc::new(entries))]);
+                self.globals.insert("#objects".into(), Rc::new(objects));
+            } else {
+                let fields = inputs
                     .into_iter()
                     .map(|(k, input)| (k, Rc::new(Object(input))))
-                    .collect(),
-            ));
-            self.globals.insert("#inputs".into(), Rc::new(inputs));
+                    .collect();
+                self.globals
+                    .insert("#inputs".into(), Rc::new(Rec(Rc::new(fields))));
+            }
             self.eval(&env, entry)
         } else {
             let main = self.globals.get("main").context("missing main")?.clone();
@@ -433,7 +486,13 @@ fn symbolic_inputs(program: &Verified) -> BTreeMap<String, Export> {
 }
 
 pub fn evaluate(program: &Verified) -> Result<String> {
-    Ok(Machine::default().run(program)?.show())
+    let result = Machine::default().result(program)?;
+    if let Build(c) = &result
+        && let Some(frontier) = c.frontier()
+    {
+        return Ok(format!("<deferred: {frontier:?}>"));
+    }
+    Ok(result.show())
 }
 pub fn graph(program: &Verified) -> Result<Graph> {
     graph_for(program, None)
@@ -442,14 +501,49 @@ pub fn graph(program: &Verified) -> Result<Graph> {
 pub fn selected_graph(program: &Verified, output: &str) -> Result<Graph> {
     graph_for(program, Some(output))
 }
+// Use the same closure representation for full and selected registration.
+// Otherwise identical persistence requests could acquire different builder
+// identities merely because a sibling export was also requested.
+fn captures_artifacts(program: &Verified) -> bool {
+    let mut dependent: std::collections::BTreeSet<&str> = program
+        .host_bindings()
+        .filter_map(|(name, op, _)| {
+            matches!(
+                op,
+                HostOp::PersistText | HostOp::PersistBytes | HostOp::ReadText | HostOp::ReadBytes
+            )
+            .then_some(name)
+        })
+        .collect();
+    for (name, code) in program.ordered_definitions() {
+        if code.any(&|t| matches!(t,T::Const(k) if dependent.contains(k.as_str()))) {
+            dependent.insert(name);
+        }
+    }
+    dependent.contains("main")
+}
 fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
     let mut m = Machine {
-        demand: output.is_some(),
+        demand: output.is_some() || captures_artifacts(program),
         ..Machine::default()
     };
-    let Rec(r) = m.run(program)? else {
-        bail!("main must return a record of derivations or store objects")
-    };
+    let result = m.result(program)?;
+    if let Build(c) = &result {
+        let ty = program.entry_type().context("missing result type")?;
+        ensure!(
+            matches!(ty.named(), ("Build", [t]) if matches!(t.named(), ("Record" | "KnownMap" | "Objects", _))),
+            "expected Build of an object collection"
+        );
+        let generator = residual::generate(&m, c, residual::Product::Exports)?;
+        return Ok(Graph {
+            generator: Some(generator),
+            inputs: symbolic_inputs(program),
+            nodes: m.nodes,
+            outputs: BTreeMap::new(),
+            deferred: Some(build::deferred(c)?),
+        });
+    }
+    let r = build::exports(result)?;
     if let Some(name) = output {
         ensure!(!r.is_empty(), "empty package collection");
         ensure!(
@@ -474,6 +568,8 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         }
     }
     Ok(Graph {
+        generator: None,
+        deferred: None,
         inputs: symbolic_inputs(program),
         nodes: m.nodes,
         outputs,
@@ -481,7 +577,11 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
 }
 
 fn known_object(program: &Verified, key: &str) -> bool {
-    match program.entry_type().map(T::named) {
+    let ty = program.entry_type().map(|t| match t.named() {
+        ("Build", [inner]) => inner,
+        _ => t,
+    });
+    match ty.map(T::named) {
         Some(("KnownMap", [ty, _])) => matches!(ty.named(), ("Drv" | "Store", [])),
         Some(("Record", [T::Row(fields)])) => fields
             .get(key)

@@ -4,11 +4,12 @@ pub use naktam_core::objects::{Object, Objects};
 use std::{fs, io::ErrorKind, path::Path};
 
 pub const FILE: &str = "naktam.lock";
+const RECURSIVE: &str = "# naktam.lock v3";
 const HEADER: &str = "# naktam.lock v2";
 
 fn validate(key: &str, object: &Object) -> Result<()> {
     ensure!(
-        !key.is_empty() && !key.starts_with('-') && !key.contains(['=', '\r', '\n', '\0']),
+        naktam_core::objects::valid_key(key),
         "invalid input name {key:?}"
     );
     match object {
@@ -18,7 +19,8 @@ fn validate(key: &str, object: &Object) -> Result<()> {
         ),
         Object::Drv(path) | Object::Output { drv: path, .. } => {
             ensure!(
-                naktam_core::objects::store_name(path).is_some_and(|s| s.ends_with(".drv")),
+                naktam_core::objects::deriving_path(path).is_some()
+                    && (!path.contains('^') || matches!(object, Object::Output { .. })),
                 "expected {key}=/nix/store/….drv"
             );
             if let Object::Output { name, .. } = object {
@@ -39,7 +41,7 @@ pub fn binding(value: &str) -> Result<Object> {
     let value = value
         .strip_prefix("drv:")
         .context("expected drv: or store: object kind")?;
-    Ok(match value.split_once('^') {
+    Ok(match value.rsplit_once('^') {
         Some((drv, name)) => Object::Output {
             drv: drv.into(),
             name: name.into(),
@@ -57,7 +59,15 @@ pub fn format_object(object: &Object) -> String {
 }
 
 pub fn encode(inputs: &Objects) -> Result<String> {
-    let mut text = format!("{HEADER}\n");
+    let header = if inputs
+        .values()
+        .any(|o| matches!(o,Object::Output{drv,..} if drv.contains('^')))
+    {
+        RECURSIVE
+    } else {
+        HEADER
+    };
+    let mut text = format!("{header}\n");
     for (key, object) in inputs {
         validate(key, object)?;
         text.push_str(&format!("{key}={}\n", format_object(object)));
@@ -67,21 +77,26 @@ pub fn encode(inputs: &Objects) -> Result<String> {
 
 fn parse(text: &str) -> Result<Objects> {
     let mut lines = text.lines();
-    let v1 = match lines.next() {
-        Some("# naktam.lock v1") => true,
-        Some(HEADER) => false,
-        _ => bail!("expected {HEADER} or v1"),
+    let version = match lines.next() {
+        Some("# naktam.lock v1") => 1,
+        Some(HEADER) => 2,
+        Some(RECURSIVE) => 3,
+        _ => bail!("expected {HEADER}, v1 or v3"),
     };
     let mut inputs = Objects::new();
     for (i, line) in lines.enumerate() {
         let (key, value) = line
             .split_once('=')
             .with_context(|| format!("line {}: expected KEY=OBJECT", i + 2))?;
-        let object = if v1 {
+        let object = if version == 1 {
             Object::Drv(value.into())
         } else {
             binding(value).with_context(|| format!("input `{key}`"))?
         };
+        ensure!(
+            version == 3 || !matches!(&object,Object::Output{drv,..} if drv.contains('^')),
+            "recursive selectors require a v3 manifest"
+        );
         validate(key, &object)?;
         ensure!(
             inputs.insert(key.into(), object).is_none(),
@@ -114,6 +129,25 @@ pub fn read(entry: &Path) -> Result<Objects> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recursive_selection_round_trip_and_shape() {
+        let lock = "# naktam.lock v3\nlib=drv:/nix/store/tool.drv^out^nested^bin\n";
+        let pins = parse(lock).unwrap();
+        assert_eq!(encode(&pins).unwrap(), lock);
+        assert_eq!(
+            pins["lib"].store_input(),
+            Some(naktam_core::StoreInput::Selected("bin".into()))
+        );
+        for bad in [
+            "out^^bin",
+            "out^nested^",
+            "out^a,b^out",
+            "out^../dir^bin",
+            "out^drvPath^out",
+        ] {
+            assert!(parse(&lock.replace("out^nested^bin", bad)).is_err());
+        }
+    }
     #[test]
     fn versions_kinds_and_selection_round_trip_without_store_access() {
         let old = parse("# naktam.lock v1\na=/nix/store/tool.drv\n").unwrap();

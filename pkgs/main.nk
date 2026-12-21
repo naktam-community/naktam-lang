@@ -1,6 +1,4 @@
-!{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
+!{ S = "Stdenv.nk", Catalog = "Catalog.nk", B = "Std/Build.nk" }
 
-main = inputs => {
-  pkgs = Catalog.build (S.nativeTools inputs);
-  merge pkgs { default = pkgs.hello }
-}
+main = inputs => B.map (pkgs => merge pkgs { default = pkgs.hello })
+  (Catalog.construct (S.nativeTools inputs))
