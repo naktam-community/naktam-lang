@@ -851,11 +851,12 @@ implementations or establish that each assumed telescope is appropriate.
 ## Build boundary
 
 The [elaborator](src/host.rs) indexes [checked adapters](src/build.nk) by
-the exact field names of their input records. Only this private library
+the exact field names of their input GADT products. Only this private library
 contributes entries. Ambiguous shapes fail bootstrap. Replay sees neither
 the index nor a rule for selecting optional fields. Each adapter consumes
-the original specification once, projects the fields, supplies defaults
-and calls the host. The [environment policy](src/build-policy.nk) rejects
+the specification once, projects the fields, supplies defaults and calls
+the host. A noncanonical builder layout is repacked using checked projections;
+only the environment needs a schema record. The [environment policy](src/build-policy.nk) rejects
 reserved names and the `__` prefix. There is no Rust list of reserved
 attributes in the kernel.
 

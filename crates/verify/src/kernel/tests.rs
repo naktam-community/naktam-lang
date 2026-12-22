@@ -1363,25 +1363,44 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
 #[test]
 fn node_demands_policy_evidence_for_its_actual_schema() {
     let src = r#"main = drv { name = "base", system = "os", builder = "cmd", args = [], env = { OK = "ok" } }"#;
+    fn field<'a>(spec: &'a mut Term, key: &str) -> &'a mut Term {
+        let App(wrap, args) = spec else { panic!() };
+        assert_eq!(**wrap, c("#product.Wrap"));
+        let mut cells = &mut args[2];
+        loop {
+            let App(cons, args) = cells else {
+                panic!("missing {key}")
+            };
+            assert_eq!(**cons, c("#product.Cons"));
+            let [Text(k), _, _, value, rest] = args.as_mut_slice() else {
+                panic!()
+            };
+            if k == key {
+                return value;
+            }
+            cells = rest;
+        }
+    }
     // Try both the checked adapter and a direct host application with the
     // same certificates. Bypassing the adapter must not bypass the policy.
     let inputs = |core: &mut Checker, raw: bool| {
         let main = core.defs.get_mut("main").unwrap();
-        let ("#nix.environment", [s, text, keys, Record(r)]) = main.named() else {
+        let ("#nix.environment", [s, text, keys, spec]) = main.named() else {
             panic!()
         };
         if raw {
+            let mut spec = spec.clone();
             *main = call(
                 "#nix.node",
                 [
                     s.clone(),
                     text.clone(),
                     keys.clone(),
-                    r["name"].clone(),
-                    r["system"].clone(),
-                    r["builder"].clone(),
-                    r["args"].clone(),
-                    r["env"].clone(),
+                    field(&mut spec, "name").clone(),
+                    field(&mut spec, "system").clone(),
+                    field(&mut spec, "builder").clone(),
+                    field(&mut spec, "args").clone(),
+                    field(&mut spec, "env").clone(),
                     c("Nothing").app(c("Text")),
                     List(vec![Text("out".into())]),
                 ],
@@ -1417,8 +1436,7 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
                 if raw {
                     xs[7] = wrong;
                 } else {
-                    let Record(r) = &mut xs[3] else { panic!() };
-                    r.insert("env".into(), wrong);
+                    *field(&mut xs[3], "env") = wrong;
                 }
             },
             "record fields differ",

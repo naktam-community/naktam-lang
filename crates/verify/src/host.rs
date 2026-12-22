@@ -38,11 +38,23 @@ fn build_files() -> anyhow::Result<Interface> {
 pub(super) static BUILD: LazyLock<Interface> =
     LazyLock::new(|| build_files().expect("bundled build interface"));
 
+fn product_keys(ty: &Term) -> Option<BTreeSet<String>> {
+    let (records::GADT_ROW, [List(keys), _]) = ty.named() else {
+        return None;
+    };
+    keys.iter()
+        .map(|key| match key {
+            Text(k) => Some(k.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Checker {
     // The checked input types are the registry. Only this private library
     // can supply adapters, never a user definition with a similar signature.
     pub(super) fn build_adapters(&mut self, p: &Program) -> anyhow::Result<()> {
-        let mut checked = self.checked_library(p)?;
+        let mut checked = self.checked_products(p)?;
         for item in &p.items {
             let ItemKind::Def(name, _) = &item.kind else {
                 continue;
@@ -55,10 +67,9 @@ impl Checker {
                 result == c("Drv") && prefix.iter().all(|(mode, ..)| *mode != Mode::Explicit),
                 "invalid build adapter `{name}`"
             );
-            let ("Record", [Row(fields)]) = domain.named() else {
+            let Some(keys) = product_keys(domain) else {
                 anyhow::bail!("expected record input for `{name}`")
             };
-            let keys = fields.keys().cloned().collect();
             anyhow::ensure!(
                 checked.hints.adapters.insert(keys, name.clone()).is_none(),
                 "duplicate build adapter shape for `{name}`"
@@ -76,11 +87,13 @@ impl Checker {
             (fields.iter().map(|(k, _)| k.clone()).collect(), None)
         } else {
             let (value, ty) = self.judge(x, None)?;
-            let (value, ty) = self.host_record(value, self.nf(&ty));
-            let ("Record", [Row(fields)]) = ty.named() else {
-                return Err(self.error(x, "expected a derivation specification"));
+            let ty = self.nf(&ty);
+            let keys = match ty.named() {
+                ("Record", [Row(fields)]) => fields.keys().cloned().collect(),
+                _ => product_keys(&ty)
+                    .ok_or_else(|| self.error(x, "expected a derivation specification"))?,
             };
-            (fields.keys().cloned().collect(), Some((value, ty)))
+            (keys, Some((value, ty)))
         };
         let name = self.hints.adapters.get(&keys).ok_or_else(|| {
             // Suggest the closest signature; never use it to accept a call.
@@ -106,6 +119,9 @@ impl Checker {
             return Err(self.error(x, "invalid build adapter"));
         };
         let value = if let Some((value, ty)) = known {
+            let (value, ty) = self
+                .adapter_product(value, ty, &input)
+                .ok_or_else(|| self.error(x, "invalid build adapter layout"))?;
             if !self.unify(&input, &ty) {
                 return Err(self.mismatch(x, &input, &ty));
             }

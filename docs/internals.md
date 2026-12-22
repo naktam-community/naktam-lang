@@ -38,11 +38,11 @@ The [Rust reduction roadmap](ROADMAP.md) separates the **logical core** from the
 
 | Layer | Responsibility |
 | --- | --- |
-| Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality and conversion. Source recursion lowers to checked eliminators, local bindings to lambda applications and dependent pairs to library data. |
-| Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Just` or `Nothing`. |
+| Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality and conversion. Source recursion lowers to checked eliminators, local bindings to lambda applications, and ordinary records and dependent pairs to library data. |
+| Other compiler-supported operations | Compact literal storage, arithmetic, text, legacy schema records, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Just` or `Nothing`. |
 | Host interface | Supply a typed record or `KnownMap Drv keys`, preserve artifact and output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
-The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](../crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Projections and special forms also have [typing rules in Rust](../crates/kernel/src/lib.rs). The [private build interface](../crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
+The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](../crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Legacy schema projections and special forms also have [typing rules in Rust](../crates/kernel/src/lib.rs). The [private build interface](../crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
 
 ## Low-level machine code
 
@@ -76,11 +76,11 @@ The second pass checks inserted arguments even when a function ignores them. For
 
 The elaborator's [evidence search](../crates/verify/src/evidence.rs) proposes derivations. [Proof lowering](../crates/verify/src/lower/proofs.rs) expands them before moving branch binders. Replay checks explicit proofs in signatures, constructors, bodies and entry arguments. It does not rerun search. [`All`, `Member` and their proofs](../crates/verify/src/list-proofs.nk) are recursive Naktam definitions checked before their implementations are hidden. Long proofs use groups of up to 16 blocks of 16 elements so that one theorem application can cover 256 positions. Adjacent groups share tails through ordinary let bindings rather than copying each remaining suffix. The kernel checks ordinary applications against the actual list and requested key, without a membership-specific rule. Proof expansion is still bounded.
 
-The [history library](../crates/verify/src/history.nk) builds type selectors and sequences proof continuations for recursive calls on deeper descendants. The compiler chooses the paths; ordinary application checks the result and child types.
+The [history library](../crates/verify/src/history.nk) builds type selectors and sequences proof continuations for recursive calls on deeper descendants. The compiler stores delayed values and proofs in the same [GADT products](../crates/verify/src/product.nk) used by record literals. It chooses the paths; ordinary application checks the result and child types.
 
 The [inductive rechecker](../crates/kernel/src/data.rs) checks constructor positivity and uniform parameters, then checks the generated eliminator signatures against those constructors. For example, the second recursive hypothesis for `Node l r` must concern `r`. Using `l` twice would give a well-formed type but the wrong induction rule.
 
-`drv` and `package` select a [checked Naktam adapter](../crates/verify/src/build.nk) by its input field names. The adapter supplies an empty environment or absent hash when omitted. The call to the host requires evidence that every environment field contains text and that every key passes the [Naktam policy](../crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
+`drv` and `package` select a [checked Naktam adapter](../crates/verify/src/build.nk) by its input field names. The adapter projects the specification as a GADT product and supplies an empty environment or absent hash when omitted. Only the environment crosses this boundary as a schema record. The call to the host requires evidence that every environment field contains text and that every key passes the [Naktam policy](../crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
 
 This is a separate typing pass, **not an independently audited proof kernel**. The primitive and host interfaces, conversion, inductive formation and elimination rules remain trusted. Index inversion, coverage and structural descent guide elaboration, not replay. The checker and evaluator have not been formally proved equivalent.
 

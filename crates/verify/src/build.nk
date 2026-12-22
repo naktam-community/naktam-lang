@@ -1,5 +1,5 @@
--- The input record shapes, defaults and order of arguments supplied to the
--- host are checked here. Each specification is bound once, even if shared.
+-- Specifications are checked products. Only the environment crosses the
+-- host boundary as a schema record. Bind each specification just once.
 plain : { name : Text, system : Text, builder : Text, args : List Text } -> Drv
 plain = r => node r.name r.system r.builder r.args {} Nothing ["out"]
 

@@ -844,7 +844,13 @@ main = { a = plain, b = fixed, c = withEnv, d = both }"#;
         assert!(v.definitions()[name].references_global(adapter));
         assert!(!v.definitions()[name].references_global("#nix.node"));
         assert!(v.definitions()[adapter].references_global("#nix.node"));
+        assert!(v.definitions()[adapter].references_global("#product.first"));
     }
+    // A canonical spec with no environment needs no marshalling at all.
+    let ("#nix.plain", [spec]) = v.definitions()["plain"].named() else {
+        panic!()
+    };
+    assert_eq!(spec.named().0, "base");
     let graph = naktam_eval::graph(&v).unwrap();
     assert_eq!(graph.nodes.len(), 4);
     for (i, d) in graph.nodes.iter().enumerate() {

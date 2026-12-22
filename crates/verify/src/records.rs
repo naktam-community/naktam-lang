@@ -116,7 +116,8 @@ impl Checker {
         }
         // Only the original host interfaces still take schema-indexed
         // records. Ordinary source syntax is independent of imports.
-        if self.host_records || expected.is_some_and(|t| t.named().0 == "Record") {
+        let head = expected.map(|t| t.named().0);
+        if head == Some("Record") || (self.host_records && head != Some(GADT_ROW)) {
             let ty = call("Record", [Row(types)]);
             return Ok(if is_type {
                 (ty, c("Type"))
@@ -255,6 +256,47 @@ impl Checker {
         Some((id, fields))
     }
 
+    fn schema_product(&self, input: Term, fields: &Fields) -> Option<Judgment> {
+        let values = fields
+            .keys()
+            .map(|k| (k.clone(), Proj(Box::new(input.clone()), k.clone())))
+            .collect();
+        Self::pack_product(self.product_type(fields.clone()), values)
+    }
+
+    // A canonical specification passes through unchanged. An explicit
+    // builder may have a different field order. Repack it once, converting
+    // only fields whose checked domain requires a host record (the env).
+    pub(super) fn adapter_product(
+        &self,
+        value: Term,
+        ty: Term,
+        expected: &Term,
+    ) -> Option<Judgment> {
+        if ty == *expected {
+            return Some((value, ty));
+        }
+        let (id, (body, result)) = if let ("Record", [Row(fields)]) = ty.named() {
+            let id = self.id();
+            (id, self.schema_product(Local(id, String::new()), fields)?)
+        } else {
+            let (id, fields) = self.product_fields(&ty)?;
+            let mut types = Fields::new();
+            let mut values = Fields::new();
+            for (key, (v, t)) in fields {
+                let (v, t) = if Self::gadt_field_type(expected, &key)?.named().0 == "Record" {
+                    self.host_record(v, t)
+                } else {
+                    (v, t)
+                };
+                types.insert(key.clone(), t);
+                values.insert(key, v);
+            }
+            (id, Self::pack_product(self.product_type(types), values)?)
+        };
+        Some((Lam(id, String::new(), Box::new(body)).app(value), result))
+    }
+
     // The frozen entry ABI supplies mixed inputs as a schema record. Pack
     // the actual symbolic fields once, keeping the user's checked type as
     // an annotation on the function being adapted. Replay still checks
@@ -271,11 +313,7 @@ impl Checker {
         }
         let index = self.id();
         let input = Local(index, name.clone());
-        let values = fields
-            .keys()
-            .map(|k| (k.clone(), Proj(Box::new(input.clone()), k.clone())))
-            .collect();
-        let (row, _) = Self::pack_product(self.product_type(fields.clone()), values)?;
+        let (row, _) = self.schema_product(input, fields)?;
         let range = self.subst(range, *i, &row);
         let body = value.clone().annotated(ty.clone()).app(row);
         Some((

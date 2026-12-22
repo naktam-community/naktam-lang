@@ -461,6 +461,9 @@ impl Checker {
         // Optional optimization only: on a mismatch both consumers keep
         // the admitted definition. No contract declarations are installed.
         self.list_operations = self.check_pairs(contracts::PAIRS).unwrap_or_default();
+        *self = self
+            .checked_library(&foundation(PRODUCTS, Some("#product")).expect("product syntax"))
+            .unwrap_or_else(|e| panic!("invalid checked record products: {e:#}"));
         self.assume(&host::BUILD.operations)
             .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
@@ -473,9 +476,6 @@ impl Checker {
             .unwrap_or_else(|e| panic!("invalid map reads: {e:#}"));
         self.offset_lemmas()
             .unwrap_or_else(|e| panic!("invalid index lemma: {e:#}"));
-        *self = self
-            .checked_library(&foundation(PRODUCTS, Some("#product")).expect("product syntax"))
-            .unwrap_or_else(|e| panic!("invalid checked record products: {e:#}"));
         // Dictionary bodies use the same products as source modules, even
         // though their declarations belong to the checked prelude.
         let monad = bundled(include_str!("monad.nk")).expect("monad syntax");

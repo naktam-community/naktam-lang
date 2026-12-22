@@ -985,6 +985,29 @@ main = p => {
 }
 
 #[test]
+fn package_accepts_noncanonical_products_and_preserves_named_dependencies() {
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+producer = package { name = "producer", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
+headers : Text
+headers = output producer "dev"
+spec = { name = "consumer", system = "os", builder = "cmd", args = [headers] }
+main = { result = package (R.insert "env" { INCLUDE = headers } spec) }"#;
+    let graph = naktam_eval::graph(&check(src).unwrap()).unwrap();
+    assert_eq!(graph.nodes.len(), 2);
+    let consumer = &graph.nodes[1];
+    assert_eq!(consumer.name, "consumer");
+    assert_eq!(consumer.args[0], consumer.env["INCLUDE"]);
+    assert_eq!(
+        consumer.args[0],
+        [naktam_eval::Part::Named {
+            drv: naktam_eval::Ref::Node(0),
+            name: "dev".into()
+        }]
+    );
+    reject(&src.replace("INCLUDE =", "out ="), "reserved environment");
+}
+
+#[test]
 fn record_and_build_helpers_enforce_evidence_and_keep_dependencies() {
     reject(
         "!{ Record = \"Std/Record.nk\" }\nmain = Record.name { name = 1 }",
