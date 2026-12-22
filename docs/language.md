@@ -203,8 +203,15 @@ Replay checks all seven operands of the private substitution rule. [Executable e
 
 ### Inductives and recursion
 
+Use `=` to name an existing type or compute a type. Use `::=` to introduce a new type and its constructors. Only the type name goes on the left. On the right, put any uniform parameters first, each followed by `=>`, then a block of constructor signatures. End each signature with `;`, including the last. An empty block such as `Void ::= {}` declares a type with no constructors.
+
+Without a signature, each parameter defaults to `Type` and the result is `Type`. For example, `Tree` below has type `Type -> Type`. The checker makes `a` implicit on `Leaf` and `Node`, so `Leaf 4` constructs a `Tree Nat`.
+
 ```haskell
-Tree a ::= Leaf a | Node (Tree a) (Tree a)
+Tree ::= a => {
+  Leaf : a -> Tree a;
+  Node : Tree a -> Tree a -> Tree a;
+}
 
 sum : Tree Nat -> Nat
 sum = \{ Leaf n => n; Node l r => sum l + sum r; }
@@ -215,6 +222,18 @@ proof : sum xs === 15
 proof = Refl
 main = [sum xs, count]
 ```
+
+Supply a signature for parameters of other types or for **indices**. The leading binders after `::=` correspond to the first arguments in the signature. These parameters must stay the same in constructor results and recursive fields. The remaining arguments are indices, which can vary. In [Std/Vec.nk](../Std/Vec.nk), `a` is fixed but the length changes:
+
+```haskell
+Vec : Type -> Nat -> Type
+Vec ::= a => {
+  Nil : Vec a 0;
+  Cons : {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+}
+```
+
+With `Vec ::= { ... }` instead, both arguments would be indices and each constructor would need to bind its own `a`. This changes which arguments the generated recursion and induction rules can vary over.
 
 Each data declaration exposes three eliminators, with handlers in constructor order. The fold is a checked constant-motive adapter over the recursor. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
 

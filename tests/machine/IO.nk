@@ -19,7 +19,7 @@ Binding = Cmd.Binding
 Fragment : Type -> Type
 Fragment = a => { next : Text, result : a, code : List M.Statement, args : List Text }
 IO : Effects -> Type -> Type
-IO caps a ::= { Stage : (Text -> Fragment a) -> IO caps a; }
+IO ::= caps => a => { Stage : (Text -> Fragment a) -> IO caps a; }
 
 emit : {caps : Effects} -> {a : Type} -> IO caps a -> Text -> Fragment a
 emit = \{ Stage f => f; }

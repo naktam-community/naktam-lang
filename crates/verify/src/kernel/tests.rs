@@ -327,7 +327,7 @@ fn no_forward_definitions_or_elaborator_solutions() {
 
 #[test]
 fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
-    let original = bundled("f : Nat\nf = 1\nD ::= C").unwrap();
+    let original = bundled("f : Nat\nf = 1\nD ::= { C : D; }").unwrap();
     let mut core = Checker::default();
     core.prelude();
     let prelude = core.prelude_context();
@@ -451,7 +451,7 @@ fn residual_matches_and_recursion_are_rejected_even_in_signed_definitions() {
 fn forged_slots_cannot_authorize_a_recursive_call() {
     // At this instantiation the payload itself has tree type, but only the
     // final field is a recursive child. Stale frontend metadata is ignored.
-    let src = r"Tree a ::= Leaf | Step a (Tree a)
+    let src = r"Tree ::= a => { Leaf : Tree a; Step : a -> Tree a -> Tree a; }
 g : Tree (Tree Nat) -> Nat
 g = t => 0
 f : Tree (Tree Nat) -> Nat
@@ -675,7 +675,7 @@ f = p => override p { cc = p.cc }"#;
 #[test]
 fn recursor_metadata_must_match_constructor_fields() {
     reject(
-        "Tree ::= Leaf Nat | Node Tree Tree",
+        "Tree ::= { Leaf : Nat -> Tree; Node : Tree -> Tree -> Tree; }",
         |core| {
             core.recursors.get_mut("foldTree").unwrap().branches[0]
                 .1
@@ -974,7 +974,7 @@ fn binder(ty: &mut Term, position: usize) -> (&mut Term, &mut Term) {
 // eliminator implemented by the corresponding reduction rule.
 #[test]
 fn generated_eliminators_must_realize_the_constructor_rules() {
-    let tree = "Tree ::= Leaf Nat | Node Tree Tree";
+    let tree = "Tree ::= { Leaf : Nat -> Tree; Node : Tree -> Tree -> Tree; }";
     reject(
         tree,
         |core| {
@@ -1009,14 +1009,14 @@ fn generated_eliminators_must_realize_the_constructor_rules() {
 #[test]
 fn kernel_rejects_negative_and_nonuniform_constructor_types() {
     reject(
-        "Tree ::= Leaf Nat",
+        "Tree ::= { Leaf : Nat -> Tree; }",
         |core| {
             core.globals.get_mut("Leaf").unwrap().ty = arrow(arrow(c("Tree"), c("Nat")), c("Tree"));
         },
         "strictly positive",
     );
     reject(
-        "Box a ::= Wrap a",
+        "Box ::= a => { Wrap : a -> Box a; }",
         |core| {
             let (_, result) = binder(&mut core.globals.get_mut("Wrap").unwrap().ty, 1);
             *result = call("Box", [c("Nat")]);
@@ -1055,10 +1055,14 @@ fn literal_bridge_rejects_an_incompatible_checked_family() {
     // representation also needs the right constructor order and field types.
     let src = include_str!("../data.nk");
     for changed in [
-        src.replace("NatZero | NatSucc Nat", "NatSucc Nat | NatZero"),
-        src.replace("ListCons a (List a)", "ListCons Nat (List a)"),
-        src.replace("Some a", "Some Nat"),
+        src.replace(
+            "NatZero : Nat; NatSucc : Nat -> Nat;",
+            "NatSucc : Nat -> Nat; NatZero : Nat;",
+        ),
+        src.replace("ListCons : a ->", "ListCons : Nat ->"),
+        src.replace("Some : a ->", "Some : Nat ->"),
     ] {
+        assert_ne!(changed, src, "expected to change a prelude constructor");
         let mut base = Checker {
             builtin: true,
             ..Checker::default()
@@ -1455,7 +1459,7 @@ main = pick (Other one)";
 fn folds_are_checked_constant_motive_adapters() {
     let mut base = Checker::default();
     base.prelude();
-    let src = r"Tree a ::= Leaf a | Fork (Tree a) Nat (Tree a)
+    let src = r"Tree ::= a => { Leaf : a -> Tree a; Fork : Tree a -> Nat -> Tree a -> Tree a; }
 D : Nat -> Type
 D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
 count : {n : Nat} -> D n -> Nat
@@ -1708,7 +1712,7 @@ fn type_elimination_rechecks_eligibility_and_fixed_result() {
         "unsafe type elimination",
     );
     reject(
-        "Tree ::= Leaf | Node Tree",
+        "Tree ::= { Leaf : Tree; Node : Tree -> Tree; }",
         |core| {
             let ty = &mut core.globals.get_mut("#familyTable.Tree").unwrap().ty;
             let (node, _) = binder(ty, 1);
@@ -1729,7 +1733,7 @@ fn type_elimination_rechecks_eligibility_and_fixed_result() {
         "unsafe type elimination",
     );
     reject(
-        "Tree ::= Leaf | Node Tree",
+        "Tree ::= { Leaf : Tree; Node : Tree -> Tree; }",
         |core| {
             let ty = &mut core.globals.get_mut("#family.Tree").unwrap().ty;
             // The recursive result is a small type, not an arbitrary value.
@@ -1784,7 +1788,7 @@ f = n => Z",
 
 #[test]
 fn family_history_distinguishes_nonfirst_children_and_longer_paths() {
-    let src = r"Tree ::= Tip | Fork Tree Tree
+    let src = r"Tree ::= { Tip : Tree; Fork : Tree -> Tree -> Tree; }
 Pick : Tree -> Type
 Pick = \{
   Tip => Nat;

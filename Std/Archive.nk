@@ -5,7 +5,7 @@
 -- The caller chooses the evidence needed to provide an external lzip.
 -- The catalog uses a named program artifact, not an arbitrary store path.
 Tar : Type -> Type
-Tar a ::= { Gzip : Tar a; Xz : Tar a; Bzip2 : Tar a; Lzip : a -> Tar a; }
+Tar ::= a => { Gzip : Tar a; Xz : Tar a; Bzip2 : Tar a; Lzip : a -> Tar a; }
 
 suffix : {a : Type} -> Tar a -> Text
 suffix = \{ Gzip => "tar.gz"; Xz => "tar.xz"; Bzip2 => "tar.bz2"; Lzip _ => "tar.lz"; }

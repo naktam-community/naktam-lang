@@ -6,7 +6,7 @@
 -- A nonempty collection with one target and relocation mode. A dual
 -- build compiles this collection once, then archives and links the same files.
 Objects : T.Platform -> C.Relocation -> Type
-Objects target mode ::= {
+Objects ::= target => mode => {
   Inputs : C.Code target mode -> List (C.Code target mode) -> Objects target mode;
 }
 
@@ -15,7 +15,7 @@ members : {target : T.Platform} -> {mode : C.Relocation}
 members = \{ Inputs first rest => listCons first rest; }
 
 Archiver : T.Platform -> Type
-Archiver target ::= { Ar : P.Path P.Search P.Executable -> Archiver target; }
+Archiver ::= target => { Ar : P.Path P.Search P.Executable -> Archiver target; }
 
 archiver : (target : T.Platform) -> P.Path P.Search P.Executable -> Archiver target
 archiver = target => exe => Ar exe
@@ -48,7 +48,7 @@ hasShared = \{ Static => False; Shared => True; Both => True; }
 
 -- A consumer chooses one of the products the producer actually builds.
 Selection : Linkage -> Type
-Selection kind ::= { PickArchive : Selection kind; PickShared : Selection kind; }
+Selection ::= kind => { PickArchive : Selection kind; PickShared : Selection kind; }
 
 useArchive : (kind : Linkage) -> ?{hasArchive kind === True} -> Selection kind
 useArchive = kind => PickArchive

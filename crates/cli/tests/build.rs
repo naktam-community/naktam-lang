@@ -256,7 +256,7 @@ fn objects_identity_and_composition() {
 fn native_runtime_branches_and_bytes() {
     use std::{fs, process::Command};
     let src = r#"!{ B = "Std/Build.nk", L = "Std/List.nk" }
-Tree ::= Leaf Nat | Branch Tree Tree
+Tree ::= { Leaf : Nat -> Tree; Branch : Tree -> Tree -> Tree; }
 sum : Tree -> Nat
 sum = \{ Leaf n => n; Branch a b => sum a + sum b; }
 transform : Text -> List Nat

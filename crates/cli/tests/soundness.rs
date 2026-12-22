@@ -79,7 +79,7 @@ main = fst w"#;
 
 #[test]
 fn inferred_binders_cannot_impersonate_a_smaller_field() {
-    let src = r#"D ::= Z | S D
+    let src = r#"D ::= { Z : D; S : D -> D; }
 f : D -> {x : D} -> (x === x) -> Nat
 f = \{ Z => p => 0; S x => p => f x p; }
 main = 1"#;
@@ -112,13 +112,13 @@ bad = r => fake (refl r.x)"#,
 
 #[test]
 fn recursion_can_follow_nested_recursive_children_but_not_other_fields() {
-    let src = r#"Tree ::= Leaf Nat | Node Tree Tree
+    let src = r#"Tree ::= { Leaf : Nat -> Tree; Node : Tree -> Tree -> Tree; }
 left : Tree -> Nat
 left = \{ Leaf n => n; Node (Leaf n) _ => n; Node (Node x _) _ => left x; }
 main = left (Node (Node (Leaf 5) (Leaf 4)) (Leaf 2))"#;
     assert_eq!(eval(src), "5");
     reject(
-        r#"Tree a ::= Leaf a | Node (Tree a) (Tree a)
+        r#"Tree ::= a => { Leaf : a -> Tree a; Node : Tree a -> Tree a -> Tree a; }
 f : Tree (Tree Nat) -> Nat
 f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
         "does not decrease",
@@ -160,7 +160,7 @@ main = x";
 
 #[test]
 fn hidden_slots_agree_in_structural_recursion_conversion_and_execution() {
-    let src = r#"Tree a ::= {
+    let src = r#"Tree ::= a => {
   Leaf : a -> Tree a;
   Step : {b : Type} -> b -> Tree a -> Tree a;
 }
@@ -506,7 +506,7 @@ fn insert_enforces_the_same_universe_as_record_literals() {
 
 #[test]
 fn function_valued_folds_reduce_before_trailing_arguments() {
-    let src = r#"Bit ::= On | Off
+    let src = r#"Bit ::= { On : Bit; Off : Bit; }
 id = (x : Bool) => x
 choose : Option Bool -> Nat
 choose = \{ Some True => 1; _ => 0; }
@@ -665,7 +665,7 @@ main = [recNat (n => Bool) (recipe.out == "bad") (pick True) 3, first [True, Fal
 
 #[test]
 fn tree_handlers_skip_only_the_unused_child() {
-    let src = r#"Tree ::= Bad | Good | Fork Tree Tree
+    let src = r#"Tree ::= { Bad : Tree; Good : Tree; Fork : Tree -> Tree -> Tree; }
 recipe = drv { name = "p", system = "os", builder = "x", args = [] }
 pick : Tree -> Bool
 pick = recTree (t => Bool) (recipe.out == "bad") True (l => r => il => ir => il)

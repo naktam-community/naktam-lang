@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn fixed_and_changing_arguments_become_ordinary_handlers() {
-        let src = r"Tree a ::= Leaf a | Branch (Tree a) (Tree a)
+        let src = r"Tree ::= a => { Leaf : a -> Tree a; Branch : Tree a -> Tree a -> Tree a; }
 sum : Tree Nat -> Nat
 sum = \{ Branch a b => sum a + sum b; Leaf n => n; }
 acc : Nat -> Nat -> Nat
@@ -718,7 +718,7 @@ main = count (S (S Z))";
 
     #[test]
     fn ordered_nested_tests_preserve_bindings_and_block_on_neutrals() {
-        let src = r"Flags ::= FlagsOf (Option Bool) Bool
+        let src = r"Flags ::= { FlagsOf : Option Bool -> Bool -> Flags; }
 pick : Flags -> Nat
 pick = \{ FlagsOf _ True => 1; FlagsOf (Some True) _ => 2; _ => 3; }
 keep : Flags -> Option Bool

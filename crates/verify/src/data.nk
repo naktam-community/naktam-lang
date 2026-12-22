@@ -1,5 +1,5 @@
 -- Checked before primitive signatures, which can then mention these types.
-Nat ::= NatZero | NatSucc Nat
-List a ::= ListNil | ListCons a (List a)
-Bool ::= True | False
-Option a ::= None | Some a
+Nat ::= { NatZero : Nat; NatSucc : Nat -> Nat; }
+List ::= a => { ListNil : List a; ListCons : a -> List a -> List a; }
+Bool ::= { True : Bool; False : Bool; }
+Option ::= a => { None : Option a; Some : a -> Option a; }

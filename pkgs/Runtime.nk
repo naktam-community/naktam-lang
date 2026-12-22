@@ -2,7 +2,7 @@
    Perm = "Std/Permission.nk", Boot = "Bootstrap.nk" }
 
 Runtime : T.Platform -> List Text -> Type
-Runtime host tools ::= { Built : P.Path P.Store P.Directory -> Runtime host tools; }
+Runtime ::= host => tools => { Built : P.Path P.Store P.Directory -> Runtime host tools; }
 
 host = T.Linux T.X86_64
 -- Check the wrapper identities before publishing the two distinct tool sets.

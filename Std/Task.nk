@@ -3,7 +3,7 @@
 -- A plan is a sequence of barriers. Every stage is nonempty and completes
 -- before the next one starts. Keep the actions typed until interpretation.
 Stage : Type -> Type
-Stage a ::= {
+Stage ::= a => {
   One : a -> Stage a;
   Batch : a -> List a -> Stage a;
 }

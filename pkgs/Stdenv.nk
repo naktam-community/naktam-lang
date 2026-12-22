@@ -11,7 +11,7 @@ Role ::= { Program : Role; Library : Role; }
 -- Only build can produce an artifact. A dependency carries its role and
 -- package identity until we lower the plan, not just an output path.
 Artifact : Role -> Text -> Type
-Artifact role name ::= { Built : Drv -> Artifact role name; }
+Artifact ::= role => name => { Built : Drv -> Artifact role name; }
 
 output : {role : Role} -> {name : Text} -> Artifact role name -> Drv
 output = \{ Built d => d; }
@@ -48,7 +48,7 @@ Release : Type
 Release = { version : Text, file : Text, archive : Archive, url : Text, sha256 : Text }
 
 Source : Role -> Text -> Type
-Source role name ::= { Pinned : Release -> Source role name; }
+Source ::= role => name => { Pinned : Release -> Source role name; }
 
 release : {role : Role} -> {name : Text} -> Source role name -> Release
 release = \{ Pinned src => src; }
@@ -97,7 +97,7 @@ nativeTools = inputs => Boot.fromInputs inputs
 -- The provider manifest and check helpers stay in the initial runtime. Only
 -- buildTool extends the search path, with the exact program it installed.
 Stage : T.Platform -> List Text -> Type
-Stage host tools ::= { Active : Runtime.Runtime host Boot.tools -> Text -> Stage host tools; }
+Stage ::= host => tools => { Active : Runtime.Runtime host Boot.tools -> Text -> Stage host tools; }
 initial : NativeTools -> Build (Stage Native.host Boot.tools)
 initial = providers => B.map (base => Active base (Path.render (Runtime.searchPath base))) (Runtime.build providers)
 
@@ -121,7 +121,7 @@ lzip = tool => Path.bin (Path.store (output tool)) "lzip"
 -- Discharge decoder requirements when selecting the source. Carry the
 -- extraction function with that source, but only fetch it at build time.
 NativeSource : Role -> Text -> Type
-NativeSource role name ::= {
+NativeSource ::= role => name => {
   Prepared : Release -> (Path.Path Path.Store Path.File -> Process.Command Path.Search) -> NativeSource role name;
 }
 
@@ -195,7 +195,7 @@ program = stage => spec => B.map Built (produce stage Linux.rpath spec.src (prog
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
 Interface : Text -> List Text -> Type
-Interface stem headers ::= { Exports : Interface stem headers; }
+Interface ::= stem => headers => { Exports : Interface stem headers; }
 
 interface : (stem : Text) -> (headers : List Text) -> Interface stem headers
 interface = stem => headers => Exports
@@ -220,7 +220,7 @@ LibraryPlan = name => stem => headers => kind => {
 }
 
 Installed : Text -> Text -> List Text -> Lib.Linkage -> Type
-Installed name stem headers kind ::= { Provided : Artifact Library name -> Installed name stem headers kind; }
+Installed ::= name => stem => headers => kind => { Provided : Artifact Library name -> Installed name stem headers kind; }
 
 artifact : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
          -> Installed name stem headers kind -> Artifact Library name

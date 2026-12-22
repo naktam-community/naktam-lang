@@ -180,7 +180,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
             }
             4
         } else if let Some(op) = [
-            "::=", "===", "==", "=>", "->", "<-", "?{", "\\{", ">=", "<=", "!=", "!{", "|{",
+            "::=", "===", "==", "=>", "->", "<-", "?{", "\\{", ">=", "<=", "!=", "!{",
         ]
         .into_iter()
         .find(|op| s.starts_with(op))
@@ -189,7 +189,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
             5
         } else {
             ensure!(
-                b"(){}[]:;=|,.?+*-<>/".contains(&b),
+                b"(){}[]:;=,.?+*-<>/".contains(&b),
                 Diagnostic::new(
                     base + i..base + i + s.chars().next().unwrap().len_utf8(),
                     "invalid character"
@@ -639,42 +639,22 @@ impl<'a> Parser<'a> {
         if self.eat("=") {
             return Ok(ItemKind::Def(n, self.expr(0)?));
         }
+        self.need("::=")?;
         let mut params = vec![];
-        while !self.eat("::=") {
-            params.push(self.name()?)
+        while ident(self.peek()) && self.next() == "=>" {
+            params.push(self.name()?);
+            self.need("=>")?;
         }
+        self.need("{")?;
         let mut ctors = vec![];
-        if self.eat("{") {
-            while !self.eat("}") {
-                let binding = self.token_span();
-                let c = self.name()?;
-                self.need(":")?;
-                let mut ty = self.expr(0)?;
-                ty.binding = Some(binding);
-                ctors.push((c, ty));
-                self.need(";")?;
-            }
-        } else {
-            loop {
-                let start = self.at();
-                let c = self.name()?;
-                let mut args = vec![];
-                while !matches!(self.peek(), "" | "|") && !self.top_boundary() {
-                    args.push(self.expr(6)?)
-                }
-                let mut ty = params.iter().fold(Expr::from(Var(n.clone())), |e, p| {
-                    e.app(Var(p.clone()).into())
-                });
-                for a in args.into_iter().rev() {
-                    ty = Pi(Mode::Explicit, String::new(), Box::new(a), Box::new(ty)).into()
-                }
-                ty.span = Some(start..self.end);
-                ty.binding = Some(start..start + c.len());
-                ctors.push((c, ty));
-                if !self.eat("|") {
-                    break;
-                }
-            }
+        while !self.eat("}") {
+            let binding = self.token_span();
+            let c = self.name()?;
+            self.need(":")?;
+            let mut ty = self.expr(0)?;
+            ty.binding = Some(binding);
+            ctors.push((c, ty));
+            self.need(";")?;
         }
         Ok(ItemKind::Data(n, params, ctors))
     }
@@ -774,9 +754,24 @@ mod tests {
             include_str!("../../../examples/main.nk"),
             "x = ?\nf : ?{p : P} -> ?{Q} -> Nat",
             r"f = x => \{ None => 0; Some y => { z = y; z; }; } x",
-            "Option : Type -> Type\nOption a ::= None | Some a\nfoo = 1",
+            "Option : Type -> Type\nOption ::= a => { None : Option a; Some : a -> Option a; }\nfoo = 1",
         ] {
             assert_eq!(parse(src).unwrap().tree.to_string(), src)
+        }
+    }
+    #[test]
+    fn inductive_binders_and_constructor_spans() {
+        let src = "Sum ::= a => b => { Left : a -> Sum a b; Right : b -> Sum a b; }";
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        let ItemKind::Data(name, params, ctors) = &file.items[0].kind else {
+            panic!("expected data declaration")
+        };
+        assert_eq!(name, "Sum");
+        assert_eq!(params, &["a", "b"]);
+        assert_eq!(ctors.len(), 2);
+        for (name, ty) in ctors {
+            assert_eq!(&src[ty.binding.clone().unwrap()], name);
         }
     }
     #[test]
@@ -860,6 +855,12 @@ rec = export
     #[test]
     fn invalid() {
         for src in [
+            "Option a ::= { None : Option a; }",
+            "Bool ::= True | False",
+            "Unit ::= Done",
+            "Box ::= a => Wrap a",
+            "Box ::= a { Wrap : a -> Box a; }",
+            "Box ::= a => { Wrap : a -> Box a }",
             "module Foo\nx = 1",
             "import Lib as L\nmain = L.x",
             "export x = 1",

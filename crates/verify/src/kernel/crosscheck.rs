@@ -586,7 +586,8 @@ family = a => x => x === x
 // Compare the actual generated telescope, including corrupt but well-scoped
 // alternatives. Abstract Tree as a rigid type variable, distinct from Nat.
 fn families(out: &mut String, base: &Checker) {
-    let program = bundled("Tree ::= Leaf Nat | Fork Tree Nat Tree").unwrap();
+    let program =
+        bundled("Tree ::= { Leaf : Nat -> Tree; Fork : Tree -> Nat -> Tree -> Tree; }").unwrap();
     let mut core = base.prelude_context();
     core.elaborate(&program);
     assert!(core.report.errors.is_empty());

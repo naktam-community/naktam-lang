@@ -5,7 +5,7 @@
 
 -- Render relocatable consumer metadata, without using CMake to build it.
 Target : Lib.Linkage -> Type
-Target kind ::= {
+Target ::= kind => {
   Library : Text -> Lib.Selection kind -> List Text -> Target kind;
   Binary : Text -> Text -> Target kind;
 }

@@ -19,8 +19,8 @@ divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
 divide = x => n => quotient x n (nonzero n evidence) (n - 1)
 
 -- Heterogeneous exports whose labels need not be known at check time.
-ObjectEntry ::= ExportDrv Text Drv | ExportStore Text Store
-Objects ::= Exports (List ObjectEntry)
+ObjectEntry ::= { ExportDrv : Text -> Drv -> ObjectEntry; ExportStore : Text -> Store -> ObjectEntry; }
+Objects ::= { Exports : List ObjectEntry -> Objects; }
 
 -- A typed reader only sees bytes. The reference determines the read edge.
 Ref : Type -> Type

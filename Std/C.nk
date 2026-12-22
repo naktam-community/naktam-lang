@@ -30,7 +30,7 @@ cxxDefaults = { standard = Cxx17, definitions = [], flags = [] }
 -- Preserve the language even after lowering the driver options. A C link
 -- must not silently omit the C++ runtime needed by a C++ translation unit.
 DriverFor : P.Root -> T.Platform -> Language -> Type
-DriverFor root target lang ::= { Driver : Process.Command root -> DriverFor root target lang; }
+DriverFor ::= root => target => lang => { Driver : Process.Command root -> DriverFor root target lang; }
 Frontend = DriverFor P.Search
 Compiler = target => Frontend target C
 CxxCompiler = target => Frontend target Cxx
@@ -55,7 +55,7 @@ Source ::= { Unit : P.Path P.Work P.Directory -> Text -> Source; }
 -- supply the stronger guarantee needed for a shared object.
 Relocation ::= { Ordinary : Relocation; PIC : Relocation; }
 Translation : T.Platform -> Language -> Relocation -> Type
-Translation target lang mode ::= { Compiled : Frontend target lang -> Source -> Translation target lang mode; }
+Translation ::= target => lang => mode => { Compiled : Frontend target lang -> Source -> Translation target lang mode; }
 
 -- Keep the C-only aliases for libraries and program suites.
 Code = target => Translation target C
@@ -93,7 +93,7 @@ objectPath = obj => {
 
 -- External libraries, like external compilers, need an explicit target.
 Library : T.Platform -> Type
-Library target ::= {
+Library ::= target => {
   Math : Library target;
   External : P.Path P.Store P.File -> Library target;
   ExternalShared : P.Path P.Store P.Directory -> Text -> Library target;
@@ -119,7 +119,7 @@ outputShared : (target : T.Platform) -> P.Path P.Output P.Directory -> Text -> L
 outputShared = target => dir => name => Runtime dir name
 
 Binary : T.Platform -> Language -> Type
-Binary target lang ::= {
+Binary ::= target => lang => {
   Linked : Frontend target lang -> P.Path P.Work P.Executable
          -> Translation target lang Ordinary -> List (Translation target lang Ordinary) -> List (Library target)
          -> Binary target lang;
@@ -206,7 +206,7 @@ commands = exe => Task.flatten (schedule exe)
 -- The same checked frontend can be resolved through PATH or provided by an
 -- immutable toolchain. Execution platform is not inferred from the target.
 Tool : P.Root -> T.Platform -> Language -> Type
-Tool root target lang ::= { ToolAt : T.Platform -> DriverFor root target lang -> Tool root target lang; }
+Tool ::= root => target => lang => { ToolAt : T.Platform -> DriverFor root target lang -> Tool root target lang; }
 
 search : {target : T.Platform} -> {lang : Language} -> T.Platform -> Frontend target lang -> Tool P.Search target lang
 search = host => cc => ToolAt host cc
@@ -224,7 +224,7 @@ gcc = root => ccAt native native (P.bin (P.artifact root) "gcc") defaults
 -- Store files may be separately named outputs with no filename suffix.
 -- Always choose the frontend explicitly, including for those files.
 Input : P.Root -> Language -> Type
-Input root lang ::= { InputFile : Text -> P.Path root P.File -> Input root lang; }
+Input ::= root => lang => { InputFile : Text -> P.Path root P.File -> Input root lang; }
 
 sourceFile : (lang : Language) -> Text -> Store -> Build (Input P.Store lang)
 sourceFile = lang => name => file => (\{
@@ -253,9 +253,9 @@ localSource : (lang : Language) -> Source -> Input P.Work lang
 localSource = lang => \{ Unit dir name => InputFile name (P.file dir "${name}.${suffix lang}"); }
 
 ObjectFile : T.Platform -> Language -> Relocation -> Type
-ObjectFile target lang mode ::= { ObjectAt : Store -> ObjectFile target lang mode; }
+ObjectFile ::= target => lang => mode => { ObjectAt : Store -> ObjectFile target lang mode; }
 SharedLibrary : T.Platform -> Language -> Type
-SharedLibrary target lang ::= { SharedAt : Store -> SharedLibrary target lang; }
+SharedLibrary ::= target => lang => { SharedAt : Store -> SharedLibrary target lang; }
 
 objectSpec : (target : T.Platform) -> (lang : Language) -> (mode : Relocation) -> B.ArtifactSpec (ObjectFile target lang mode)
 objectSpec = target => lang => mode => ObjectAt
@@ -268,7 +268,7 @@ compileAt = \{ ToolAt _ (Driver cmd) => mode => \{ InputFile _ path => dest => {
 }; }; }
 
 LocalObject : T.Platform -> Language -> Relocation -> Type
-LocalObject target lang mode ::= { Local : P.Path P.Work P.File -> LocalObject target lang mode; }
+LocalObject ::= target => lang => mode => { Local : P.Path P.Work P.File -> LocalObject target lang mode; }
 
 compileLocal : B.Workspace Perm.build -> {root : P.Root} -> {target : T.Platform} -> {lang : Language} -> Tool root target lang
              -> (mode : Relocation) -> {src : P.Root} -> Input src lang -> P.Path P.Work P.File

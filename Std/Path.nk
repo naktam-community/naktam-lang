@@ -8,7 +8,7 @@ Kind ::= { Directory : Kind; File : Kind; Executable : Kind; }
 Path : Root -> Kind -> Type
 -- Keep the root separate from child names. The same output path can be
 -- resolved relative to an install phase or directly in a builder's argv.
-Path root kind ::= { At : (Text -> Text) -> Path root kind; }
+Path ::= root => kind => { At : (Text -> Text) -> Path root kind; }
 
 at : {root : Root} -> {kind : Kind} -> Text -> Path root kind -> Text
 at = base => \{ At f => f base; }

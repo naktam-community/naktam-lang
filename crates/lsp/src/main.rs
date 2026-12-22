@@ -340,7 +340,8 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             _ if t.as_bytes()[0].is_ascii_digit() => 6,
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
             _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 8,
-            _ if matches!(ty, "Type" | "Prop" | "#Kind")
+            _ if after == "::="
+                || matches!(ty, "Type" | "Prop" | "#Kind")
                 || matches!(
                     t,
                     "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv" | "Store"
@@ -726,6 +727,29 @@ mod tests {
             .map(|token| token[3].as_u64().unwrap())
             .collect();
         assert_eq!(kinds, [8, 0, 8, 7, 4, 8, 6, 4, 8, 0, 8, 5, 4, 8, 4]);
+    }
+    #[test]
+    fn inductive_names_and_parameters_are_highlighted_before_checking() {
+        let text = "Sum ::= a => b => { Left : a -> Sum a b; }";
+        let result = semantic(text, &Analysis::default(), &[]);
+        let kinds: Vec<_> = result["data"]
+            .as_array()
+            .unwrap()
+            .chunks_exact(5)
+            .take(6)
+            .map(|token| TOKEN_TYPES[token[3].as_u64().unwrap() as usize])
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "type",
+                "operator",
+                "parameter",
+                "operator",
+                "parameter",
+                "operator"
+            ]
+        );
     }
     #[test]
     fn completion_includes_checked_prelude_and_generated_eliminators() {

@@ -1,4 +1,7 @@
-Tree a ::= Leaf a | Node (Tree a) (Tree a)
+Tree ::= a => {
+  Leaf : a -> Tree a;
+  Node : Tree a -> Tree a -> Tree a;
+}
 sum : Tree Nat -> Nat
 sum = \{ Leaf n => n; Node l r => sum l + sum r; }
 left : Tree Nat -> Nat

@@ -21,7 +21,7 @@ name = \{
 }
 
 Kit : T.Platform -> List Text -> Type
-Kit target tools ::= { Supplied : Kit target tools; }
+Kit ::= target => tools => { Supplied : Kit target tools; }
 
 kit : (target : T.Platform) -> (tools : List Text) -> Kit target tools
 kit = target => tools => Supplied

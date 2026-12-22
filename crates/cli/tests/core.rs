@@ -38,8 +38,8 @@ main = [get None, get (Some (quotient 3)), recBool (b => Nat) 8 7 True]
     assert!(!v.definitions().contains_key("sym"));
     assert!(!v.types.contains_key("divide"));
     assert!(checked("quotient = divide 21\nmain = quotient 0").is_err());
-    assert!(checked("Option a ::= None | Some Nat").is_err());
-    assert!(checked("Bool ::= True | False | Other").is_err());
+    assert!(checked("Option ::= a => { None : Option a; Some : Nat -> Option a; }").is_err());
+    assert!(checked("Bool ::= { True : Bool; False : Bool; Other : Bool; }").is_err());
 }
 
 #[test]
@@ -464,7 +464,7 @@ main = [len xs, count, length xs]"#;
 }
 #[test]
 fn reject_bad_induction_coverage_and_escaping_locals() {
-    let prefix = "Tree ::= Leaf Nat | Node Tree Tree\nf : Tree -> Nat\n";
+    let prefix = "Tree ::= { Leaf : Nat -> Tree; Node : Tree -> Tree -> Tree; }\nf : Tree -> Nat\n";
     for rhs in [
         r"f = \{ Leaf x => x; Node (Leaf n) _ => n; }",
         r"f = \{ Leaf x => x; Node x x => 0; }",
@@ -473,7 +473,7 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
         assert!(checked(&format!("{prefix}{rhs}")).is_err(), "{rhs}");
     }
     for src in [
-        "Bad ::= Roll (Bad -> Nat)",
+        "Bad ::= { Roll : (Bad -> Nat) -> Bad; }",
         "Bad ::= { Roll : Nat -> Bool; }",
         "x : Type\nx = Type",
         "id : {a : Type} -> a -> a\nid = x => x\nmain = id Type",
@@ -501,7 +501,7 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
 
 #[test]
 fn recursion_requires_a_signature_and_structural_decrease() {
-    let data = "Tree ::= Leaf Nat | Node Tree Tree\n";
+    let data = "Tree ::= { Leaf : Nat -> Tree; Node : Tree -> Tree -> Tree; }\n";
     let def = r"f = \{ Leaf x => x; Node l r => f l; }";
     let src = format!("{data}f : Tree -> Nat\n{def}\nmain = f (Node (Leaf 5) (Leaf 7))");
     assert_eq!(eval(&src), "5");
@@ -755,8 +755,8 @@ fn formal_compact_and_tree_eliminators_agree_on_positions_and_order() {
             .collect::<Vec<_>>()
             .join(", ");
         let src = format!(
-            r#"Unary ::= Z | S Unary
-Chain ::= End | Link Nat Chain
+            r#"Unary ::= {{ Z : Unary; S : Unary -> Unary; }}
+Chain ::= {{ End : Chain; Link : Nat -> Chain -> Chain; }}
 size : Unary -> Nat
 size = foldUnary 0 (x => x + 1)
 count : Chain -> Nat

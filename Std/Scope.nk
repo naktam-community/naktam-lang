@@ -2,7 +2,7 @@
 
 Unit ::= { Done : Unit; }
 Environment : Perm.Effects -> Type
-Environment caps ::= { Env : T.Platform -> Text -> List Text -> Environment caps; }
+Environment ::= caps => { Env : T.Platform -> Text -> List Text -> Environment caps; }
 environment : (caps : Perm.Effects) -> T.Platform -> Text -> Environment caps
 environment = caps => host => search => Env host search []
 withBindings : {caps : Perm.Effects} -> Environment caps -> List Text -> Environment caps
@@ -13,7 +13,7 @@ withBindings = \{ Env host search vars => extra => Env host search (L.append var
 Handler : Type
 Handler = Text -> List Text -> List Text -> List Nat -> Build (List Nat)
 Workspace : Perm.Effects -> Type
-Workspace caps ::= { Active : List Text -> Handler -> Workspace caps; }
+Workspace ::= caps => { Active : List Text -> Handler -> Workspace caps; }
 
 publish : {caps : Perm.Effects} -> Environment caps -> Text -> List Text -> Text
         -> (Workspace caps -> Build (List Nat)) -> Build Drv

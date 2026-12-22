@@ -5,10 +5,10 @@
 **A name being available without an import does not make it a primitive.** If a definition can be written and checked in Naktam, put it in `Std` by default. The [initial data declarations](../crates/verify/src/data.nk) and [implicit prelude](../crates/verify/src/prelude.nk) supply definitions every module needs. For example:
 
 ```haskell
-Nat ::= NatZero | NatSucc Nat
-List a ::= ListNil | ListCons a (List a)
-Bool ::= True | False
-Option a ::= None | Some a
+Nat ::= { NatZero : Nat; NatSucc : Nat -> Nat; }
+List ::= a => { ListNil : List a; ListCons : a -> List a -> List a; }
+Bool ::= { True : Bool; False : Bool; }
+Option ::= a => { None : Option a; Some : a -> Option a; }
 
 foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
 foldNat = base => step => recNat (n => a) base step

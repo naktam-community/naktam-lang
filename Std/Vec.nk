@@ -1,5 +1,5 @@
 Vec : Type -> Nat -> Type
-Vec a ::= {
+Vec ::= a => {
   Nil : Vec a 0;
   Cons : {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
 }

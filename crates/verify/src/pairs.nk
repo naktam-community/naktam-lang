@@ -1,6 +1,6 @@
 -- Domain and Range are independently resolved to Type or Prop at link time.
 Sigma : (a : Domain) -> (a -> Range) -> Type
-Sigma a p ::= { Pair : (x : a) -> p x -> Sigma a p; }
+Sigma ::= a => p => { Pair : (x : a) -> p x -> Sigma a p; }
 
 fst : {a : Domain} -> {p : a -> Range} -> Sigma a p -> a
 fst = \{ Pair x _ => x; }

@@ -29,7 +29,7 @@ chmod = p => run (check (sys 90 [p, n 493]) "chmod failed")
 -- reads through a writer.
 Access ::= { Reader : Access; Writer : Access; }
 Descriptor : Access -> Type
-Descriptor mode ::= { Handle : Word -> Descriptor mode; }
+Descriptor ::= mode => { Handle : Word -> Descriptor mode; }
 
 -- Retry EINTR and short transfers. An unexpected EOF is an error.
 transfer : {mode : Access} -> Descriptor mode -> Word -> Word -> Statement

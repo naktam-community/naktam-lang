@@ -3,7 +3,7 @@
 -- The pin boundary is the only place where an untyped Drv gets a role.
 -- In particular, overriding the linker with the compiler is a type error.
 Provider : Text -> Type
-Provider role ::= { From : P.Path P.Store P.Directory -> Provider role; }
+Provider ::= role => { From : P.Path P.Store P.Directory -> Provider role; }
 root : {role : Text} -> Provider role -> P.Path P.Store P.Directory
 root = \{ From path => path; }
 
