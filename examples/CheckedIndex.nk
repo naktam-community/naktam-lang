@@ -1,13 +1,13 @@
 !{ D = "Std/Decidable.nk", V = "Std/Vec.nk", F = "Std/Fin.nk", M = "Std/Maybe.nk" }
 
 -- A successful comparison supplies exactly the proof V.reindex needs.
-withLength : {a : Type} -> {n : Nat} -> (m : Nat) -> V.Vec a n -> Maybe (V.Vec a m)
+withLength : @{a : Type} -> @{n : Nat} -> (m : Nat) -> V.Vec a n -> Maybe (V.Vec a m)
 withLength = m => xs => (\{
   D.No _ => Nothing;
   D.Yes eq => Just (V.reindex eq xs);
 }) (D.decide n m)
 
-lookup : {a : Type} -> {n : Nat} -> Nat -> V.Vec a n -> Maybe a
+lookup : @{a : Type} -> @{n : Nat} -> Nat -> V.Vec a n -> Maybe a
 lookup = k => xs => (\{
   Nothing => Nothing;
   Just i => Just (V.index i xs);

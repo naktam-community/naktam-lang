@@ -1,13 +1,13 @@
 !{ F = "Std/Fin.nk", V = "Std/Vec.nk", L = "Std/List.nk",
    Fn = "Std/Function.nk", R = "Std/Reasoning.nk" }
 
-mapIdentity : {a : Type} -> {n : Nat} -> (xs : V.Vec a n) -> V.map Fn.id xs === xs
+mapIdentity : @{a : Type} -> @{n : Nat} -> (xs : V.Vec a n) -> V.map Fn.id xs === xs
 mapIdentity = \{
   V.Nil => Refl;
   V.Cons x xs => R.under (V.Cons x) (V.map Fn.id xs) xs (mapIdentity xs);
 }
 
-mapComposition : {a : Type} -> {b : Type} -> {c : Type} -> {n : Nat}
+mapComposition : @{a : Type} -> @{b : Type} -> @{c : Type} -> @{n : Nat}
               -> (g : b -> c) -> (f : a -> b) -> (xs : V.Vec a n)
               -> V.map (Fn.compose g f) xs === V.map g (V.map f xs)
 mapComposition = g => f => \{
@@ -18,33 +18,33 @@ mapComposition = g => f => \{
 
 -- State the successor case as a family on all lengths, so induction
 -- can handle Nil without manufacturing a head or tail.
-HeadMap : {a : Type} -> {b : Type} -> (a -> b) -> (n : Nat) -> V.Vec a n -> Prop
+HeadMap : @{a : Type} -> @{b : Type} -> (a -> b) -> (n : Nat) -> V.Vec a n -> Prop
 HeadMap = f => \{
   NatZero => xs => 0 === 0;
   NatSucc n => xs => V.head (V.map f xs) === f (V.head xs);
 }
 
-TailMap : {a : Type} -> {b : Type} -> (a -> b) -> (n : Nat) -> V.Vec a n -> Prop
+TailMap : @{a : Type} -> @{b : Type} -> (a -> b) -> (n : Nat) -> V.Vec a n -> Prop
 TailMap = f => \{
   NatZero => xs => 0 === 0;
   NatSucc n => xs => V.tail (V.map f xs) === V.map f (V.tail xs);
 }
 
-allHeads : {a : Type} -> {b : Type} -> {n : Nat} -> (f : a -> b) -> (xs : V.Vec a n) -> HeadMap f n xs
+allHeads : @{a : Type} -> @{b : Type} -> @{n : Nat} -> (f : a -> b) -> (xs : V.Vec a n) -> HeadMap f n xs
 allHeads = f => \{ V.Nil => Refl; V.Cons x xs => Refl; }
 
-allTails : {a : Type} -> {b : Type} -> {n : Nat} -> (f : a -> b) -> (xs : V.Vec a n) -> TailMap f n xs
+allTails : @{a : Type} -> @{b : Type} -> @{n : Nat} -> (f : a -> b) -> (xs : V.Vec a n) -> TailMap f n xs
 allTails = f => \{ V.Nil => Refl; V.Cons x xs => Refl; }
 
-headMap : {a : Type} -> {b : Type} -> {n : Nat} -> (f : a -> b) -> (xs : V.Vec a (n + 1))
+headMap : @{a : Type} -> @{b : Type} -> @{n : Nat} -> (f : a -> b) -> (xs : V.Vec a (n + 1))
        -> V.head (V.map f xs) === f (V.head xs)
 headMap = f => xs => allHeads f xs
 
-tailMap : {a : Type} -> {b : Type} -> {n : Nat} -> (f : a -> b) -> (xs : V.Vec a (n + 1))
+tailMap : @{a : Type} -> @{b : Type} -> @{n : Nat} -> (f : a -> b) -> (xs : V.Vec a (n + 1))
        -> V.tail (V.map f xs) === V.map f (V.tail xs)
 tailMap = f => xs => allTails f xs
 
-indexMap : {a : Type} -> {b : Type} -> {n : Nat}
+indexMap : @{a : Type} -> @{b : Type} -> @{n : Nat}
         -> (f : a -> b) -> (i : F.Fin n) -> (xs : V.Vec a n)
         -> V.index i (V.map f xs) === f (V.index i xs)
 indexMap = f => \{
@@ -52,7 +52,7 @@ indexMap = f => \{
   F.FS i => xs => trans (cong (V.index i) (tailMap f xs)) (indexMap f i (V.tail xs));
 }
 
-mapAppend : {a : Type} -> {b : Type} -> {n : Nat} -> {m : Nat}
+mapAppend : @{a : Type} -> @{b : Type} -> @{n : Nat} -> @{m : Nat}
          -> (f : a -> b) -> (xs : V.Vec a n) -> (ys : V.Vec a m)
          -> V.map f (V.append xs ys) === V.append (V.map f xs) (V.map f ys)
 mapAppend = f => \{
@@ -61,7 +61,7 @@ mapAppend = f => \{
     (V.append (V.map f xs) (V.map f ys)) (mapAppend f xs ys);
 }
 
-toListMap : {a : Type} -> {b : Type} -> {n : Nat} -> (f : a -> b) -> (xs : V.Vec a n)
+toListMap : @{a : Type} -> @{b : Type} -> @{n : Nat} -> (f : a -> b) -> (xs : V.Vec a n)
          -> V.toList (V.map f xs) === L.map f (V.toList xs)
 toListMap = f => \{
   V.Nil => Refl;
@@ -69,7 +69,7 @@ toListMap = f => \{
     (L.map f (V.toList xs)) (toListMap f xs);
 }
 
-toListAppend : {a : Type} -> {n : Nat} -> {m : Nat} -> (xs : V.Vec a n) -> (ys : V.Vec a m)
+toListAppend : @{a : Type} -> @{n : Nat} -> @{m : Nat} -> (xs : V.Vec a n) -> (ys : V.Vec a m)
             -> V.toList (V.append xs ys) === L.append (V.toList xs) (V.toList ys)
 toListAppend = \{
   V.Nil => ys => Refl;

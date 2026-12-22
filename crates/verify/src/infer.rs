@@ -1,4 +1,5 @@
 use super::*;
+use naktam_syntax::LambdaBinder;
 
 mod unify;
 
@@ -7,7 +8,9 @@ mod unify;
 #[derive(Default)]
 pub(super) struct Arguments<'a> {
     rest: &'a [&'a Expr],
+    preserve_tail: bool,
     pub proofs: Vec<(Id, Term)>,
+    pub indexed: Vec<Id>,
     pub span: Option<Span>,
     pub origin: dictionary::Origin,
 }
@@ -40,8 +43,10 @@ impl Checker {
     ) -> Judgment {
         let mut params = vec![];
         let (mut expr, mut result) = (e, &ty);
-        while let (E::Lambda(_, annotation, body), Pi(Mode::Explicit, _, _, domain, rest)) =
-            (&expr.kind, result)
+        while let (
+            E::Lambda(Mode::Explicit, _, annotation, body),
+            Pi(Mode::Explicit, _, _, domain, rest),
+        ) = (&expr.kind, result)
         {
             if annotation.is_none()
                 && let Meta(i) = **domain
@@ -279,8 +284,55 @@ impl Checker {
         }
         Ok((body, ty))
     }
+    // Dictionary arguments are computational (Implicit) in replay, but
+    // their source marker is the same as for automatic proofs.
+    fn source_mode(&self, mode: &Mode, id: Id) -> Mode {
+        if self.dictionaries.binders.contains_key(&id) {
+            Mode::Evidence
+        } else {
+            mode.clone()
+        }
+    }
+    fn check_marker(&self, e: &Expr, got: &Mode, mode: &Mode, id: Id) -> Result<()> {
+        let expected = self.source_mode(mode, id);
+        if *got == expected {
+            return Ok(());
+        }
+        Err(self.error(
+            e,
+            match expected {
+                Mode::Explicit => "expected an ordinary parameter at this position",
+                Mode::Implicit => "expected @{...} for the next implicit parameter",
+                Mode::Evidence => "expected ?{...} for the next automatic parameter",
+            },
+        ))
+    }
+    fn binder_mode(
+        &mut self,
+        e: &Expr,
+        mode: &Mode,
+        id: Id,
+        name: &str,
+        domain: &Term,
+        sort: &Term,
+    ) -> Result<Mode> {
+        if *mode != Mode::Evidence || *sort == c("Prop") {
+            return Ok(mode.clone());
+        }
+        if self.interface_key(domain).is_none() {
+            return Err(self.error(
+                e,
+                "automatic requirement must be a proposition or a named record interface or user-defined inductive type",
+            ));
+        }
+        self.dictionaries.binders.insert(id, binder(e, name));
+        self.dictionaries.local(id);
+        Ok(Mode::Implicit)
+    }
     fn infer(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
-        if let Some(Pi(mode @ (Mode::Implicit | Mode::Evidence), i, n, a, b)) = expected {
+        if let Some(Pi(mode @ (Mode::Implicit | Mode::Evidence), i, n, a, b)) = expected
+            && !matches!(e.kind, E::Lambda(Mode::Implicit | Mode::Evidence, ..))
+        {
             let id = self.id();
             let value = Local(id, n.clone());
             let span = self.dictionaries.binders.get(i).cloned();
@@ -353,21 +405,7 @@ impl Checker {
                     return Err(self.error(a, "expected a type"));
                 }
                 let id = self.id();
-                // Only propositions replay as evidence. A computational ?{...}
-                // is an ordinary inferred argument with a scoped search key.
-                let mode = if *mode == Mode::Evidence && sort != c("Prop") {
-                    if self.interface_key(&ty).is_none() {
-                        return Err(self.error(
-                            a,
-                            "automatic requirement must be a proposition or a named record interface",
-                        ));
-                    }
-                    self.dictionaries.binders.insert(id, binder(e, name));
-                    self.dictionaries.local(id);
-                    Mode::Implicit
-                } else {
-                    mode.clone()
-                };
+                let mode = self.binder_mode(e, mode, id, name, &ty, &sort)?;
                 self.bind(
                     name,
                     ty.clone(),
@@ -390,42 +428,58 @@ impl Checker {
                     universe,
                 )
             }
-            E::Lambda(name, ann, body) => {
-                let domain = if let Some(ann) = ann {
-                    self.form(ann)?
-                } else if let Some(Pi(_, _, _, a, _)) = expected {
-                    *a.clone()
-                } else {
-                    self.meta()
-                };
+            E::Lambda(marker, param, ann, body) => {
+                let annotation = ann.as_ref().map(|a| self.formation(a)).transpose()?;
                 let id = self.id();
-                let var = Local(id, name.clone());
-                let target = if let Some(Pi(_, j, _, a, b)) = expected {
-                    if !self.unify(&domain, a) {
+                let name = match param {
+                    LambdaBinder::Name(n) if *marker == Mode::Explicit || n != "_" => n.as_str(),
+                    _ => "",
+                };
+                let var = Local(id, name.into());
+                let (mode, domain, target) = if let Some(Pi(mode, j, _, a, b)) = expected {
+                    self.check_marker(e, marker, mode, *j)?;
+                    if let Some((domain, _)) = annotation
+                        && !self.unify(&domain, a)
+                    {
                         return Err(self.error(
                             e,
                             format!("Type mismatch: expected parameter {a}, found {domain}"),
                         ));
                     }
-                    Some(self.subst(b, *j, &var))
+                    if self.dictionaries.binders.contains_key(j) {
+                        self.dictionaries.binders.insert(id, binder(e, name));
+                        self.dictionaries.local(id);
+                    }
+                    (mode.clone(), *a.clone(), Some(self.subst(b, *j, &var)))
+                } else if let Some((domain, sort)) = annotation {
+                    let mode = self.binder_mode(e, marker, id, name, &domain, &sort)?;
+                    (mode, domain, None)
+                } else if *marker == Mode::Explicit {
+                    (Mode::Explicit, self.meta(), None)
                 } else {
-                    None
+                    return Err(self.error(
+                        e,
+                        "hidden lambda needs a parameter annotation or an expected function type",
+                    ));
                 };
-                self.bind(name, domain.clone(), var, binder(e, name), false);
+                self.bind(
+                    name,
+                    domain.clone(),
+                    var.clone(),
+                    binder(e, name),
+                    mode == Mode::Evidence,
+                );
+                if let LambdaBinder::Record(fields) = param {
+                    self.bind_fields(&var, &domain, fields)?;
+                }
                 let (value, ty) = self.judge(body, target.as_ref())?;
                 (
-                    Lam(id, name.clone(), Box::new(value)),
-                    Pi(
-                        Mode::Explicit,
-                        id,
-                        name.clone(),
-                        Box::new(domain),
-                        Box::new(ty),
-                    ),
+                    Lam(id, name.into(), Box::new(value)),
+                    Pi(mode, id, name.into(), Box::new(domain), Box::new(ty)),
                 )
             }
             E::Match(arms) => return self.matching(e, arms, expected),
-            E::Selection(_) => return Err(self.error(e, "no automatic parameter at this position")),
+            E::Selection(..) => return Err(self.error(e, "unexpected hidden argument")),
             E::Block(fields, last) => {
                 self.dictionaries.depth += 1;
                 let result = self.block(fields, last, expected);
@@ -568,6 +622,7 @@ impl Checker {
             operation = self.instantiate(f.app(value), result, &mut call)?;
         }
         self.discharge(&call, e)?;
+        self.infer_indexed_result(&operation.1, &call.indexed)?;
         Ok(operation)
     }
     fn insert_arguments(
@@ -591,31 +646,31 @@ impl Checker {
         };
         let mut ty = expose_hidden(self, ty);
         while let Pi(mode @ (Mode::Implicit | Mode::Evidence), i, _, a, b) = ty {
-            let arg = if mode == Mode::Implicit && !self.dictionaries.binders.contains_key(&i) {
+            // A specialization such as `first @{Nat}` can be bound and
+            // reused polymorphically. An ordinary argument or expected
+            // monomorphic type resumes insertion instead.
+            let mut specialized = false;
+            let arg = if let [arg, rest @ ..] = call.rest
+                && let E::Selection(marker, value) = &arg.kind
+            {
+                self.check_marker(arg, marker, &mode, i)?;
+                specialized = rest.is_empty() && call.preserve_tail;
+                call.rest = rest;
+                if *marker == Mode::Evidence && self.is_evidence(value) {
+                    self.evidence_argument(&a, call)
+                } else {
+                    self.check(value, &a)?
+                }
+            } else if self.source_mode(&mode, i) == Mode::Implicit {
                 self.implicit(&a)
             } else {
-                // Omission and ?{evidence} share the enclosing call's inference
-                // context. Never try later parameters after a type mismatch.
-                let supplied = match call.rest {
-                    [
-                        Expr {
-                            kind: E::Selection(value),
-                            ..
-                        },
-                        rest @ ..,
-                    ] => {
-                        call.rest = rest;
-                        Some(value)
-                    }
-                    _ => None,
-                };
-                match supplied {
-                    Some(value) if !self.is_evidence(value) => self.check(value, &a)?,
-                    _ => self.evidence_argument(&a, call),
-                }
+                self.evidence_argument(&a, call)
             };
             ty = expose_hidden(self, self.subst(&b, i, &arg));
             emit(arg);
+            if specialized {
+                break;
+            }
         }
         Ok(ty)
     }
@@ -667,6 +722,7 @@ impl Checker {
         let (f, args) = spine(e);
         let mut call = Arguments {
             rest: &args,
+            preserve_tail: expected.is_none(),
             span: f.span.clone(),
             ..Default::default()
         };
@@ -732,7 +788,7 @@ impl Checker {
                 }
                 self.instantiate(binding.value, binding.ty, &mut call)?
             }
-            E::Match(_) | E::Lambda(_, None, _) if !args.is_empty() => {
+            E::Match(_) | E::Lambda(Mode::Explicit, _, None, _) if !args.is_empty() => {
                 let (v, domain) = self.judge(args[0], None)?;
                 let range = if args.len() == 1 {
                     expected.cloned().unwrap_or_else(|| self.meta())
@@ -744,7 +800,10 @@ impl Checker {
                 call.rest = &args[1..];
                 (fun.app(v), range)
             }
-            _ => self.judge(f, None)?,
+            _ => {
+                let (v, ty) = self.judge(f, None)?;
+                self.instantiate(v, ty, &mut call)?
+            }
         };
         self.apply_arguments(e, expected, function, call)
     }
@@ -758,8 +817,13 @@ impl Checker {
     ) -> Result<Judgment> {
         let mut plan = vec![];
         while let [arg, rest @ ..] = call.rest {
-            if matches!(arg.kind, E::Selection(_)) {
-                return Err(self.error(arg, "no automatic parameter at this position"));
+            if let E::Selection(marker, _) = &arg.kind {
+                let msg = if *marker == Mode::Implicit {
+                    "no implicit parameter at this position"
+                } else {
+                    "no automatic parameter at this position"
+                };
+                return Err(self.error(arg, msg));
             }
             call.rest = rest;
             let mut fun = self.expose_function(ty);
@@ -767,6 +831,7 @@ impl Checker {
                 // A previous argument may itself determine a function-valued
                 // result (e.g. a fold followed by another application).
                 head = self.finish_arguments(head, &mut plan)?;
+                self.infer_indexed_result(&fun, &call.indexed)?;
                 fun = self.expose_function(fun);
             }
             if !matches!(fun, Pi(..)) {
@@ -809,6 +874,7 @@ impl Checker {
             self.guide_result(&self.zonk(&ty), &self.zonk(want));
         }
         let value = self.finish_arguments(head, &mut plan)?;
+        self.infer_indexed_result(&ty, &call.indexed)?;
         if let Some(want) = expected
             && !renders_store(&ty, want)
             && !self.unify(&ty, want)
@@ -927,7 +993,8 @@ impl Checker {
         Ok(match (n, args) {
             ("Sigma", [a, p]) => {
                 let (a, domain) = self.pair_sort(a)?;
-                let E::Lambda(name, hint, body) = &p.kind else {
+                let E::Lambda(Mode::Explicit, LambdaBinder::Name(name), hint, body) = &p.kind
+                else {
                     return Err(self.error(p, "Sigma needs a type family lambda"));
                 };
                 if let Some(t) = hint {

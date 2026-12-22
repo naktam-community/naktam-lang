@@ -2,8 +2,8 @@
 Sigma : (a : Domain) -> (a -> Range) -> Type
 Sigma ::= a => p => { Pair : (x : a) -> p x -> Sigma a p; }
 
-fst : {a : Domain} -> {p : a -> Range} -> Sigma a p -> a
+fst : @{a : Domain} -> @{p : a -> Range} -> Sigma a p -> a
 fst = \{ Pair x _ => x; }
 
-snd : {a : Domain} -> {p : a -> Range} -> (z : Sigma a p) -> p (fst z)
+snd : @{a : Domain} -> @{p : a -> Range} -> (z : Sigma a p) -> p (fst z)
 snd = \{ Pair _ y => y; }

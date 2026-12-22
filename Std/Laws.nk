@@ -3,39 +3,39 @@
 
 -- Pointwise statements: no assumption of function extensionality.
 MapIdentity : (f : Type -> Type) -> ?{F.Functor f} -> Prop
-MapIdentity = f => {a : Type} -> (x : f a) -> F.map Fn.id x === x
+MapIdentity = f => @{a : Type} -> (x : f a) -> F.map Fn.id x === x
 
 MapComposition : (f : Type -> Type) -> ?{F.Functor f} -> Prop
-MapComposition = f => {a : Type} -> {b : Type} -> {c : Type}
+MapComposition = f => @{a : Type} -> @{b : Type} -> @{c : Type}
   -> (g : b -> c) -> (h : a -> b) -> (x : f a)
   -> F.map (Fn.compose g h) x === F.map g (F.map h x)
 
 ApplyIdentity : (f : Type -> Type) -> ?{A.Applicative f} -> Prop
-ApplyIdentity = f => {a : Type} -> (x : f a) -> A.apply (A.pure Fn.id) x === x
+ApplyIdentity = f => @{a : Type} -> (x : f a) -> A.apply (A.pure Fn.id) x === x
 
 FoldMapList : (t : Type -> Type) -> ?{D.Foldable t} -> Prop
-FoldMapList = t => {a : Type} -> (xs : t a) -> D.foldMap (x => [x]) xs === D.toList xs
+FoldMapList = t => @{a : Type} -> (xs : t a) -> D.foldMap (x => [x]) xs === D.toList xs
 
 TraverseIdentity : (t : Type -> Type) -> ?{T.Traversable t I.Identity} -> Prop
-TraverseIdentity = t => {a : Type} -> (x : t a) -> T.traverse I.Id x === I.Id x
+TraverseIdentity = t => @{a : Type} -> (x : t a) -> T.traverse I.Id x === I.Id x
 
-maybeIdentity : {a : Type} -> (x : Maybe a) -> F.map Fn.id x === x
+maybeIdentity : @{a : Type} -> (x : Maybe a) -> F.map Fn.id x === x
 maybeIdentity = \{ Nothing => Refl; Just x => Refl; }
 
-maybeComposition : {a : Type} -> {b : Type} -> {c : Type}
+maybeComposition : @{a : Type} -> @{b : Type} -> @{c : Type}
                  -> (g : b -> c) -> (h : a -> b) -> (x : Maybe a)
                  -> F.map (Fn.compose g h) x === F.map g (F.map h x)
 maybeComposition = g => h => \{ Nothing => Refl; Just x => Refl; }
 
-maybeHomomorphism : {a : Type} -> {b : Type} -> (g : a -> b) -> (x : a)
+maybeHomomorphism : @{a : Type} -> @{b : Type} -> (g : a -> b) -> (x : a)
                   -> A.apply (Just g) (Just x) === Just (g x)
 maybeHomomorphism = g => x => Refl
 
-maybeInterchange : {a : Type} -> {b : Type} -> (g : Maybe (a -> b)) -> (x : a)
+maybeInterchange : @{a : Type} -> @{b : Type} -> (g : Maybe (a -> b)) -> (x : a)
                  -> A.apply g (Just x) === A.apply (Just ((f : a -> b) => f x)) g
 maybeInterchange = \{ Nothing => x => Refl; Just f => x => Refl; }
 
-maybeApplyComposition : {a : Type} -> {b : Type} -> {c : Type}
+maybeApplyComposition : @{a : Type} -> @{b : Type} -> @{c : Type}
                       -> (u : Maybe (b -> c)) -> (v : Maybe (a -> b)) -> (w : Maybe a)
                       -> A.apply (A.lift2 Fn.compose u v) w === A.apply u (A.apply v w)
 maybeApplyComposition = \{
@@ -46,27 +46,27 @@ maybeApplyComposition = \{
   };
 }
 
-maybeFold : {a : Type} -> (xs : Maybe a) -> D.foldMap (x => [x]) xs === D.toList xs
+maybeFold : @{a : Type} -> (xs : Maybe a) -> D.foldMap (x => [x]) xs === D.toList xs
 maybeFold = \{ Nothing => Refl; Just x => Refl; }
 
-listFold : {a : Type} -> (xs : List a) -> D.foldMap (x => [x]) xs === D.toList xs
+listFold : @{a : Type} -> (xs : List a) -> D.foldMap (x => [x]) xs === D.toList xs
 listFold = xs => Refl
 
-maybeTraverse : {a : Type} -> (x : Maybe a) -> T.traverse I.Id x === I.Id x
+maybeTraverse : @{a : Type} -> (x : Maybe a) -> T.traverse I.Id x === I.Id x
 maybeTraverse = \{ Nothing => Refl; Just x => Refl; }
 
 -- A traversal with Identity has the same shape as its input.
-walk : {a : Type} -> List a -> I.Identity (List a)
+walk : @{a : Type} -> List a -> I.Identity (List a)
 walk = xs => T.traverse I.Id xs
 
-step : {a : Type} -> a -> I.Identity (List a) -> I.Identity (List a)
+step : @{a : Type} -> a -> I.Identity (List a) -> I.Identity (List a)
 step = x => xs => I.Id (listCons x (I.run xs))
 
-stepEq : {a : Type} -> (x : a) -> (xs : List a) -> (walk xs === I.Id xs)
+stepEq : @{a : Type} -> (x : a) -> (xs : List a) -> (walk xs === I.Id xs)
       -> walk (listCons x xs) === I.Id (listCons x xs)
 stepEq = x => xs => eq => cong (step x) eq
 
-listTraverse : {a : Type} -> (xs : List a) -> walk xs === I.Id xs
+listTraverse : @{a : Type} -> (xs : List a) -> walk xs === I.Id xs
 listTraverse = \{
   ListNil => Refl;
   ListCons x xs => stepEq x xs (listTraverse xs);

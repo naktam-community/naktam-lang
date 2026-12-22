@@ -3,22 +3,22 @@
 
 Either ::= e => a => { Left : e -> Either e a; Right : a -> Either e a; }
 
-either : {e : Type} -> {a : Type} -> {b : Type} -> (e -> b) -> (a -> b) -> Either e a -> b
+either : @{e : Type} -> @{a : Type} -> @{b : Type} -> (e -> b) -> (a -> b) -> Either e a -> b
 either = f => g => \{ Left x => f x; Right y => g y; }
 
-toMaybe : {e : Type} -> {a : Type} -> Either e a -> Maybe a
+toMaybe : @{e : Type} -> @{a : Type} -> Either e a -> Maybe a
 toMaybe = either (x => Nothing) Just
 
-fromMaybe : {e : Type} -> {a : Type} -> e -> Maybe a -> Either e a
+fromMaybe : @{e : Type} -> @{a : Type} -> e -> Maybe a -> Either e a
 fromMaybe = err => M.maybe (Left err) Right
 
-lefts : {e : Type} -> {a : Type} -> List (Either e a) -> List e
+lefts : @{e : Type} -> @{a : Type} -> List (Either e a) -> List e
 lefts = M.mapMaybe (either Just (x => Nothing))
 
-rights : {e : Type} -> {a : Type} -> List (Either e a) -> List a
+rights : @{e : Type} -> @{a : Type} -> List (Either e a) -> List a
 rights = M.mapMaybe toMaybe
 
-swap : {e : Type} -> {a : Type} -> Either e a -> Either a e
+swap : @{e : Type} -> @{a : Type} -> Either e a -> Either a e
 swap = either Right Left
 
 eitherBifunctor : B.Bifunctor Either
@@ -26,18 +26,18 @@ eitherBifunctor = a => b => c => d => {
   bimap = f => g => \{ Left x => Left (f x); Right y => Right (g y); },
 }
 
-eitherMonad : {e : Type} -> Monad (Either e)
+eitherMonad : @{e : Type} -> Monad (Either e)
 eitherMonad = a => b => {
   pure = Right,
   bind = \{ Left err => k => Left err; Right x => k => k x; },
 }
 
-eitherFoldable : {e : Type} -> D.Foldable (Either e)
+eitherFoldable : @{e : Type} -> D.Foldable (Either e)
 eitherFoldable = a => b => {
   foldRight = step => initial => \{ Left err => initial; Right x => step x initial; },
 }
 
-eitherTraversable : {e : Type} -> {f : Type -> Type} -> ?{A.Applicative f} -> T.Traversable (Either e) f
+eitherTraversable : @{e : Type} -> @{f : Type -> Type} -> ?{A.Applicative f} -> T.Traversable (Either e) f
 eitherTraversable = a => b => {
   traverse = g => \{ Left err => A.pure (Left err); Right x => A.map Right (g x); },
 }

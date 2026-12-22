@@ -1,28 +1,28 @@
 !{ M = "Std/Monad.nk", X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Composition is independent of recipe shape and of when values become known.
-pure : {a : Type} -> a -> Build a
-pure = M.pure ?{buildMonad}
+pure : @{a : Type} -> a -> Build a
+pure = M.pure @{Build} ?{buildMonad}
 
-bind : {a : Type} -> {b : Type} -> Build a -> (a -> Build b) -> Build b
-bind = M.bind ?{buildMonad}
+bind : @{a : Type} -> @{b : Type} -> Build a -> (a -> Build b) -> Build b
+bind = M.bind @{Build} ?{buildMonad}
 
-map : {a : Type} -> {b : Type} -> (a -> b) -> Build a -> Build b
+map : @{a : Type} -> @{b : Type} -> (a -> b) -> Build a -> Build b
 map = M.map
 
-apply : {a : Type} -> {b : Type} -> Build (a -> b) -> Build a -> Build b
+apply : @{a : Type} -> @{b : Type} -> Build (a -> b) -> Build a -> Build b
 apply = M.apply
 
-then : {a : Type} -> {b : Type} -> Build a -> Build b -> Build b
+then : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build b
 then = M.then
 
-both : {a : Type} -> {b : Type} -> Build a -> Build b -> Build { first : a, second : b }
+both : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
 both = independent
 
-traverse : {a : Type} -> {b : Type} -> (a -> Build b) -> List a -> Build (List b)
+traverse : @{a : Type} -> @{b : Type} -> (a -> Build b) -> List a -> Build (List b)
 traverse = M.traverse
 
-sequence : {a : Type} -> List (Build a) -> Build (List a)
+sequence : @{a : Type} -> List (Build a) -> Build (List a)
 sequence = M.sequence
 
 -- Raw files have explicit interfaces. Typed data additionally validates
@@ -30,10 +30,10 @@ sequence = M.sequence
 storeBytes : Build (List Nat) -> Build (Ref (List Nat))
 storeBytes = m => bind (persistBytes m) (s => pure (DataRef s Just))
 
-reference : {a : Type} -> C.Codec a -> Store -> Ref a
+reference : @{a : Type} -> C.Codec a -> Store -> Ref a
 reference = codec => source => DataRef source (C.decode codec)
 
-storeWith : {a : Type} -> C.Codec a -> Build a -> Build (Ref a)
+storeWith : @{a : Type} -> C.Codec a -> Build a -> Build (Ref a)
 storeWith = codec => m => bind (persistBytes (map (C.encode codec) m)) (s => pure (reference codec s))
 
 -- Build specs are ordinary records until passed to package.
@@ -49,10 +49,10 @@ rename = name => r => override r { name = name }
 appendArgs : List Text -> Recipe -> Recipe
 appendArgs = args => r => override r { args = List.append r.args args }
 
-withEnv : {s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
+withEnv : @{s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
 withEnv = env => r => merge r { env = env }
 
-withOutputs : {s : Schema} -> ?{Missing s "outputs"} -> List Text -> Record s
+withOutputs : @{s : Schema} -> ?{Missing s "outputs"} -> List Text -> Record s
             -> Record (extend "outputs" (List Text) s)
 withOutputs = names => r => insert "outputs" names r
 
@@ -68,48 +68,48 @@ executable = Path.artifact
 directory : ArtifactSpec (Path.Path Path.Store Path.Directory)
 directory = Path.artifact
 
-provided : {a : Type} -> ArtifactSpec a -> Store -> Ref a
+provided : @{a : Type} -> ArtifactSpec a -> Store -> Ref a
 provided = view => source => ProvidedRef source view
 
-select : {a : Type} -> ArtifactSpec a -> Drv -> Text -> Ref a
+select : @{a : Type} -> ArtifactSpec a -> Drv -> Text -> Ref a
 select = view => d => key => provided view (output d key)
 
-publish : {a : Type} -> ArtifactSpec a -> Build Drv -> Build (Ref a)
+publish : @{a : Type} -> ArtifactSpec a -> Build Drv -> Build (Ref a)
 publish = view => job => map (d => ProductRef d view) job
 
 -- Export whole producers for independently published defaults. Keep a
 -- named selection or externally supplied store as the original Store.
-exportRef : {a : Type} -> Text -> Ref a -> ObjectEntry
+exportRef : @{a : Type} -> Text -> Ref a -> ObjectEntry
 exportRef = name => r => (\{
   ProductRef d _ => ExportDrv name d;
   _ => ExportStore name (refStore r);
 }) r
 
-forEach : {a : Type} -> {b : Type} -> (a -> Build b) -> List a -> Build S.Unit
+forEach : @{a : Type} -> @{b : Type} -> (a -> Build b) -> List a -> Build S.Unit
 forEach = M.forEach
 
-withBindings : {caps : Perm.Effects} -> S.Environment caps -> List Process.Binding -> S.Environment caps
+withBindings : @{caps : Perm.Effects} -> S.Environment caps -> List Process.Binding -> S.Environment caps
 withBindings = env => vars => S.withBindings env (Process.bindings vars)
 
-constructOutputs : {caps : Perm.Effects} -> {a : Type} -> S.Environment caps -> Text -> List Text
+constructOutputs : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> List Text
                  -> (S.Workspace caps -> Build a) -> Build Drv
 constructOutputs = env => name => keys => body => S.publish env name keys "outputs" (w => then (body w) (pure []))
 
-construct : {caps : Perm.Effects} -> {a : Type} -> S.Environment caps -> Text -> (S.Workspace caps -> Build a) -> Build Drv
+construct : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> (S.Workspace caps -> Build a) -> Build Drv
 construct = env => name => constructOutputs env name ["out"]
 
-workspace : {caps : Perm.Effects} -> {a : Type} -> S.Environment caps -> Text -> (kind : Path.Kind)
+workspace : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> (kind : Path.Kind)
           -> (S.Workspace caps -> Build a) -> Build (Ref (Path.Path Path.Store kind))
 workspace = env => name => kind => body => {
   check = (\{ Path.File => "file"; Path.Executable => "executable"; Path.Directory => "directory"; }) kind;
   publish Path.artifact (S.publish env name ["out"] check (w => then (body w) (pure [])))
 }
 
-workspaceBytes : {caps : Perm.Effects} -> S.Environment caps -> Text -> (S.Workspace caps -> Build X.Bytes) -> Build (Ref X.Bytes)
+workspaceBytes : @{caps : Perm.Effects} -> S.Environment caps -> Text -> (S.Workspace caps -> Build X.Bytes) -> Build (Ref X.Bytes)
 workspaceBytes = env => name => body => map (d => DataRef (output d "out") X.fromOctets)
   (S.publish env name ["out"] "bytes" (w => map X.toOctets (body w)))
 
-destination : {kind : Path.Kind} -> Path.Path Path.Output kind -> Text
+destination : @{kind : Path.Kind} -> Path.Path Path.Output kind -> Text
 destination = S.destination
 
 -- Direct execution: the program receives $out in its environment.
@@ -126,7 +126,7 @@ fetchurl = name => url => sha256 => package {
   env = { url = url }, sha256 = sha256,
 }
 
-runCommand : {keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Drv
+runCommand : @{keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Drv
 runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
 
 {

@@ -19,6 +19,6 @@ positive : Nat -> Checked Nat
 positive = \{ NatZero => Invalid 1; NatSucc n => Valid (NatSucc n); }
 
 total : List Nat -> Checked Nat
-total = xs => F.map (D.fold ?{M.sum}) (T.traverse positive xs)
+total = xs => F.map (D.fold @{Nat} ?{M.sum}) (T.traverse positive xs)
 
 main = [total [2, 3, 5], total [0, 3, 0], total []]

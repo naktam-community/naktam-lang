@@ -383,11 +383,11 @@ mod tests {
         let lib = ws.put(
             &mut db,
             "Lib.nk".into(),
-            r"id : {id : Type} -> id -> id
+            r"id : @{id : Type} -> id -> id
 id = (x : id) => x
-pick : Bool -> {id : Type} -> id -> id
+pick : Bool -> @{id : Type} -> id -> id
 pick = \{ True => (x : id) => x; False => (y : id) => y; }
-answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }
+answer = { f : @{id : Type} -> id -> id = (x : id) => x; f 42 }
 { id = id, pick = pick, answer = answer }"
                 .into(),
             vec![],

@@ -5,13 +5,13 @@
 Command : Path.Root -> Type
 Command = root => { executable : Path.Path root Path.Executable, args : List Text }
 
-command : {root : Path.Root} -> Path.Path root Path.Executable -> List Text -> Command root
+command : @{root : Path.Root} -> Path.Path root Path.Executable -> List Text -> Command root
 command = executable => args => { executable = executable, args = args }
 
-append : {root : Path.Root} -> Command root -> List Text -> Command root
+append : @{root : Path.Root} -> Command root -> List Text -> Command root
 append = cmd => args => override cmd { args = L.append cmd.args args }
 
-argv : {root : Path.Root} -> Command root -> List Text
+argv : @{root : Path.Root} -> Command root -> List Text
 argv = cmd => listCons (Path.render cmd.executable) cmd.args
 
 Binding ::= { Set : Text -> Text -> Binding; }
@@ -19,11 +19,11 @@ Binding ::= { Set : Text -> Text -> Binding; }
 bindings : List Binding -> List Text
 bindings = L.map (\{ Set key value => "${key}=${value}"; })
 
-execute : {caps : Perm.Effects} -> S.Workspace caps -> ?{caps.process === True} -> {root : Path.Root}
+execute : @{caps : Perm.Effects} -> S.Workspace caps -> ?{caps.process === True} -> @{root : Path.Root}
         -> Command root -> List Binding -> Build S.Unit
 execute = w => cmd => vars => S.run w cmd.executable cmd.args (bindings vars)
 
-capture : {caps : Perm.Effects} -> S.Workspace caps -> ?{caps.process === True} -> {root : Path.Root}
+capture : @{caps : Perm.Effects} -> S.Workspace caps -> ?{caps.process === True} -> @{root : Path.Root}
         -> Command root -> List Binding -> Build X.Bytes
 capture = w => cmd => vars => S.capture w cmd.executable cmd.args (bindings vars)
 

@@ -21,13 +21,13 @@ Fragment = a => { next : Text, result : a, code : List M.Statement, args : List 
 IO : Effects -> Type -> Type
 IO ::= caps => a => { Stage : (Text -> Fragment a) -> IO caps a; }
 
-emit : {caps : Effects} -> {a : Type} -> IO caps a -> Text -> Fragment a
+emit : @{caps : Effects} -> @{a : Type} -> IO caps a -> Text -> Fragment a
 emit = \{ Stage f => f; }
 
-pure : (caps : Effects) -> {a : Type} -> a -> IO caps a
+pure : (caps : Effects) -> @{a : Type} -> a -> IO caps a
 pure = caps => x => Stage (v => { next = v, result = x, code = [], args = [] })
 
-compose : {left : Effects} -> {a : Type} -> {right : Effects} -> {b : Type}
+compose : @{left : Effects} -> @{a : Type} -> @{right : Effects} -> @{b : Type}
         -> IO left a -> (a -> IO right b) -> Text -> Fragment b
 compose = first => k => v => {
   x = emit first v;
@@ -35,20 +35,20 @@ compose = first => k => v => {
   { next = y.next, result = y.result, code = L.append x.code y.code, args = L.append x.args y.args }
 }
 
-weaken : (into : Effects) -> {caps : Effects} -> {a : Type} -> IO caps a
+weaken : (into : Effects) -> @{caps : Effects} -> @{a : Type} -> IO caps a
        -> ?{join caps into === into} -> IO into a
 weaken = into => job => Stage (emit job)
 
-stage : (caps : Effects) -> {a : Type} -> (Text -> Fragment a) -> IO caps a
+stage : (caps : Effects) -> @{a : Type} -> (Text -> Fragment a) -> IO caps a
 stage = caps => f => Stage f
 
 -- Sequence different budgets without requiring a caller to choose a common
 -- scope. The continuation still only sees its own declared permissions.
-bindWith : {left : Effects} -> {a : Type} -> {right : Effects} -> {b : Type}
+bindWith : @{left : Effects} -> @{a : Type} -> @{right : Effects} -> @{b : Type}
          -> IO left a -> (a -> IO right b) -> IO (join left right) b
 bindWith = first => k => stage (join left right) (compose first k)
 
-bind : {caps : Effects} -> {a : Type} -> {b : Type} -> IO caps a -> (a -> IO caps b) -> IO caps b
+bind : @{caps : Effects} -> @{a : Type} -> @{b : Type} -> IO caps a -> (a -> IO caps b) -> IO caps b
 bind = first => k => Stage (compose first k)
 
 -- Keep arguments (including paths with store context) separate from code.
@@ -103,7 +103,7 @@ directory = caps => src => dest => exclude => statement caps Dir.install [P.rend
 binding : Binding -> List Text
 binding = \{ Cmd.Set key val => [key, val]; }
 
-execute : (caps : Effects) -> ?{caps.process === True} -> {root : P.Root}
+execute : (caps : Effects) -> ?{caps.process === True} -> @{root : P.Root}
         -> Cmd.Command root -> List Binding -> IO caps Unit
 execute = caps => cmd => env => {
   exe = P.resolve (B.destination P.output) cmd.executable;
@@ -133,7 +133,7 @@ schedule : (caps : Effects) -> ?{caps.parallel === True} -> Task.Plan (IO caps U
 schedule = caps => steps => serial caps (Task.interpret (job => [job]) (x => xs => [parallel caps x xs]) steps)
 
 routines = L.concat [Mem.functions, BytesOps.routines, Proc.routines, F.routines, Dir.routines]
-compile : {caps : Effects} -> IO caps Unit -> M.Program
+compile : @{caps : Effects} -> IO caps Unit -> M.Program
 compile = program => {
   plan = emit program "v";
   M.compile routines plan.args (listCons (M.set "limit" (M.call "cores" [])) plan.code)

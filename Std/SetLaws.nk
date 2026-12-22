@@ -2,35 +2,35 @@
    P = "Std/Permutation.nk", R = "Std/Relation.nk" }
 
 -- Equality of membership is an equivalence, even without decidable equality.
-refl : {a : Type} -> (s : S.Set a) -> S.Same s s
+refl : @{a : Type} -> (s : S.Set a) -> S.Same s s
 refl = s => z => p => k => k (h => h) (h => h)
 
-symmetric : {a : Type} -> (s : S.Set a) -> (t : S.Set a) -> S.Same s t -> S.Same t s
+symmetric : @{a : Type} -> (s : S.Set a) -> (t : S.Set a) -> S.Same s t -> S.Same t s
 symmetric = s => t => h => z => p => k => h z p (f => g => k g f)
 
-transitive : {a : Type} -> (s : S.Set a) -> (t : S.Set a) -> (u : S.Set a)
+transitive : @{a : Type} -> (s : S.Set a) -> (t : S.Set a) -> (u : S.Set a)
           -> S.Same s t -> S.Same t u -> S.Same s u
 transitive = s => t => u => st => tu => z => p => k => st z p (f => g => tu z p (i => j =>
   k (h => i (f h)) (h => g (j h))))
 
-equivalence : {a : Type} -> R.Equivalence ((s : S.Set a) => S.Same s)
+equivalence : @{a : Type} -> R.Equivalence ((s : S.Set a) => S.Same s)
 equivalence = p => k => k (q => pair => pair refl transitive) symmetric
 
 -- Changing either enumeration does not change the union's members.
-unionCongruence : {a : Type} -> ?{d : D.DecEq a} -> (s : S.Set a) -> (t : S.Set a)
+unionCongruence : @{a : Type} -> ?{d : D.DecEq a} -> (s : S.Set a) -> (t : S.Set a)
                -> (u : S.Set a) -> (v : S.Set a) -> S.Same s u -> S.Same t v
                -> S.Same (S.union s t) (S.union u v)
 unionCongruence = s => t => u => v => su => tv => z => p => k =>
-  S.elemUnion ?{d} z s t p (split => join => S.elemUnion ?{d} z u v p (unpack => build =>
+  S.elemUnion @{a} ?{d} z s t p (split => join => S.elemUnion @{a} ?{d} z u v p (unpack => build =>
     su z p (f => g => tv z p (i => j => k
       (h => build (q => l => r => split h q (x => l (f x)) (y => r (i y))))
       (h => join (q => l => r => unpack h q (x => l (g x)) (y => r (j y))))))))
 
 -- Convert both sides using elemFromList; no assumption about list order.
-fromListPermutation : {a : Type} -> ?{d : D.DecEq a} -> (xs : List a) -> (ys : List a)
+fromListPermutation : @{a : Type} -> ?{d : D.DecEq a} -> (xs : List a) -> (ys : List a)
                    -> P.Permutation xs ys -> S.Same (S.fromList xs) (S.fromList ys)
 fromListPermutation = xs => ys => perm => z => p => k =>
-  S.elemFromList ?{d} z xs p (f => g => S.elemFromList ?{d} z ys p (i => j => k
+  S.elemFromList @{a} ?{d} z xs p (f => g => S.elemFromList @{a} ?{d} z ys p (i => j => k
     (h => j (P.included xs ys perm z (f h)))
     (h => g (P.included ys xs (P.inverse xs ys perm) z (i h)))))
 

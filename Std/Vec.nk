@@ -3,45 +3,45 @@
 Vec : Type -> Nat -> Type
 Vec ::= a => {
   Nil : Vec a 0;
-  Cons : {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+  Cons : @{n : Nat} -> a -> Vec a n -> Vec a (n + 1);
 }
 
-singleton : {a : Type} -> a -> Vec a 1
+singleton : @{a : Type} -> a -> Vec a 1
 singleton = x => Cons x Nil
 
-length : {a : Type} -> {n : Nat} -> Vec a n -> Nat
+length : @{a : Type} -> @{n : Nat} -> Vec a n -> Nat
 length = xs => n
 
 -- The length index rules out Nil; neither operation needs a fallback.
-head : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> a
+head : @{a : Type} -> @{n : Nat} -> Vec a (n + 1) -> a
 head = \{ Cons x xs => x; }
 
-tail : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> Vec a n
+tail : @{a : Type} -> @{n : Nat} -> Vec a (n + 1) -> Vec a n
 tail = \{ Cons x xs => xs; }
 
-map : {a : Type} -> {b : Type} -> {n : Nat} -> (a -> b) -> Vec a n -> Vec b n
+map : @{a : Type} -> @{b : Type} -> @{n : Nat} -> (a -> b) -> Vec a n -> Vec b n
 map = f => \{ Nil => Nil; Cons x xs => Cons (f x) (map f xs); }
 
-index : {a : Type} -> {n : Nat} -> F.Fin n -> Vec a n -> a
+index : @{a : Type} -> @{n : Nat} -> F.Fin n -> Vec a n -> a
 index = \{
   F.FZ => xs => head xs;
   F.FS i => xs => index i (tail xs);
 }
 
-replace : {a : Type} -> {n : Nat} -> F.Fin n -> a -> Vec a n -> Vec a n
+replace : @{a : Type} -> @{n : Nat} -> F.Fin n -> a -> Vec a n -> Vec a n
 replace = \{
   F.FZ => y => xs => Cons y (tail xs);
   F.FS i => y => xs => Cons (head xs) (replace i y (tail xs));
 }
 
-indexReplace : {a : Type} -> {n : Nat} -> (i : F.Fin n) -> (x : a) -> (xs : Vec a n)
+indexReplace : @{a : Type} -> @{n : Nat} -> (i : F.Fin n) -> (x : a) -> (xs : Vec a n)
             -> index i (replace i x xs) === x
 indexReplace = \{
   F.FZ => x => xs => Refl;
   F.FS i => x => xs => indexReplace i x (tail xs);
 }
 
-zipWith : {a : Type} -> {b : Type} -> {c : Type} -> {n : Nat}
+zipWith : @{a : Type} -> @{b : Type} -> @{c : Type} -> @{n : Nat}
        -> (a -> b -> c) -> Vec a n -> Vec b n -> Vec c n
 zipWith = f => \{
   Nil => ys => Nil;
@@ -49,13 +49,13 @@ zipWith = f => \{
 }
 
 -- Addition computes on its right argument, the length we recurse over.
-append : {a : Type} -> {n : Nat} -> {m : Nat} -> Vec a n -> Vec a m -> Vec a (m + n)
+append : @{a : Type} -> @{n : Nat} -> @{m : Nat} -> Vec a n -> Vec a m -> Vec a (m + n)
 append = \{ Nil => ys => ys; Cons x xs => ys => Cons x (append xs ys); }
 
-toList : {a : Type} -> {n : Nat} -> Vec a n -> List a
+toList : @{a : Type} -> @{n : Nat} -> Vec a n -> List a
 toList = xs => foldVec [] (x => rest => listCons x rest) xs
 
-reindex : {a : Type} -> {m : Nat} -> {n : Nat} -> (m === n) -> Vec a m -> Vec a n
+reindex : @{a : Type} -> @{m : Nat} -> @{n : Nat} -> (m === n) -> Vec a m -> Vec a n
 reindex = eq => xs => transport (Vec a) eq xs
 
 {

@@ -1,0 +1,242 @@
+!{ L = "Std/List.nk" }
+
+-- Experimental ordered rows. The payload type is a chain of labelled
+-- products, not a list of types. Neither label nor type is a value field.
+End ::= { Nil : End; }
+Cell : Text -> Type -> Type -> Type
+Cell ::= key => a => rest => { Cons : a -> rest -> Cell key a rest; }
+
+head : @{k : Text} -> @{a : Type} -> @{r : Type} -> Cell k a r -> a
+head = \{ Cons x _ => x; }
+
+tail : @{k : Text} -> @{a : Type} -> @{r : Type} -> Cell k a r -> r
+tail = \{ Cons _ xs => xs; }
+
+-- Unlike a proof in Prop, a path computes: it selects the projections to run.
+Path : Text -> Type -> Type -> Type
+Path ::= k => a => {
+  Here : @{r : Type} -> Path k a (Cell k a r);
+  There : @{j : Text} -> @{b : Type} -> @{r : Type}
+       -> Path k a r -> Path k a (Cell j b r);
+}
+
+read : @{k : Text} -> @{a : Type} -> @{r : Type} -> Path k a r -> r -> a
+read = \{
+  Here => xs => head xs;
+  There p => xs => read p (tail xs);
+}
+
+-- Keep Wrap private. The list used for freshness must track the labels
+-- in the payload, in the same order, including when we finish a builder.
+Row : List Text -> Type -> Type
+Row ::= keys => r => { Wrap : r -> Row keys r; }
+
+empty : Row [] End
+empty = Wrap Nil
+
+Fresh : Text -> List Text -> Prop
+Fresh = k => keys => L.any (j => k == j) keys === False
+
+insertField : @{keys : List Text} -> @{r : Type} -> @{a : Type}
+           -> (k : Text) -> ?{Fresh k keys} -> a -> Row keys r
+           -> Row (listCons k keys) (Cell k a r)
+insertField = k => x => \{ Wrap xs => Wrap (Cons x xs); }
+
+getAt : @{keys : List Text} -> @{r : Type} -> @{a : Type}
+   -> (k : Text) -> Path k a r -> Row keys r -> a
+getAt = k => p => \{ Wrap xs => read p xs; }
+
+-- A concrete row determines the path; an abstract row can pass one on.
+get : @{keys : List Text} -> @{r : Type} -> @{a : Type}
+   -> (k : Text) -> ?{p : Path k a r} -> Row keys r -> a
+get = k => getAt k p
+
+getNew : @{keys : List Text} -> @{r : Type} -> @{a : Type}
+      -> (k : Text) -> ?{Fresh k keys} -> (x : a) -> (xs : Row keys r)
+      -> getAt k Here (insertField k x xs) === x
+getNew = k => x => \{ Wrap xs => Refl; }
+
+getOld : @{keys : List Text} -> @{r : Type} -> @{a : Type} -> @{b : Type}
+      -> (k : Text) -> ?{Fresh k keys} -> (x : a)
+      -> (j : Text) -> (p : Path j b r) -> (xs : Row keys r)
+      -> getAt j (There p) (insertField k x xs) === getAt j p xs
+getOld = k => x => j => p => \{ Wrap xs => Refl; }
+
+-- Index a field by the whole row so callers can quantify over a single
+-- type, without naming its label list or payload. Only a typed path can
+-- supply this dictionary; clients cannot invent a getter or setter.
+Has : Text -> Type -> Type -> Type
+Has ::= k => a => {
+  Field : @{keys : List Text} -> @{r : Type} -> Path k a r -> Has k a (Row keys r);
+}
+
+-- Export this implementation explicitly so search can bridge from Path.
+byPath : @{k : Text} -> @{a : Type} -> @{keys : List Text} -> @{r : Type}
+      -> ?{p : Path k a r} -> Has k a (Row keys r)
+byPath = Field p
+
+viewWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> Has k a row -> row -> a
+viewWith = \{ Field p => getAt k p; }
+
+view : @{row : Type} -> @{a : Type} -> (k : Text) -> ?{d : Has k a row} -> row -> a
+view = k => viewWith d
+
+-- Rebuild only the prefix through the selected cell. Its type and the
+-- untouched suffix stay the same.
+replace : @{k : Text} -> @{a : Type} -> @{r : Type} -> Path k a r -> a -> r -> r
+replace = \{
+  Here => x => xs => Cons x (tail xs);
+  There p => x => xs => Cons (head xs) (replace p x (tail xs));
+}
+
+putWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> Has k a row -> a -> row -> row
+putWith = \{ Field p => x => \{ Wrap xs => Wrap (replace p x xs); }; }
+
+put : @{row : Type} -> @{a : Type} -> (k : Text) -> ?{d : Has k a row} -> a -> row -> row
+put = k => putWith d
+
+-- Prove each update law by induction on the path, then unpack the
+-- dictionary to lift it to an arbitrary row. Both operations use the
+-- same witness, including when the caller supplied it explicitly.
+readReplace : @{k : Text} -> @{a : Type} -> @{r : Type} -> (p : Path k a r)
+           -> (x : a) -> (xs : r) -> read p (replace p x xs) === x
+readReplace = \{
+  Here => x => xs => Refl;
+  There p => x => xs => readReplace p x (tail xs);
+}
+
+viewPutWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> (d : Has k a row)
+           -> (x : a) -> (xs : row) -> viewWith d (putWith d x xs) === x
+viewPutWith = \{ Field p => x => \{ Wrap xs => readReplace p x xs; }; }
+
+viewPut : @{row : Type} -> @{a : Type} -> (k : Text) -> ?{d : Has k a row}
+       -> (x : a) -> (xs : row) -> view k ?{d} (put k ?{d} x xs) === x
+viewPut = k => viewPutWith d
+
+replaceRead : @{k : Text} -> @{a : Type} -> @{r : Type} -> (p : Path k a r)
+           -> (xs : r) -> replace p (read p xs) xs === xs
+replaceRead = \{
+  Here => \{ Cons x xs => Refl; };
+  There p => \{ Cons x xs => cong (Cons x) (replaceRead p xs); };
+}
+
+putViewWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> (d : Has k a row)
+           -> (xs : row) -> putWith d (viewWith d xs) xs === xs
+putViewWith = \{ Field p => \{ Wrap xs => cong Wrap (replaceRead p xs); }; }
+
+putView : @{row : Type} -> @{a : Type} -> (k : Text) -> ?{d : Has k a row}
+       -> (xs : row) -> put k ?{d} (view k ?{d} xs) xs === xs
+putView = k => putViewWith d
+
+replaceTwice : @{k : Text} -> @{a : Type} -> @{r : Type} -> (p : Path k a r)
+            -> (x : a) -> (y : a) -> (xs : r) -> replace p y (replace p x xs) === replace p y xs
+replaceTwice = \{
+  Here => x => y => xs => Refl;
+  There p => x => y => xs => cong (Cons (head xs)) (replaceTwice p x y (tail xs));
+}
+
+putPutWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> (d : Has k a row)
+          -> (x : a) -> (y : a) -> (xs : row) -> putWith d y (putWith d x xs) === putWith d y xs
+putPutWith = \{ Field p => x => y => \{ Wrap xs => cong Wrap (replaceTwice p x y xs); }; }
+
+putPut : @{row : Type} -> @{a : Type} -> (k : Text) -> ?{d : Has k a row}
+      -> (x : a) -> (y : a) -> (xs : row) -> put k ?{d} y (put k ?{d} x xs) === put k ?{d} y xs
+putPut = k => putPutWith d
+
+-- For a shared layout, first build a dependent lookup function. Its type
+-- may depend on insertion order. Only the materialized cells escape finish.
+Choose : Type -> Type -> Bool -> Type
+Choose = a => b => \{ True => a; False => b; }
+
+select : @{a : Type} -> @{b : Type} -> a -> b -> (c : Bool) -> Choose a b c
+select = x => y => \{ True => x; False => y; }
+
+Extend : Text -> Type -> (Text -> Type) -> Text -> Type
+Extend = k => a => f => j => Choose a (f j) (k == j)
+
+Builder : List Text -> (Text -> Type) -> Type
+Builder ::= keys => f => { BuildRow : ((j : Text) -> f j) -> Builder keys f; }
+
+Blank : Text -> Type
+Blank = j => End
+
+start : Builder [] Blank
+start = BuildRow (j => Nil)
+
+add : @{keys : List Text} -> @{f : Text -> Type} -> @{a : Type}
+   -> (k : Text) -> ?{Fresh k keys} -> a -> Builder keys f
+   -> Builder (listCons k keys) (Extend k a f)
+add = k => x => \{ BuildRow g => BuildRow (j => select x (g j) (k == j)); }
+
+-- Applying f at each label, rather than keeping f as a Row parameter,
+-- makes different insertion orders reduce to the same product type.
+Cells : (Text -> Type) -> List Text -> Type
+Cells = f => \{ ListNil => End; ListCons k ks => Cell k (f k) (Cells f ks); }
+
+collect : (f : Text -> Type) -> ((j : Text) -> f j) -> (ks : List Text) -> Cells f ks
+collect = f => g => \{ ListNil => Nil; ListCons k ks => Cons (g k) (collect f g ks); }
+
+distinct : List Text -> Bool
+distinct = \{
+  ListNil => True;
+  ListCons k ks => (\{ True => False; False => distinct ks; }) (L.any (j => k == j) ks);
+}
+
+-- Neither direction of inclusion alone rules out repeated labels. The
+-- builder is already unique by Fresh; check the requested layout too.
+finish : @{ks : List Text} -> @{keys : List Text} -> @{f : Text -> Type}
+      -> ?{distinct ks === True} -> ?{Requires ks keys} -> ?{Requires keys ks}
+      -> Builder keys f -> Row ks (Cells f ks)
+finish = \{ BuildRow g => Wrap (collect f g ks); }
+
+-- Membership in a list of labels induces a typed path in the product.
+At : Text -> List Text -> Type
+At ::= k => {
+  First : @{ks : List Text} -> At k (ListCons k ks);
+  Next : @{j : Text} -> @{ks : List Text} -> At k ks -> At k (ListCons j ks);
+}
+
+path : @{k : Text} -> (f : Text -> Type) -> @{ks : List Text} -> At k ks -> Path k (f k) (Cells f ks)
+path = f => \{ First => Here; Next p => There (path f p); }
+
+collectAt : @{k : Text} -> (f : Text -> Type) -> (g : (j : Text) -> f j)
+         -> @{ks : List Text} -> (p : At k ks) -> read (path f p) (collect f g ks) === g k
+collectAt = f => g => \{ First => Refl; Next p => collectAt f g p; }
+
+lookup : @{keys : List Text} -> @{f : Text -> Type}
+      -> (k : Text) -> ?{At k keys} -> Builder keys f -> f k
+lookup = k => \{ BuildRow g => g k; }
+
+finishAt : @{keys : List Text} -> @{f : Text -> Type} -> (ks : List Text)
+        -> ?{distinct ks === True} -> ?{Requires ks keys} -> ?{Requires keys ks}
+        -> (k : Text) -> ?{At k keys} -> (p : At k ks) -> (b : Builder keys f)
+        -> getAt k (path f p) (finish @{ks} b) === lookup k b
+finishAt = ks => k => p => \{ BuildRow g => collectAt f g p; }
+
+-- Changing the Boolean index also changes the type of the selected value.
+-- At concrete keys the comparison and the transport both compute away.
+selected : @{a : Type} -> @{b : Type} -> (x : a) -> (y : b) -> (c : Bool) -> (d : Bool)
+        -> (h : c === d) -> transport (Choose a b) h (select x y c) === select x y d
+selected = x => y => c => d => h => rewrite
+  (z => (eq : c === z) -> transport (Choose a b) eq (select x y c) === select x y z) h (eq => Refl) h
+
+addNew : @{keys : List Text} -> @{f : Text -> Type} -> @{a : Type}
+      -> (k : Text) -> ?{Fresh k keys} -> ?{h : (k == k) === True} -> (x : a) -> (b : Builder keys f)
+      -> transport (Choose a (f k)) h (lookup k ?{First} (add k x b)) === x
+addNew = k => x => \{ BuildRow g => selected x (g k) (k == k) True h; }
+
+addOld : @{keys : List Text} -> @{f : Text -> Type} -> @{a : Type}
+      -> (k : Text) -> ?{Fresh k keys} -> (x : a) -> (j : Text) -> ?{member : At j keys}
+      -> ?{h : (k == j) === False} -> (b : Builder keys f)
+      -> transport (Choose a (f j)) h (lookup j ?{Next member} (add k x b)) === lookup j b
+addOld = k => x => j => \{ BuildRow g => selected x (g j) (k == j) False h; }
+
+{ Row = Row, End = End, Cell = Cell, Path = Path, Here = Here, There = There,
+  Fresh = Fresh, empty = empty, insert = insertField, get = get, getAt = getAt,
+  getNew = getNew, getOld = getOld,
+  Has = Has, byPath = byPath, view = view, put = put,
+  viewPut = viewPut, putView = putView, putPut = putPut,
+  Builder = Builder, Extend = Extend, start = start, add = add, lookup = lookup,
+  Cells = Cells, distinct = distinct, finish = finish,
+  At = At, First = First, Next = Next, path = path,
+  addNew = addNew, addOld = addOld, finishAt = finishAt }

@@ -1,12 +1,12 @@
 -- Keep the familiar interfaces. The general iterator only gets the folded
 -- child; the recursor also supplies its predecessor.
-foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
+foldNat : @{a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
 foldNat = base => step => recNat (n => a) base step
 
-foldList : {a : Type} -> {b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldList : @{a : Type} -> @{b : Type} -> (a -> b -> b) -> b -> List a -> b
 foldList = step => base => iterList base step
 
-listCons : {a : Type} -> a -> List a -> List a
+listCons : @{a : Type} -> a -> List a -> List a
 listCons = ListCons
 
 Packages : List Text -> Type
@@ -27,13 +27,13 @@ Ref : Type -> Type
 Ref ::= {
   -- Product readers describe an interface on the selected identity. They
   -- cannot observe bytes or obtain a store identity from plain text.
-  ProductRef : {a : Type} -> Drv -> (Store -> a) -> Ref a;
-  ProvidedRef : {a : Type} -> Store -> (Store -> a) -> Ref a;
+  ProductRef : @{a : Type} -> Drv -> (Store -> a) -> Ref a;
+  ProvidedRef : @{a : Type} -> Store -> (Store -> a) -> Ref a;
   TextRef : Store -> Ref Text;
-  DataRef : {a : Type} -> Store -> (List Nat -> Maybe a) -> Ref a;
+  DataRef : @{a : Type} -> Store -> (List Nat -> Maybe a) -> Ref a;
 }
 
-refStore : {a : Type} -> Ref a -> Store
+refStore : @{a : Type} -> Ref a -> Store
 refStore = \{
   TextRef s => s; DataRef s _ => s;
   ProductRef d _ => output d "out";
@@ -43,7 +43,7 @@ refStore = \{
 store : Build Text -> Build (Ref Text)
 store = m => bind (persistText m) (s => pure (TextRef s))
 
-load : {a : Type} -> Ref a -> Build a
+load : @{a : Type} -> Ref a -> Build a
 load = \{
   ProductRef d view => pure (view (output d "out"));
   ProvidedRef s view => pure (view s);

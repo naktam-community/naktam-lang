@@ -1,7 +1,7 @@
 Identity : Type -> Type
 Identity ::= a => { Id : a -> Identity a; }
 
-run : {a : Type} -> Identity a -> a
+run : @{a : Type} -> Identity a -> a
 run = \{ Id x => x; }
 
 identityMonad : Monad Identity

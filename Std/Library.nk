@@ -10,7 +10,7 @@ Objects ::= target => mode => {
   Inputs : C.Code target mode -> List (C.Code target mode) -> Objects target mode;
 }
 
-members : {target : T.Platform} -> {mode : C.Relocation}
+members : @{target : T.Platform} -> @{mode : C.Relocation}
         -> Objects target mode -> List (C.Code target mode)
 members = \{ Inputs first rest => listCons first rest; }
 
@@ -56,10 +56,10 @@ useArchive = kind => PickArchive
 useShared : (kind : Linkage) -> ?{hasShared kind === True} -> Selection kind
 useShared = kind => PickShared
 
-isShared : {kind : Linkage} -> Selection kind -> Bool
+isShared : @{kind : Linkage} -> Selection kind -> Bool
 isShared = \{ PickArchive => False; PickShared => True; }
 
-localLibrary : (target : T.Platform) -> {kind : Linkage} -> Layout -> Selection kind -> C.Library target
+localLibrary : (target : T.Platform) -> @{kind : Linkage} -> Layout -> Selection kind -> C.Library target
 localLibrary = target => names => {
   dir = P.dir P.output "lib";
   \{
@@ -70,27 +70,27 @@ localLibrary = target => names => {
 
 Plan : T.Platform -> Linkage -> Type
 Plan ::= {
-  Archive : {target : T.Platform} -> {mode : C.Relocation}
+  Archive : @{target : T.Platform} -> @{mode : C.Relocation}
           -> Archiver target -> Objects target mode -> Plan target Static;
-  Dynamic : {target : T.Platform} -> C.Compiler target -> SharedOptions
+  Dynamic : @{target : T.Platform} -> C.Compiler target -> SharedOptions
           -> Objects target C.PIC -> Plan target Shared;
   -- Some libraries require distinct visibility or definitions for each product.
-  Dependent : {target : T.Platform} -> C.Compiler target -> SharedOptions
+  Dependent : @{target : T.Platform} -> C.Compiler target -> SharedOptions
             -> Objects target C.PIC -> List (C.Library target) -> Plan target Shared;
-  Separate : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
+  Separate : @{target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
            -> Objects target C.Ordinary -> Objects target C.PIC -> Plan target Both;
-  Dual : {target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
+  Dual : @{target : T.Platform} -> Archiver target -> C.Compiler target -> SharedOptions
        -> Objects target C.PIC -> Plan target Both;
 }
 
-paths : {target : T.Platform} -> {mode : C.Relocation} -> Objects target mode -> List Text
+paths : @{target : T.Platform} -> @{mode : C.Relocation} -> Objects target mode -> List Text
 paths = objs => L.map (obj => P.render (C.objectPath obj)) (members objs)
 
-compile : {target : T.Platform} -> {mode : C.Relocation}
+compile : @{target : T.Platform} -> @{mode : C.Relocation}
         -> Objects target mode -> Task.Plan (Process.Command P.Search)
 compile = \{ Inputs first rest => C.compilePlan first rest; }
 
-archive : {target : T.Platform} -> {mode : C.Relocation} -> Layout
+archive : @{target : T.Platform} -> @{mode : C.Relocation} -> Layout
         -> Archiver target -> Objects target mode -> Process.Command P.Search
 archive = names => \{ Ar tool => objs => Process.command tool
   (L.append ["rcs", "./${names.archive}"] (paths objs)); }
@@ -98,13 +98,13 @@ archive = names => \{ Ar tool => objs => Process.command tool
 scriptFlags : Maybe (P.Path P.Work P.File) -> List Text
 scriptFlags = \{ Nothing => []; Just file => ["-Xlinker", "--version-script", "-Xlinker", P.render file]; }
 
-shared : {target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
+shared : @{target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
        -> Objects target C.PIC -> Process.Command P.Search
 shared = names => cc => opts => objs => Process.command (C.tool cc)
   (L.concat [["-shared", "-Xlinker", "-soname", "-Xlinker", names.soname],
     scriptFlags opts.versionScript, opts.flags, ["-o", "./${names.shared}"], paths objs])
 
-schedule : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target kind
+schedule : @{target : T.Platform} -> @{kind : Linkage} -> Layout -> Plan target kind
          -> Task.Plan (Process.Command P.Search)
 schedule = names => \{
   Archive ar objs => L.append (compile objs) (Task.serial [archive names ar objs]);
@@ -117,7 +117,7 @@ schedule = names => \{
     (Task.serial [archive names ar objs, shared names cc opts objs]);
 }
 
-commands : {target : T.Platform} -> {kind : Linkage} -> Layout -> Plan target kind
+commands : @{target : T.Platform} -> @{kind : Linkage} -> Layout -> Plan target kind
          -> List (Process.Command P.Search)
 commands = names => plan => Task.flatten (schedule names plan)
 

@@ -1,5 +1,5 @@
 -- The two paths meet at y. The second hypothesis points backwards.
-join : {a : Type} -> (x : a) -> (y : a) -> (z : a) -> (x === y) -> (z === y) -> x === z
+join : @{a : Type} -> (x : a) -> (y : a) -> (z : a) -> (x === y) -> (z === y) -> x === z
 join = x => y => z => xy => zy => evidence
 
 check : 6 === 6

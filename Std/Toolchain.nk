@@ -13,7 +13,7 @@ Tool ::= {
   Gawk : Tool Utility; Tar : Tool Utility; Gzip : Tool Utility; Xz : Tool Utility; Bzip2 : Tool Utility;
 }
 
-name : {role : Role} -> Tool role -> Text
+name : @{role : Role} -> Tool role -> Text
 name = \{
   CC => "cc"; GCC => "gcc"; CXX => "c++"; Ar => "ar";
   Strip => "strip"; PatchElf => "patchelf"; Compare => "cmp";
@@ -26,25 +26,25 @@ Kit ::= target => tools => { Supplied : Kit target tools; }
 kit : (target : T.Platform) -> (tools : List Text) -> Kit target tools
 kit = target => tools => Supplied
 
-manifest : {target : T.Platform} -> {tools : List Text} -> Kit target tools -> List Text
+manifest : @{target : T.Platform} -> @{tools : List Text} -> Kit target tools -> List Text
 manifest = k => tools
 
-resolve : {target : T.Platform} -> {tools : List Text} -> Kit target tools
-        -> {role : Role} -> (tool : Tool role) -> ?{Member (name tool) tools} -> P.Path P.Search P.Executable
+resolve : @{target : T.Platform} -> @{tools : List Text} -> Kit target tools
+        -> @{role : Role} -> (tool : Tool role) -> ?{Member (name tool) tools} -> P.Path P.Search P.Executable
 resolve = k => tool => P.tool (name tool)
 
 -- Std.C also uses mkdir to prepare PIC object directories.
-compiler : {target : T.Platform} -> {tools : List Text} -> Kit target tools
+compiler : @{target : T.Platform} -> @{tools : List Text} -> Kit target tools
          -> (driver : Tool Driver) -> ?{Member (name driver) tools} -> ?{Member "mkdir" tools}
          -> C.Options -> C.Compiler target
 compiler = k => driver => C.compiler target (resolve k driver)
 
-cxxCompiler : {target : T.Platform} -> {tools : List Text} -> Kit target tools
+cxxCompiler : @{target : T.Platform} -> @{tools : List Text} -> Kit target tools
             -> (driver : Tool CxxDriver) -> ?{Member (name driver) tools} -> ?{Member "mkdir" tools}
             -> C.CxxOptions -> C.CxxCompiler target
 cxxCompiler = k => driver => C.cxxCompiler target (resolve k driver)
 
-archiver : {target : T.Platform} -> {tools : List Text} -> Kit target tools
+archiver : @{target : T.Platform} -> @{tools : List Text} -> Kit target tools
          -> (ar : Tool Librarian) -> ?{Member (name ar) tools} -> Lib.Archiver target
 archiver = k => ar => Lib.archiver target (resolve k ar)
 

@@ -1,7 +1,7 @@
 !{ M = "Std/Monad.nk" }
 State : Type -> Type -> Type
 State = s => a => s -> { value : a, state : s }
-stateMonad : {s : Type} -> Monad (State s)
+stateMonad : @{s : Type} -> Monad (State s)
 stateMonad = a => b => {
   pure = x => st => { value = x, state = st },
   bind = action => k => st => { r = action st; k r.value r.state },

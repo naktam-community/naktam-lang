@@ -1,12 +1,12 @@
 Grid : Nat -> Nat -> Type
-Grid ::= { Empty : Grid 0 0; Step : {m : Nat} -> {n : Nat} -> Grid m n -> Grid (m + 1) (n + 2); }
-back : {i : Nat} -> {j : Nat} -> Grid (i + 1) (j + 2) -> Grid i j
+Grid ::= { Empty : Grid 0 0; Step : @{m : Nat} -> @{n : Nat} -> Grid m n -> Grid (m + 1) (n + 2); }
+back : @{i : Nat} -> @{j : Nat} -> Grid (i + 1) (j + 2) -> Grid i j
 back = \{ Step g => g; }
 origin : Grid 0 0 -> Nat
 origin = \{ Empty => 42; }
-copyGrid : {i : Nat} -> {j : Nat} -> Grid i j -> Grid i j
+copyGrid : @{i : Nat} -> @{j : Nat} -> Grid i j -> Grid i j
 copyGrid = \{ Empty => Empty; Step Empty => Step Empty; Step (Step g) => Step (Step (copyGrid g)); }
-copyEq : {i : Nat} -> {j : Nat} -> (v : Grid i j) -> (v === v) -> Grid i j
+copyEq : @{i : Nat} -> @{j : Nat} -> (v : Grid i j) -> (v === v) -> Grid i j
 copyEq = \{ Empty => h => Empty; Step Empty => h => Step Empty; Step (Step g) => h => Step (Step (copyEq g Refl)); }
 value = copyEq (copyGrid (Step (Step Empty))) Refl
 main = origin (back (back value))

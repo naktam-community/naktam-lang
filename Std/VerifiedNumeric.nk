@@ -13,16 +13,16 @@ VerifiedSemiring = a => U.Subset (N.Semiring a) P.SemiringLaws
 VerifiedRing : Type -> Type
 VerifiedRing = a => U.Subset (N.Ring a) P.RingLaws
 
-verifyGroup : {a : Type} -> (g : N.Group a) -> P.GroupLaws g -> VerifiedGroup a
+verifyGroup : @{a : Type} -> (g : N.Group a) -> P.GroupLaws g -> VerifiedGroup a
 verifyGroup = U.make P.GroupLaws
 
-verifyAbelian : {a : Type} -> (g : N.Group a) -> P.AbelianGroup g -> VerifiedAbelianGroup a
+verifyAbelian : @{a : Type} -> (g : N.Group a) -> P.AbelianGroup g -> VerifiedAbelianGroup a
 verifyAbelian = U.make P.AbelianGroup
 
-verifySemiring : {a : Type} -> (s : N.Semiring a) -> P.SemiringLaws s -> VerifiedSemiring a
+verifySemiring : @{a : Type} -> (s : N.Semiring a) -> P.SemiringLaws s -> VerifiedSemiring a
 verifySemiring = U.make P.SemiringLaws
 
-verifyRing : {a : Type} -> (r : N.Ring a) -> P.RingLaws r -> VerifiedRing a
+verifyRing : @{a : Type} -> (r : N.Ring a) -> P.RingLaws r -> VerifiedRing a
 verifyRing = U.make P.RingLaws
 
 nat : VerifiedSemiring Nat
@@ -32,79 +32,79 @@ bits : VerifiedRing Bool
 bits = verifyRing N.bits P.bitRing
 
 -- Restrict the operations and the corresponding evidence together.
-semiring : {a : Type} -> VerifiedRing a -> VerifiedSemiring a
+semiring : @{a : Type} -> VerifiedRing a -> VerifiedSemiring a
 semiring = r => verifySemiring (fst r).semiring
   (p => k => (snd r) p (laws => inv => laws p k))
 
-additive : {a : Type} -> VerifiedSemiring a -> V.VerifiedMonoid a
+additive : @{a : Type} -> VerifiedSemiring a -> V.VerifiedMonoid a
 additive = s => U.make V.MonoidLaws (fst s).additive
   (p => k => (snd s) p (add => comm => mul => dl => dr => zl => zr => add p k))
 
-multiplicative : {a : Type} -> VerifiedSemiring a -> V.VerifiedMonoid a
+multiplicative : @{a : Type} -> VerifiedSemiring a -> V.VerifiedMonoid a
 multiplicative = s => U.make V.MonoidLaws (fst s).multiplicative
   (p => k => (snd s) p (add => comm => mul => dl => dr => zl => zr => mul p k))
 
-additiveGroup : {a : Type} -> VerifiedRing a -> VerifiedAbelianGroup a
-additiveGroup = r => verifyAbelian (N.additiveGroup ?{fst r}) (p => k =>
+additiveGroup : @{a : Type} -> VerifiedRing a -> VerifiedAbelianGroup a
+additiveGroup = r => verifyAbelian (N.additiveGroup @{a} ?{fst r}) (p => k =>
   (snd r) p (laws => inv => laws p (add => comm => mul => dl => dr => zl => zr =>
     k (q => use => use add inv) comm)))
 
-group : {a : Type} -> VerifiedAbelianGroup a -> VerifiedGroup a
+group : @{a : Type} -> VerifiedAbelianGroup a -> VerifiedGroup a
 group = g => verifyGroup (fst g) (p => k => (snd g) p (laws => comm => laws p k))
 
-commutative : {a : Type} -> (g : VerifiedAbelianGroup a) -> A.Commutative (fst g).monoid.combine
+commutative : @{a : Type} -> (g : VerifiedAbelianGroup a) -> A.Commutative (fst g).monoid.combine
 commutative = g => (snd g) (A.Commutative (fst g).monoid.combine) (laws => comm => comm)
 
-monoidLaws : {a : Type} -> (g : VerifiedGroup a) -> V.MonoidLaws (fst g).monoid
+monoidLaws : @{a : Type} -> (g : VerifiedGroup a) -> V.MonoidLaws (fst g).monoid
 monoidLaws = g => p => k => (snd g) p (laws => inv => laws p k)
 
-monoid : {a : Type} -> VerifiedGroup a -> V.VerifiedMonoid a
+monoid : @{a : Type} -> VerifiedGroup a -> V.VerifiedMonoid a
 monoid = g => U.make V.MonoidLaws (fst g).monoid (monoidLaws g)
 
-inverses : {a : Type} -> (g : VerifiedGroup a) -> P.Inverses (fst g).monoid (fst g).inverse
+inverses : @{a : Type} -> (g : VerifiedGroup a) -> P.Inverses (fst g).monoid (fst g).inverse
 inverses = g => p => k => (snd g) p (laws => inv => inv p k)
 
-inverseLeft : {a : Type} -> (g : VerifiedGroup a) -> (x : a)
+inverseLeft : @{a : Type} -> (g : VerifiedGroup a) -> (x : a)
            -> (fst g).monoid.combine ((fst g).inverse x) x === (fst g).monoid.empty
 inverseLeft = g => x => inverses g ((fst g).monoid.combine ((fst g).inverse x) x === (fst g).monoid.empty)
   (left => right => left x)
 
-inverseRight : {a : Type} -> (g : VerifiedGroup a) -> (x : a)
+inverseRight : @{a : Type} -> (g : VerifiedGroup a) -> (x : a)
             -> (fst g).monoid.combine x ((fst g).inverse x) === (fst g).monoid.empty
 inverseRight = g => x => inverses g ((fst g).monoid.combine x ((fst g).inverse x) === (fst g).monoid.empty)
   (left => right => right x)
 
-unitLeft : {a : Type} -> (g : VerifiedGroup a) -> A.LeftIdentity (fst g).monoid.combine (fst g).monoid.empty
+unitLeft : @{a : Type} -> (g : VerifiedGroup a) -> A.LeftIdentity (fst g).monoid.combine (fst g).monoid.empty
 unitLeft = g => monoidLaws g (A.LeftIdentity (fst g).monoid.combine (fst g).monoid.empty) (l => r => assoc => l)
 
-unitRight : {a : Type} -> (g : VerifiedGroup a) -> A.RightIdentity (fst g).monoid.combine (fst g).monoid.empty
+unitRight : @{a : Type} -> (g : VerifiedGroup a) -> A.RightIdentity (fst g).monoid.combine (fst g).monoid.empty
 unitRight = g => monoidLaws g (A.RightIdentity (fst g).monoid.combine (fst g).monoid.empty) (l => r => assoc => r)
 
-assoc : {a : Type} -> (g : VerifiedGroup a) -> A.Associative (fst g).monoid.combine
+assoc : @{a : Type} -> (g : VerifiedGroup a) -> A.Associative (fst g).monoid.combine
 assoc = g => monoidLaws g (A.Associative (fst g).monoid.combine) (l => r => h => h)
 
 -- Undo left and right translations separately: no commutativity required.
-undoLeft : {a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a)
+undoLeft : @{a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a)
         -> (fst g).monoid.combine ((fst g).inverse x) ((fst g).monoid.combine x y) === y
 undoLeft = g => x => y => trans (sym (assoc g ((fst g).inverse x) x y))
   (trans (cong (z => (fst g).monoid.combine z y) (inverseLeft g x)) (unitLeft g y))
 
-undoRight : {a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a)
+undoRight : @{a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a)
          -> (fst g).monoid.combine ((fst g).monoid.combine y x) ((fst g).inverse x) === y
 undoRight = g => x => y => trans (assoc g y x ((fst g).inverse x))
   (trans (cong ((fst g).monoid.combine y) (inverseRight g x)) (unitRight g y))
 
-cancelLeft : {a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a) -> (z : a)
+cancelLeft : @{a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a) -> (z : a)
           -> ((fst g).monoid.combine x y === (fst g).monoid.combine x z) -> y === z
 cancelLeft = g => x => y => z => eq => trans (sym (undoLeft g x y))
   (trans (cong ((fst g).monoid.combine ((fst g).inverse x)) eq) (undoLeft g x z))
 
-cancelRight : {a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a) -> (z : a)
+cancelRight : @{a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (y : a) -> (z : a)
            -> ((fst g).monoid.combine y x === (fst g).monoid.combine z x) -> y === z
 cancelRight = g => x => y => z => eq => trans (sym (undoRight g x y))
   (trans (cong (w => (fst g).monoid.combine w ((fst g).inverse x)) eq) (undoRight g x z))
 
-inverseTwice : {a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (fst g).inverse ((fst g).inverse x) === x
+inverseTwice : @{a : Type} -> (g : VerifiedGroup a) -> (x : a) -> (fst g).inverse ((fst g).inverse x) === x
 inverseTwice = g => x => cancelLeft g ((fst g).inverse x) ((fst g).inverse ((fst g).inverse x)) x
   (trans (inverseRight g ((fst g).inverse x)) (sym (inverseLeft g x)))
 

@@ -19,14 +19,31 @@ patterns or certificates. Neither the model nor its results enter `Verified`.
 An omitted `?{d : D}` and `evidence` checked against `D` make the same
 [request](src/evidence.rs). An explicit `?{value}` checks against that
 parameter's domain in declaration order. Only propositions use evidence
-products in replay. Named record interfaces and families use ordinary inferred
-products; [dictionary search](src/dictionary.rs) supplies checked arguments,
-not certificates. Other automatic requirements are rejected.
+products in replay. Named record interfaces, record families and user-defined
+inductives use ordinary inferred products. [Dictionary search](src/dictionary.rs)
+may propose constructor applications for indexed witnesses, including a
+uniform type argument determined by a unique match. Replay checks those terms
+like handwritten applications; neither search nor its choice of an argument
+is a proof certificate. Other automatic requirements are rejected.
 `<-` proposes applications of the
 [checked family operations](src/monad.nk) to continuations. Specialization
 returns small records, not records of polymorphic fields. Neither the search
 order nor the monad laws are kernel assumptions. There is no new primitive,
 erasure rule, trusted signature or runtime lookup.
+
+A record pattern introduces local projections from one lambda parameter,
+not a new case rule. Record-family methods abstract their live type arguments
+so each use can specialize independently. For experimental GADT rows the
+elaborator can propose a call to a directly imported `Std.RecordGadt.view`,
+with the same dictionary search as a written call. Replay checks those
+applications and projections; neither field presence nor a field type is
+assumed on the strength of a pattern or a module name.
+
+Source record literals are now elaborated to checked GADT row constructors
+when the module directly imports `Std.RecordGadt` or its `Std.Record` facade.
+The old primitive record representation remains in the kernel for bundled
+host interfaces and modules not yet migrated; this is a staged transition,
+not yet the removal of that representation.
 
 The practical boundary is what can make replay accept a judgment, not the
 size of the Rust crate. A new library predicate should need a checked

@@ -26,10 +26,10 @@ suffixes = \{
 
 here = "\${CMAKE_CURRENT_LIST_DIR}"
 prefix = "\${_naktam_prefix}"
-config : {kind : Lib.Linkage} -> Package kind -> P.Path P.Work P.File
+config : @{kind : Lib.Linkage} -> Package kind -> P.Path P.Work P.File
 config = pkg => P.file P.work "${pkg.name}${(suffixes pkg.style).config}.cmake"
 
-configure : {kind : Lib.Linkage} -> Package kind -> File.Rewrite
+configure : @{kind : Lib.Linkage} -> Package kind -> File.Rewrite
 configure = pkg => {
   src = P.file pkg.templateDir "${pkg.name}${(suffixes pkg.style).config}.cmake.in";
   init = "get_filename_component(PACKAGE_PREFIX_DIR \"${here}/../../..\" ABSOLUTE)";
@@ -42,13 +42,13 @@ standardIncludes = (name : Text) => [
   File.Change "check_required_components(${name})" "foreach(component IN LISTS ${name}_FIND_COMPONENTS)\n  if(${name}_FIND_REQUIRED_\${component})\n    set(${name}_FOUND FALSE)\n  endif()\nendforeach()",
 ]
 
-identifier : {kind : Lib.Linkage} -> Target kind -> Text
+identifier : @{kind : Lib.Linkage} -> Target kind -> Text
 identifier = \{ Library name _ _ => name; Binary name _ => name; }
 
 concat : List Text -> Text
 concat = xs => foldList (x => rest => "${x}${rest}") "" xs
 
-declare : {kind : Lib.Linkage} -> Target kind -> Text
+declare : @{kind : Lib.Linkage} -> Target kind -> Text
 declare = target => {
   name = identifier target;
   library = mode => "  add_library(${name} ${mode} IMPORTED)\n  set_target_properties(${name} PROPERTIES\n    INTERFACE_INCLUDE_DIRECTORIES \"${prefix}/include\")\n";
@@ -62,7 +62,7 @@ declare = target => {
   }) target
 }
 
-release : {kind : Lib.Linkage} -> Lib.Layout -> Target kind -> Text
+release : @{kind : Lib.Linkage} -> Lib.Layout -> Target kind -> Text
 release = names => target => {
   name = identifier target;
   properties = (\{
@@ -110,7 +110,7 @@ versionFile = compatibility => version => {
   """
 }
 
-files : {kind : Lib.Linkage} -> Text -> Lib.Layout -> Package kind -> List Native.Resource
+files : @{kind : Lib.Linkage} -> Text -> Lib.Layout -> Package kind -> List Native.Resource
 files = version => names => pkg => {
   dir = P.dir (P.dir (P.dir P.output "lib") "cmake") pkg.name;
   file = suffix => P.file dir "${pkg.name}${suffix}.cmake";

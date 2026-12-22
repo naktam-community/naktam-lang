@@ -71,12 +71,12 @@ main = {
 
 The checker can use later arguments to check a callback: here the list tells it that `r` has a `name` field. It can also use the expected result type, for example in `xs : List Nat = L.map (x => x) [];`. Only checking order changes, not evaluation order.
 
-For a top-level function like `identity = x => x`, the checker turns an unconstrained parameter type into an implicit type parameter. The inferred signature is `{a : Type} -> (x : a) -> a`. This does not apply to `main` or recursive definitions. A local binding instead shares one inferred type across all uses: `{ xs = []; listCons 1 xs }` works, but `{ xs = []; xs }` needs more information. For a polymorphic local, write `id : {a : Type} -> a -> a = x => x;`. See the [inference tests](../crates/cli/tests/inference.rs).
+For a top-level function like `identity = x => x`, the checker turns an unconstrained parameter type into an implicit type parameter. The inferred signature is `@{a : Type} -> (x : a) -> a`. This does not apply to `main` or recursive definitions. A local binding instead shares one inferred type across all uses: `{ xs = []; listCons 1 xs }` works, but `{ xs = []; xs }` needs more information. For a polymorphic local, write `id : @{a : Type} -> a -> a = x => x;`. See the [inference tests](../crates/cli/tests/inference.rs).
 
 ## Types and evidence
 
 ```haskell
-fromMaybe : {a : Type} -> a -> Maybe a -> a
+fromMaybe : @{a : Type} -> a -> Maybe a -> a
 fromMaybe = fallback => \{ Nothing => fallback; Just x => x; }
 
 positiveHalf : (n : Nat) -> ?{positive : n > 0} -> Nat
@@ -88,13 +88,13 @@ main = {
 }
 ```
 
-- `(n : Nat)` names an explicit parameter. `{a : Type}` lets the checker infer an argument by unification.
-- `?{A}` or `?{x : A}` is an automatic parameter. Omitting it asks the checker for `evidence` of type `A`. For `n > 0` that means a proof; for `Equal Nat` or `Monad m` it means a [dictionary](#scoped-computational-dictionaries). Other requirements, such as `?{Nat}`, are rejected. A bare `?` is still an editor hole.
+- `(n : Nat)` names an explicit parameter. `@{a : Type}` lets the checker infer an argument by unification.
+- `?{A}` or `?{x : A}` is an automatic parameter. Omitting it asks the checker for `evidence` of type `A`. For `n > 0` that means a proof; for `Equal Nat` or `Monad m` it means a [dictionary](#scoped-computational-dictionaries). [User-defined inductives](#inductive-dictionaries-and-indexed-witnesses) can also supply computational arguments. Prelude data such as `?{Nat}` is not searchable. A bare `?` is still an editor hole.
 - In a call, `?{value}` supplies the next automatic argument at that position. Arguments follow the signature in order. The checker never skips a parameter to find a type that fits. For example, `positiveHalf 4` and `positiveHalf 4 ?{evidence}` ask for the same proof.
 - `==` computes a `Bool`; `===` forms an equality proposition. The [comparison library](../crates/verify/src/comparators.nk) defines comparison of naturals, text, booleans, `Maybe` values and lists. `!=` uses [checked negation](../crates/verify/src/compare.nk). Two plain texts compare equal when each is a prefix of the other. Lists of different lengths compare unequal without comparing elements.
 - `Refl` checks definitional equality. The elaborator can also replace it with a checked arithmetic proof, for example for `n + (n - n) === n`. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record schemas. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](../crates/verify/src/pairs.nk) and [certification function](../crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](../tests/pairs.nk) for examples with data and proofs in either field.
-- Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. `Record s`, `HasField`, `Missing` and `extend` describe generic schemas; concrete schemas are inferred. [`HasField` and `Missing`](../crates/verify/src/schema.nk) compare the selected schema with a singleton or an empty row. See [tests/schemas.nk](../tests/schemas.nk).
+- Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. Generic GADT rows use `Std.RecordGadt.Row`, `Path`, and `Has`; see [tests/schemas.nk](../tests/schemas.nk).
 
 The [order library](../crates/verify/src/order.nk) supplies checked Naktam proofs. For example, proving `5 > 2` uses `NatSucc ((5 - 2) - 1) === 5 - 2`. To prove `x * y > 0`, the checker applies the product theorem to proofs of `x > 0` and `y > 0`. It can also derive `x <= y` from `x < y` or `x === y`, but not the converse. See [tests/order.nk](../tests/order.nk).
 
@@ -103,15 +103,47 @@ The [order library](../crates/verify/src/order.nk) supplies checked Naktam proof
 `evidence` can use local equalities in either direction and chain them when their endpoints have the same type. For example, `xy` and `zy` meet at `y`:
 
 ```haskell
-join : {a : Type} -> (x : a) -> (y : a) -> (z : a) -> (x === y) -> (z === y) -> x === z
+join : @{a : Type} -> (x : a) -> (y : a) -> (z : a) -> (x === y) -> (z === y) -> x === z
 join = x => y => z => xy => zy => evidence
 ```
 
 Replacing `evidence` with `Refl` here fails: the hypotheses do not make `x` and `z` definitionally equal. Search uses up to 64 same-type local equalities and does not rewrite unrelated terms. It chooses a direction for each step. Search compiles the [Naktam proofs of `sym` and `trans`](../crates/verify/src/lemmas.nk) into substitutions. Replay checks those steps without consulting the search templates. See [tests/equality.nk](../tests/equality.nk).
 
+### Hidden parameters in definitions and calls
+
+| Parameter | Type | Lambda | Argument |
+|---|---|---|---|
+| Ordinary | `(x : A) -> B` | `(x : A) => body` | `f x` |
+| Inferred by unification | `@{x : A} -> B` | `@{x : A} => body` | `f @{x}` |
+| Automatic proof or dictionary | `?{x : A} -> B` | `?{x : A} => body` | `f ?{x}` |
+
+A marked lambda or argument consumes **exactly the next parameter**. The
+marker must match. An ordinary lambda or argument resumes insertion of
+omitted hidden parameters. With an expected function type, lambdas can
+omit annotations, rename a binder or use `_` to ignore its name:
+
+```haskell
+first : @{a : Type} -> @{b : Type} -> a -> b -> a
+first = @{t} => @{_} => (x : t) => y => x
+
+natFirst = first @{Nat}
+main = [first 1 True, first @{Nat} 2 "hello", first @{Nat} @{Bool} 3 True,
+        natFirst 4 True, natFirst @{Text} 5 "hello"]
+```
+
+When inferring a binding that ends at a marked argument, the checker keeps
+remaining hidden parameters. Here `natFirst` is still polymorphic in `b`.
+A typed hidden lambda needs no separate signature, including in a block:
+`id = @{a : Type} => (x : a) => x;`.
+
+**Migration:** Replace old `{a : Type} ->` binders with `@{a : Type} ->`.
+In expressions, bare braces denote records or blocks, including a single-field
+record used as a function domain. A `?{...}` argument no longer skips `@{...}`
+parameters: supply those first or leave the whole group to inference.
+
 ### Scoped computational dictionaries
 
-A dictionary is a checked implementation of a named record interface.
+A dictionary is a checked value of a named interface. The interface can be a record or a user-defined inductive type.
 Unlike a proof, it supplies code that runs. For example, `?{eq : Equal a}`
 puts the selected implementation in scope as `eq` so `same` can call its
 `equal` method.
@@ -123,15 +155,20 @@ Equal = a => { equal : a -> a -> Bool }
 natEqual : Equal Nat
 natEqual = { equal = x => y => x == y }
 
-same : {a : Type} -> ?{eq : Equal a} -> a -> a -> Bool
+same : @{a : Type} -> ?{eq : Equal a} -> a -> a -> Bool
 same = x => y => eq.equal x y
 
-main = [same 2 2, same ?{natEqual} 2 3]
+main = [same 2 2, same @{Nat} ?{natEqual} 2 3]
 ```
 
-`same 2 2` and `same ?{evidence} 2 2` both infer `a = Nat` before looking
-for `Equal Nat`. The same search works in `eq : Equal Nat = evidence;`.
-`same ?{natEqual} 2 3` supplies the implementation directly instead.
+`same 2 2` infers `a = Nat` and searches for `Equal Nat`, just like
+`same @{Nat} ?{evidence} 2 2` with the type supplied. The same search works in `eq : Equal Nat = evidence;`.
+`same @{Nat} ?{natEqual} 2 3` supplies the implementation directly instead.
+
+The same operation can be defined without a signature as
+`same = @{a : Type} => ?{eq : Equal a} => eq.equal`. The marker, not the
+record type, determines whether to search for a dictionary. No record
+methods are automatically defined or exported.
 
 If a signature asks for `?{n > 0} -> ?{Equal Nat}` after `n`, then
 `f 2 ?{natEqual}` is a type error: the first argument must prove `2 > 0`.
@@ -148,17 +185,99 @@ interface name matters even when two records have the same fields.
 
 An anonymous requirement `?{Equal a}` makes the dictionary available to
 calls in the body without naming it. A definition with type
-`{a : Type} -> ?{Equal a} -> Equal (List a)` supplies list equality by
+`@{a : Type} -> ?{Equal a} -> Equal (List a)` supplies list equality by
 recursively requesting element equality. Search is bounded and rejects
 cycles and unsolved requirements. See [nested lists and a local alternative](../examples/monads/Equal.nk).
 Dictionary resolution does not change the meaning of `==`.
+
+#### Record patterns and local methods
+
+A matching lambda can bind just the fields it needs. The pattern has one
+arm because it cannot fail at runtime: the checker requires every listed
+field, even an unused one. Other fields are allowed.
+
+```haskell
+!{ R = "Std.RecordGadt.nk" }
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = \{ { name } => name; }
+
+main = name { count = 42, name = "demo" }
+-- "demo"
+```
+
+The inner braces are a nonempty list of distinct field names. Each field
+binds a local of the same name. This first form does not support renaming,
+nesting, or testing a field's value. To branch on a field, apply a separate
+matching lambda to it.
+
+The same pattern works inside a hidden lambda. For example, this is how
+[Std.Functor](../Std/Functor.nk) defines its public `map` without `d.map`:
+
+```haskell
+!{ F = "Std/Functor.nk" }
+map : @{f : Type -> Type} -> ?{F.Functor f} -> @{a : Type} -> @{b : Type}
+   -> (a -> b) -> f a -> f b
+map = @{_} => ?{{ map }} => map
+
+main = map (x => x + 1) [1, 2]
+-- [2, 3]
+```
+
+`@{_}` consumes the first parameter. `?{{ map }}` consumes the dictionary
+and binds its `map` field, **not** the entire dictionary as `?{map}` would.
+The last `map` refers to that local field, not a recursive call. The whole
+dictionary remains available to automatic search. A method from a record
+family can specialize independently at each use. Nothing else is brought
+into scope or exported.
+
+An annotation can go after the pattern, as in
+`?{{ equal } : Equal Nat} => equal`. For an ordinary inferred record
+parameter use `@{{ x } : { x : Nat }} => x`. In application position
+`f ?{{ equal = impl }}` still passes a record value.
+
+#### Inductive dictionaries and indexed witnesses
+
+A fully applied user-defined inductive type can be an automatic requirement.
+Signed definitions, annotated locals and automatic parameters follow the same
+scope rules as record dictionaries. For example, this uses a constructor
+and an ordinary matching lambda instead of a record and a projection:
+
+```haskell
+Equal : Type -> Type
+Equal ::= a => { MkEqual : (a -> a -> Bool) -> Equal a; }
+
+run : @{a : Type} -> Equal a -> a -> a -> Bool
+run = \{ MkEqual eq => eq; }
+
+same : @{a : Type} -> ?{d : Equal a} -> a -> a -> Bool
+same = run d
+
+nat : Equal Nat
+nat = MkEqual (x => y => x == y)
+main = [same 1 1, same 2 3]
+-- [True, False]
+```
+
+Removing `nat` leaves `same 1 1` without an implementation. Search does not
+invent a function to pass to `MkEqual`.
+
+For an **indexed** family, search has a final fallback: constructors in this
+module or exported by direct imports. Each explicit field must be a recursive
+child of the same family. Search matches the constructor result against the
+requested type and recursively supplies those children. It rejects ambiguous
+choices, including ambiguous prerequisites, and bounds recursion and total work.
+
+The indices must already be known. One uniform parameter of type `Type` may
+remain unknown if a unique derivation determines it, as in [typed field
+lookup](#experimental-records-as-indexed-products). This does not infer a
+label, pick a monad, or default a record dictionary's type argument.
 
 #### Computation constructors and families
 
 ```haskell
 !{ M = "Std/Monad.nk" }
 
-collect : {m : Type -> Type} -> ?{Monad m} -> {a : Type}
+collect : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type}
        -> List (m a) -> m (List a)
 collect = xs => M.traverse (x => x) xs
 
@@ -168,7 +287,7 @@ main = collect [Just 1, Just 2]
 `m a` can be matched against a known application like `Maybe Nat`,
 `Build Text` or `State Nat Text` (here `m = State Nat`). Inference does not
 invent arbitrary type-level functions. Give an expected type, use
-`pure ?{maybeMonad} 1`, or use a concrete interface like `B.pure`.
+`pure @{Maybe} ?{maybeMonad} 1`, or use a concrete interface like `B.pure`.
 The prelude retains the old Build interpretation of otherwise unconstrained
 bare `pure` and `bind` calls for compatibility. Generic operations such as
 `M.pure` never choose a constructor by searching for a dictionary.
@@ -197,9 +316,9 @@ already works with `F.map` and `A.lift2`. No superclass search is built in.
    M = "Std/Algebra.nk" }
 
 main = {
-  totals = F.map (D.fold ?{M.sum}) (T.sequence [Just 2, Just 3]),
+  totals = F.map (D.fold @{Nat} ?{M.sum}) (T.sequence [Just 2, Just 3]),
   choices = T.sequence [[1, 2], [3, 4]],
-  product = D.fold ?{M.product} [2, 3],
+  product = D.fold @{Nat} ?{M.product} [2, 3],
 }
 -- { choices = [[1, 3], [1, 4], [2, 3], [2, 4]], product = 6, totals = Just 5 }
 ```
@@ -230,7 +349,7 @@ its statement; replacing the dictionary can change what needs to be proved.
 !{ P = "Std/Laws.nk", F = "Std/Functor.nk", Fn = "Std/Function.nk",
    N = "Std/NatLaws.nk" }
 
-identity : {a : Type} -> (xs : List a) -> F.map Fn.id xs === xs
+identity : @{a : Type} -> (xs : List a) -> F.map Fn.id xs === xs
 identity = xs => P.listMapIdentity xs
 
 swap : (x : Nat) -> (y : Nat) -> x + y === y + x
@@ -284,12 +403,12 @@ separately. For example, `bindRight` extracts right identity from `MonadLaws`:
 ```haskell
 !{ H = "Std/FunctionalLaws.nk" }
 
-finish : {m : Type -> Type} -> ?{d : Monad m} -> H.MonadLaws m -> {a : Type}
-      -> (x : m a) -> bind x (pure ?{d}) === x
-finish = laws => x => H.bindRight ?{d} laws x
+finish : @{m : Type -> Type} -> ?{d : Monad m} -> H.MonadLaws m -> @{a : Type}
+      -> (x : m a) -> bind x (pure @{m} ?{d}) === x
+finish = laws => x => H.bindRight @{m} ?{d} laws x
 
 finishMaybe : (x : Maybe Nat) -> bind x Just === x
-finishMaybe = x => finish ?{maybeMonad} H.maybeMonadLaws x
+finishMaybe = x => finish @{Maybe} ?{maybeMonad} H.maybeMonadLaws x
 ```
 
 The library supplies `FunctorLaws` for `List` and all three packages
@@ -318,11 +437,11 @@ proof works for *any* verified monoid, including noncommutative list append:
 ```haskell
 !{ V = "Std/Verified.nk", D = "Std/Foldable.nk" }
 
-insertUnit : {a : Type} -> (v : V.VerifiedMonoid a) -> (x : a) -> (y : a)
+insertUnit : @{a : Type} -> (v : V.VerifiedMonoid a) -> (x : a) -> (y : a)
           -> (fst v).combine ((fst v).combine x (fst v).empty) y === (fst v).combine x y
 insertUnit = v => x => y => cong (z => (fst v).combine z y) (V.right v x)
 
-main = D.fold ?{fst V.product} [2,3,4]
+main = D.fold @{Nat} ?{fst V.product} [2,3,4]
 -- 24
 ```
 
@@ -446,7 +565,7 @@ does not change the resulting set.
 !{ S = "Std/Set.nk" }
 
 commute : (s : S.Set Nat) -> (t : S.Set Nat) -> S.Same (S.union s t) (S.union t s)
-commute = s => t => S.unionCommutative ?{S.natEq} s t
+commute = s => t => S.unionCommutative @{Nat} ?{S.natEq} s t
 
 main = S.toList (S.union (S.fromList [3,1,1]) (S.fromList [2,3]))
 -- [1, 2, 3]
@@ -504,7 +623,7 @@ not only the immediate tail.
 ```haskell
 !{ W = "Std/WellFounded.nk", L = "Std/List.nk" }
 
-byLength : {a : Type} -> (p : List a -> Prop)
+byLength : @{a : Type} -> (p : List a -> Prop)
         -> ((xs : List a) -> ((ys : List a) -> W.By L.length ys xs -> p ys) -> p xs)
         -> (xs : List a) -> p xs
 byLength = p => step => W.induction (W.By L.length) (W.measureWF L.length) p step
@@ -568,11 +687,11 @@ The prelude's action-first `bind` is unchanged.
 Given `xy : x === y`, choose the family that should change. `rewrite` moves a proof between propositions; `transport` moves a value between types. Both go from the left endpoint to the right.
 
 ```haskell
-positive : {m : Nat} -> {n : Nat} -> (m === n) -> (m > 0) -> n > 0
+positive : @{m : Nat} -> @{n : Nat} -> (m === n) -> (m > 0) -> n > 0
 positive = eq => h => rewrite (k => k > 0) eq h
 
 -- With Vec from tests/transport.nk:
-reindex : {a : Type} -> {m : Nat} -> {n : Nat} -> (m === n) -> Vec a m -> Vec a n
+reindex : @{a : Type} -> @{m : Nat} -> @{n : Nat} -> (m === n) -> Vec a m -> Vec a n
 reindex = eq => xs => transport (Vec a) eq xs
 ```
 
@@ -610,7 +729,7 @@ Supply a signature for parameters of other types or for **indices**. The leading
 Vec : Type -> Nat -> Type
 Vec ::= a => {
   Nil : Vec a 0;
-  Cons : {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+  Cons : @{n : Nat} -> a -> Vec a n -> Vec a (n + 1);
 }
 ```
 
@@ -665,6 +784,122 @@ After any leading lambdas, match on the decreasing argument. Recursive calls mus
 [Vector](../Std/Vec.nk) `head` and `tail` use the same source patterns as before. Lowering supplies a proof that the length is a successor, rules out `Nil` with a [checked contradiction](../crates/verify/src/index.nk), and transports the tail to the requested length. These are ordinary checked terms, not new kernel rules. A match that cannot be lowered is rejected.
 
 Coverage excludes only constructors with provably incompatible indices. The checker can recover an index from `n + 1` but will not infer `n = k` from `n - 1 = k - 1`: both `0` and `1` subtract to `0` here. During normalization, a nested match that cannot yet be decided stays unevaluated rather than falling through to a wildcard.
+
+### Records as indexed products
+
+[Std.RecordGadt](../Std/RecordGadt.nk) implements heterogeneous rows as
+indexed products. Modules that directly import it (or the `Std.Record` facade)
+now elaborate record types and literals to this representation.
+With `Std.RecordGadt` or its `Std.Record` facade directly imported, record
+literals and record types elaborate to the canonical GADT row. Dot access and
+record patterns use the checked `view` function.
+
+```haskell
+!{ R = "Std/RecordGadt.nk" }
+base = R.insert "name" "demo" R.empty
+row = R.insert "count" 42 base
+main = R.get "name" row
+-- "demo"
+```
+
+The payload type is `R.Cell "count" Nat (R.Cell "name" Text R.End)`.
+The checker inserts `R.There R.Here` and infers `Text`: `There` skips the
+`count` cell and `Here` selects `name`. A path is computational data, not an
+erased proof. To provide it yourself, use `R.get "name" ?{R.There R.Here} row`
+or `R.getAt "name" (R.There R.Here) row`. In contrast, `insert` asks for a
+proof of `Fresh` against the row's list of labels. The module keeps the row constructor private so
+clients cannot supply a different list for the same payload.
+
+`getNew` proves that reading the new first cell returns the inserted value.
+`getOld` proves that adding `There` to an existing path preserves its result.
+For an abstract payload `r`, [the example](../examples/RecordGadt.nk) takes
+`?{R.Path "name" Text r}` and calls `R.get "name" row`. Its callers can use
+different layouts without writing either path. `insert` always prepends a
+cell, so different insertion orders still give different types.
+
+#### Open rows: require a field without naming the layout
+
+Use `R.Has` when a function only needs to read or update existing fields.
+The last argument is the **whole row type**, not its payload:
+
+```haskell
+!{ R = "Std/RecordGadt.nk" }
+
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = R.view "name"
+
+rename : @{row : Type} -> ?{R.Has "name" Text row} -> Text -> row -> row
+rename = R.put "name"
+
+base = R.insert "name" "demo" R.empty
+original = R.insert "count" 42 base
+changed = rename "new" original
+main = [name base, name original, name changed]
+-- ["demo", "demo", "new"]
+```
+
+`rename` returns the same type it received, so `R.view "count" changed`
+still has type `Nat` and returns `42`. `put` cannot insert a missing field
+or change its type. The exported `byPath` implementation constructs `Has`
+from a `Path` for a `Row`; the checker finds that path at the call site.
+This works for both `insert` and `finish` rows. Record literals in a module
+that directly imports `Std.RecordGadt` (or its `Std.Record` facade) now
+elaborate to this same row type. For such a row, `r.name` and the `name`
+binding in `\{ { name } => name; }` use the checked `R.view "name" r`
+operation. A transitive import or an unrelated local function named `view`
+does not enable this syntax.
+
+Three checked laws apply to an arbitrary row with the required field:
+`viewPut` reads back the written value, `putView` writes back the current
+value without changing the row, and `putPut` says only the last write matters.
+
+[OpenRecord](../examples/OpenRecord.nk) combines two `Has` requirements to
+read `name` and `version`. Adding a field, unlike updating one, changes the
+row type. `withVersion` therefore still names the label list and payload and
+requires `Fresh`. The example proves that the extension preserves `name`
+without knowing its position or the other fields.
+
+#### A shared layout, independent of insertion order
+
+[RecordLayout](../examples/RecordLayout.nk) separates adding fields from
+choosing their final order. `finish` takes the layout as its first implicit
+argument. Supply it with `@{...}` or let the expected row type determine it:
+
+```haskell
+!{ R = "Std/RecordGadt.nk", L = "Std/List.nk" }
+left = R.add "name" "demo" (R.add "count" 42 R.start)
+right = R.add "count" 42 (R.add "name" "demo" R.start)
+
+row = R.finish @{["count", "name"]} left
+rows = [row, R.finish right]
+
+same : row === R.finish right
+same = Refl
+
+main = L.map (R.get "name") rows
+-- ["demo", "demo"]
+```
+
+`left` and `right` have different builder types. Each `R.Builder keys f`
+stores a function `(k : Text) -> f k`, where `f` computes the type at a label.
+`R.lookup "name" right` needs a membership witness `R.At "name" keys`;
+for concrete keys the checker supplies `First` or a chain of `Next` steps.
+`add` requires a fresh key. `finish` checks that the layout contains each
+builder label exactly once, then builds the cells in that order. Only the
+result of applying `f` to each label remains in the product type, not `f`
+itself. That is why both rows fit in one list and `Refl` checks.
+
+`addNew` and `addOld` prove the lookup laws for a new and a distinct existing
+key. For an abstract label they take evidence of the Boolean comparison;
+for literal labels it computes. `finishAt` turns a position in the layout
+into a typed path and proves that reading the finished row agrees with
+looking up the same key in the builder.
+
+Record literals use their sorted field names as a canonical layout,
+independent of the order in which fields appear in the source. Explicit
+builder layouts are still shared and **not automatically sorted**. With
+neither a layout nor an expected row type, `finish` cannot infer an order.
+No kernel conversion rule or runtime sorting primitive is needed.
 
 ## Standard library
 
@@ -738,7 +973,8 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Writer](../Std/Writer.nk) | `Writer`, `write`, `listen`, `censor` |
 | [Std.State](../Std/State.nk) | `State`, `get`, `put`, `modify`, `run` |
 | [Std.Equality](../Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
-| [Std.Record](../Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
+| [Std.Record](../Std/Record.nk) | GADT-backed `name`, `version`, `withField`, `withVersion`, `view`, `put` |
+| [Std.RecordGadt](../Std/RecordGadt.nk) | `Row`, `Path`, `empty`, `insert`, `get`, `getAt`, `Has`, `view`, `put`, `Builder`, `start`, `add`, `lookup`, `finish` |
 | [Std.Platform](../Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.Bytes](../Std/Bytes.nk) | `Bytes`, `empty`, `fromOctets`, `toOctets`, `length`, `append`, `slice`, `encodeUtf8`, `decodeUtf8`, `read`, `persist` |
 | [Std.Codec](../Std/Codec.nk) | `Codec`, `binary`, `text`, `natural`, `list`, `encode`, `decode` |

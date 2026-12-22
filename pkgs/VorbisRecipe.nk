@@ -62,7 +62,7 @@ checks = opts => ogg => names => {
 }
 
 headers = ["vorbis/codec.h", "vorbis/vorbisfile.h", "vorbis/vorbisenc.h"]
-plan : {provided : List Text} -> {kind : Lib.Linkage}
+plan : @{provided : List Text} -> @{kind : Lib.Linkage}
      -> ?{Requires ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"] provided}
      -> ?{Lib.hasShared kind === True}
      -> S.Installed "libogg" "ogg" provided kind -> S.LibraryPlan "libvorbis" "vorbis" headers Lib.Shared

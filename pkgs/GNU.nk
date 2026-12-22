@@ -121,7 +121,7 @@ configure = cc => spec => version => modules => {
     L.concat (L.map (m => m.generate) modules)]
 }
 
-program : {key : Text} -> S.NativeSource S.Program key -> Release -> S.NativePlan key
+program : @{key : Text} -> S.NativeSource S.Program key -> Release -> S.NativePlan key
 program = src => spec => {
   modules = listCons common spec.modules;
   cc = Linux.gcc (override C.defaults { standard = C.GNU23, definitions = [C.Define "_GNU_SOURCE"],

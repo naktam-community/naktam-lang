@@ -309,9 +309,9 @@ main = p => {
 fn abstract_projections_use_restriction_and_checked_transport() {
     let src = r#"family : Nat -> Type
 family = \{ NatZero => Nat; NatSucc n => Bool; }
-get : {s : Schema} -> (n : Nat) -> ?{HasField s "v" (family n)} -> Record s -> family n
+get : @{s : Schema} -> (n : Nat) -> ?{HasField s "v" (family n)} -> Record s -> family n
 get = n => r => r.v
-added : {s : Schema} -> ?{Missing s "v"} -> Record s -> Nat
+added : @{s : Schema} -> ?{Missing s "v"} -> Record s -> Nat
 added = r => (insert "v" 3 r).v
 ok : get 0 { v = 2 } === 2
 ok = Refl
@@ -328,7 +328,7 @@ main = get 0 { v = 2 } + added {}"#;
 
 #[test]
 fn insert_relabels_a_singleton_without_resizing_its_field() {
-    let src = r#"put : {s : Schema} -> (key : Text) -> ?{Missing s key} -> Record s -> Record (extend key Nat s)
+    let src = r#"put : @{s : Schema} -> (key : Text) -> ?{Missing s key} -> Record s -> Record (extend key Nat s)
 put = key => r => insert key 7 r
 ok : 2 === 2
 ok = Refl
@@ -423,7 +423,7 @@ Alias : Type
 Alias = Nat
 f : Alias -> Nat
 f = x => { y = x + 1; y * 2 }
-apply : {a : Type} -> (a -> a) -> a -> a
+apply : @{a : Type} -> (a -> a) -> a -> a
 apply = g => x => g x
 p : apply f 2 === 6
 p = Refl
@@ -448,16 +448,16 @@ fn general_eliminators_and_structural_definitions() {
     );
     let src = r#"Vec : Type -> Nat -> Type
 Vec ::= {
- Nil : {a : Type} -> Vec a 0;
- Cons : {a : Type} -> {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+ Nil : @{a : Type} -> Vec a 0;
+ Cons : @{a : Type} -> @{n : Nat} -> a -> Vec a n -> Vec a (n + 1);
 }
 xs = Cons 5 (Cons 3 Nil)
-len : {a : Type} -> {n : Nat} -> Vec a n -> Nat
+len : @{a : Type} -> @{n : Nat} -> Vec a n -> Nat
 len = xs => n
 count = foldVec 0 (x => acc => acc + 1) xs
 p : count === 2
 p = Refl
-length : {a : Type} -> {n : Nat} -> Vec a n -> Nat
+length : @{a : Type} -> @{n : Nat} -> Vec a n -> Nat
 length = \{ Nil => 0; Cons x tail => 1 + length tail; }
 main = [len xs, count, length xs]"#;
     assert_eq!(eval(src), "[2, 2, 2]");
@@ -476,7 +476,7 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
         "Bad ::= { Roll : (Bad -> Nat) -> Bad; }",
         "Bad ::= { Roll : Nat -> Bool; }",
         "x : Type\nx = Type",
-        "id : {a : Type} -> a -> a\nid = x => x\nmain = id Type",
+        "id : @{a : Type} -> a -> a\nid = x => x\nmain = id Type",
         "x : Nat\nx = evidence",
         "x : Nat\nx = Refl",
         "x : 1 > 2\nx = evidence",
@@ -492,7 +492,7 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
         "main = (x => x x) (y => y)",
         "main = 10 / (2 - 2)",
         "p : Sigma Nat (n => n === 1)\np = Pair 2 Refl",
-        "f : {a : Type} -> a -> a\nf = x => 1",
+        "f : @{a : Type} -> a -> a\nf = x => 1",
         "main = { first = 1, second = first }",
     ] {
         assert!(checked(src).is_err(), "accepted: {src}");
@@ -522,12 +522,12 @@ fn recursion_requires_a_signature_and_structural_decrease() {
 
 #[test]
 fn shadowed_names_do_not_trigger_recursion() {
-    let src = r"id : {id : Type} -> id -> id
+    let src = r"id : @{id : Type} -> id -> id
 id = (x : id) => x
 get : Maybe Nat -> Nat
 get = \{ Nothing => 0; Just get => get; }
 f = f => f
-n = { local : {n : Type} -> n -> n = (x : n) => x; n : Nat = local 2; n }
+n = { local : @{n : Type} -> n -> n = (x : n) => x; n : Nat = local 2; n }
 main = id (get (Just (f n)))";
     assert_eq!(eval(src), "2");
 }
@@ -632,7 +632,7 @@ fn derived_motives_use_indices_checked_in_the_constructor_scope() {
     let src = r#"
 Size : Nat -> Type
 Size ::= { Mk : (n : Nat) -> Size (n / 2); }
-size : {n : Nat} -> Size n -> Nat
+size : @{n : Nat} -> Size n -> Nat
 size = recSize (n => s => Nat) (x => x / 2)
 p : size (Mk 8) === 4
 p = Refl

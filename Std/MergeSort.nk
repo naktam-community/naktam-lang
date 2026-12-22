@@ -7,46 +7,46 @@
 Runs : Type -> Type
 Runs = a => List (Maybe (List a))
 
-carry : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Runs a -> (List a -> Runs a)
+carry : @{a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Runs a -> (List a -> Runs a)
      -> Maybe (List a) -> List a -> Runs a
 carry = le => cmp => rest => next => \{
   Nothing => xs => listCons (Just xs) rest;
   Just ys => xs => listCons Nothing (next (M.mergeBy le cmp xs ys));
 }
 
-push : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Runs a -> List a -> Runs a
+push : @{a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Runs a -> List a -> Runs a
 push = le => cmp => \{
   ListNil => xs => [Just xs];
   ListCons slot rest => carry le cmp rest (push le cmp rest) slot;
 }
 
 -- Folding from the right keeps earlier elements on the left of each merge.
-runs : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> List a -> Runs a
+runs : @{a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> List a -> Runs a
 runs = le => cmp => foldList (x => rest => push le cmp rest [x]) []
 
-combine : {a : Type} -> (List a -> List a -> List a) -> Maybe (List a) -> List a -> List a
+combine : @{a : Type} -> (List a -> List a -> List a) -> Maybe (List a) -> List a -> List a
 combine = f => \{ Nothing => ys => ys; Just xs => ys => f xs ys; }
 
-finish : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Runs a -> List a
+finish : @{a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Runs a -> List a
 finish = le => cmp => foldList (combine (M.mergeBy le cmp)) []
 
-sortBy : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> List a -> List a
+sortBy : @{a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> List a -> List a
 sortBy = le => cmp => xs => finish le cmp (runs le cmp xs)
 
 sort : List Nat -> List Nat
 sort = sortBy R.natLe S.compareNat
 
 -- The sortedness argument needs no arithmetic invariant about slot sizes.
-Ready : {a : Type} -> (a -> a -> Prop) -> Maybe (List a) -> Prop
+Ready : @{a : Type} -> (a -> a -> Prop) -> Maybe (List a) -> Prop
 Ready = le => \{ Nothing => 0 === 0; Just xs => S.Sorted le xs; }
 
-Ordered : {a : Type} -> (a -> a -> Prop) -> Runs a -> Prop
+Ordered : @{a : Type} -> (a -> a -> Prop) -> Runs a -> Prop
 Ordered = le => \{
   ListNil => 0 === 0;
   ListCons slot rest => B.And (Ready le slot) (Ordered le rest);
 }
 
-orderedCarry : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rest : Runs a)
+orderedCarry : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rest : Runs a)
             -> (next : List a -> Runs a) -> ((xs : List a) -> S.Sorted le xs -> Ordered le (next xs))
             -> (slot : Maybe (List a)) -> (xs : List a) -> S.Sorted le xs -> Ready le slot
             -> Ordered le rest -> Ordered le (carry le cmp rest next slot xs)
@@ -56,7 +56,7 @@ orderedCarry = le => cmp => rest => next => ih => \{
     (ih (M.mergeBy le cmp xs ys) (M.ordered le cmp xs ys sx sy));
 }
 
-orderedPush : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a)
+orderedPush : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a)
            -> Ordered le rs -> (xs : List a) -> S.Sorted le xs -> Ordered le (push le cmp rs xs)
 orderedPush = le => cmp => \{
   ListNil => h => xs => sx => p => k => k sx Refl;
@@ -64,21 +64,21 @@ orderedPush = le => cmp => \{
     (ready => tail => orderedCarry le cmp rest (push le cmp rest) (orderedPush le cmp rest tail) slot xs sx ready tail);
 }
 
-orderedRuns : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
+orderedRuns : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
            -> Ordered le (runs le cmp xs)
 orderedRuns = le => cmp => \{
   ListNil => Refl;
   ListCons x xs => orderedPush le cmp (runs le cmp xs) (orderedRuns le cmp xs) [x] (S.cons le x [] Refl Refl);
 }
 
-orderedCombine : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (slot : Maybe (List a))
+orderedCombine : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (slot : Maybe (List a))
               -> (ys : List a) -> Ready le slot -> S.Sorted le ys -> S.Sorted le (combine (M.mergeBy le cmp) slot ys)
 orderedCombine = le => cmp => \{
   Nothing => ys => ready => sy => sy;
   Just xs => ys => M.ordered le cmp xs ys;
 }
 
-orderedFinish : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a)
+orderedFinish : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a)
              -> Ordered le rs -> S.Sorted le (finish le cmp rs)
 orderedFinish = le => cmp => \{
   ListNil => h => Refl;
@@ -86,23 +86,23 @@ orderedFinish = le => cmp => \{
     (ready => tail => orderedCombine le cmp slot (finish le cmp rest) ready (orderedFinish le cmp rest tail));
 }
 
-ordered : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
+ordered : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
        -> S.Sorted le (sortBy le cmp xs)
 ordered = le => cmp => xs => orderedFinish le cmp (runs le cmp xs) (orderedRuns le cmp xs)
 
 -- Forget slot boundaries without sorting. Every carry and the final
 -- reduction preserve this concatenation up to permutation.
-flatten : {a : Type} -> Runs a -> List a
+flatten : @{a : Type} -> Runs a -> List a
 flatten = foldList (combine L.append) []
 
-permMerge : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
+permMerge : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
          -> (ys : List a) -> (zs : List a) -> P.Permutation (L.append xs (L.append ys zs))
            (L.append (M.mergeBy le cmp xs ys) zs)
 permMerge = le => cmp => xs => ys => zs => rewrite
   (us => P.Permutation us (L.append (M.mergeBy le cmp xs ys) zs)) (A.appendAssociative xs ys zs)
   (P.suffix (L.append xs ys) (M.mergeBy le cmp xs ys) zs (M.permutation le cmp xs ys))
 
-permCarry : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rest : Runs a)
+permCarry : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rest : Runs a)
          -> (next : List a -> Runs a)
          -> ((xs : List a) -> P.Permutation (L.append xs (flatten rest)) (flatten (next xs)))
          -> (slot : Maybe (List a)) -> (xs : List a)
@@ -114,14 +114,14 @@ permCarry = le => cmp => rest => next => ih => \{
     (permMerge le cmp xs ys (flatten rest)) (ih (M.mergeBy le cmp xs ys));
 }
 
-permPush : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a) -> (xs : List a)
+permPush : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a) -> (xs : List a)
         -> P.Permutation (L.append xs (flatten rs)) (flatten (push le cmp rs xs))
 permPush = le => cmp => \{
   ListNil => xs => P.refl (L.append xs []);
   ListCons slot rest => permCarry le cmp rest (push le cmp rest) (permPush le cmp rest) slot;
 }
 
-permRuns : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
+permRuns : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
         -> P.Permutation xs (flatten (runs le cmp xs))
 permRuns = le => cmp => \{
   ListNil => P.refl [];
@@ -130,7 +130,7 @@ permRuns = le => cmp => \{
     (permPush le cmp (runs le cmp xs) [x]);
 }
 
-permCombine : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (slot : Maybe (List a))
+permCombine : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (slot : Maybe (List a))
            -> (ys : List a) -> (zs : List a) -> P.Permutation ys zs
            -> P.Permutation (combine L.append slot ys) (combine (M.mergeBy le cmp) slot zs)
 permCombine = le => cmp => \{
@@ -139,19 +139,19 @@ permCombine = le => cmp => \{
     (P.prefix xs ys zs h) (M.permutation le cmp xs zs);
 }
 
-permFinish : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a)
+permFinish : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (rs : Runs a)
           -> P.Permutation (flatten rs) (finish le cmp rs)
 permFinish = le => cmp => \{
   ListNil => P.refl [];
   ListCons slot rest => permCombine le cmp slot (flatten rest) (finish le cmp rest) (permFinish le cmp rest);
 }
 
-permutation : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
+permutation : @{a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a)
            -> P.Permutation xs (sortBy le cmp xs)
 permutation = le => cmp => xs => P.compose xs (flatten (runs le cmp xs)) (sortBy le cmp xs)
   (permRuns le cmp xs) (permFinish le cmp (runs le cmp xs))
 
-verifiedBy : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> (xs : List a)
+verifiedBy : @{a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> (xs : List a)
           -> U.Subset (List a) (T.Correct le xs)
 verifiedBy = le => cmp => xs => U.make (T.Correct le xs) (sortBy le cmp xs)
   (p => k => k (ordered le cmp xs) (permutation le cmp xs))

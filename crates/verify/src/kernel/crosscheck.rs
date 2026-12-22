@@ -413,7 +413,7 @@ fn judgments(out: &mut String, base: &Checker) {
     }
     let p = bundled(
         r#"
-identity : {a : Type} -> a -> a
+identity : @{a : Type} -> a -> a
 identity = x => x
 second : (x : Nat) -> (y : Nat) -> Nat
 second = x => y => y
@@ -651,7 +651,7 @@ fn families(out: &mut String, base: &Checker) {
 
 fn indexed_families(out: &mut String, base: &Checker) {
     let program =
-        bundled("D : Nat -> Type\nD ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }").unwrap();
+        bundled("D : Nat -> Type\nD ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1); }").unwrap();
     let mut core = base.prelude_context();
     core.elaborate(&program);
     assert!(core.report.errors.is_empty());
@@ -1161,10 +1161,10 @@ fn numbers(out: &mut String, base: &Checker) {
 fn vectors(base: &Checker) -> Checker {
     let p = bundled(
         r#"V : Nat -> Type
-V ::= { N : V 0; C : {n : Nat} -> Nat -> V n -> V (n + 1); }
-swap : {n : Nat} -> V n -> V n
+V ::= { N : V 0; C : @{n : Nat} -> Nat -> V n -> V (n + 1); }
+swap : @{n : Nat} -> V n -> V n
 swap = \{ N => N; C x N => C x N; C x (C y xs) => C y (C x (swap xs)); }
-tail : {n : Nat} -> V (n + 1) -> V n
+tail : @{n : Nat} -> V (n + 1) -> V n
 tail = \{ C _ xs => xs; }"#,
     )
     .unwrap();

@@ -13,7 +13,7 @@ fn reject(src: &str, part: &str) {
 }
 const INTERFACE: &str = r#"Equal : Type -> Type
 Equal = a => { equal : a -> a -> Bool }
-same : {a : Type} -> ?{eq : Equal a} -> a -> a -> Bool
+same : @{a : Type} -> ?{eq : Equal a} -> a -> a -> Bool
 same = x => y => eq.equal x y
 "#;
 const DEFAULT: &str = "nat : Equal Nat\nnat = { equal = x => y => x == y }\n";
@@ -80,12 +80,15 @@ main = {
         "ambiguous implementation",
     );
     assert_eq!(
-        eval("main = { impl : Monad Maybe = evidence; pure ?{impl} 4 }"),
+        eval("main = { impl : Monad Maybe = evidence; pure @{Maybe} ?{impl} 4 }"),
         "Just 4"
     );
-    assert_eq!(eval("main = pure ?{evidence} 4"), eval("main = pure 4"));
+    assert_eq!(
+        eval("main = pure @{Build} ?{evidence} 4"),
+        eval("main = pure 4")
+    );
     reject(
-        "!{ M = \"Std/Monad.nk\" }\nmain = M.pure ?{evidence} 4",
+        "!{ M = \"Std/Monad.nk\" }\nmain = M.pure 4",
         "cannot determine",
     );
 }
@@ -103,15 +106,15 @@ other : Equal Nat
 other = { equal = x => y => False }
 local : ?{Equal Nat} -> Bool
 local = same 1 1
-main = [local ?{nat}, local ?{other}, same ?{other} 1 1]"#
+main = [local ?{nat}, local ?{other}, same @{Nat} ?{other} 1 1]"#
     );
     assert_eq!(eval(&src), "[True, False, False]");
     reject(
-        &src.replace("same ?{other} 1 1", "same 1 1"),
+        &src.replace("same @{Nat} ?{other} 1 1", "same 1 1"),
         "ambiguous implementation of Equal Nat",
     );
     reject(
-        &format!("{INTERFACE}{DEFAULT}main = same ?{{nat}} True True"),
+        &format!("{INTERFACE}{DEFAULT}main = same @{{Bool}} ?{{nat}} True True"),
         "Type mismatch",
     );
 }
@@ -162,7 +165,7 @@ fn nominal_heads_no_guessing_cycles_and_failed_candidates() {
         "True"
     );
     reject(
-        "bad : Type\nbad = { method : {a : Type} -> a -> a }",
+        "bad : Type\nbad = { method : @{a : Type} -> a -> a }",
         "small types",
     );
 }
@@ -228,7 +231,7 @@ impl = {{ equal = x => y => {body} }}
         let err = check(imports, use_eq).unwrap_err().to_string();
         assert!(err.contains("Exact.impl, Never.impl"), "{err}");
         assert_eq!(
-            check(imports, "main = E.same ?{N.impl} 1 1").unwrap(),
+            check(imports, "main = E.same @{Nat} ?{N.impl} 1 1").unwrap(),
             "False"
         );
         assert_eq!(
@@ -265,7 +268,7 @@ main = { choices = T.sequence [[1,2],[3,4]], fail = T.sequence [Just 1, Nothing]
     assert_eq!(
         eval(
             r#"!{ T = "Std/Traversable.nk" }
-main = T.traverse (x => pure ?{buildMonad} (x + 1)) [1,2]"#
+main = T.traverse (x => pure @{Build} ?{buildMonad} (x + 1)) [1,2]"#
         ),
         "[2, 3]"
     );
@@ -279,7 +282,7 @@ none = Nothing
 main = {
   digits = D.foldLeft (acc => x => acc * 10 + x) 0 [1,2,3];
   local : A.Monoid Nat = A.product;
-  [digits, D.fold ?{A.sum} [2,3], D.fold [2,3], D.fold none,
+  [digits, D.fold @{Nat} ?{A.sum} [2,3], D.fold [2,3], D.fold none,
    D.foldMap NatSucc (Just 7), A.combine 4 5, D.length (D.fold [[1],[2,3]])]
 }"#;
     assert_eq!(eval(src), "[123, 5, 6, 1, 8, 20, 3]");
@@ -294,11 +297,11 @@ fn proofs_apply_to_open_inputs_and_the_selected_dictionary() {
     let src = r#"!{ P = "Std/Laws.nk", N = "Std/NatLaws.nk", A = "Std/Algebra.nk",
     F = "Std/Functor.nk", Fn = "Std/Function.nk", T = "Std/Traversable.nk",
     I = "Std/Identity.nk", L = "Std/List.nk" }
-identity : {a : Type} -> (xs : List a) -> F.map Fn.id xs === xs
+identity : @{a : Type} -> (xs : List a) -> F.map Fn.id xs === xs
 identity = xs => P.listMapIdentity xs
-traversal : {a : Type} -> (xs : List a) -> T.traverse I.Id xs === I.Id xs
+traversal : @{a : Type} -> (xs : List a) -> T.traverse I.Id xs === I.Id xs
 traversal = xs => P.listTraverseIdentity xs
-assoc : {a : Type} -> A.Associative ((xs : List a) => L.append xs)
+assoc : @{a : Type} -> A.Associative ((xs : List a) => L.append xs)
 assoc = P.appendAssociative
 flipMul : (x : Nat) -> (y : Nat) -> x * y === y * x
 flipMul = N.productCommutative
@@ -335,7 +338,9 @@ fn higher_kinded_traversal_and_checked_laws() {
         "{ state = 6, value = [7, 5] }"
     );
     assert_eq!(
-        eval(&format!("{state}main = M.pure ?{{stateMonad}} 6 7")),
+        eval(&format!(
+            "{state}main = M.pure @{{State Nat}} ?{{stateMonad}} 6 7"
+        )),
         "{ state = 7, value = 6 }"
     );
     assert_eq!(
@@ -347,14 +352,14 @@ main = M.traverse (x => Just (x+1)) [1,2,3]"#;
     assert_eq!(eval(src), "Just [2, 3, 4]");
     reject(&src.replace("Just", "pure"), "cannot determine");
     assert_eq!(
-        eval(&src.replace("Just", "pure ?{buildMonad}")),
+        eval(&src.replace("Just", "pure @{Build} ?{buildMonad}")),
         "[2, 3, 4]"
     );
     assert_eq!(
         eval("main = { n : Nat <- Nothing; pure (n + 1) }"),
         "Nothing"
     );
-    assert_eq!(eval("main = pure ?{maybeMonad} 4"), "Just 4");
+    assert_eq!(eval("main = pure @{Maybe} ?{maybeMonad} 4"), "Just 4");
     reject(
         "!{ M = \"Std/Monad.nk\" }\nmain = M.pure 2",
         "cannot determine",
@@ -413,5 +418,259 @@ fn editor_exposes_selected_dictionary_and_result_not_generated_binders() {
             .info
             .iter()
             .any(|i| i.ty.contains("listEqual") && i.ty.contains("natEqual"))
+    );
+}
+
+#[test]
+fn inductive_interfaces_use_scoped_values_not_synthesized_payloads() {
+    let api = r#"Equal : Type -> Type
+Equal ::= a => { MkEqual : (a -> a -> Bool) -> Equal a; }
+run : @{a : Type} -> Equal a -> a -> a -> Bool
+run = \{ MkEqual eq => eq; }
+same : @{a : Type} -> ?{d : Equal a} -> a -> a -> Bool
+same = run d
+"#;
+    reject(
+        &format!("{api}main = same 1 2"),
+        "no implementation of Equal Nat",
+    );
+    let src = format!(
+        r#"{api}nat : Equal Nat
+nat = MkEqual (x => y => x == y)
+"#
+    );
+    assert_eq!(
+        eval(&format!(
+            r#"{src}main = {{
+  before = same 1 1;
+  local : Equal Nat = MkEqual (x => y => False);
+  [before, same 1 1, same @{{Nat}} ?{{nat}} 1 1]
+}}"#
+        )),
+        "[True, False, True]"
+    );
+    reject(
+        &format!("{src}second : Equal Nat\nsecond = nat\nmain = same 1 1"),
+        "ambiguous implementation",
+    );
+    reject(&format!("{src}main = same [] []"), "cannot determine");
+}
+
+#[test]
+fn indexed_constructor_search_is_bounded_unambiguous_and_payload_free() {
+    let src = r#"At : Text -> Type
+At ::= {
+  Left : At "a";
+  Right : At "a";
+  Step : At "a" -> At "b";
+  Loop : At "loop" -> At "loop";
+  Payload : Nat -> At "n";
+}
+f : (k : Text) -> ?{d : At k} -> Nat
+f = k => 3
+"#;
+    for (label, error) in [
+        ("a", "ambiguous implementation"),
+        ("b", "ambiguous implementation"),
+        ("loop", "recursive dictionary"),
+        ("n", "no implementation"),
+    ] {
+        reject(&format!("{src}main = f \"{label}\""), error);
+    }
+    // A second way to reach "b" must not mask ambiguity inside Step.
+    reject(
+        &format!("{src}main = f \"b\"").replace("Step :", "Other : At \"b\"; Step :"),
+        "ambiguous implementation",
+    );
+    assert_eq!(
+        eval(&format!(
+            r#"{src}choice : At "a"
+choice = Right
+main = [f "b", f "a" ?{{Left}}, f "n" ?{{Payload 2}}]"#
+        )),
+        "[3, 3, 3]"
+    );
+}
+
+#[test]
+fn only_directly_exported_constructors_are_candidates() {
+    let mut db = Database::default();
+    let ws = Workspace::new(&db, Default::default());
+    ws.put(
+        &mut db,
+        "Paths.nk".into(),
+        r#"At : Text -> Type
+At ::= { Public : At "a"; Private : At "b"; }
+{ At = At, Public = Public }"#
+            .into(),
+        vec![],
+    );
+    let mut run = |label: &str| {
+        let root = ws.put(
+            &mut db,
+            "Root.nk".into(),
+            format!(
+                r#"!{{ P = "Paths.nk" }}
+f : ?{{P.At "{label}"}} -> Nat
+f = 1
+main = f"#
+            ),
+            vec![],
+        );
+        link(&db, ws, root)
+            .verify()
+            .and_then(|p| naktam_eval::evaluate(&p))
+    };
+    assert_eq!(run("a").unwrap(), "1");
+    assert!(
+        run("b")
+            .unwrap_err()
+            .to_string()
+            .contains("no implementation")
+    );
+}
+
+#[test]
+fn indexed_output_is_committed_only_after_a_unique_derivation() {
+    let src = r#"Both ::= a => b => { PairOf : a -> b -> Both a b; }
+Pick : Type -> Type -> Type
+Pick ::= a => {
+  Left : @{b : Type} -> Pick a (Both a b);
+  Right : @{b : Type} -> Pick a (Both b a);
+}
+resolve : @{r : Type} -> @{a : Type} -> ?{d : Pick a r} -> r -> Pick a r
+resolve = x => d
+value = resolve (PairOf 1 True)
+main = 0"#;
+    reject(src, "Left, Right");
+    for ty in ["Bool", "Nat"] {
+        let signed = src.replace(
+            "value =",
+            &format!("value : Pick {ty} (Both Nat Bool)\nvalue ="),
+        );
+        assert_eq!(eval(&signed), "0");
+    }
+    reject(
+        r#"Index : Type -> Type
+Index ::= { Step : @{a : Type} -> Index (List a) -> Index a; }
+f : ?{Index Nat} -> Nat
+f = 3
+main = f"#,
+        "dictionary search depth or size exceeded",
+    );
+}
+
+#[test]
+fn record_patterns_introduce_only_selected_local_fields() {
+    let src = r#"name = 7
+read : { name : Text, extra : Nat } -> Text
+read = \{ { name } => name; }
+main = { outer = name, inner = read { extra = 1, name = "demo" },
+         sum = (\{ { x, y } => x + y; }) { x = 1, y = 2, z = 3 } }"#;
+    assert_eq!(eval(src), r#"{ inner = "demo", outer = 7, sum = 3 }"#);
+    let report = analyze(&naktam_db::compile(src.into(), vec![]).unwrap());
+    assert!(report.errors.is_empty());
+    let site = src.find("name }").unwrap();
+    let use_site = src.find("name;").unwrap();
+    assert!(report.info.iter().any(|info| info.span.start == use_site
+        && info.ty == "Text"
+        && info.definition == Some(site..site + 4)));
+    reject(
+        &src.replace("=> name;", "=> extra;"),
+        "Unknown identifier `extra`",
+    );
+    reject(
+        &src.replace("{ name }", "{ name, missing }"),
+        "missing field `missing`",
+    );
+    reject(
+        r"bad : Nat -> Nat
+bad = \{ { x } => 0; }",
+        "record pattern requires a record",
+    );
+    reject(
+        r"bad : Drv -> Text
+bad = \{ { out } => out; }",
+        "record pattern requires a record",
+    );
+}
+
+#[test]
+fn hidden_record_patterns_do_not_skip_parameters_or_disable_search() {
+    let src = [
+        INTERFACE,
+        DEFAULT,
+        r#"
+probe : @{a : Type} -> ?{Equal a} -> a -> List Bool
+probe = @{_} => ?{{ equal }} => x => [equal x x, same x x]
+getX = @{{ x } : { x : Nat }} => x
+main = [probe 1, probe @{Nat} ?{{ equal = x => y => False }} 1, [getX @{{ x = 8 }} == 8]]"#,
+    ]
+    .concat();
+    assert_eq!(eval(&src), "[[True, True], [False, False], [True]]");
+    reject(&src.replace("@{_} => ", ""), "expected @{...}");
+    reject(
+        &src.replace("?{{ equal }}", "@{{ equal }}"),
+        "expected ?{...}",
+    );
+    reject(
+        "bad : ?{1 === 1} -> Nat\nbad = ?{{ x }} => x",
+        "record pattern requires a record",
+    );
+}
+
+#[test]
+fn dictionary_patterns_specialize_each_method_at_each_use() {
+    let src = r#"!{ F = "Std/Functor.nk" }
+map : @{f : Type -> Type} -> ?{F.Functor f} -> @{a : Type} -> @{b : Type}
+   -> (a -> b) -> f a -> f b
+map = @{_} => ?{{ map }} => map
+both : ?{F.Functor List} -> { ns : List Nat, bs : List Bool }
+both = ?{{ map }} => { ns = map (x => x + 1) [2], bs = map (x => x) [True] }
+step = ?{{ pure, bind } : Monad Maybe} => bind (pure True) (x => pure 4)
+main = { first = map (x => x + 1) [4], second = both, third = step }"#;
+    assert_eq!(
+        eval(src),
+        "{ first = [5], second = { bs = [True], ns = [3] }, third = Just 4 }"
+    );
+}
+
+#[test]
+fn row_patterns_do_not_enable_transitive_or_unrelated_readers() {
+    let mut db = Database::default();
+    let ws = Workspace::new(&db, Default::default());
+    ws.put(
+        &mut db,
+        "Values.nk".into(),
+        r#"!{ R = "Std/RecordGadt.nk" }
+row = R.insert "name" "demo" R.empty
+{ row = row }"#
+            .into(),
+        vec![],
+    );
+    let mut run = |imports: &str| {
+        let root = ws.put(
+            &mut db,
+            "Root.nk".into(),
+            format!(
+                r#"!{{ V = "Values.nk"{imports} }}
+view = key => row => 0
+main = (\{{ {{ name }} => name; }}) V.row"#
+            ),
+            vec![],
+        );
+        link(&db, ws, root)
+            .verify()
+            .and_then(|p| naktam_eval::evaluate(&p))
+    };
+    assert!(
+        run("")
+            .unwrap_err()
+            .to_string()
+            .contains("record pattern requires a record")
+    );
+    assert_eq!(
+        run(r#", Fields = "Std/RecordGadt.nk""#).unwrap(),
+        r#""demo""#
     );
 }

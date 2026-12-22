@@ -1,11 +1,11 @@
 -- A selection is a schema containing at most one field. Keeping the label
 -- and type together lets the same equality describe both concrete and
 -- abstract rows, without requiring a type of all field types.
-schemaOf : {s : Schema} -> Record s -> Schema
+schemaOf : @{s : Schema} -> Record s -> Schema
 schemaOf = r => s
 
 -- Infer the schema from a field type without requiring a value of that type.
-shape : {s : Schema} -> (Record s -> Record s) -> Schema
+shape : @{s : Schema} -> (Record s -> Record s) -> Schema
 shape = identity => s
 
 select : Schema -> Text -> Text -> Schema

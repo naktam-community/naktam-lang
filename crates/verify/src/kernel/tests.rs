@@ -28,7 +28,7 @@ fn replace(src: &str, term: Term, message: &str) {
 
 #[test]
 fn checks_inserted_arguments_before_computing_the_result() {
-    let src = "ignore : {a : Type} -> a -> Nat\nignore = x => 0\nmain = ignore 1";
+    let src = "ignore : @{a : Type} -> a -> Nat\nignore = x => 0\nmain = ignore 1";
     replace(
         src,
         call("ignore", [c("Bool"), Nat(1u8.into())]),
@@ -1287,7 +1287,7 @@ fn schema_replay_checks_the_observation_not_the_predicate_name() {
 
     // Use the wrong local equation while preserving the original goal.
     reject(
-        r#"get : {s : Schema} -> ?{HasField s "x" Nat} -> Record s -> Nat
+        r#"get : @{s : Schema} -> ?{HasField s "x" Nat} -> Record s -> Nat
 get = r => r.x"#,
         |core| {
             let mut body = core.defs.get_mut("get").unwrap();
@@ -1303,7 +1303,7 @@ get = r => r.x"#,
 
     for (domain, key) in [("s", "x"), ("t", "y")] {
         let src = format!(
-            r#"read : {{s : Schema}} -> {{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{HasField t "x" Nat}} -> Record t -> Nat
+            r#"read : @{{s : Schema}} -> @{{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{HasField t "x" Nat}} -> Record t -> Nat
 read = r => r.x"#
         );
         reject(
@@ -1430,8 +1430,8 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
 fn partial_index_solutions_cannot_remove_a_coverage_obligation() {
     let src = r"Tag : Nat -> Nat -> Type
 Tag ::= {
-  Known : {n : Nat} -> Tag n n;
-  Other : {m : Nat} -> {k : Nat} -> (k === 1) -> Tag m (k - 1);
+  Known : @{n : Nat} -> Tag n n;
+  Other : @{m : Nat} -> @{k : Nat} -> (k === 1) -> Tag m (k - 1);
 }
 pick : Tag 0 0 -> Nat
 pick = \{ Known => 0; _ => 1; }
@@ -1461,8 +1461,8 @@ fn folds_are_checked_constant_motive_adapters() {
     base.prelude();
     let src = r"Tree ::= a => { Leaf : a -> Tree a; Fork : Tree a -> Nat -> Tree a -> Tree a; }
 D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
-count : {n : Nat} -> D n -> Nat
+D ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1); }
+count : @{n : Nat} -> D n -> Nat
 count = foldD 0 (k => NatSucc k)
 result : count (S (S Z)) === 2
 result = Refl";
@@ -1552,8 +1552,8 @@ fn history_slots_are_ordinary_checked_projections() {
 #[test]
 fn successor_handlers_cannot_assume_the_refined_index() {
     let src = r"D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
-prev : {n : Nat} -> D (n + 1) -> D n
+D ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1); }
+prev : @{n : Nat} -> D (n + 1) -> D n
 prev = \{ S x => x; }";
     // Neither equality is reflexive inside the recursor's handler, even
     // though the extra argument supplied at the call site is reflexivity.
@@ -1700,7 +1700,7 @@ fn reduced_replay_does_not_read_even_a_valid_reflexivity_slot() {
 #[test]
 fn type_elimination_rechecks_eligibility_and_fixed_result() {
     reject(
-        "Box ::= { Pack : {a : Type} -> a -> Box; }",
+        "Box ::= { Pack : @{a : Type} -> a -> Box; }",
         |core| {
             assert!(!core.recursors.contains_key("#familyTable.Box"));
             core.global(

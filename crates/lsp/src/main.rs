@@ -12,7 +12,11 @@ fn show(t: &Expr) -> String {
         Var(n) | Num(n) => n.clone(),
         Text(s) => format!("{s:?}"),
         App(f, x) => format!("{} {}", show(f), show(x)),
-        Selection(body) => format!("?{{{}}}", show(body)),
+        Selection(mode, body) => format!(
+            "{}{{{}}}",
+            if *mode == Mode::Implicit { "@" } else { "?" },
+            show(body)
+        ),
         Pi(m, n, a, b) => {
             let arg = if n.is_empty() {
                 show(a)
@@ -21,7 +25,7 @@ fn show(t: &Expr) -> String {
             };
             let arg = match m {
                 Mode::Explicit => arg,
-                Mode::Implicit => format!("{{{arg}}}"),
+                Mode::Implicit => format!("@{{{arg}}}"),
                 Mode::Evidence => format!("?{{{arg}}}"),
             };
             format!("{arg} -> {}", show(b))
@@ -102,6 +106,44 @@ fn fields(t: &Expr, out: &mut BTreeSet<String>) {
         _ => {}
     }
 }
+// Match hidden binders and record patterns even in an unfinished definition.
+// Map each closing brace to its opening marker; applications have no arrow.
+fn braced_lambdas(tokens: &[(usize, &str)]) -> BTreeMap<usize, usize> {
+    let mut braces = Vec::new();
+    let mut lambdas = BTreeMap::new();
+    for (i, &(_, token)) in tokens.iter().enumerate() {
+        match token {
+            "{" | "!{" | "\\{" | "@{" | "?{" => braces.push(i),
+            "}" => {
+                if let Some(start) = braces.pop()
+                    && (matches!(tokens[start].1, "@{" | "?{")
+                        || (tokens[start].1 == "{" && start > 0 && tokens[start - 1].1 == "\\{"))
+                    && tokens.get(i + 1).is_some_and(|t| t.1 == "=>")
+                    && start + 1 < i
+                {
+                    lambdas.insert(i, start);
+                }
+            }
+            _ => {}
+        }
+    }
+    lambdas
+}
+// The inner braces contain field names, not a block or a type annotation.
+fn lambda_names(tokens: &[(usize, &str)], start: usize, end: usize) -> Vec<usize> {
+    let open = if tokens[start].1 == "{" {
+        start
+    } else {
+        start + 1
+    };
+    if tokens[open].1 != "{" {
+        return vec![open];
+    }
+    (open + 1..end)
+        .take_while(|&i| tokens[i].1 != "}")
+        .filter(|&i| tokens[i].1 != ",")
+        .collect()
+}
 // A binding becomes visible only after its semicolon. Scope stacks allow completion even mid-edit.
 fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
     enum Pending {
@@ -109,6 +151,8 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         Binding(String, Expr),
     }
     let ts = naktam_syntax::tokens(text);
+    let lambdas = braced_lambdas(&ts);
+    let starts: BTreeSet<_> = lambdas.values().copied().collect();
     let mut scopes = vec![BTreeMap::new()];
     let mut pending = vec![None];
     let mut goal = None;
@@ -120,13 +164,51 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         let next = ts.get(i + 1).map(|x| x.1);
         let prev = i.checked_sub(1).map(|i| ts[i].1);
         match x {
-            "{" | "!{" | "\\{" | "?{" | "(" | "[" => {
+            "{" | "!{" | "\\{" | "@{" | "?{" | "(" | "[" => {
                 scopes.push(BTreeMap::new());
                 pending.push(None)
             }
             "}" | ")" | "]" if scopes.len() > 1 => {
                 scopes.pop();
                 pending.pop();
+                if let Some(&start) = lambdas.get(&i) {
+                    let (at, first) = ts[start + 1];
+                    let ordinary = ts[start].1 == "{";
+                    let domain = if let Some(Pi(mode, _, a, b)) = ty.map(|t: &Expr| &t.kind)
+                        && (*mode == Mode::Explicit) == ordinary
+                    {
+                        ty = Some(b.as_ref());
+                        *a.clone()
+                    } else if !ordinary
+                        && first != "{"
+                        && let Ok(file) = naktam_syntax::parse(&text[at..pos])
+                        && let Some(ItemKind::Signature(_, ann)) =
+                            file.items.into_iter().next().map(|i| i.kind)
+                    {
+                        ann
+                    } else {
+                        Hole.into()
+                    };
+                    for j in lambda_names(&ts, start, i) {
+                        let name = ts[j].1;
+                        if name == "_" {
+                            continue;
+                        }
+                        let field = if ordinary || first == "{" {
+                            match &domain.kind {
+                                Record(true, fields) => fields
+                                    .iter()
+                                    .find(|(k, _)| k == name)
+                                    .map(|(_, t)| t.clone())
+                                    .unwrap_or_else(|| Hole.into()),
+                                _ => Hole.into(),
+                            }
+                        } else {
+                            domain.clone()
+                        };
+                        scopes.last_mut().unwrap().insert(name.into(), field);
+                    }
+                }
             }
             ";" => {
                 if let Some(Pending::Binding(name, t)) = pending.last_mut().unwrap().take() {
@@ -181,8 +263,11 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
             }
             _ => {}
         }
-        // Hidden arguments can follow an explicit parameter as well as
-        // appear at the start of a signature.
+        // Only insert omitted binders at the start of a body. A written
+        // lambda above consumes its own parameter under the local name.
+        if !matches!(x, "=" | "=>") || starts.contains(&(i + 1)) {
+            continue;
+        }
         while let Some(Pi(Mode::Implicit | Mode::Evidence, name, param, rest)) = ty.map(|t| &t.kind)
         {
             if !name.is_empty() {
@@ -321,6 +406,10 @@ const TOKEN_TYPES: [&str; 9] = [
 ];
 fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) -> Value {
     let tokens = naktam_syntax::tokens(text);
+    let binders: BTreeSet<_> = braced_lambdas(&tokens)
+        .into_iter()
+        .flat_map(|(end, start)| lambda_names(&tokens, start, end))
+        .collect();
     let mut data = vec![];
     let (mut prev_line, mut prev_col) = (0, 0);
     for (j, &(start, t)) in tokens.iter().enumerate() {
@@ -340,6 +429,7 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             _ if t.as_bytes()[0].is_ascii_digit() => 6,
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
             _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 8,
+            _ if binders.contains(&j) => 3,
             _ if after == "::="
                 || matches!(ty, "Type" | "Prop" | "#Kind")
                 || matches!(
@@ -797,17 +887,63 @@ mod tests {
     }
     #[test]
     fn annotated_scope_in_unfinished_block() {
-        let text = "main = { xs : List Nat = []; f : {a : Type} -> a -> a = x => x; ";
+        let text = "main = { xs : List Nat = []; f : @{a : Type} -> a -> a = x => x; ";
         let (s, _) = scope(text, text.find("[]").unwrap(), None);
         assert!(!s.contains_key("xs"));
         let (s, _) = scope(text, text.len(), None);
         assert_eq!(show(&s["xs"]), "List Nat");
-        assert_eq!(show(&s["f"]), "{a : Type} -> a -> a");
+        assert_eq!(show(&s["f"]), "@{a : Type} -> a -> a");
         assert!(!s.contains_key("Nat") && !s.contains_key("a"));
     }
     #[test]
+    fn hidden_binders_use_local_names_in_completion_and_highlighting() {
+        let src = "f : @{a : Type} -> ?{d : Equal a} -> Nat\nf = @{t} => ?{impl} => 1";
+        let program = naktam_db::compile(src.into(), vec![]).unwrap();
+        let (names, _) = scope(src, src.len(), Some(&program));
+        assert_eq!(show(&names["t"]), "Type");
+        assert!(names.contains_key("impl") && !names.contains_key("d") && !names.contains_key("a"));
+        let src = "f = @{t : Type} => ?{impl : Equal t} => ";
+        let (names, _) = scope(src, src.len(), None);
+        assert_eq!(show(&names["impl"]), "Equal t");
+        let result = semantic(src, &Analysis::default(), &[]);
+        assert_eq!(
+            result["data"]
+                .as_array()
+                .unwrap()
+                .chunks_exact(5)
+                .filter(|t| t[3] == 3)
+                .count(),
+            2
+        );
+    }
+    #[test]
+    fn record_pattern_fields_are_local_parameters() {
+        let src = r"f : { x : Nat, y : Bool } -> Nat
+f = \{ { x, y } => x; }
+main = 0";
+        let program = naktam_db::compile(src.into(), vec![]).unwrap();
+        let (names, _) = scope(src, src.find("x;").unwrap(), Some(&program));
+        assert_eq!(show(&names["x"]), "Nat");
+        assert_eq!(show(&names["y"]), "Bool");
+        assert!(!scope(src, src.len(), Some(&program)).0.contains_key("x"));
+        let src = "f = @{_} => ?{{ pure, bind }} => ";
+        let (names, _) = scope(src, src.len(), None);
+        assert!(names.contains_key("pure") && names.contains_key("bind"));
+        assert!(!names.contains_key("{"));
+        for src in [src, r"f = \{ { x, y } => x; }"] {
+            let result = semantic(src, &Analysis::default(), &[]);
+            let params = result["data"]
+                .as_array()
+                .unwrap()
+                .chunks_exact(5)
+                .filter(|t| t[3] == 3)
+                .count();
+            assert_eq!(params, if src.contains("@{") { 3 } else { 2 });
+        }
+    }
+    #[test]
     fn dictionary_and_monadic_scope() {
-        let src = "f : {a : Type} -> (x : a) -> ?{p : x === x} -> ?{eq : Equal a} -> Bool\nf = x => eq.equal x x";
+        let src = "f : @{a : Type} -> (x : a) -> ?{p : x === x} -> ?{eq : Equal a} -> Bool\nf = x => eq.equal x x";
         let program = naktam_db::compile(src.into(), vec![]).unwrap();
         let (names, _) = scope(src, src.len(), Some(&program));
         assert_eq!(show(&names["a"]), "Type");
@@ -842,7 +978,7 @@ main = B.workspace"#;
     }
     #[test]
     fn membership() {
-        let text = "f : {k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Drv\nf = p => p.hello";
+        let text = "f : @{k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Drv\nf = p => p.hello";
         let program = naktam_db::compile(text.into(), vec![]).unwrap();
         assert_eq!(
             answer(

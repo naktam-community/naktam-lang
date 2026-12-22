@@ -13,16 +13,16 @@ maybeAlternative = a => {
 listAlternative : Alternative List
 listAlternative = a => { empty = [], orElse = L.append }
 
-empty : {f : Type -> Type} -> ?{d : Alternative f} -> {a : Type} -> f a
+empty : @{f : Type -> Type} -> ?{d : Alternative f} -> @{a : Type} -> f a
 empty = d.empty
 
-orElse : {f : Type -> Type} -> ?{d : Alternative f} -> {a : Type} -> f a -> f a -> f a
+orElse : @{f : Type -> Type} -> ?{d : Alternative f} -> @{a : Type} -> f a -> f a -> f a
 orElse = xs => ys => d.orElse xs ys
 
-choice : {f : Type -> Type} -> ?{d : Alternative f} -> {a : Type} -> List (f a) -> f a
+choice : @{f : Type -> Type} -> ?{d : Alternative f} -> @{a : Type} -> List (f a) -> f a
 choice = xs => foldList d.orElse d.empty xs
 
-optional : {f : Type -> Type} -> ?{Alternative f} -> ?{A.Applicative f} -> {a : Type}
+optional : @{f : Type -> Type} -> ?{Alternative f} -> ?{A.Applicative f} -> @{a : Type}
         -> f a -> f (Maybe a)
 optional = xs => orElse (A.map Just xs) (A.pure Nothing)
 

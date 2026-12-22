@@ -1,9 +1,9 @@
 -- Expected representation of literal constructors, not host assumptions.
 NatZero : Nat
 NatSucc : Nat -> Nat
-ListNil : {a : Type} -> List a
-ListCons : {a : Type} -> a -> List a -> List a
+ListNil : @{a : Type} -> List a
+ListCons : @{a : Type} -> a -> List a -> List a
 True : Bool
 False : Bool
-Nothing : {a : Type} -> Maybe a
-Just : {a : Type} -> a -> Maybe a
+Nothing : @{a : Type} -> Maybe a
+Just : @{a : Type} -> a -> Maybe a

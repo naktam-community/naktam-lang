@@ -1,38 +1,38 @@
 !{ L = "Std/List.nk" }
 
 -- Just and Nothing are the prelude constructors, also available in patterns.
-maybe : {a : Type} -> {b : Type} -> b -> (a -> b) -> Maybe a -> b
+maybe : @{a : Type} -> @{b : Type} -> b -> (a -> b) -> Maybe a -> b
 maybe = fallback => f => \{ Nothing => fallback; Just x => f x; }
 
-fromMaybe : {a : Type} -> a -> Maybe a -> a
+fromMaybe : @{a : Type} -> a -> Maybe a -> a
 fromMaybe = fallback => maybe fallback (x => x)
 
-isJust : {a : Type} -> Maybe a -> Bool
+isJust : @{a : Type} -> Maybe a -> Bool
 isJust = maybe False (x => True)
 
-isNothing : {a : Type} -> Maybe a -> Bool
+isNothing : @{a : Type} -> Maybe a -> Bool
 isNothing = maybe True (x => False)
 
-map : {a : Type} -> {b : Type} -> (a -> b) -> Maybe a -> Maybe b
+map : @{a : Type} -> @{b : Type} -> (a -> b) -> Maybe a -> Maybe b
 map = f => maybe Nothing (x => Just (f x))
 
-andThen : {a : Type} -> {b : Type} -> (a -> Maybe b) -> Maybe a -> Maybe b
+andThen : @{a : Type} -> @{b : Type} -> (a -> Maybe b) -> Maybe a -> Maybe b
 andThen = f => maybe Nothing f
 
-toList : {a : Type} -> Maybe a -> List a
+toList : @{a : Type} -> Maybe a -> List a
 toList = maybe [] (x => [x])
 
 -- The right fold preserves order and skips missing results in one pass.
-prepend : {a : Type} -> Maybe a -> List a -> List a
+prepend : @{a : Type} -> Maybe a -> List a -> List a
 prepend = \{ Nothing => rest => rest; Just x => rest => listCons x rest; }
 
-mapMaybe : {a : Type} -> {b : Type} -> (a -> Maybe b) -> List a -> List b
+mapMaybe : @{a : Type} -> @{b : Type} -> (a -> Maybe b) -> List a -> List b
 mapMaybe = f => foldList (x => prepend (f x)) []
 
-catMaybes : {a : Type} -> List (Maybe a) -> List a
+catMaybes : @{a : Type} -> List (Maybe a) -> List a
 catMaybes = foldList prepend []
 
-mapIdentity : {a : Type} -> (v : Maybe a) -> map (x => x) v === v
+mapIdentity : @{a : Type} -> (v : Maybe a) -> map (x => x) v === v
 mapIdentity = \{ Nothing => Refl; Just x => Refl; }
 
 { Maybe = Maybe, Just = Just, Nothing = Nothing, maybeMonad = maybeMonad,

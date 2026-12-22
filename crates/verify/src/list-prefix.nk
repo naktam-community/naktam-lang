@@ -1,5 +1,5 @@
 -- Kept transparent: conversion checks exactly which elements were skipped.
-prefix : {a : Type} -> List a -> List a -> List a
+prefix : @{a : Type} -> List a -> List a -> List a
 prefix = ys => \{
   ListNil => ys;
   ListCons x xs => ListCons x (prefix ys xs);
@@ -7,7 +7,7 @@ prefix = ys => \{
 
 -- The outer spine and each block reduce independently. A proof can name
 -- the untouched suffix once instead of copying it for each inner prefix.
-blocks : {a : Type} -> List a -> List (List a) -> List a
+blocks : @{a : Type} -> List a -> List (List a) -> List a
 blocks = ys => \{
   ListNil => ys;
   ListCons xs rest => prefix (blocks ys rest) xs;

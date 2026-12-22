@@ -5,10 +5,10 @@
 FunctorLaws : (f : Type -> Type) -> ?{F.Functor f} -> Prop
 FunctorLaws = f => L.And (P.MapIdentity f) (P.MapComposition f)
 
-mapIdentity : {f : Type -> Type} -> ?{d : F.Functor f} -> FunctorLaws f -> P.MapIdentity f
+mapIdentity : @{f : Type -> Type} -> ?{d : F.Functor f} -> FunctorLaws f -> P.MapIdentity f
 mapIdentity = laws => laws (P.MapIdentity f ?{d}) (identity => composition => identity)
 
-mapComposition : {f : Type -> Type} -> ?{d : F.Functor f} -> FunctorLaws f -> P.MapComposition f
+mapComposition : @{f : Type -> Type} -> ?{d : F.Functor f} -> FunctorLaws f -> P.MapComposition f
 mapComposition = laws => laws (P.MapComposition f ?{d}) (identity => composition => composition)
 
 maybeFunctor : FunctorLaws Maybe
@@ -18,15 +18,15 @@ listFunctor : FunctorLaws List
 listFunctor = p => k => k P.listMapIdentity P.listMapComposition
 
 Homomorphism : (f : Type -> Type) -> ?{d : A.Applicative f} -> Prop
-Homomorphism = f => {a : Type} -> {b : Type} -> (g : a -> b) -> (x : a)
-  -> A.apply (A.pure ?{d} g) (A.pure ?{d} x) === A.pure ?{d} (g x)
+Homomorphism = f => @{a : Type} -> @{b : Type} -> (g : a -> b) -> (x : a)
+  -> A.apply (A.pure @{f} ?{d} g) (A.pure @{f} ?{d} x) === A.pure @{f} ?{d} (g x)
 
 Interchange : (f : Type -> Type) -> ?{d : A.Applicative f} -> Prop
-Interchange = f => {a : Type} -> {b : Type} -> (g : f (a -> b)) -> (x : a)
-  -> A.apply g (A.pure ?{d} x) === A.apply (A.pure ?{d} ((h : a -> b) => h x)) g
+Interchange = f => @{a : Type} -> @{b : Type} -> (g : f (a -> b)) -> (x : a)
+  -> A.apply g (A.pure @{f} ?{d} x) === A.apply (A.pure @{f} ?{d} ((h : a -> b) => h x)) g
 
 ApplyComposition : (f : Type -> Type) -> ?{A.Applicative f} -> Prop
-ApplyComposition = f => {a : Type} -> {b : Type} -> {c : Type}
+ApplyComposition = f => @{a : Type} -> @{b : Type} -> @{c : Type}
   -> (u : f (b -> c)) -> (v : f (a -> b)) -> (w : f a)
   -> A.apply (A.lift2 Fn.compose u v) w === A.apply u (A.apply v w)
 
@@ -34,7 +34,7 @@ ApplicativeLaws : (f : Type -> Type) -> ?{A.Applicative f} -> Prop
 ApplicativeLaws = f => (p : Prop) ->
   (P.ApplyIdentity f -> ApplyComposition f -> Homomorphism f -> Interchange f -> p) -> p
 
-applyIdentity : {f : Type -> Type} -> ?{d : A.Applicative f} -> ApplicativeLaws f -> P.ApplyIdentity f
+applyIdentity : @{f : Type -> Type} -> ?{d : A.Applicative f} -> ApplicativeLaws f -> P.ApplyIdentity f
 applyIdentity = laws => laws (P.ApplyIdentity f ?{d}) (identity => comp => hom => swap => identity)
 
 maybeApplicative : ApplicativeLaws Maybe
@@ -42,36 +42,36 @@ maybeApplicative = p => k => k P.maybeApplyIdentity P.maybeApplyComposition
   P.maybeHomomorphism P.maybeInterchange
 
 BindLeft : (m : Type -> Type) -> ?{d : Monad m} -> Prop
-BindLeft = m => {a : Type} -> {b : Type} -> (x : a) -> (k : a -> m b)
-  -> M.bind (M.pure ?{d} x) k === k x
+BindLeft = m => @{a : Type} -> @{b : Type} -> (x : a) -> (k : a -> m b)
+  -> M.bind (M.pure @{m} ?{d} x) k === k x
 
 BindRight : (m : Type -> Type) -> ?{d : Monad m} -> Prop
-BindRight = m => {a : Type} -> (x : m a) -> M.bind x (M.pure ?{d}) === x
+BindRight = m => @{a : Type} -> (x : m a) -> M.bind x (M.pure @{m} ?{d}) === x
 
 BindAssociative : (m : Type -> Type) -> ?{Monad m} -> Prop
-BindAssociative = m => {a : Type} -> {b : Type} -> {c : Type}
+BindAssociative = m => @{a : Type} -> @{b : Type} -> @{c : Type}
   -> (x : m a) -> (f : a -> m b) -> (g : b -> m c)
   -> M.bind (M.bind x f) g === M.bind x (y => M.bind (f y) g)
 
 MonadLaws : (m : Type -> Type) -> ?{Monad m} -> Prop
 MonadLaws = m => (p : Prop) -> (BindLeft m -> BindRight m -> BindAssociative m -> p) -> p
 
-bindLeft : {m : Type -> Type} -> ?{d : Monad m} -> MonadLaws m -> BindLeft m
+bindLeft : @{m : Type -> Type} -> ?{d : Monad m} -> MonadLaws m -> BindLeft m
 bindLeft = laws => laws (BindLeft m ?{d}) (l => r => assoc => l)
 
-bindRight : {m : Type -> Type} -> ?{d : Monad m} -> MonadLaws m -> BindRight m
+bindRight : @{m : Type -> Type} -> ?{d : Monad m} -> MonadLaws m -> BindRight m
 bindRight = laws => laws (BindRight m ?{d}) (l => r => assoc => r)
 
-bindAssociative : {m : Type -> Type} -> ?{d : Monad m} -> MonadLaws m -> BindAssociative m
+bindAssociative : @{m : Type -> Type} -> ?{d : Monad m} -> MonadLaws m -> BindAssociative m
 bindAssociative = laws => laws (BindAssociative m ?{d}) (l => r => assoc => assoc)
 
-maybeLeft : {a : Type} -> {b : Type} -> (x : a) -> (k : a -> Maybe b) -> M.bind (Just x) k === k x
+maybeLeft : @{a : Type} -> @{b : Type} -> (x : a) -> (k : a -> Maybe b) -> M.bind (Just x) k === k x
 maybeLeft = x => k => Refl
 
-maybeRight : {a : Type} -> (v : Maybe a) -> M.bind v Just === v
+maybeRight : @{a : Type} -> (v : Maybe a) -> M.bind v Just === v
 maybeRight = \{ Nothing => Refl; Just x => Refl; }
 
-maybeAssoc : {a : Type} -> {b : Type} -> {c : Type}
+maybeAssoc : @{a : Type} -> @{b : Type} -> @{c : Type}
            -> (v : Maybe a) -> (f : a -> Maybe b) -> (g : b -> Maybe c)
            -> M.bind (M.bind v f) g === M.bind v (x => M.bind (f x) g)
 maybeAssoc = \{ Nothing => f => g => Refl; Just x => f => g => Refl; }

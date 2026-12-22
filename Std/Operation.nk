@@ -4,7 +4,7 @@
 -- Closed steps in an inspectable software plan. Unlike a staged IO program
 -- this data retains command roots, file kinds and installation intent.
 Operation ::= {
-  Execute : {root : P.Root} -> Cmd.Command root -> List Cmd.Binding -> Operation;
+  Execute : @{root : P.Root} -> Cmd.Command root -> List Cmd.Binding -> Operation;
   Rewrite : F.Rewrite -> Operation;
   Copy : P.Path P.Work P.File -> P.Path P.Work P.File -> Operation;
   Install : P.Path P.Work P.File -> P.Path P.Output P.File -> Operation;
@@ -18,7 +18,7 @@ Operation ::= {
   Alias : P.Path P.Output P.Executable -> P.Path P.Output P.Executable -> Operation;
 }
 
-run : {root : P.Root} -> Cmd.Command root -> Operation
+run : @{root : P.Root} -> Cmd.Command root -> Operation
 run = cmd => Execute cmd []
 
 build : B.Workspace Perm.build -> Operation -> Build B.Unit

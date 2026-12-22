@@ -8,10 +8,10 @@ caps = IO.build
 Action : Type
 Action = IO.IO caps IO.Unit
 
-execute : {root : P.Root} -> Cmd.Command root -> List IO.Binding -> Action
+execute : @{root : P.Root} -> Cmd.Command root -> List IO.Binding -> Action
 execute = cmd => env => IO.execute caps cmd env
 
-run : {root : P.Root} -> Cmd.Command root -> Action
+run : @{root : P.Root} -> Cmd.Command root -> Action
 run = cmd => execute cmd []
 
 rewriteFile : P.Path P.Work P.File -> P.Path P.Work P.File -> List F.Substitution -> Action

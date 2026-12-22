@@ -7,20 +7,20 @@
 Tar : Type -> Type
 Tar ::= a => { Gzip : Tar a; Xz : Tar a; Bzip2 : Tar a; Lzip : a -> Tar a; }
 
-suffix : {a : Type} -> Tar a -> Text
+suffix : @{a : Type} -> Tar a -> Text
 suffix = \{ Gzip => "tar.gz"; Xz => "tar.xz"; Bzip2 => "tar.bz2"; Lzip _ => "tar.lz"; }
 
 -- GNU tar invokes these decoders through PATH. An explicit lzip executable
 -- is a store dependency instead and doesn't need to be in the toolchain.
-needs : {a : Type} -> Tar a -> List Text
+needs : @{a : Type} -> Tar a -> List Text
 needs = \{
   Gzip => [TC.name TC.Gzip]; Xz => [TC.name TC.Xz]; Bzip2 => [TC.name TC.Bzip2]; Lzip _ => [];
 }
 
 Layout ::= { KeepRoot : Layout; SingleRoot : Layout; }
 
-extract : {target : T.Platform} -> {tools : List Text} -> TC.Kit target tools -> ?{Member "tar" tools}
-        -> {a : Type} -> (format : Tar a) -> ?{Requires (needs format) tools}
+extract : @{target : T.Platform} -> @{tools : List Text} -> TC.Kit target tools -> ?{Member "tar" tools}
+        -> @{a : Type} -> (format : Tar a) -> ?{Requires (needs format) tools}
         -> (a -> P.Path P.Store P.Executable) -> Layout -> P.Path P.Store P.File -> Cmd.Command P.Search
 extract = kit => format => provide => layout => src => {
   decoder = (\{

@@ -5,7 +5,7 @@ Environment : Perm.Effects -> Type
 Environment ::= caps => { Env : T.Platform -> Text -> List Text -> Environment caps; }
 environment : (caps : Perm.Effects) -> T.Platform -> Text -> Environment caps
 environment = caps => host => search => Env host search []
-withBindings : {caps : Perm.Effects} -> Environment caps -> List Text -> Environment caps
+withBindings : @{caps : Perm.Effects} -> Environment caps -> List Text -> Environment caps
 withBindings = \{ Env host search vars => extra => Env host search (L.append vars extra); }
 
 -- The private constructor ties the checked budget to the handler minted
@@ -15,69 +15,69 @@ Handler = Text -> List Text -> List Text -> List Nat -> Build (List Nat)
 Workspace : Perm.Effects -> Type
 Workspace ::= caps => { Active : List Text -> Handler -> Workspace caps; }
 
-publish : {caps : Perm.Effects} -> Environment caps -> Text -> List Text -> Text
+publish : @{caps : Perm.Effects} -> Environment caps -> Text -> List Text -> Text
         -> (Workspace caps -> Build (List Nat)) -> Build Drv
 publish = \{ Env host search vars => name => outputs => kind => body =>
   workspaceBuild name (T.system host) outputs search kind (run => body (Active vars run)); }
 
-perform : {caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> List Nat -> Build Unit
+perform : @{caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> List Nat -> Build Unit
 perform = \{ Active _ handle => op => args => vars => data => bind (handle op args vars data) (ignored => pure Done); }
 
 -- Output paths are resolved only by Nix. No author needs to know this token.
-destination : {kind : P.Kind} -> P.Path P.Output kind -> Text
+destination : @{kind : P.Kind} -> P.Path P.Output kind -> Text
 destination = path => P.resolveOutput "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9" path
 
-run : {caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> {root : P.Root}
+run : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> @{root : P.Root}
     -> P.Path root P.Executable -> List Text -> List Text -> Build Unit
 run = \{ Active base handle => exe => args => vars =>
   bind (handle "run" (listCons (P.resolve (destination P.output) exe) args) (L.append base vars) []) (ignored => pure Done); }
 
-receive : {caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> Build X.Bytes
+receive : @{caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> Build X.Bytes
 receive = \{ Active base handle => op => args => vars => bind (handle op args (L.append base vars) []) (xs =>
   (\{ Just b => pure b; Nothing => failBuild "invalid workspace bytes"; }) (X.fromOctets xs)); }
 
-capture : {caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> {root : P.Root}
+capture : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> @{root : P.Root}
         -> P.Path root P.Executable -> List Text -> List Text -> Build X.Bytes
 capture = w => exe => args => vars => receive w "capture" (listCons (P.resolve (destination P.output) exe) args) vars
 
-read : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> P.Path P.Work P.File -> Build X.Bytes
+read : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> P.Path P.Work P.File -> Build X.Bytes
 read = w => file => receive w "read" [P.render file] []
 
-onPlatform : {caps : Perm.Effects} -> Workspace caps -> T.Platform -> Build Unit
+onPlatform : @{caps : Perm.Effects} -> Workspace caps -> T.Platform -> Build Unit
 onPlatform = w => host => perform w "platform" [T.system host] [] []
 
 -- Keep public write operations restricted to writable roots and kinds.
-write : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> Text -> Build Unit
+write : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> Text -> Build Unit
 write = w => file => data => perform w "write" [P.render file, data] [] []
 
-writeOutput : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> Text -> Build Unit
+writeOutput : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> Text -> Build Unit
 writeOutput = w => file => data => perform w "write" [destination file, data] [] []
 
-binary : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> X.Bytes -> Build Unit
+binary : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.File -> X.Bytes -> Build Unit
 binary = w => file => data => perform w "binary" [P.render file] [] (X.toOctets data)
 
-binaryOutput : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> X.Bytes -> Build Unit
+binaryOutput : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.File -> X.Bytes -> Build Unit
 binaryOutput = w => file => data => perform w "binary" [destination file] [] (X.toOctets data)
 
-mkdir : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.Directory -> Build Unit
+mkdir : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True} -> P.Path P.Work P.Directory -> Build Unit
 mkdir = w => dir => perform w "mkdir" [P.render dir] [] []
 
-directory : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.Directory -> Build Unit
+directory : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeOutput === True} -> P.Path P.Output P.Directory -> Build Unit
 directory = w => dir => perform w "mkdir" [destination dir] [] []
 
-copy : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeWork === True}
+copy : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeWork === True}
      -> P.Path P.Work P.File -> P.Path P.Work P.File -> Build Unit
 copy = w => src => dst => perform w "copy" [P.render dst, P.render src] [] []
 
-importFile : {caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True}
+importFile : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.writeWork === True}
            -> P.Path P.Store P.File -> P.Path P.Work P.File -> Build Unit
 importFile = w => src => dst => perform w "import" [P.render dst, P.render src] [] []
 
-install : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
+install : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
         -> P.Path P.Work P.File -> P.Path P.Output P.File -> Build Unit
 install = w => src => dst => perform w "copy" [destination dst, P.render src] [] []
 
-executable : {caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
+executable : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.readWork === True} -> ?{caps.writeOutput === True}
            -> P.Path P.Work P.Executable -> P.Path P.Output P.Executable -> Build Unit
 executable = w => src => dst => perform w "exe" [destination dst, P.render src] [] []
 
@@ -89,7 +89,7 @@ script = w => src => dest => perform w "exe" [destination dest, P.render src] []
 library : Workspace Perm.build -> P.Path P.Work P.File -> P.Path P.Output P.File -> Build Unit
 library = w => src => dest => perform w "exe" [destination dest, P.render src] [] []
 
-link : Workspace Perm.build -> {kind : P.Kind} -> P.Path P.Output kind -> P.Path P.Output kind -> Build Unit
+link : Workspace Perm.build -> @{kind : P.Kind} -> P.Path P.Output kind -> P.Path P.Output kind -> Build Unit
 link = w => src => dest => perform w "link" [destination dest, destination src] [] []
 
 files : Workspace Perm.build -> P.Path P.Work P.Directory -> P.Path P.Output P.Directory -> Text -> Build Unit

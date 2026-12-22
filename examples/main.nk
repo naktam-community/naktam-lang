@@ -1,4 +1,4 @@
-makeGreeting : {keys : List Text}
+makeGreeting : @{keys : List Text}
             -> ?{Requires ["bash", "hello"] keys}
             -> Packages keys
             -> Drv

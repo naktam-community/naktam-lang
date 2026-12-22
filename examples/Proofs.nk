@@ -10,15 +10,15 @@ rotate = x => y => z =>
       (R.end (y + z + x)))
 
 -- The proof is about the same dictionary as the computation.
-finish : {m : Type -> Type} -> ?{d : Monad m} -> H.MonadLaws m -> {a : Type}
-      -> (x : m a) -> bind x (pure ?{d}) === x
-finish = laws => x => H.bindRight ?{d} laws x
+finish : @{m : Type -> Type} -> ?{d : Monad m} -> H.MonadLaws m -> @{a : Type}
+      -> (x : m a) -> bind x (pure @{m} ?{d}) === x
+finish = laws => x => H.bindRight @{m} ?{d} laws x
 
 finishMaybe : (x : Maybe Nat) -> bind x Just === x
-finishMaybe = x => finish ?{maybeMonad} ML.monad x
+finishMaybe = x => finish @{Maybe} ?{maybeMonad} ML.monad x
 
 -- Mapping after replacing an element changes the value at that position.
-readMapped : {a : Type} -> {b : Type} -> {n : Nat}
+readMapped : @{a : Type} -> @{b : Type} -> @{n : Nat}
           -> (f : a -> b) -> (i : F.Fin n) -> (x : a) -> (xs : V.Vec a n)
           -> V.index i (V.map f (V.replace i x xs)) === f x
 readMapped = f => i => x => xs =>

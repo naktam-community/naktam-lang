@@ -13,10 +13,10 @@ Role ::= { Program : Role; Library : Role; }
 Artifact : Role -> Text -> Type
 Artifact ::= role => name => { Built : Drv -> Artifact role name; }
 
-output : {role : Role} -> {name : Text} -> Artifact role name -> Drv
+output : @{role : Role} -> @{name : Text} -> Artifact role name -> Drv
 output = \{ Built d => d; }
 
-LibraryInput ::= { Link : {name : Text} -> Artifact Library name -> LibraryInput; External : Store -> LibraryInput; }
+LibraryInput ::= { Link : @{name : Text} -> Artifact Library name -> LibraryInput; External : Store -> LibraryInput; }
 
 libPath : LibraryInput -> Text
 libPath = \{ Link lib => (output lib).out; External root => root.path; }
@@ -50,7 +50,7 @@ Release = { version : Text, file : Text, archive : Archive, url : Text, sha256 :
 Source : Role -> Text -> Type
 Source ::= role => name => { Pinned : Release -> Source role name; }
 
-release : {role : Role} -> {name : Text} -> Source role name -> Release
+release : @{role : Role} -> @{name : Text} -> Source role name -> Release
 release = \{ Pinned src => src; }
 
 namedSource : (role : Role) -> (name : Text) -> Text -> Text -> Archive
@@ -65,12 +65,12 @@ source = (role : Role) => (name : Text) => namedSource role name name
 
 Checks : Role -> Type
 Checks ::= {
-  Skip : {role : Role} -> Checks role;
-  Test : {role : Role} -> Checks role;
+  Skip : @{role : Role} -> Checks role;
+  Test : @{role : Role} -> Checks role;
   TestVersion : Path.Path Path.Output Path.Executable -> Checks Program;
 }
 
-checks : {role : Role} -> Checks role -> { test : Bool, version : Maybe (Process.Command Path.Output) }
+checks : @{role : Role} -> Checks role -> { test : Bool, version : Maybe (Process.Command Path.Output) }
 checks = \{
   Skip => { test = False, version = Nothing };
   Test => { test = True, version = Nothing };
@@ -84,14 +84,14 @@ Plan = role => name => {
   edits : List File.Edit, cflags : List Text,
 }
 
-plan : {role : Role} -> {name : Text} -> Source role name -> Plan role name
+plan : @{role : Role} -> @{name : Text} -> Source role name -> Plan role name
 plan = src => {
   src = src, backend = P.Configure [] [], checks = Skip, parallel = False,
   links = [], propagates = [], edits = [], cflags = [],
 }
 
 NativeTools = Boot.Tools
-nativeTools : {keys : List Text} -> ?{Requires Boot.required keys} -> Packages keys -> NativeTools
+nativeTools : @{keys : List Text} -> ?{Requires Boot.required keys} -> Packages keys -> NativeTools
 nativeTools = inputs => Boot.fromInputs inputs
 
 -- The provider manifest and check helpers stay in the initial runtime. Only
@@ -101,10 +101,10 @@ Stage ::= host => tools => { Active : Runtime.Runtime host Boot.tools -> Text ->
 initial : NativeTools -> Build (Stage Native.host Boot.tools)
 initial = providers => B.map (base => Active base (Path.render (Runtime.searchPath base))) (Runtime.build providers)
 
-baseRuntime : {tools : List Text} -> Stage Native.host tools -> Runtime.Runtime Native.host Boot.tools
+baseRuntime : @{tools : List Text} -> Stage Native.host tools -> Runtime.Runtime Native.host Boot.tools
 baseRuntime = \{ Active base _ => base; }
 
-search : {tools : List Text} -> Stage Native.host tools -> Text
+search : @{tools : List Text} -> Stage Native.host tools -> Text
 search = \{ Active _ path => path; }
 
 -- The generic adapter lets stdenv perform unpacking.
@@ -125,19 +125,19 @@ NativeSource ::= role => name => {
   Prepared : Release -> (Path.Path Path.Store Path.File -> Process.Command Path.Search) -> NativeSource role name;
 }
 
-nativeSource : {role : Role} -> {name : Text} -> (source : Source role name)
+nativeSource : @{role : Role} -> @{name : Text} -> (source : Source role name)
              -> ?{Requires (Tar.needs (release source).archive) Linux.tools} -> NativeSource role name
 nativeSource = source => {
   src = release source;
   Prepared src (Tar.extract Linux.kit src.archive lzip Tar.SingleRoot)
 }
 
-version : {role : Role} -> {name : Text} -> NativeSource role name -> Text
+version : @{role : Role} -> @{name : Text} -> NativeSource role name -> Text
 version = \{ Prepared src _ => src.version; }
 
 -- One publication boundary for seeds, programs and libraries. Extraction,
 -- compilation, tests and installation share a contiguous working tree.
-produce : {tools : List Text} -> Stage Native.host tools -> Text -> {role : Role} -> {name : Text}
+produce : @{tools : List Text} -> Stage Native.host tools -> Text -> @{role : Role} -> @{name : Text}
         -> NativeSource role name -> Task.Plan A.Operation -> Build Drv
 produce = stage => ldflags => \{ Prepared src extract => steps => {
   file = B.fetchurl src.file src.url src.sha256;
@@ -152,9 +152,9 @@ Tool = tools => name => { artifact : Artifact Program name, stage : Stage Native
 
 -- Seed programs have no private libraries. Don't add an output RPATH and
 -- don't invoke patchelf to remove it: patchelf itself is built at this stage.
-buildTool : {tools : List Text} -> Stage Native.host tools -> ?{Requires ["tar", "strip"] tools}
-          -> {name : Text} -> (source : Source Program name) -> ?{Requires (Tar.needs (release source).archive) tools}
-          -> {lang : C.Language} -> C.Binary Native.host lang -> List A.Operation -> List Native.Resource
+buildTool : @{tools : List Text} -> Stage Native.host tools -> ?{Requires ["tar", "strip"] tools}
+          -> @{name : Text} -> (source : Source Program name) -> ?{Requires (Tar.needs (release source).archive) tools}
+          -> @{lang : C.Language} -> C.Binary Native.host lang -> List A.Operation -> List Native.Resource
           -> Build (Tool tools name)
 buildTool = engine => source => exe => checks => files => {
   kit = TC.kit Native.host tools;
@@ -177,18 +177,18 @@ ProgramPlan = name => lang => {
 
 NativePlan = name => ProgramPlan name C.C
 
-native : {name : Text} -> {lang : C.Language} -> NativeSource Program name
+native : @{name : Text} -> @{lang : C.Language} -> NativeSource Program name
        -> C.Binary Native.host lang -> List Native.Resource -> ProgramPlan name lang
 native = src => exe => files => {
   src = src, executable = exe, binaryName = name, prepare = [], checks = [], files = files,
 }
 
-programSteps : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
+programSteps : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Language}
              -> ProgramPlan name lang -> Task.Plan A.Operation
 programSteps = engine => spec => L.append (Task.serial spec.prepare)
   (Native.schedule (baseRuntime engine) spec.binaryName spec.executable spec.checks spec.files)
 
-program : Stage Native.host Linux.tools -> {name : Text} -> {lang : C.Language}
+program : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Language}
         -> ProgramPlan name lang -> Build (Artifact Program name)
 program = stage => spec => B.map Built (produce stage Linux.rpath spec.src (programSteps stage spec))
 
@@ -222,30 +222,30 @@ LibraryPlan = name => stem => headers => kind => {
 Installed : Text -> Text -> List Text -> Lib.Linkage -> Type
 Installed ::= name => stem => headers => kind => { Provided : Artifact Library name -> Installed name stem headers kind; }
 
-artifact : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+artifact : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
          -> Installed name stem headers kind -> Artifact Library name
 artifact = \{ Provided pkg => pkg; }
 
-includeDirectory : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+includeDirectory : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
                  -> Installed name stem headers kind -> Path.Path Path.Store Path.Directory
 includeDirectory = pkg => Path.dir (Path.store (output (artifact pkg))) "include"
 
-header : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+header : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
        -> Installed name stem headers kind -> (file : Text) -> ?{Member file headers} -> Path.Path Path.Store Path.File
 header = pkg => file => Path.file (includeDirectory pkg) file
 
-staticLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+staticLibrary : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
               -> Installed name stem headers kind -> ?{Lib.hasArchive kind === True} -> C.Library Native.host
 staticLibrary = pkg => {
   lib = Path.dir (Path.store (output (artifact pkg))) "lib";
   C.library Native.host (Path.file lib (Lib.archiveName stem))
 }
 
-sharedLibrary : {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+sharedLibrary : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
               -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
 sharedLibrary = pkg => C.storeShared Native.host (Path.dir (Path.store (output (artifact pkg))) "lib") (Lib.linkName stem)
 
-librarySteps : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+librarySteps : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
              -> LibraryPlan name stem headers kind -> Task.Plan A.Operation
 librarySteps = engine => spec => {
   v = version spec.src;
@@ -278,11 +278,11 @@ librarySteps = engine => spec => {
   steps
 }
 
-library : Stage Native.host Linux.tools -> {name : Text} -> {stem : Text} -> {headers : List Text} -> {kind : Lib.Linkage}
+library : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
         -> LibraryPlan name stem headers kind -> Build (Installed name stem headers kind)
 library = stage => spec => B.map (d => Provided (Built d)) (produce stage Linux.rpath spec.src (librarySteps stage spec))
 
-build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> {role : Role} -> {name : Text} -> Plan role name -> Artifact role name
+build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> @{role : Role} -> @{name : Text} -> Plan role name -> Artifact role name
 build = tools => spec => {
   inputs = inputsFor tools.stdenv (release spec.src);
   parallel = P.bit spec.parallel;

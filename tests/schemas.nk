@@ -1,5 +1,12 @@
-getName : {s : Schema} -> ?{HasField s "name" Text} -> Record s -> Text
-getName = config => config.name
-withVersion : {s : Schema} -> ?{Missing s "version"} -> Record s -> Text -> Record (extend "version" Text s)
-withVersion = pkg => version => insert "version" version pkg
-main = getName (withVersion { name = "test" } "1")
+!{ R = "Std/Record.nk", G = "Std/RecordGadt.nk" }
+
+getName : @{keys : List Text} -> @{r : Type} -> ?{G.Path "name" Text r}
+        -> G.Row keys r -> Text
+getName = row => R.name row
+
+withVersion : @{keys : List Text} -> @{r : Type} -> ?{G.Fresh "version" keys}
+            -> G.Row keys r -> Text
+            -> G.Row (listCons "version" keys) (G.Cell "version" Text r)
+withVersion = R.withVersion
+
+main = getName (withVersion (R.withField "name" "test" G.empty) "1")

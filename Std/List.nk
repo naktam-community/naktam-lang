@@ -1,28 +1,28 @@
 !{ Bool = "Std/Bool.nk" }
 
-length : {a : Type} -> List a -> Nat
+length : @{a : Type} -> List a -> Nat
 length = xs => foldList (x => n => n + 1) 0 xs
 
-head : {a : Type} -> List a -> Maybe a
+head : @{a : Type} -> List a -> Maybe a
 head = \{ ListNil => Nothing; ListCons x _ => Just x; }
 
-map : {a : Type} -> {b : Type} -> (a -> b) -> List a -> List b
+map : @{a : Type} -> @{b : Type} -> (a -> b) -> List a -> List b
 map = f => xs => foldList (x => rest => listCons (f x) rest) [] xs
 
-append : {a : Type} -> List a -> List a -> List a
+append : @{a : Type} -> List a -> List a -> List a
 append = xs => ys => foldList listCons ys xs
 
-concat : {a : Type} -> List (List a) -> List a
+concat : @{a : Type} -> List (List a) -> List a
 concat = xs => foldList append [] xs
 
-filter : {a : Type} -> (a -> Bool) -> List a -> List a
+filter : @{a : Type} -> (a -> Bool) -> List a -> List a
 filter = keep => xs => foldList (x => rest => Bool.choose (keep x) (listCons x rest) rest) [] xs
 
 -- Build a continuation with the right fold, then supply the initial value.
-foldLeft : {a : Type} -> {b : Type} -> (b -> a -> b) -> b -> List a -> b
+foldLeft : @{a : Type} -> @{b : Type} -> (b -> a -> b) -> b -> List a -> b
 foldLeft = f => initial => xs => foldList (x => (k : b -> b) => acc => k (f acc x)) (acc => acc) xs initial
 
-reverse : {a : Type} -> List a -> List a
+reverse : @{a : Type} -> List a -> List a
 reverse = xs => foldLeft (acc => x => listCons x acc) [] xs
 
 sum : List Nat -> Nat
@@ -31,10 +31,10 @@ sum = xs => foldList (x => acc => x + acc) 0 xs
 product : List Nat -> Nat
 product = xs => foldList (x => acc => x * acc) 1 xs
 
-all : {a : Type} -> (a -> Bool) -> List a -> Bool
+all : @{a : Type} -> (a -> Bool) -> List a -> Bool
 all = p => xs => foldList (x => b => Bool.and (p x) b) True xs
 
-any : {a : Type} -> (a -> Bool) -> List a -> Bool
+any : @{a : Type} -> (a -> Bool) -> List a -> Bool
 any = p => xs => foldList (x => b => Bool.or (p x) b) False xs
 
 {

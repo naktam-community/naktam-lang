@@ -4,7 +4,7 @@
 -- In particular, overriding the linker with the compiler is a type error.
 Provider : Text -> Type
 Provider ::= role => { From : P.Path P.Store P.Directory -> Provider role; }
-root : {role : Text} -> Provider role -> P.Path P.Store P.Directory
+root : @{role : Text} -> Provider role -> P.Path P.Store P.Directory
 root = \{ From path => path; }
 
 Tools : Type
@@ -32,7 +32,7 @@ fromDrvs = inputs => {
   gawk = From (P.store inputs.gawk), checkGrep = From (P.store inputs.checkGrep),
 }
 
-fromInputs : {keys : List Text} -> ?{Requires required keys}
+fromInputs : @{keys : List Text} -> ?{Requires required keys}
   -> Packages keys -> Tools
 fromInputs = p => fromDrvs {
   bash = p.bash, compiler = p.compiler, linker = p.linker, libc = p.libc, filesystem = p.filesystem,

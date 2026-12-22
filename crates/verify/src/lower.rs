@@ -649,7 +649,7 @@ sum : Tree Nat -> Nat
 sum = \{ Branch a b => sum a + sum b; Leaf n => n; }
 acc : Nat -> Nat -> Nat
 acc = n => \{ NatZero => n; NatSucc k => acc (NatSucc n) k; }
-repeat : {p : Prop} -> p -> Nat -> p
+repeat : @{p : Prop} -> p -> Nat -> p
 repeat = h => \{ NatZero => h; NatSucc n => repeat h n; }
 a : sum (Branch (Leaf 3) (Leaf 4)) === 7
 a = Refl
@@ -702,10 +702,10 @@ count = n => \{ NatSucc k => count (NatSucc n) k; NatZero => n; }",
     #[test]
     fn independent_indices_are_consumed_by_the_motive() {
         let src = r"D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
-count : {n : Nat} -> D n -> Nat
+D ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1); }
+count : @{n : Nat} -> D n -> Nat
 count = \{ Z => 0; S x => NatSucc (count x); }
-countIsIndex : {n : Nat} -> (d : D n) -> count d === n
+countIsIndex : @{n : Nat} -> (d : D n) -> count d === n
 countIsIndex = \{ Z => Refl; S x => rewrite (k => NatSucc (count x) === NatSucc k) (countIsIndex x) Refl; }
 main = count (S (S Z))";
         let mut base = Checker::default();
@@ -755,16 +755,16 @@ identity = \{ Just True => Refl; Just False => Refl; Nothing => Refl; }";
     #[test]
     fn indexed_handlers_abstract_nontrailing_indices_and_dependent_arguments() {
         let src = r"D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
-count : {n : Nat} -> Nat -> D n -> Nat
+D ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1); }
+count : @{n : Nat} -> Nat -> D n -> Nat
 count = acc => \{ Z => acc; S x => count (NatSucc acc) x; }
-read : {n : Nat} -> Nat -> D n -> Nat
+read : @{n : Nat} -> Nat -> D n -> Nat
 read = k => \{ Z => k; S x => k + n; }
-proof : {n : Nat} -> (k : Nat) -> (d : D n) -> read k d === k + n
+proof : @{n : Nat} -> (k : Nat) -> (d : D n) -> read k d === k + n
 proof = k => \{ Z => Refl; S x => Refl; }
-unwrap : {n : Nat} -> D n -> D n -> Nat
+unwrap : @{n : Nat} -> D n -> D n -> Nat
 unwrap = x => \{ Z => 0; S y => read 0 x; }
-jump : {n : Nat} -> D n -> Nat
+jump : @{n : Nat} -> D n -> Nat
 jump = \{ Z => 0; S Z => 1; S (S x) => 2 + jump x; }
 main = [count 10 (S (S Z)), read 4 (S (S Z)), unwrap (S Z) (S Z), jump (S (S (S Z)))]";
         let mut base = Checker::default();
@@ -783,13 +783,13 @@ main = [count 10 (S (S Z)), read 4 (S (S Z)), unwrap (S Z) (S Z), jump (S (S (S 
     #[test]
     fn computed_index_requires_checked_transport() {
         let src = r"Tag : Nat -> Type
-Tag ::= { Mk : {n : Nat} -> (x : Nat) -> (x === n) -> Tag (n + 1); }
+Tag ::= { Mk : @{n : Nat} -> (x : Nat) -> (x === n) -> Tag (n + 1); }
 read : (k : Nat) -> Tag (k + 1) -> Nat
 read = k => \{ Mk x p => x; }
 get : (k : Nat) -> Tag (k + 1) -> Sigma Nat (x => x === k)
 get = k => \{ Mk x p => Pair x p; }
 Field : Nat -> Type
-Field ::= { EmptyField : Field 0; Mark : {n : Nat} -> (n === 0) -> Field (n + 1); }
+Field ::= { EmptyField : Field 0; Mark : @{n : Nat} -> (n === 0) -> Field (n + 1); }
 unmark : (k : Nat) -> Field (k + 1) -> k === 0
 unmark = k => \{ Mark p => p; }";
         let mut base = Checker::default();
@@ -845,8 +845,8 @@ main = [f (Mk True 4 Refl), f (Mk False True Refl)]";
     #[test]
     fn literal_offset_clashes_do_not_expand_a_large_natural() {
         let src = r"D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1000000000000000000000); }
-shrink : {n : Nat} -> D (n + 1000000000000000000000) -> D n
+D ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1000000000000000000000); }
+shrink : @{n : Nat} -> D (n + 1000000000000000000000) -> D n
 shrink = \{ S x => x; }
 isZero : D 0 -> Bool
 isZero = \{ Z => True; }

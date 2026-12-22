@@ -4,5 +4,5 @@ schemaKeys : Schema -> List Text
 -- Read every source from the original patch. For each paired label, copy
 -- an existing binding into the base. Later writes to a target win.
 write : Schema -> Schema -> List Text -> List Text -> Schema
-transfer : {s : Schema} -> {t : Schema} -> (sources : List Text) -> (targets : List Text)
+transfer : @{s : Schema} -> @{t : Schema} -> (sources : List Text) -> (targets : List Text)
          -> Record s -> Record t -> Record (write s t sources targets)

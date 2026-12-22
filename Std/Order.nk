@@ -6,16 +6,16 @@ Eq = a => { equal : a -> a -> Bool }
 Ord : Type -> Type
 Ord = a => { compare : a -> a -> Ordering }
 
-same : {a : Type} -> ?{d : Eq a} -> a -> a -> Bool
+same : @{a : Type} -> ?{d : Eq a} -> a -> a -> Bool
 same = x => y => d.equal x y
 
-compare : {a : Type} -> ?{d : Ord a} -> a -> a -> Ordering
+compare : @{a : Type} -> ?{d : Ord a} -> a -> a -> Ordering
 compare = x => y => d.compare x y
 
 isEqual : Ordering -> Bool
 isEqual = \{ Equal => True; _ => False; }
 
-fromOrd : {a : Type} -> ?{Ord a} -> Eq a
+fromOrd : @{a : Type} -> ?{Ord a} -> Eq a
 fromOrd = { equal = x => y => isEqual (compare x y) }
 
 textEq : Eq Text
@@ -34,13 +34,13 @@ boolOrd = { compare = \{
   True => \{ False => Greater; True => Equal; };
 } }
 
-maybeOrd : {a : Type} -> ?{Ord a} -> Ord (Maybe a)
+maybeOrd : @{a : Type} -> ?{Ord a} -> Ord (Maybe a)
 maybeOrd = { compare = \{
   Nothing => \{ Nothing => Equal; Just _ => Less; };
   Just x => \{ Nothing => Greater; Just y => compare x y; };
 } }
 
-listOrd : {a : Type} -> ?{Ord a} -> Ord (List a)
+listOrd : @{a : Type} -> ?{Ord a} -> Ord (List a)
 listOrd = {
   compare = xs => ys => {
     step : a -> (List a -> Ordering) -> List a -> Ordering = x => next => \{
@@ -52,10 +52,10 @@ listOrd = {
   },
 }
 
-min : {a : Type} -> ?{Ord a} -> a -> a -> a
+min : @{a : Type} -> ?{Ord a} -> a -> a -> a
 min = x => y => (\{ Greater => y; _ => x; }) (compare x y)
 
-max : {a : Type} -> ?{Ord a} -> a -> a -> a
+max : @{a : Type} -> ?{Ord a} -> a -> a -> a
 max = x => y => (\{ Less => y; _ => x; }) (compare x y)
 
 { Ordering = Ordering, Less = Less, Equal = Equal, Greater = Greater,

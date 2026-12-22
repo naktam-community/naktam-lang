@@ -94,7 +94,7 @@ fn missing_input() {
 }
 #[test]
 fn entry_requires_evidence_even_for_an_unused_key() {
-    let source = r#"main : {keys : List Text} -> ?{Requires ["gcc"] keys} -> Packages keys -> Nat
+    let source = r#"main : @{keys : List Text} -> ?{Requires ["gcc"] keys} -> Packages keys -> Nat
 main = pkgs => 5"#;
     assert!(eval(source).is_err());
     let v = naktam_verify::verify(naktam_db::compile(source.into(), vec!["gcc".into()]).unwrap())

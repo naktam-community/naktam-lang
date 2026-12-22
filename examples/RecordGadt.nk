@@ -1,0 +1,14 @@
+!{ R = "Std/RecordGadt.nk" }
+
+-- Abstract rows require a path; concrete callers need not write it.
+name : @{keys : List Text} -> @{r : Type} -> ?{R.Path "name" Text r} -> R.Row keys r -> Text
+name = row => R.get "name" row
+
+withVersion : @{keys : List Text} -> @{r : Type} -> ?{R.Fresh "version" keys}
+           -> Text -> R.Row keys r -> R.Row (listCons "version" keys) (R.Cell "version" Text r)
+withVersion = v => row => R.insert "version" v row
+
+base = R.insert "name" "demo" R.empty
+packageRow = withVersion "1.0" (R.insert "count" 42 base)
+
+main = [name base, name packageRow, R.get "version" packageRow]

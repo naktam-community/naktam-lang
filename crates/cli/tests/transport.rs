@@ -122,8 +122,8 @@ main = { default = move (build "payload") }"#,
 }
 
 const TAGGED: &str = r"Tagged : Type -> Nat -> Type
-Tagged ::= { Tag : {a : Type} -> Nat -> a -> Tagged a 1; }
-unpack : {a : Type} -> Tagged a 1 -> a
+Tagged ::= { Tag : @{a : Type} -> Nat -> a -> Tagged a 1; }
+unpack : @{a : Type} -> Tagged a 1 -> a
 unpack = \{ Tag _ x => x; }";
 
 #[test]

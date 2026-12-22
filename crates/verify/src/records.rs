@@ -2,6 +2,9 @@ use super::*;
 use naktam_core::term::Fields;
 use naktam_syntax::File;
 
+pub(super) const GADT_ROW: &str = "Std.RecordGadt.Row";
+pub(super) const GADT_VIEW: &str = "Std.RecordGadt.view";
+
 pub(super) struct Rows {
     pub operations: File,
     pub library: File,
@@ -91,6 +94,9 @@ impl Checker {
         fields: &naktam_core::Fields,
         expected: Option<&Term>,
     ) -> Result<Judgment> {
+        if self.gadt_records {
+            return self.gadt_record_expr(is_type, fields, expected);
+        }
         let mut values = Fields::new();
         let mut types = Fields::new();
         let schema = match expected.map(Term::named) {
@@ -123,6 +129,107 @@ impl Checker {
             (Record(values), ty)
         })
     }
+    fn gadt_record_type(&self, fields: &Fields) -> Term {
+        let keys = List(fields.keys().cloned().map(Text).collect());
+        let mut payload = c("Std.RecordGadt.End");
+        for (key, ty) in fields.iter().rev() {
+            payload = call(
+                "Std.RecordGadt.Cell",
+                [Text(key.clone()), ty.clone(), payload],
+            );
+        }
+        call(GADT_ROW, [keys, payload])
+    }
+
+    fn gadt_field_type(&self, row: &Term, key: &str) -> Option<Term> {
+        let (family, [_, mut payload]) = row.named() else {
+            return None;
+        };
+        if family != GADT_ROW {
+            return None;
+        }
+        loop {
+            let value = self.nf(payload);
+            let (ctor, args) = value.named();
+            match (ctor, args) {
+                ("Std.RecordGadt.Cell", [Text(label), ty, _]) if label == key => {
+                    return Some(ty.clone());
+                }
+                ("Std.RecordGadt.Cell", [_, _, rest]) => payload = rest,
+                _ => return None,
+            }
+        }
+    }
+
+    fn gadt_record_expr(
+        &mut self,
+        is_type: bool,
+        source_fields: &naktam_core::Fields,
+        expected: Option<&Term>,
+    ) -> Result<Judgment> {
+        let mut values = Fields::new();
+        let mut types = Fields::new();
+        let expected = expected.map(|ty| self.nf(ty));
+        for (key, expr) in source_fields {
+            let field_expected = expected
+                .as_ref()
+                .and_then(|row| self.gadt_field_type(row, key));
+            let (value, ty) = if is_type {
+                (Term::Nat(0u8.into()), self.form(expr)?)
+            } else {
+                self.judge(expr, field_expected.as_ref())?
+            };
+            if self.large(&ty) {
+                return Err(self.error(expr, "record fields must have small types"));
+            }
+            values.insert(key.clone(), Self::callback(value, &ty));
+            types.insert(key.clone(), ty);
+        }
+        let row_type = self.gadt_record_type(&types);
+        if is_type {
+            return Ok((row_type, c("Type")));
+        }
+        let empty_site = Expr::from(E::Record(false, Fields::new()));
+        let site = source_fields.values().next().unwrap_or(&empty_site);
+        if let Some(want) = expected.as_ref()
+            && !self.unify(&row_type, want)
+        {
+            return Err(self.error(
+                site,
+                format!(
+                    "Type mismatch: expected {}, found {row_type}",
+                    self.nf(want)
+                ),
+            ));
+        }
+        let labels: Vec<_> = types.keys().cloned().collect();
+        let start = self
+            .globals
+            .get("Std.RecordGadt.start")
+            .ok_or_else(|| self.error(site, "Std.RecordGadt is required for record syntax"))?;
+        let mut builder = start.value.clone();
+        let mut builder_type = start.ty.clone();
+        for key in labels.iter().rev() {
+            (builder, builder_type) = self.operation(
+                source_fields
+                    .get(key)
+                    .expect("record field type has a value"),
+                "Std.RecordGadt.add",
+                [
+                    (Text(key.clone()), c("Text")),
+                    (values[key].clone(), types[key].clone()),
+                    (builder, builder_type),
+                ],
+            )?;
+        }
+        let (value, result) =
+            self.operation(site, "Std.RecordGadt.finish", [(builder, builder_type)])?;
+        if !self.unify(&result, &row_type) {
+            return Err(self.error(site, format!("record layout does not match {row_type}")));
+        }
+        Ok((value, self.zonk(&result)))
+    }
+
     // Selecting a local equation only guides elaboration. Replay checks the
     // witness as an ordinary argument of narrow, never by looking up a slot.
     fn infer_field(&self, row: &Term, k: &str) -> Option<(Term, Option<Judgment>)> {
@@ -150,43 +257,113 @@ impl Checker {
                 Some((fs.get(k)?.clone(), Some((b.value.clone(), b.ty.clone()))))
             })
     }
-    pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
-        let (mut v, mut t) = self.judge(r, None)?;
-        // A family member is a small record. Infer the specialization from
-        // the selected method; reuse a live type for unused parameters (e.g.
-        // the result of bind when selecting pure). No runtime dispatch.
-        if matches!(t, Pi(..)) && dictionary::key(&t).is_some() {
-            let (params, result) = inductive::peel(t.clone());
-            if let ("Record", [Row(fields)]) = self.nf(&result).named()
-                && let Some(method) = fields.get(k)
-                && let Some((_, first, _, _)) = params.iter().find(|(_, i, _, _)| method.free(*i))
-            {
-                let shared = self.implicit(&c("Type"));
-                t = result;
-                for (_, i, _, _) in &params {
-                    let arg = if i == first || !method.free(*i) {
-                        shared.clone()
-                    } else {
-                        self.implicit(&c("Type"))
-                    };
-                    t = self.subst(&t, *i, &arg);
-                    v = v.app(arg);
-                }
+    // A family projection may mention only a subset of the dictionary's
+    // type parameters. As for d.pure, reuse the first live type for the
+    // unused ones. A pattern binds the method, not one specialization of it.
+    fn family_projection(
+        &mut self,
+        v: &Term,
+        t: &Term,
+        k: &str,
+        abstract_types: bool,
+    ) -> Option<Judgment> {
+        if !matches!(t, Pi(..)) || dictionary::key(t).is_none() {
+            return None;
+        }
+        let (params, result) = inductive::peel(t.clone());
+        let shape = self.nf(&result);
+        let ("Record", [Row(fields)]) = shape.named() else {
+            return None;
+        };
+        let method = fields.get(k)?;
+        let (_, first, _, _) = params.iter().find(|(_, i, _, _)| method.free(*i))?;
+        let mut binders = vec![];
+        let mut fresh = |env: &mut Self| {
+            if abstract_types {
+                let id = env.id();
+                let name = format!("t{}", binders.len());
+                binders.push((id, name.clone()));
+                Local(id, name)
+            } else {
+                env.implicit(&c("Type"))
             }
+        };
+        let shared = fresh(self);
+        let mut record = v.clone();
+        let mut ty = method.clone();
+        for (_, i, _, _) in &params {
+            let a = if i == first || !method.free(*i) {
+                shared.clone()
+            } else {
+                fresh(self)
+            };
+            ty = self.subst(&ty, *i, &a);
+            record = record.app(a);
+        }
+        let mut value = Proj(Box::new(record), k.into());
+        for (id, name) in binders.into_iter().rev() {
+            value = Lam(id, name.clone(), Box::new(value));
+            ty = Pi(Mode::Implicit, id, name, Box::new(c("Type")), Box::new(ty));
+        }
+        if abstract_types {
+            value = value.annotated(ty.clone());
+        }
+        Some((value, ty))
+    }
+
+    pub(super) fn bind_fields(
+        &mut self,
+        v: &Term,
+        t: &Term,
+        fields: &[(String, Span)],
+    ) -> Result<()> {
+        for (name, span) in fields {
+            let mut site: Expr = E::Var(name.clone()).into();
+            site.span = Some(span.clone());
+            let (value, field) = self.field_access(&site, v.clone(), t.clone(), name, true)?;
+            self.bind(name, field, value, Some(span.clone()), false);
+        }
+        Ok(())
+    }
+    pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
+        let (v, t) = self.judge(r, None)?;
+        self.field_access(e, v, t, k, false)
+    }
+    fn field_access(
+        &mut self,
+        e: &Expr,
+        v: Term,
+        t: Term,
+        k: &str,
+        pattern: bool,
+    ) -> Result<Judgment> {
+        if let Some(method) = self.family_projection(&v, &t, k, pattern) {
+            return Ok(method);
         }
         let ty = self.nf(&t);
         match ty.named() {
-            ("Drv", []) if k == "out" => Ok((
+            // Opt in only through a direct import of the checked row reader.
+            // Abstract rows need a local Has witness; concrete rows can
+            // derive it from Path. Never use an unrelated function named view.
+            _ if (ty.named().0 == GADT_ROW || matches!(ty, Local(..)))
+                && self.dictionaries.imports(GADT_VIEW)
+                && self.globals.contains_key(GADT_VIEW) =>
+            {
+                let (value, field) =
+                    self.operation(e, GADT_VIEW, [(Text(k.into()), c("Text")), (v, ty)])?;
+                Ok((value, self.zonk(&field)))
+            }
+            ("Drv", []) if k == "out" && !pattern => Ok((
                 call("#nix.render", [call("output", [v, Text("out".into())])]),
                 c("Text"),
             )),
-            ("Drv", []) => Err(self.error(
+            ("Drv", []) if !pattern => Err(self.error(
                 e,
                 format!(
                     "cannot project `{k}` from Drv; select a named output with `output d \"{k}\"`"
                 ),
             )),
-            ("Store", []) if k == "path" => Ok((call("#nix.render", [v]), c("Text"))),
+            ("Store", []) if k == "path" && !pattern => Ok((call("#nix.render", [v]), c("Text"))),
             ("Record", [s]) => {
                 let (field, witness) = self
                     .infer_field(s, k)
@@ -203,6 +380,10 @@ impl Checker {
                 };
                 Ok((Proj(Box::new(record), k.into()), field))
             }
+            _ if pattern => Err(self.error(
+                e,
+                format!("record pattern requires a record with field `{k}`, found {ty}"),
+            )),
             ("KnownMap", _) => self.map_read(e, "#map.get", (v, t), Text(k.into())),
             _ => Err(self.error(e, format!("cannot project `{k}` from {ty}"))),
         }

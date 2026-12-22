@@ -2,7 +2,7 @@
 
 -- The least relation closed under reflexivity, prefixing, adjacent swaps
 -- and composition. Swaps move entire elements, not just comparison keys.
-Permutation : {a : Type} -> List a -> List a -> Prop
+Permutation : @{a : Type} -> List a -> List a -> Prop
 Permutation = xs => ys => (r : List a -> List a -> Prop)
   -> ((zs : List a) -> r zs zs)
   -> ((x : a) -> (us : List a) -> (vs : List a) -> r us vs -> r (listCons x us) (listCons x vs))
@@ -10,30 +10,30 @@ Permutation = xs => ys => (r : List a -> List a -> Prop)
   -> ((us : List a) -> (vs : List a) -> (ws : List a) -> r us vs -> r vs ws -> r us ws)
   -> r xs ys
 
-refl : {a : Type} -> (xs : List a) -> Permutation xs xs
+refl : @{a : Type} -> (xs : List a) -> Permutation xs xs
 refl = xs => r => same => keep => flip => chain => same xs
 
-cons : {a : Type} -> (x : a) -> (xs : List a) -> (ys : List a)
+cons : @{a : Type} -> (x : a) -> (xs : List a) -> (ys : List a)
     -> Permutation xs ys -> Permutation (listCons x xs) (listCons x ys)
 cons = x => xs => ys => h => r => same => keep => flip => chain =>
   keep x xs ys (h r same keep flip chain)
 
-swap : {a : Type} -> (x : a) -> (y : a) -> (xs : List a)
+swap : @{a : Type} -> (x : a) -> (y : a) -> (xs : List a)
     -> Permutation (listCons x (listCons y xs)) (listCons y (listCons x xs))
 swap = x => y => xs => r => same => keep => flip => chain => flip x y xs
 
-compose : {a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a)
+compose : @{a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a)
        -> Permutation xs ys -> Permutation ys zs -> Permutation xs zs
 compose = xs => ys => zs => h => k => r => same => keep => flip => chain =>
   chain xs ys zs (h r same keep flip chain) (k r same keep flip chain)
 
-inverse : {a : Type} -> (xs : List a) -> (ys : List a) -> Permutation xs ys -> Permutation ys xs
+inverse : @{a : Type} -> (xs : List a) -> (ys : List a) -> Permutation xs ys -> Permutation ys xs
 inverse = xs => ys => h => h (us => vs => Permutation vs us) refl
   (x => us => vs => cons x vs us) (x => y => swap y x)
   (us => vs => ws => uv => vw => compose ws vs us vw uv)
 
 -- A permutation transports membership, without testing element equality.
-included : {a : Type} -> (xs : List a) -> (ys : List a) -> Permutation xs ys -> M.Included xs ys
+included : @{a : Type} -> (xs : List a) -> (ys : List a) -> Permutation xs ys -> M.Included xs ys
 included = xs => ys => perm => perm M.Included (us => z => h => h)
   (x => us => vs => ih => z => h => p => f => g => h p f (tail => g (ih z tail)))
   (x => y => us => z => h => p => f => g => h p
@@ -42,7 +42,7 @@ included = xs => ys => perm => perm M.Included (us => z => h => h)
   M.includeTrans
 
 -- Move the first element of the right list to the front by adjacent swaps.
-move : {a : Type} -> (xs : List a) -> (y : a) -> (ys : List a)
+move : @{a : Type} -> (xs : List a) -> (y : a) -> (ys : List a)
     -> Permutation (L.append xs (listCons y ys)) (listCons y (L.append xs ys))
 move = \{
   ListNil => y => ys => refl (listCons y ys);
@@ -52,14 +52,14 @@ move = \{
     (swap x y (L.append xs ys));
 }
 
-prefix : {a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a) -> Permutation ys zs
+prefix : @{a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a) -> Permutation ys zs
       -> Permutation (L.append xs ys) (L.append xs zs)
 prefix = \{
   ListNil => ys => zs => h => h;
   ListCons x xs => ys => zs => h => cons x (L.append xs ys) (L.append xs zs) (prefix xs ys zs h);
 }
 
-suffix : {a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a) -> Permutation xs ys
+suffix : @{a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a) -> Permutation xs ys
       -> Permutation (L.append xs zs) (L.append ys zs)
 suffix = xs => ys => zs => h => h (us => vs => Permutation (L.append us zs) (L.append vs zs))
   (us => refl (L.append us zs)) (x => us => vs => cons x (L.append us zs) (L.append vs zs))
@@ -67,10 +67,10 @@ suffix = xs => ys => zs => h => h (us => vs => Permutation (L.append us zs) (L.a
   (us => vs => ws => compose (L.append us zs) (L.append vs zs) (L.append ws zs))
 
 -- A fold cannot distinguish permutations if adjacent steps commute.
-Commute : {a : Type} -> {b : Type} -> (a -> b -> b) -> Prop
+Commute : @{a : Type} -> @{b : Type} -> (a -> b -> b) -> Prop
 Commute = step => (x : a) -> (y : a) -> (acc : b) -> step x (step y acc) === step y (step x acc)
 
-fold : {a : Type} -> {b : Type} -> (step : a -> b -> b) -> (base : b) -> Commute step
+fold : @{a : Type} -> @{b : Type} -> (step : a -> b -> b) -> (base : b) -> Commute step
     -> (xs : List a) -> (ys : List a) -> Permutation xs ys
     -> foldList step base xs === foldList step base ys
 fold = step => base => commute => xs => ys => h => h
@@ -80,7 +80,7 @@ fold = step => base => commute => xs => ys => h => h
   (x => y => us => commute x y (foldList step base us))
   (us => vs => ws => R.via (foldList step base us) (foldList step base vs) (foldList step base ws))
 
-length : {a : Type} -> (xs : List a) -> (ys : List a) -> Permutation xs ys -> L.length xs === L.length ys
+length : @{a : Type} -> (xs : List a) -> (ys : List a) -> Permutation xs ys -> L.length xs === L.length ys
 length = xs => ys => fold (x => NatSucc) 0 (x => y => n => Refl) xs ys
 
 bump : Bool -> Nat -> Nat
@@ -92,10 +92,10 @@ bumpCommute = \{
   True => \{ True => n => Refl; False => n => Refl; };
 }
 
-count : {a : Type} -> (a -> Bool) -> List a -> Nat
+count : @{a : Type} -> (a -> Bool) -> List a -> Nat
 count = p => foldList (x => bump (p x)) 0
 
-countPreserved : {a : Type} -> (p : a -> Bool) -> (xs : List a) -> (ys : List a)
+countPreserved : @{a : Type} -> (p : a -> Bool) -> (xs : List a) -> (ys : List a)
               -> Permutation xs ys -> count p xs === count p ys
 countPreserved = p => xs => ys =>
   fold (x => bump (p x)) 0 (x => y => bumpCommute (p x) (p y)) xs ys

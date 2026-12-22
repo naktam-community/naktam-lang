@@ -1,18 +1,18 @@
 !{ S = "Std/Scope.nk" }
 
-map : {m : Type -> Type} -> ?{Monad m} -> {a : Type} -> {b : Type}
+map : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
    -> (a -> b) -> m a -> m b
 map = f => action => { x <- action; pure (f x) }
 
-apply : {m : Type -> Type} -> ?{Monad m} -> {a : Type} -> {b : Type}
+apply : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
      -> m (a -> b) -> m a -> m b
 apply = fs => xs => { f <- fs; map f xs }
 
-then : {m : Type -> Type} -> ?{Monad m} -> {a : Type} -> {b : Type}
+then : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
     -> m a -> m b -> m b
 then = first => next => { _ <- first; next }
 
-traverse : {m : Type -> Type} -> ?{Monad m} -> {a : Type} -> {b : Type}
+traverse : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
         -> (a -> m b) -> List a -> m (List b)
 traverse = f => xs => foldList (x => rest => {
   y <- f x;
@@ -20,10 +20,10 @@ traverse = f => xs => foldList (x => rest => {
   pure (listCons y ys)
 }) (pure []) xs
 
-sequence : {m : Type -> Type} -> ?{Monad m} -> {a : Type} -> List (m a) -> m (List a)
+sequence : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> List (m a) -> m (List a)
 sequence = xs => traverse (x => x) xs
 
-forEach : {m : Type -> Type} -> ?{Monad m} -> {a : Type} -> {b : Type}
+forEach : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
        -> (a -> m b) -> List a -> m S.Unit
 forEach = f => xs => foldList (x => next => then (f x) next) (pure S.done) xs
 

@@ -81,19 +81,25 @@ pub struct Expr {
     pub span: Option<Span>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LambdaBinder {
+    Name(String),
+    /// Irrefutable field puns; each name has its own definition span.
+    Record(Vec<(String, Span)>),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExprKind {
     Var(String),
     Num(String),
     Text(String),
     Concat(Vec<Expr>),
     Hole,
-    Lambda(String, Option<Box<Expr>>, Box<Expr>),
+    Lambda(Mode, LambdaBinder, Option<Box<Expr>>, Box<Expr>),
     Pi(Mode, String, Box<Expr>, Box<Expr>),
     App(Box<Expr>, Box<Expr>),
     Match(Vec<(Pattern, Expr)>),
     Block(Vec<BlockBinding>, Box<Expr>),
-    /// Explicit `?{value}` in application position.
-    Selection(Box<Expr>),
+    /// Explicit `@{value}` or `?{value}` in application position.
+    Selection(Mode, Box<Expr>),
     Record(bool, Fields),
     List(Vec<Expr>),
     Field(Box<Expr>, String),
@@ -131,6 +137,13 @@ struct Token<'a> {
     text: &'a str,
     at: usize,
     kind: u16,
+}
+fn hidden_mode(marker: &str) -> Mode {
+    if marker == "@{" {
+        Mode::Implicit
+    } else {
+        Mode::Evidence
+    }
 }
 fn ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -180,7 +193,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
             }
             4
         } else if let Some(op) = [
-            "::=", "===", "==", "=>", "->", "<-", "?{", "\\{", ">=", "<=", "!=", "!{",
+            "::=", "===", "==", "=>", "->", "<-", "@{", "?{", "\\{", ">=", "<=", "!=", "!{",
         ]
         .into_iter()
         .find(|op| s.starts_with(op))
@@ -263,7 +276,7 @@ impl<'a> Parser<'a> {
     fn bump(&mut self) -> &'a str {
         let t = self.ts[self.i];
         match t.text {
-            "(" | "[" | "{" | "!{" | "?{" | "\\{" => self.delimiters += 1,
+            "(" | "[" | "{" | "!{" | "@{" | "?{" | "\\{" => self.delimiters += 1,
             ")" | "]" | "}" => self.delimiters = self.delimiters.saturating_sub(1),
             _ => (),
         }
@@ -363,7 +376,7 @@ impl<'a> Parser<'a> {
                     "==" | "===" | ">" | "<" | "<=" | ">=" | "!=" => 2,
                     "+" | "-" => 3,
                     "*" | "/" => 4,
-                    "(" | "[" | "{" | "\\{" | "?" | "?{" => 5,
+                    "(" | "[" | "{" | "\\{" | "?" | "@{" | "?{" => 5,
                     _ if ident(s) || matches!(self.ts[self.i].kind, 3 | 4) => 5,
                     _ => break,
                 };
@@ -371,12 +384,12 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 if prec == 5 {
-                    let arg = if s == "?{" {
+                    let arg = if matches!(s, "@{" | "?{") {
                         let start = self.at();
                         self.bump();
                         let value = self.expr(0)?;
                         self.need("}")?;
-                        Selection(Box::new(value)).at(start..self.end)
+                        Selection(hidden_mode(s), Box::new(value)).at(start..self.end)
                     } else {
                         self.expr(6)?
                     };
@@ -390,7 +403,7 @@ impl<'a> Parser<'a> {
                             let Var(n) = e.kind else {
                                 bail!(Diagnostic::new(e.span, "invalid lambda binder"))
                             };
-                            Lambda(n, None, r)
+                            Lambda(Mode::Explicit, LambdaBinder::Name(n), None, r)
                         }
                         "->" => Pi(Mode::Explicit, String::new(), Box::new(e), r),
                         _ => Binary(s.into(), Box::new(e), r),
@@ -415,18 +428,52 @@ impl<'a> Parser<'a> {
         let binder = self.token_span();
         let kind = match t {
             "?" => Hole,
-            "?{" => {
-                let n = if self.next() == ":" {
+            "@{" | "?{" if self.hidden_record_pattern() => {
+                let fields = self.record_pattern()?;
+                let ann = if self.eat(":") {
+                    Some(Box::new(self.expr(0)?))
+                } else {
+                    None
+                };
+                self.need("}")?;
+                self.need("=>")?;
+                Lambda(hidden_mode(t), fields, ann, Box::new(self.expr(1)?))
+            }
+            "@{" | "?{" => {
+                let mode = hidden_mode(t);
+                let name = if self.next() == ":" {
                     let n = self.name()?;
                     self.need(":")?;
-                    n
+                    Some(n)
                 } else {
-                    String::new()
+                    None
                 };
-                let a = self.expr(0)?;
+                let arg = self.expr(0)?;
                 self.need("}")?;
-                self.need("->")?;
-                Pi(Mode::Evidence, n, Box::new(a), Box::new(self.expr(1)?))
+                if self.eat("=>") {
+                    let (n, ann) = match name {
+                        Some(n) => (n, Some(Box::new(arg))),
+                        None => {
+                            let Var(n) = arg.kind else {
+                                bail!(Diagnostic::new(arg.span, "expected a hidden lambda binder"));
+                            };
+                            (n, None)
+                        }
+                    };
+                    Lambda(mode, LambdaBinder::Name(n), ann, Box::new(self.expr(1)?))
+                } else {
+                    self.need("->")?;
+                    ensure!(
+                        mode == Mode::Evidence || name.is_some(),
+                        "expected @{{name : type}}"
+                    );
+                    Pi(
+                        mode,
+                        name.unwrap_or_default(),
+                        Box::new(arg),
+                        Box::new(self.expr(1)?),
+                    )
+                }
             }
             "(" if ident(self.peek()) && self.next() == ":" => {
                 let n = self.name()?;
@@ -434,7 +481,12 @@ impl<'a> Parser<'a> {
                 let a = Box::new(self.expr(0)?);
                 self.need(")")?;
                 if self.eat("=>") {
-                    Lambda(n, Some(a), Box::new(self.expr(1)?))
+                    Lambda(
+                        Mode::Explicit,
+                        LambdaBinder::Name(n),
+                        Some(a),
+                        Box::new(self.expr(1)?),
+                    )
                 } else {
                     self.need("->")?;
                     Pi(Mode::Explicit, n, a, Box::new(self.expr(1)?))
@@ -457,6 +509,14 @@ impl<'a> Parser<'a> {
                 List(xs)
             }
             "{" => self.braces()?,
+            "\\{" if self.peek() == "{" => {
+                let fields = self.record_pattern()?;
+                self.need("=>")?;
+                let body = self.expr(0)?;
+                self.eat(";");
+                ensure!(self.eat("}"), "a record pattern must be the only arm");
+                Lambda(Mode::Explicit, fields, None, Box::new(body))
+            }
             "\\{" => {
                 let mut arms = vec![];
                 while !self.eat("}") {
@@ -484,6 +544,52 @@ impl<'a> Parser<'a> {
             expr.binder = Some(binder);
         }
         Ok(expr)
+    }
+    // A brace expression in a hidden parameter type is still an expression,
+    // e.g. ?{{ p }} -> T. Only look ahead through a flat list of names.
+    fn hidden_record_pattern(&self) -> bool {
+        if self.peek() != "{" {
+            return false;
+        }
+        let mut tokens = self.ts[self.i + 1..]
+            .iter()
+            .filter(|t| t.kind != 1)
+            .map(|t| t.text);
+        if tokens.find(|t| !ident(t) && *t != ",") != Some("}") {
+            return false;
+        }
+        match tokens.next() {
+            Some(":") => true,
+            Some("}") => tokens.next() == Some("=>"),
+            _ => false,
+        }
+    }
+    fn record_pattern(&mut self) -> Result<LambdaBinder> {
+        self.need("{")?;
+        let mut fields = vec![];
+        let mut seen = std::collections::BTreeSet::new();
+        ensure!(self.peek() != "}", "empty record pattern");
+        loop {
+            let span = self.token_span();
+            let name = self.name()?;
+            ensure!(
+                name != "_",
+                Diagnostic::new(span.clone(), "expected a field name")
+            );
+            ensure!(
+                seen.insert(name.clone()),
+                Diagnostic::new(
+                    span.clone(),
+                    format!("duplicate field `{name}` in record pattern")
+                )
+            );
+            fields.push((name, span));
+            if !self.eat(",") || self.peek() == "}" {
+                self.need("}")?;
+                break;
+            }
+        }
+        Ok(LambdaBinder::Record(fields))
     }
     fn pattern(&mut self, head: bool) -> Result<Pattern> {
         ensure!(self.depth < 128, "pattern nesting too deep");
@@ -551,21 +657,6 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            let first = fields.is_empty() && bindings.is_empty();
-            if first
-                && self.peek() == "}"
-                && self.next() == "->"
-                && let Some(t) = annotation
-            {
-                self.bump();
-                self.bump();
-                return Ok(Pi(
-                    Mode::Implicit,
-                    name,
-                    Box::new(t),
-                    Box::new(self.expr(1)?),
-                ));
-            }
             let operator_span = self.token_span();
             let monadic = self.eat("<-");
             let mut value = if monadic || self.eat("=") {
@@ -825,9 +916,13 @@ rec = export
     #[test]
     fn dictionary_syntax_preserves_nested_braces_and_words() {
         for src in [
-            "same : {a : Type} -> ?{eq : Equal a} -> a -> a -> Bool",
+            "same : @{a : Type} -> ?{eq : Equal a} -> a -> a -> Bool",
             "f : ?{Monad (State Nat)} -> ?{P} -> Nat",
-            "main = same ?{Eq.nat} 1 2",
+            "main = same @{Nat} ?{Eq.nat} 1 2",
+            "same = @{a : Type} => ?{d : Equal a} => d.equal",
+            "same = @{_} => ?{d} => d.equal",
+            "f = @{a : Type} => (x : a) => x",
+            "f : {x : Nat} -> Nat\nf = r => r.x",
             "main = f {{ x = 1 }} {{ y = 2; y }}",
             "main = f ?{{ equal = x => y => True }} 1 2",
             "main = f ?{g ?{impl} x} y",
@@ -851,6 +946,34 @@ rec = export
         assert_eq!(&src[bs[0].operator_span.clone()], "<-");
         assert_eq!(&src[bs[0].name_span.clone()], "x");
         assert_eq!(tokens(src).iter().filter(|(_, s)| *s == "<-").count(), 1);
+    }
+    #[test]
+    fn record_patterns_are_lossless_and_do_not_steal_brace_expressions() {
+        for src in [
+            r"f = \{ { x, y, } => x; }",
+            "map = @{_} => ?{{ map }} => map",
+            "f = ?{{ pure, bind } : Monad Maybe} => pure 1",
+            "f = @{{ x } : { x : Nat }} => x",
+            "f : ?{{ p }} -> Nat",
+            "main = f ?{{ x = 1 }}",
+            "main = f @{{ x }}",
+        ] {
+            assert_eq!(parse(src).unwrap().tree.to_string(), src);
+        }
+        let src = r"f = \{ { a, a } => a; }";
+        let err = parse(src).unwrap_err();
+        assert!(err.message.contains("duplicate field `a`"));
+        assert_eq!(err.span.unwrap().start, src.find("a }").unwrap());
+        for src in [
+            r"f = \{ {} => 0; }",
+            r"f = \{ { _ } => 0; }",
+            r"f = \{ { x } => x; _ => 0; }",
+            r"f = \{ { x = 1 } => x; }",
+            "f = ?{{ x, x }} => x",
+            "f = ?{{ x } : R} -> Nat",
+        ] {
+            assert!(parse(src).is_err(), "{src}");
+        }
     }
     #[test]
     fn invalid() {

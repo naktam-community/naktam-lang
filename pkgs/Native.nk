@@ -51,7 +51,7 @@ check = helpers => script => args => SuiteScript script args [] Nothing
 
 -- Append a directory only for this suite. In particular the newly built sed
 -- is not available to compilers or to any other package's checks.
-checkUsing : {root : P.Root} -> P.Path root P.Directory
+checkUsing : @{root : P.Root} -> P.Path root P.Directory
            -> (helpers : List Text) -> ?{Requires (listCons "bash" helpers) Runtime.checkTools}
            -> P.Path P.Work P.File -> List Text -> Check
 checkUsing = dir => helpers => script => args => SuiteScript script args [] (Just (P.resolve (B.destination P.output) dir))
@@ -59,7 +59,7 @@ checkUsing = dir => helpers => script => args => SuiteScript script args [] (Jus
 sourceTest : ?{Member "bash" Runtime.checkTools} -> P.Path P.Work P.File -> Check
 sourceTest = script => SuiteScript script [] [A.Set "srcdir" (P.render P.work)] Nothing
 
-runCheck : {tools : List Text} -> Runtime.Runtime host tools -> Check -> A.Operation
+runCheck : @{tools : List Text} -> Runtime.Runtime host tools -> Check -> A.Operation
 runCheck = engine => \{
   Version exe => A.run (Process.command exe ["--version"]);
   SuiteScript script args env extra => {
@@ -70,7 +70,7 @@ runCheck = engine => \{
   };
 }
 
-schedule : {tools : List Text} -> Runtime.Runtime host tools -> Text -> {lang : C.Language} -> C.Binary host lang
+schedule : @{tools : List Text} -> Runtime.Runtime host tools -> Text -> @{lang : C.Language} -> C.Binary host lang
          -> List Check -> List Resource -> Task.Plan A.Operation
 schedule = engine => name => exe => checks => files => {
   install = L.append (publish name (C.executable exe)) (L.concat (L.map installResource files));
@@ -131,7 +131,7 @@ finish = prog => {
   }) prog.purpose
 }
 
-programs : {kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan A.Operation
+programs : @{kind : Lib.Linkage} -> Lib.Layout -> Suite kind -> Task.Plan A.Operation
 programs = names => suite => {
   first = suite.first;
   all = listCons first suite.rest;

@@ -81,6 +81,7 @@ modules!(
     "Reader",
     "Reasoning",
     "Record",
+    "RecordGadt",
     "Relation",
     "Set",
     "SetLaws",

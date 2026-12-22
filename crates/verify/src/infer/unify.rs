@@ -123,6 +123,14 @@ impl Checker {
                     self.compatible(&a, &b)
                 }
             }
+            // A constructor with an unknown tail cannot yet compact to a
+            // literal. Match one cell without guessing the element type.
+            (List(xs), app @ App(..)) | (app @ App(..), List(xs))
+                if let (naktam_core::compact::CONS, [_, head, tail]) = app.named()
+                    && let Some((x, rest)) = xs.split_first() =>
+            {
+                self.unify(head, x) && self.unify(tail, &List(rest.to_vec()))
+            }
             (List(xs), List(ys)) if xs.len() == ys.len() => {
                 xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
             }
@@ -176,7 +184,22 @@ impl Checker {
             }
         }
         constrain(t, scope, &mut self.scopes);
-        self.solutions.insert(id, t.clone());
+        // Unfolding a partially applied family twice can nest two copies
+        // of its lambda. Replay requires distinct binder IDs along a path,
+        // even when neither copy captures a free local of the other.
+        let solution = if let Lam(i, name, body) = t
+            && body.any(&|x| matches!(x, Lam(j, ..) | Pi(_, j, ..) if i == j))
+        {
+            let j = self.id();
+            Lam(
+                j,
+                name.clone(),
+                Box::new(self.subst(body, *i, &Local(j, name.clone()))),
+            )
+        } else {
+            t.clone()
+        };
+        self.solutions.insert(id, solution);
         true
     }
 }

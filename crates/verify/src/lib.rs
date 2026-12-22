@@ -237,6 +237,7 @@ struct Checker {
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,
     collect_info: bool,
+    gadt_records: bool,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     dictionaries: dictionary::Scope,
@@ -358,8 +359,9 @@ impl Checker {
         }
         // Keep the alias on hover, but expose its fields for completion.
         let head = ty.named().0;
-        let shape = (self.defs.contains_key(head) || matches!(head, "Record" | "KnownMap"))
-            .then(|| self.nf(&ty));
+        let shape = (self.defs.contains_key(head)
+            || matches!(head, "Record" | "KnownMap" | records::GADT_ROW))
+        .then(|| self.nf(&ty));
         let family;
         let shape = if matches!(ty, Pi(..)) && dictionary::key(&ty).is_some() {
             family = self.nf(&inductive::peel(ty.clone()).1);
@@ -367,18 +369,20 @@ impl Checker {
         } else {
             shape.as_ref().unwrap_or(&ty)
         };
+        let labels = |xs: &[Term]| {
+            xs.iter()
+                .filter_map(|x| match x {
+                    Text(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
         let fields = match shape.named() {
             ("Record", [Row(fs)]) => fs.keys().cloned().collect(),
-            ("KnownMap", [_, List(xs)]) => xs
-                .iter()
-                .filter_map(|x| {
-                    if let Text(s) = x {
-                        Some(s.clone())
-                    } else {
-                        None
-                    }
-                })
-                .collect(),
+            ("KnownMap", [_, List(xs)]) => labels(xs),
+            (records::GADT_ROW, [List(xs), _]) if self.dictionaries.imports(records::GADT_VIEW) => {
+                labels(xs)
+            }
             ("Drv", []) => vec!["out".into()],
             ("Store", []) => vec!["path".into()],
             _ => vec![],
@@ -653,6 +657,8 @@ impl Checker {
                 continue;
             }
             self.dictionaries.enter(item, p);
+            self.gadt_records = self.dictionaries.imports(records::GADT_VIEW)
+                || self.dictionaries.imports("Std.Record.view");
             let before = self.report.errors.len();
             let result = self.item(item, &inputs);
             if result.is_ok() {
@@ -735,7 +741,7 @@ impl Checker {
                 }
                 if n == "main"
                     && sig.is_none()
-                    && matches!(e.kind, E::Lambda(_, None, _) | E::Match(_))
+                    && matches!(e.kind, E::Lambda(Mode::Explicit, _, None, _) | E::Match(_))
                 {
                     sig = Some(arrow(inputs.clone(), self.meta()));
                 }

@@ -65,6 +65,8 @@ pub(super) struct Scope {
     pub depth: usize,
     pending: BTreeMap<Id, Request>,
     candidates: BTreeMap<String, Vec<Binding>>,
+    // Source inductive head -> number of uniform parameters before indices.
+    pub inductives: BTreeMap<String, usize>,
     module: String,
     imports: BTreeSet<String>,
     main: bool,
@@ -83,6 +85,10 @@ pub(super) enum Origin {
     Legacy,
 }
 impl Scope {
+    pub fn imports(&self, name: &str) -> bool {
+        self.imports.contains(name)
+    }
+
     pub fn local(&mut self, id: Id) {
         self.locals.insert(id, self.depth);
     }
@@ -100,7 +106,7 @@ impl Scope {
         }
         let domain = self.display(a);
         let binder = match mode {
-            Mode::Implicit if !self.binders.contains_key(id) => format!("{{{name} : {domain}}}"),
+            Mode::Implicit if !self.binders.contains_key(id) => format!("@{{{name} : {domain}}}"),
             Mode::Implicit | Mode::Evidence if name.is_empty() => format!("?{{{domain}}}"),
             Mode::Implicit | Mode::Evidence => format!("?{{{name} : {domain}}}"),
             Mode::Explicit if !name.is_empty() => format!("({name} : {domain})"),
@@ -145,7 +151,7 @@ impl Scope {
             ty = rest;
         }
         if let Some(head) = key(ty)
-            && record_family(defs, head.named().0)
+            && (record_family(defs, head.named().0) || self.inductives.contains_key(head.named().0))
         {
             let mut b = b.clone();
             if prelude {
@@ -159,8 +165,17 @@ impl Scope {
     }
 }
 
+// Missing candidates allow backtracking. Ambiguity and exhausted resources
+// must not make another candidate win by accident.
+enum Failure {
+    Missing(String),
+    Fatal(String),
+}
+
 struct Selection {
     term: Term,
+    // The term can reference the output meta until the winner is committed.
+    output: Option<Term>,
     trace: String,
     span: Option<Span>,
 }
@@ -178,6 +193,15 @@ fn capture(
         && vars.contains(i)
     {
         return env.defeq(subst.entry(*i).or_insert_with(|| actual.clone()), actual);
+    }
+    // A compact literal has no element-type argument. As in pattern
+    // matching, expose one constructor and match only the value fields.
+    if let List(xs) = actual
+        && let (naktam_core::compact::CONS, [_, head, tail]) = pattern.named()
+        && let Some((x, rest)) = xs.split_first()
+    {
+        return capture(env, head, x, vars, subst)
+            && capture(env, tail, &List(rest.to_vec()), vars, subst);
     }
     if let (App(f, xs), App(g, ys)) = (pattern, actual)
         && xs.len() == ys.len()
@@ -224,7 +248,10 @@ impl Checker {
         Ok((v, ty))
     }
     pub(super) fn interface_key(&self, ty: &Term) -> Option<Term> {
-        key(ty).filter(|k| record_family(&self.defs, k.named().0))
+        key(ty).filter(|k| {
+            record_family(&self.defs, k.named().0)
+                || (!matches!(ty, Pi(..)) && self.dictionaries.inductives.contains_key(k.named().0))
+        })
     }
     pub(super) fn dictionary_slot(
         &mut self,
@@ -253,28 +280,30 @@ impl Checker {
         );
         Meta(id)
     }
-    fn find_dictionary(
-        &self,
-        goal: &Term,
-        locals: &[Binding],
-        stack: &mut Vec<Term>,
-        budget: &mut usize,
-    ) -> std::result::Result<Selection, String> {
-        if stack.contains(goal) {
-            return Err(format!("recursive dictionary resolution for {goal}"));
+    // A known index can determine one uniform type parameter, e.g.
+    // Path "name" ?a (Cell "name" Text r). Never guess a label, an index,
+    // a type constructor, or any argument of an ordinary record dictionary.
+    fn indexed_output(&self, goal: &Term) -> Option<(usize, Id)> {
+        let (name, args) = goal.named();
+        let uniform = *self.dictionaries.inductives.get(name)?;
+        if uniform >= args.len() {
+            return None;
         }
-        // Even a non-cyclic prerequisite can grow exponentially, e.g. by
-        // duplicating a parameter at every step. Bound its size before search.
-        let nodes = std::cell::Cell::new(0);
-        if stack.len() >= 32
-            || goal.any(&|_| {
-                nodes.set(nodes.get() + 1);
-                nodes.get() > 4096
-            })
-        {
-            *budget = 0;
-            return Err("dictionary search depth or size exceeded".into());
+        let mut output = None;
+        for (pos, arg) in args.iter().enumerate() {
+            if !arg.metas() {
+                continue;
+            }
+            let Meta(id) = arg else { return None };
+            if pos >= uniform || output.is_some() || !self.small.contains(id) {
+                return None;
+            }
+            output = Some((pos, *id));
         }
+        output
+    }
+
+    fn candidates<'a>(&'a self, goal: &Term, locals: &'a [Binding]) -> Vec<Vec<&'a Binding>> {
         // Equal rank is an ambiguity, never a source-order tie break.
         let mut levels = BTreeMap::<usize, Vec<&Binding>>::new();
         for b in locals {
@@ -303,17 +332,105 @@ impl Checker {
             };
             levels.entry(rank).or_default().push(b);
         }
+        let (family, args) = goal.named();
+        // Fall back to visible indexed constructors only. A payload (even a
+        // proof) must be provided by a definition, never invented by search.
+        let mut constructors = vec![];
+        if self
+            .dictionaries
+            .inductives
+            .get(family)
+            .is_some_and(|n| *n < args.len())
+        {
+            for name in &self.families[family] {
+                if (namespace(name) == self.dictionaries.module
+                    || self.dictionaries.imports.contains(name))
+                    && !self.constructors[name].contains(&naktam_kernel::Slot::Plain)
+                {
+                    constructors.push(&self.globals[name]);
+                }
+            }
+        }
+        levels.into_values().rev().chain([constructors]).collect()
+    }
+
+    // Match the known arguments first. A recursive constructor may pass
+    // the same unknown uniform parameter down to its child. Neither a
+    // failed branch nor a competing candidate writes to caller metas.
+    fn match_candidate(
+        &self,
+        fields: &[Term],
+        args: &[Term],
+        vars: &BTreeSet<Id>,
+        output: Option<(usize, Id)>,
+    ) -> Option<(BTreeMap<Id, Term>, Option<Term>)> {
+        let mut subst = BTreeMap::new();
+        if fields.len() != args.len() {
+            return None;
+        }
+        for (pos, (p, x)) in fields.iter().zip(args).enumerate() {
+            if output.is_some_and(|(i, _)| i == pos) {
+                continue;
+            }
+            if !capture(self, p, x, vars, &mut subst) {
+                return None;
+            }
+        }
+        let mut inferred = None;
+        if let Some((pos, id)) = output {
+            match &fields[pos] {
+                Local(i, _) if vars.contains(i) => {
+                    inferred = subst.get(i).cloned();
+                    subst.entry(*i).or_insert(Meta(id));
+                }
+                _ if vars.is_empty() => inferred = Some(fields[pos].clone()),
+                _ => return None,
+            }
+        }
+        (subst.len() == vars.len()).then_some((subst, inferred))
+    }
+
+    fn find_dictionary(
+        &self,
+        goal: &Term,
+        locals: &[Binding],
+        stack: &mut Vec<Term>,
+        budget: &mut usize,
+    ) -> std::result::Result<Selection, Failure> {
+        if stack.contains(goal) {
+            return Err(Failure::Missing(format!(
+                "recursive dictionary resolution for {goal}"
+            )));
+        }
+        // Even a non-cyclic prerequisite can grow exponentially, e.g. by
+        // duplicating a parameter at every step. Bound its size before search.
+        let nodes = std::cell::Cell::new(0);
+        if stack.len() >= 32
+            || goal.any(&|_| {
+                nodes.set(nodes.get() + 1);
+                nodes.get() > 4096
+            })
+        {
+            return Err(Failure::Fatal(
+                "dictionary search depth or size exceeded".into(),
+            ));
+        }
+        let output = self.indexed_output(goal);
         let mut failures = vec![];
-        for mut candidates in levels.into_values().rev() {
+        for mut candidates in self.candidates(goal, locals) {
             candidates.sort_by_key(|b| &b.name);
             let mut matches = vec![];
-            for b in candidates {
+            'candidate: for b in candidates {
                 let mut ty = &b.ty;
                 let mut params = vec![];
                 let mut vars = BTreeSet::new();
-                while let Pi(Mode::Implicit, i, _, a, rest) = ty {
+                let constructor = matches!(&b.value, Const(n) if self.constructors.contains_key(n));
+                while let Pi(mode, i, _, a, rest) = ty {
+                    if *mode != Mode::Implicit && !constructor {
+                        break;
+                    }
                     params.push((*i, a));
-                    if !self.dictionaries.binders.contains_key(i) {
+                    if *mode == Mode::Implicit && !self.dictionaries.binders.contains_key(i) {
                         vars.insert(*i);
                     }
                     ty = rest;
@@ -323,25 +440,28 @@ impl Checker {
                     continue;
                 }
                 if *budget == 0 {
-                    return Err(format!("dictionary search budget exceeded for {goal}"));
+                    return Err(Failure::Fatal(format!(
+                        "dictionary search budget exceeded for {goal}"
+                    )));
                 }
                 *budget -= 1;
-                let mut subst = BTreeMap::new();
-                if !capture(self, &pattern, goal, &vars, &mut subst) || subst.len() != vars.len() {
+                let Some((subst, mut inferred)) =
+                    self.match_candidate(pattern.named().1, goal.named().1, &vars, output)
+                else {
                     continue;
-                }
+                };
                 let mut term = b.value.clone();
                 let mut trace = if b.name.is_empty() {
                     format!("parameter {goal}")
                 } else {
                     b.name.clone()
                 };
-                let mut applicable = true;
                 for (id, a) in params {
                     let arg = if let Some(x) = subst.get(&id) {
                         x.clone()
                     } else {
-                        let mut requirement = key(a).ok_or("invalid prerequisite")?;
+                        let mut requirement =
+                            key(a).ok_or_else(|| Failure::Fatal("invalid prerequisite".into()))?;
                         for (i, v) in &subst {
                             requirement = self.subst(&requirement, *i, v);
                         }
@@ -350,23 +470,29 @@ impl Checker {
                         stack.pop();
                         match found {
                             Ok(s) => {
+                                if let Some(t) = s.output {
+                                    if inferred.as_ref().is_some_and(|prev| !self.defeq(prev, &t)) {
+                                        continue 'candidate;
+                                    }
+                                    inferred = Some(t);
+                                }
                                 trace += &format!(" ({requirement}: {})", s.trace);
                                 s.term
                             }
-                            Err(reason) if *budget == 0 => return Err(reason),
-                            Err(reason) => {
+                            Err(reason @ Failure::Fatal(_)) => return Err(reason),
+                            Err(Failure::Missing(reason)) => {
                                 failures
                                     .push(format!("{} requires {requirement}: {reason}", b.name));
-                                applicable = false;
-                                break;
+                                continue 'candidate;
                             }
                         }
                     };
                     term = term.app(arg);
                 }
-                if applicable {
+                if output.is_none() || inferred.is_some() {
                     matches.push(Selection {
                         term,
+                        output: inferred,
                         trace,
                         span: b.span.clone(),
                     });
@@ -378,10 +504,10 @@ impl Checker {
             if !matches.is_empty() {
                 let mut names: Vec<_> = matches.into_iter().map(|m| m.trace).collect();
                 names.sort();
-                return Err(format!(
+                return Err(Failure::Fatal(format!(
                     "ambiguous implementation of {goal}: {}; supply an explicit dictionary with ?{{...}}",
                     names.join(", ")
-                ));
+                )));
             }
         }
         failures.sort();
@@ -390,7 +516,29 @@ impl Checker {
         } else {
             format!(". {}", failures.join("; "))
         };
-        Err(format!("no implementation of {goal} is available{details}"))
+        Err(Failure::Missing(format!(
+            "no implementation of {goal} is available{details}"
+        )))
+    }
+    // A result may itself be needed as a function or a record before
+    // end-of-item search. Only force the request determining that result.
+    pub(super) fn infer_indexed_result(&mut self, ty: &Term, slots: &[Id]) -> Result<()> {
+        if slots.is_empty() {
+            return Ok(());
+        }
+        let Meta(result) = self.zonk(ty) else {
+            return Ok(());
+        };
+        for slot in slots {
+            if let Some(r) = self.dictionaries.pending.get(slot)
+                && let Some((_, id)) = self.indexed_output(&self.zonk(&r.goal))
+                && result == id
+            {
+                let r = self.dictionaries.pending.remove(slot).unwrap();
+                return self.resolve_dictionary(*slot, r);
+            }
+        }
+        Ok(())
     }
     pub(super) fn finish_dictionaries(&mut self) -> Result<()> {
         let requests = std::mem::take(&mut self.dictionaries.pending);
@@ -408,38 +556,57 @@ impl Checker {
             }
         }
         for (id, r) in requests {
-            let goal = self.zonk(&r.goal);
-            if goal.metas() {
+            self.resolve_dictionary(id, r)?;
+        }
+        Ok(())
+    }
+    fn resolve_dictionary(&mut self, id: Id, r: Request) -> Result<()> {
+        let mut goal = self.zonk(&r.goal);
+        let output = self.indexed_output(&goal);
+        if goal.metas() && output.is_none() {
+            return Err(Diagnostic::new(
+                r.span,
+                format!(
+                    "cannot determine the computation type or dictionary {goal}; add a type annotation"
+                ),
+            ));
+        }
+        let s = self
+            .find_dictionary(&goal, &r.locals, &mut vec![], &mut 512)
+            .map_err(|failure| match failure {
+                Failure::Missing(msg) | Failure::Fatal(msg) => Diagnostic::new(r.span.clone(), msg),
+            })?;
+        if let Some((_, id)) = output {
+            let Some(t) = s.output else {
+                return Err(Diagnostic::new(r.span, format!("cannot determine {goal}")));
+            };
+            if t.metas() || !self.unify(&Meta(id), &t) {
                 return Err(Diagnostic::new(
                     r.span,
-                    format!(
-                        "cannot determine the computation type or dictionary {goal}; add a type annotation"
-                    ),
+                    format!("invalid inferred type for {goal}"),
                 ));
             }
-            let s = self
-                .find_dictionary(&goal, &r.locals, &mut vec![], &mut 512)
-                .map_err(|msg| Diagnostic::new(r.span.clone(), msg))?;
-            if self.collect_info
-                && let Some(span) = r.span
-            {
-                let mut ty = format!("{goal} via {}", s.trace);
-                if r.origin == Origin::Arrow
-                    && let ("Monad", [m]) = goal.named()
-                {
-                    ty += &format!("\nbind : {m} a -> (a -> {m} b) -> {m} b");
-                }
-                self.report.info.push(Info {
-                    span,
-                    ty,
-                    definition: s.span,
-                    resolution: true,
-                    fields: vec![],
-                    suggestions: vec![],
-                });
-            }
-            self.solutions.insert(id, s.term);
+            goal = self.zonk(&goal);
         }
+        if self.collect_info
+            && let Some(span) = r.span
+        {
+            let mut ty = format!("{goal} via {}", s.trace);
+            if r.origin == Origin::Arrow
+                && let ("Monad", [m]) = goal.named()
+            {
+                ty += &format!("\nbind : {m} a -> (a -> {m} b) -> {m} b");
+            }
+            self.report.info.push(Info {
+                span,
+                ty,
+                definition: s.span,
+                resolution: true,
+                fields: vec![],
+                suggestions: vec![],
+            });
+        }
+        self.solutions.insert(id, s.term);
         Ok(())
     }
 }

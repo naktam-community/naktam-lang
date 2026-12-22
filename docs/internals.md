@@ -10,10 +10,10 @@ List ::= a => { ListNil : List a; ListCons : a -> List a -> List a; }
 Bool ::= { True : Bool; False : Bool; }
 Maybe ::= a => { Nothing : Maybe a; Just : a -> Maybe a; }
 
-foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
+foldNat : @{a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
 foldNat = base => step => recNat (n => a) base step
 
-foldList : {a : Type} -> {b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldList : @{a : Type} -> @{b : Type} -> (a -> b -> b) -> b -> List a -> b
 foldList = step => base => iterList base step
 
 Packages : List Text -> Type
@@ -72,7 +72,7 @@ Reduced replay checks the bundled prelude, including the proofs behind opaque si
 
 A replay failure can mean the elaborator could not construct the required term. For instance, arithmetic indices can use checked `transport` or `rewrite` applications in either direction, but this search is bounded and does not cross binders. The former `compat` feature, `--compat` option and `verify_compat` API have been removed.
 
-The second pass checks inserted arguments even when a function ignores them. For example, `discard : {a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs recursor layouts, and validates the entry application against the supplied names and object kinds. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
+The second pass checks inserted arguments even when a function ignores them. For example, `discard : @{a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs recursor layouts, and validates the entry application against the supplied names and object kinds. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
 
 The elaborator's [evidence search](../crates/verify/src/evidence.rs) proposes derivations. [Proof lowering](../crates/verify/src/lower/proofs.rs) expands them before moving branch binders. Replay checks explicit proofs in signatures, constructors, bodies and entry arguments. It does not rerun search. [`All`, `Member` and their proofs](../crates/verify/src/list-proofs.nk) are recursive Naktam definitions checked before their implementations are hidden. Long proofs use groups of up to 16 blocks of 16 elements so that one theorem application can cover 256 positions. Adjacent groups share tails through ordinary let bindings rather than copying each remaining suffix. The kernel checks ordinary applications against the actual list and requested key, without a membership-specific rule. Proof expansion is still bounded.
 

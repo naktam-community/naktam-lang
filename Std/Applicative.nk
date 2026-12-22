@@ -6,12 +6,12 @@ Applicative = f => a => b => {
   apply : f (a -> b) -> f a -> f b,
 }
 
-fromMonad : {m : Type -> Type} -> ?{Monad m} -> Applicative m
+fromMonad : @{m : Type -> Type} -> ?{Monad m} -> Applicative m
 fromMonad = a => b => { pure = M.pure, apply = M.apply }
 
 -- Cartesian application, in function-major order. The singleton case is
 -- exactly List.map; do not copy that list again just to append [].
-applyList : {a : Type} -> {b : Type} -> List (a -> b) -> List a -> List b
+applyList : @{a : Type} -> @{b : Type} -> List (a -> b) -> List a -> List b
 applyList = \{
   ListNil => xs => [];
   ListCons g ListNil => xs => L.map g xs;
@@ -21,18 +21,18 @@ applyList = \{
 listApplicative : Applicative List
 listApplicative = a => b => { pure = x => [x], apply = applyList }
 
-pureValue : {f : Type -> Type} -> ?{d : Applicative f} -> {a : Type} -> a -> f a
+pureValue : @{f : Type -> Type} -> ?{d : Applicative f} -> @{a : Type} -> a -> f a
 pureValue = x => d.pure x
 
-apply : {f : Type -> Type} -> ?{d : Applicative f} -> {a : Type} -> {b : Type}
+apply : @{f : Type -> Type} -> ?{d : Applicative f} -> @{a : Type} -> @{b : Type}
      -> f (a -> b) -> f a -> f b
 apply = fs => xs => d.apply fs xs
 
-map : {f : Type -> Type} -> ?{Applicative f} -> {a : Type} -> {b : Type}
+map : @{f : Type -> Type} -> ?{Applicative f} -> @{a : Type} -> @{b : Type}
    -> (a -> b) -> f a -> f b
 map = g => xs => apply (pureValue g) xs
 
-lift2 : {f : Type -> Type} -> ?{Applicative f} -> {a : Type} -> {b : Type} -> {c : Type}
+lift2 : @{f : Type -> Type} -> ?{Applicative f} -> @{a : Type} -> @{b : Type} -> @{c : Type}
      -> (a -> b -> c) -> f a -> f b -> f c
 lift2 = g => xs => ys => apply (map g xs) ys
 

@@ -30,7 +30,7 @@ main = 1";
 
 #[test]
 fn equality_retains_its_carrier_during_inference() {
-    let src = r#"fake : {p : 1 === 0} -> (p === p) -> 1 === 0
+    let src = r#"fake : @{p : 1 === 0} -> (p === p) -> 1 === 0
 fake = eq => p
 ok : 1 === 1
 ok = Refl
@@ -60,7 +60,7 @@ main = choose (Just ([1] == [1]))"#;
 #[test]
 fn subtraction_does_not_determine_a_hidden_index() {
     let src = r#"Tag : Nat -> Type
-Tag ::= { Mk : {n : Nat} -> (x : Nat) -> (x === n) -> Tag (n - 1); }
+Tag ::= { Mk : @{n : Nat} -> (x : Nat) -> (x === n) -> Tag (n - 1); }
 get : (k : Nat) -> Tag (k - 1) -> Sigma Nat (x => x === k)
 get = k => \{ Mk x p => Pair x p; }
 eq : 1 === 1
@@ -80,7 +80,7 @@ main = fst w"#;
 #[test]
 fn inferred_binders_cannot_impersonate_a_smaller_field() {
     let src = r#"D ::= { Z : D; S : D -> D; }
-f : D -> {x : D} -> (x === x) -> Nat
+f : D -> @{x : D} -> (x === x) -> Nat
 f = \{ Z => p => 0; S x => p => f x p; }
 main = 1"#;
     reject(src, "does not decrease");
@@ -95,11 +95,11 @@ fn equal_results_do_not_determine_function_or_record_domains() {
     for src in [
         r#"refl : (n : Nat) -> n === n
 refl = n => Refl
-fake : {p : 1 === 0} -> {f : (1 === 0) -> Nat} -> (f p === f p) -> 1 === 0
+fake : @{p : 1 === 0} -> @{f : (1 === 0) -> Nat} -> (f p === f p) -> 1 === 0
 fake = eq => p
 bad : (g : Nat -> Nat) -> 1 === 0
 bad = g => fake (refl (g 1))"#,
-        r#"fake : {r : {x : Nat, p : 1 === 0}} -> (r.x === r.x) -> 1 === 0
+        r#"fake : @{r : {x : Nat, p : 1 === 0}} -> (r.x === r.x) -> 1 === 0
 fake = eq => r.p
 refl : (n : Nat) -> n === n
 refl = n => Refl
@@ -149,7 +149,7 @@ decode = \{ Just (Pack a) => a; Nothing => Nat; }",
 ignore : Box -> Nat
 ignore = \{ Pack _ => 7; }
 Tagged : Type -> Type
-Tagged ::= { Tag : {a : Type} -> a -> Tagged a; }
+Tagged ::= { Tag : @{a : Type} -> a -> Tagged a; }
 code : (a : Type) -> Tagged a -> Type
 code = a => \{ Tag _ => a; }
 x : code Nat (Tag 3)
@@ -162,7 +162,7 @@ main = x";
 fn hidden_slots_agree_in_structural_recursion_conversion_and_execution() {
     let src = r#"Tree ::= a => {
   Leaf : a -> Tree a;
-  Step : {b : Type} -> b -> Tree a -> Tree a;
+  Step : @{b : Type} -> b -> Tree a -> Tree a;
 }
 walk : Tree Nat -> Nat
 walk = \{ Leaf n => n; Step _ child => walk child; }
@@ -232,7 +232,7 @@ main = cases";
 // with the ordinary lazy Bool eliminator rather than the bundled match.
 const LIST_COMPARISON: &str = concat!(
     include_str!("../../verify/src/compare.nk"),
-    "\nlist : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool\n",
+    "\nlist : @{a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool\n",
     "list = eq => xs => ys => foldBool (pairs eq xs ys) False (sameLength xs ys)\n",
 );
 
@@ -426,7 +426,7 @@ f = x => y => z => yz => \{ Just xy => { p = snd xy; evidence }; Nothing => evid
 
 #[test]
 fn schema_evidence_is_equality_of_the_selected_singleton_or_empty_row() {
-    let src = r#"schemaOf : {s : Schema} -> Record s -> Schema
+    let src = r#"schemaOf : @{s : Schema} -> Record s -> Schema
 schemaOf = r => s
 select = n => n
 row = schemaOf { count = 3, label = "text" }
@@ -436,9 +436,9 @@ absent : Missing row "other"
 absent = Refl
 keep : (s : Schema) -> HasField s "count" Nat -> HasField (extend "label" Text s) "count" Nat
 keep = s => h => h
-get : {s : Schema} -> ?{HasField s "count" Nat} -> Record s -> Nat
+get : @{s : Schema} -> ?{HasField s "count" Nat} -> Record s -> Nat
 get = r => r.count
-add : {s : Schema} -> ?{HasField s "count" Nat} -> ?{Missing s "label"} -> Record s -> Nat
+add : @{s : Schema} -> ?{HasField s "count" Nat} -> ?{Missing s "label"} -> Record s -> Nat
 add = r => get (insert "label" "ok" r)
 main = select (add { count = 42 })"#;
     assert_eq!(eval(src), "42");
@@ -527,7 +527,7 @@ main = [a, b, c]"#;
 fn implicit_type_arguments_must_have_the_declared_sort() {
     // Unification can set a := (0 === 0) without noticing its sort is Prop.
     // The fully applied result is Nat, so checking the result alone misses it.
-    let src = r#"discard : {a : Type} -> a -> Nat
+    let src = r#"discard : @{a : Type} -> a -> Nat
 discard = x => 0
 p : 0 === 0
 p = Refl
@@ -566,7 +566,7 @@ main = extract 7 (Mark 7)";
     assert_eq!(eval(src), "7");
     reject(&src.replace("Diag k k", "Diag k (k + 1)"), "does not match");
     let neutral = r"Mark : Nat -> Type
-Mark ::= { Generic : {n : Nat} -> Mark n; Other : {k : Nat} -> Mark (k - 1); }
+Mark ::= { Generic : @{n : Nat} -> Mark n; Other : @{k : Nat} -> Mark (k - 1); }
 f : (n : Nat) -> Mark (n - 1) -> Nat
 f = n => \{ Generic => 0; }
 main = 1";
@@ -590,7 +590,7 @@ fn coverage_uses_the_executable_positions_of_nested_patterns() {
 
 #[test]
 fn hidden_evidence_tracks_the_actual_preceding_field() {
-    let src = r"Pack ::= { Keep : (n : Nat) -> {h : n > 0} -> (h === h) -> Pack; }
+    let src = r"Pack ::= { Keep : (n : Nat) -> @{h : n > 0} -> (h === h) -> Pack; }
 read : Pack -> Nat
 read = \{ Keep n _ => 12 / n; }
 pos : 3 > 0
@@ -830,7 +830,7 @@ main = 1"#,
 fn matching_callbacks_lower_in_local_calls_signatures_and_proof_arguments() {
     let src = r"Flag : Type
 Flag = Bool
-apply : {a : Type} -> {b : Type} -> (a -> b) -> a -> b
+apply : @{a : Type} -> @{b : Type} -> (a -> b) -> a -> b
 apply = f => x => f x
 choose : Nat -> ((Flag -> Nat) -> Flag -> Nat) -> Nat
 choose = n => run => run (\{ True => n; False => 1; }) True

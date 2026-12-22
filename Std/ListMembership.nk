@@ -1,39 +1,39 @@
 !{ D = "Std/Decidable.nk", L = "Std/Logic.nk" }
 
 -- Unlike the build manifest predicate Member, Elem works on any element type.
-Elem : {a : Type} -> a -> List a -> Prop
+Elem : @{a : Type} -> a -> List a -> Prop
 Elem = x => \{
   ListNil => L.Void;
   ListCons y ys => L.Or (x === y) (Elem x ys);
 }
 
-here : {a : Type} -> (x : a) -> (xs : List a) -> Elem x (listCons x xs)
+here : @{a : Type} -> (x : a) -> (xs : List a) -> Elem x (listCons x xs)
 here = x => xs => p => yes => next => yes Refl
 
-there : {a : Type} -> (x : a) -> (y : a) -> (ys : List a) -> Elem x ys -> Elem x (listCons y ys)
+there : @{a : Type} -> (x : a) -> (y : a) -> (ys : List a) -> Elem x ys -> Elem x (listCons y ys)
 there = x => y => ys => h => p => yes => next => next h
 
-Included : {a : Type} -> List a -> List a -> Prop
+Included : @{a : Type} -> List a -> List a -> Prop
 Included = xs => ys => (x : a) -> Elem x xs -> Elem x ys
 
-Disjoint : {a : Type} -> List a -> List a -> Prop
+Disjoint : @{a : Type} -> List a -> List a -> Prop
 Disjoint = xs => ys => (x : a) -> Elem x xs -> L.Not (Elem x ys)
 
-Unique : {a : Type} -> List a -> Prop
+Unique : @{a : Type} -> List a -> Prop
 Unique = \{
   ListNil => 0 === 0;
   ListCons x xs => L.And (L.Not (Elem x xs)) (Unique xs);
 }
 
-includeTrans : {a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a)
+includeTrans : @{a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a)
             -> Included xs ys -> Included ys zs -> Included xs zs
 includeTrans = xs => ys => zs => xy => yz => x => h => yz x (xy x h)
 
-disjointSym : {a : Type} -> (xs : List a) -> (ys : List a) -> Disjoint xs ys -> Disjoint ys xs
+disjointSym : @{a : Type} -> (xs : List a) -> (ys : List a) -> Disjoint xs ys -> Disjoint ys xs
 disjointSym = xs => ys => d => x => hy => hx => d x hx hy
 
 -- Decide the disjunction without requiring a Boolean-to-proof conversion.
-either : {p : Prop} -> {q : Prop} -> D.Dec p -> D.Dec q -> D.Dec (L.Or p q)
+either : @{p : Prop} -> @{q : Prop} -> D.Dec p -> D.Dec q -> D.Dec (L.Or p q)
 either = \{
   D.Yes h => rest => D.Yes (r => f => g => f h);
   D.No np => \{
@@ -42,14 +42,14 @@ either = \{
   };
 }
 
-decide : {a : Type} -> ?{d : D.DecEq a} -> (x : a) -> (xs : List a) -> D.Dec (Elem x xs)
+decide : @{a : Type} -> ?{d : D.DecEq a} -> (x : a) -> (xs : List a) -> D.Dec (Elem x xs)
 decide = x => \{
   ListNil => D.No (h => h);
-  ListCons y ys => either (d.decide x y) (decide ?{d} x ys);
+  ListCons y ys => either (d.decide x y) (decide @{a} ?{d} x ys);
 }
 
-contains : {a : Type} -> ?{d : D.DecEq a} -> a -> List a -> Bool
-contains = x => xs => D.isYes (decide ?{d} x xs)
+contains : @{a : Type} -> ?{d : D.DecEq a} -> a -> List a -> Bool
+contains = x => xs => D.isYes (decide @{a} ?{d} x xs)
 
 { Elem = Elem, here = here, there = there, Included = Included, Disjoint = Disjoint,
   Unique = Unique, includeTrans = includeTrans, disjointSym = disjointSym, decide = decide, contains = contains,

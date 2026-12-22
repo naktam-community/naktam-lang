@@ -11,9 +11,9 @@ count = foldNat 0 (i => acc => i + acc)
 step : (n : Nat) -> count (NatSucc n) === (n + count n)
 step = n => Refl
 
-len : {a : Type} -> List a -> Nat
+len : @{a : Type} -> List a -> Nat
 len = foldList (x => acc => acc + 1) 0
-cons : {a : Type} -> (x : a) -> (xs : List a) -> len (listCons x xs) === NatSucc (len xs)
+cons : @{a : Type} -> (x : a) -> (xs : List a) -> len (listCons x xs) === NatSucc (len xs)
 cons = x => xs => Refl
 
 countdown : Nat -> List Nat

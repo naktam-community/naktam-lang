@@ -1,0 +1,14 @@
+!{ R = "Std/RecordGadt.nk", L = "Std/List.nk" }
+
+left = R.add "name" "demo" (R.add "count" 42 R.start)
+right = R.add "count" 42 (R.add "name" "demo" R.start)
+
+-- Choose a layout once. The expected row type supplies it thereafter.
+row = R.finish @{["count", "name"]} left
+rows = [row, R.finish right]
+
+-- Both the type and the value reduce to the same labelled product.
+same : row === R.finish right
+same = Refl
+
+main = L.map (R.get "name") rows

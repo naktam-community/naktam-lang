@@ -1,6 +1,7 @@
 pub mod resolve;
 
 use naktam_core::{ExprKind::*, *};
+use naktam_syntax::LambdaBinder;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Program, Diagnostic> {
@@ -78,7 +79,7 @@ pub fn elaborate_objects(
                         )));
                     }
                     if n == "main"
-                        && let Lambda(_, None, _) = &e.kind
+                        && let Lambda(Mode::Explicit, _, None, _) = &e.kind
                     {
                         types.insert(
                             n.clone(),
@@ -130,8 +131,14 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
     match &e.kind {
         Var(n) => n == name,
         Pi(_, n, a, b) => has(a) || n != name && has(b),
-        Lambda(n, t, b) => t.as_deref().is_some_and(has) || n != name && in_body(b),
-        Selection(x) => has(x),
+        Lambda(_, binder, t, b) => {
+            let shadows = match binder {
+                LambdaBinder::Name(n) => n == name,
+                LambdaBinder::Record(fields) => fields.iter().any(|(n, _)| n == name),
+            };
+            t.as_deref().is_some_and(has) || !shadows && in_body(b)
+        }
+        Selection(_, x) => has(x),
         App(x, y) | Binary(_, x, y) | Lookup(x, y) => has(x) || has(y),
         Field(x, _) => has(x),
         List(xs) | Concat(xs) => xs.iter().any(has),

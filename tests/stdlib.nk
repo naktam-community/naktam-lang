@@ -5,6 +5,7 @@
   Nat = "Std/Nat.nk",
   M = "Std/Maybe.nk",
   Record = "Std/Record.nk",
+  R = "Std/RecordGadt.nk",
   V = "Std/Vec.nk",
 }
 
@@ -23,8 +24,11 @@ sumProof = Eq.cong2 (x => y => x + y) (Eq.refl 9) lengthProof
 main = {
   evens = List.filter Nat.even values;
   info = Record.withVersion "1.0" { name = "demo" };
-  { name = Record.name info, version = Record.version info,
-    evens = evens, total = List.sum evens,
-    first = M.fromMaybe 0 (List.head values),
-    valid = Bool.not (List.any Nat.isZero values) }
+  result = { name = Record.name info, version = Record.version info,
+             evens = evens, total = List.sum evens,
+             first = M.fromMaybe 0 (List.head values),
+             valid = Bool.not (List.any Nat.isZero values) };
+  { name = result.name, version = result.version,
+    evens = result.evens, total = result.total,
+    first = result.first, valid = result.valid }
 }

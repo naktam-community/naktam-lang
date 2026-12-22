@@ -1,0 +1,27 @@
+!{ R = "Std/RecordGadt.nk" }
+
+-- These functions don't need to know what other fields the row has.
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = \{ { name } => name; }
+
+rename : @{row : Type} -> ?{R.Has "name" Text row} -> Text -> row -> row
+rename = R.put "name"
+
+title : @{row : Type} -> ?{R.Has "name" Text row} -> ?{R.Has "version" Text row} -> row -> Text
+title = \{ { name, version } => "${name}-${version}"; }
+
+-- Adding a new field changes the type. Require that its label is fresh.
+withVersion : @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "version" ks}
+           -> Text -> R.Row ks r -> R.Row (listCons "version" ks) (R.Cell "version" Text r)
+withVersion = R.insert "version"
+
+-- The name is still there, wherever it was in the original row.
+keepName : @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "version" ks} -> ?{p : R.Path "name" Text r}
+        -> (v : Text) -> (row : R.Row ks r) -> name (withVersion v row) === name row
+keepName = v => row => R.getOld "version" v "name" p row
+
+base = R.insert "name" "demo" R.empty
+packageRow = withVersion "1.0" (R.insert "count" 42 base)
+changed = rename "new" packageRow
+
+main = [name base, title packageRow, title changed]

@@ -3,14 +3,14 @@
 Functor : (Type -> Type) -> Type -> Type -> Type
 Functor = f => a => b => { map : (a -> b) -> f a -> f b }
 
-fromApplicative : {f : Type -> Type} -> ?{A.Applicative f} -> Functor f
+fromApplicative : @{f : Type -> Type} -> ?{A.Applicative f} -> Functor f
 fromApplicative = a => b => { map = A.map }
 
-map : {f : Type -> Type} -> ?{d : Functor f} -> {a : Type} -> {b : Type}
+map : @{f : Type -> Type} -> ?{Functor f} -> @{a : Type} -> @{b : Type}
    -> (a -> b) -> f a -> f b
-map = g => xs => d.map g xs
+map = @{_} => ?{{ map }} => map
 
-replace : {f : Type -> Type} -> ?{Functor f} -> {a : Type} -> {b : Type}
+replace : @{f : Type -> Type} -> ?{Functor f} -> @{a : Type} -> @{b : Type}
        -> b -> f a -> f b
 replace = y => xs => map (x => y) xs
 

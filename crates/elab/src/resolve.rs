@@ -1,6 +1,6 @@
 //! Qualify module-local references without capturing explicit or inferred binders.
 use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Pattern, Span, body_type};
-use naktam_syntax::File;
+use naktam_syntax::{File, LambdaBinder};
 use std::collections::BTreeMap;
 
 // Public spelling -> canonical name, including across re-exports.
@@ -168,11 +168,19 @@ impl Resolver {
                 self.locals.push(n.clone());
                 self.expr(b)?;
             }
-            Lambda(n, a, b) => {
+            Lambda(_, n, a, b) => {
                 if let Some(t) = a {
                     self.expr(t)?
                 }
-                self.locals.push(n.clone());
+                match n {
+                    LambdaBinder::Name(name) => self.locals.push(name.clone()),
+                    LambdaBinder::Record(fields) => {
+                        for (name, span) in fields {
+                            shift(span, self.base);
+                            self.locals.push(name.clone());
+                        }
+                    }
+                }
                 self.typed_expr(b, result)?;
             }
             Match(arms) => {
@@ -210,7 +218,7 @@ impl Resolver {
                 }
             }
             Field(x, _) => self.expr(x)?,
-            Selection(x) => self.expr(x)?,
+            Selection(_, x) => self.expr(x)?,
             App(x, y) | Lookup(x, y) | Binary(_, x, y) => {
                 self.expr(x)?;
                 self.expr(y)?;

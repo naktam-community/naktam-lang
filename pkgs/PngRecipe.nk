@@ -123,7 +123,7 @@ recipe = \{ Roots dev runtime => {
 }; }
 
 -- Preserve the native interface and its checked requirements.
-plan : {provided : List Text} -> {kind : Lib.Linkage}
+plan : @{provided : List Text} -> @{kind : Lib.Linkage}
      -> ?{Requires ["zlib.h", "zconf.h"] provided} -> ?{Lib.hasShared kind === True}
      -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libpng" "png16" headers Lib.Shared
 plan = zlib => {

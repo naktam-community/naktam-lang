@@ -11,10 +11,10 @@ Group = a => { monoid : A.Monoid a, inverse : a -> a }
 Ring : Type -> Type
 Ring = a => { semiring : Semiring a, negate : a -> a }
 
-fromRing : {a : Type} -> ?{d : Ring a} -> Semiring a
+fromRing : @{a : Type} -> ?{d : Ring a} -> Semiring a
 fromRing = d.semiring
 
-additiveGroup : {a : Type} -> ?{d : Ring a} -> Group a
+additiveGroup : @{a : Type} -> ?{d : Ring a} -> Group a
 additiveGroup = { monoid = d.semiring.additive, inverse = d.negate }
 
 nat : Semiring Nat
@@ -28,20 +28,20 @@ bits = {
   negate = x => x,
 }
 
-plus : {a : Type} -> ?{d : Semiring a} -> a -> a -> a
+plus : @{a : Type} -> ?{d : Semiring a} -> a -> a -> a
 plus = x => y => d.additive.combine x y
 
-times : {a : Type} -> ?{d : Semiring a} -> a -> a -> a
+times : @{a : Type} -> ?{d : Semiring a} -> a -> a -> a
 times = x => y => d.multiplicative.combine x y
 
-minus : {a : Type} -> ?{d : Group a} -> a -> a -> a
+minus : @{a : Type} -> ?{d : Group a} -> a -> a -> a
 minus = x => y => d.monoid.combine x (d.inverse y)
 
-power : {a : Type} -> ?{d : Semiring a} -> a -> Nat -> a
+power : @{a : Type} -> ?{d : Semiring a} -> a -> Nat -> a
 power = x => n => foldNat d.multiplicative.empty (i => acc => times acc x) n
 
 -- Coefficients in ascending order, evaluated with Horner's rule.
-polynomial : {a : Type} -> ?{d : Semiring a} -> List a -> a -> a
+polynomial : @{a : Type} -> ?{d : Semiring a} -> List a -> a -> a
 polynomial = coefficients => x =>
   foldList (c => rest => plus c (times x rest)) d.additive.empty coefficients
 

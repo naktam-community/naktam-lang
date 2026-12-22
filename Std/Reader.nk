@@ -1,22 +1,22 @@
 Reader : Type -> Type -> Type
 Reader = env => a => env -> a
 
-readerMonad : {env : Type} -> Monad (Reader env)
+readerMonad : @{env : Type} -> Monad (Reader env)
 readerMonad = a => b => {
   pure = x => r => x,
   bind = action => k => r => k (action r) r,
 }
 
-ask : {env : Type} -> Reader env env
+ask : @{env : Type} -> Reader env env
 ask = r => r
 
-asks : {env : Type} -> {a : Type} -> (env -> a) -> Reader env a
+asks : @{env : Type} -> @{a : Type} -> (env -> a) -> Reader env a
 asks = f => r => f r
 
-local : {env : Type} -> {a : Type} -> (env -> env) -> Reader env a -> Reader env a
+local : @{env : Type} -> @{a : Type} -> (env -> env) -> Reader env a -> Reader env a
 local = f => action => r => action (f r)
 
-run : {env : Type} -> {a : Type} -> Reader env a -> env -> a
+run : @{env : Type} -> @{a : Type} -> Reader env a -> env -> a
 run = action => r => action r
 
 { Reader = Reader, readerMonad = readerMonad, ask = ask, asks = asks, local = local, run = run }

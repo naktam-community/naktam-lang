@@ -1,17 +1,23 @@
-name : {s : Schema} -> ?{HasField s "name" Text} -> Record s -> Text
-name = r => r.name
+!{ G = "Std/RecordGadt.nk" }
 
-version : {s : Schema} -> ?{HasField s "version" Text} -> Record s -> Text
-version = r => r.version
+-- Open field access is available without fixing the layout or other fields.
+name : @{keys : List Text} -> @{r : Type} -> ?{G.Path "name" Text r}
+    -> G.Row keys r -> Text
+name = row => G.get "name" row
 
--- Require absence rather than silently replacing an existing field.
-withField : {s : Schema} -> {a : Type} -> (key : Text) -> ?{Missing s key} -> a -> Record s -> Record (extend key a s)
-withField = key => value => r => insert key value r
+version : @{keys : List Text} -> @{r : Type} -> ?{G.Path "version" Text r}
+       -> G.Row keys r -> Text
+version = row => G.get "version" row
 
-withVersion : {s : Schema} -> ?{Missing s "version"} -> Text -> Record s -> Record (extend "version" Text s)
-withVersion = v => r => withField "version" v r
+withField : @{keys : List Text} -> @{r : Type} -> @{a : Type}
+          -> (key : Text) -> ?{G.Fresh key keys} -> a -> G.Row keys r
+          -> G.Row (listCons key keys) (G.Cell key a r)
+withField = G.insert
 
-{
-  name = name, version = version, withField = withField,
-  withVersion = withVersion,
-}
+withVersion : @{keys : List Text} -> @{r : Type} -> ?{G.Fresh "version" keys}
+            -> Text -> G.Row keys r
+            -> G.Row (listCons "version" keys) (G.Cell "version" Text r)
+withVersion = G.insert "version"
+
+{ name = name, version = version, withField = withField, withVersion = withVersion,
+  view = G.view, put = G.put }

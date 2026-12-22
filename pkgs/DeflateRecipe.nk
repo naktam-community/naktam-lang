@@ -83,7 +83,7 @@ files = {
 }
 
 headers = ["libdeflate.h"]
-plan : {provided : List Text} -> {kind : Lib.Linkage}
+plan : @{provided : List Text} -> @{kind : Lib.Linkage}
      -> ?{Lib.hasArchive kind === True} -> ?{Requires ["zlib.h", "zconf.h"] provided}
      -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libdeflate" "deflate" headers Lib.Both
 plan = zlib => {

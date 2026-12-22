@@ -1,7 +1,7 @@
 not : Bool -> Bool
 not = \{ True => False; False => True; }
 
-pairs : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+pairs : @{a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
 pairs = eq => \{
   ListNil => \{ ListNil => True; ListCons y ys => False; };
   ListCons x xs => \{
@@ -11,5 +11,5 @@ pairs = eq => \{
 }
 
 -- Compare only the spines. No element test is needed on a length mismatch.
-sameLength : {a : Type} -> List a -> List a -> Bool
+sameLength : @{a : Type} -> List a -> List a -> Bool
 sameLength = xs => ys => pairs (x => y => True) xs ys

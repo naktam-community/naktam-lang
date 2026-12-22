@@ -11,7 +11,7 @@ Stage ::= a => {
 Plan : Type -> Type
 Plan = a => List (Stage a)
 
-serial : {a : Type} -> List a -> Plan a
+serial : @{a : Type} -> List a -> Plan a
 serial = xs => L.map One xs
 
 -- Equal declared output names must not race. Preserve the original order
@@ -25,13 +25,13 @@ distinct = keys => {
   (foldList add { seen = [], ok = True } keys).ok
 }
 
-parallelBy : {a : Type} -> (a -> Text) -> a -> List a -> Plan a
+parallelBy : @{a : Type} -> (a -> Text) -> a -> List a -> Plan a
 parallelBy = key => first => rest => {
   all = listCons first rest;
   (\{ True => [Batch first rest]; False => serial all; }) (distinct (L.map key all))
 }
 
-map : {a : Type} -> {b : Type} -> (a -> b) -> Plan a -> Plan b
+map : @{a : Type} -> @{b : Type} -> (a -> b) -> Plan a -> Plan b
 map = f => steps => {
   stage : Stage a -> Stage b = \{
     One x => One (f x);
@@ -42,7 +42,7 @@ map = f => steps => {
 
 -- Sequence construction barriers without flattening a parallel stage.
 -- The batch accumulates independent frontiers, not a left-to-right bind.
-sequence : {a : Type} -> Plan (Build a) -> Build (Plan a)
+sequence : @{a : Type} -> Plan (Build a) -> Build (Plan a)
 sequence = steps => {
   cons : Build a -> Build (List a) -> Build (List a) = x => xs =>
     BuildOps.map (pair => listCons pair.first pair.second) (independent x xs);
@@ -54,14 +54,14 @@ sequence = steps => {
 }
 
 -- Separate interpreters can preserve the barriers or choose serial execution.
-interpret : {a : Type} -> {b : Type} -> (a -> List b) -> (a -> List a -> List b)
+interpret : @{a : Type} -> @{b : Type} -> (a -> List b) -> (a -> List a -> List b)
           -> Plan a -> List b
 interpret = one => batch => steps => {
   stage : Stage a -> List b = \{ One x => one x; Batch x xs => batch x xs; };
   L.concat (L.map stage steps)
 }
 
-flatten : {a : Type} -> Plan a -> List a
+flatten : @{a : Type} -> Plan a -> List a
 flatten = steps => interpret (x => [x]) listCons steps
 
 {

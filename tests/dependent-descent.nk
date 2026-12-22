@@ -1,14 +1,14 @@
 -- Each step consumes two constructors. The result of the recursive call
 -- belongs to the grandchild, not the immediate child or the current node.
 D : Nat -> Type
-D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
+D ::= { Z : D 0; S : @{n : Nat} -> D n -> D (n + 1); }
 make : (n : Nat) -> D n
 make = \{ NatZero => Z; NatSucc NatZero => S Z; NatSucc (NatSucc m) => S (S (make m)); }
-copy : {n : Nat} -> D n -> D n
+copy : @{n : Nat} -> D n -> D n
 copy = \{ Z => Z; S Z => S Z; S (S x) => S (S (copy x)); }
-withProof : {n : Nat} -> (d : D n) -> (d === d) -> D n
+withProof : @{n : Nat} -> (d : D n) -> (d === d) -> D n
 withProof = \{ Z => h => Z; S Z => h => S Z; S (S x) => h => S (S (withProof x Refl)); }
-count : {n : Nat} -> D n -> Nat
+count : @{n : Nat} -> D n -> Nat
 count = \{ Z => 0; S x => NatSucc (count x); }
 results = [count (make 4), count (copy (S (S (S Z)))), count (withProof (S (S Z)) Refl)]
 check : results === [4, 3, 2]

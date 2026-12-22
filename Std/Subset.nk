@@ -4,14 +4,14 @@
 Subset : (a : Type) -> (a -> Prop) -> Type
 Subset = a => p => Sigma a (x => p x)
 
-make : {a : Type} -> (p : a -> Prop) -> (x : a) -> p x -> Subset a p
+make : @{a : Type} -> (p : a -> Prop) -> (x : a) -> p x -> Subset a p
 make = p => x => h => { pair : Sigma a (x => p x) = Pair x h; pair }
 
-check : {a : Type} -> (p : a -> Prop) -> (decide : (x : a) -> D.Dec (p x))
+check : @{a : Type} -> (p : a -> Prop) -> (decide : (x : a) -> D.Dec (p x))
      -> a -> Maybe (Subset a p)
 check = p => decide => x => (\{ D.Yes h => Just (make p x h); D.No _ => Nothing; }) (decide x)
 
-map : {a : Type} -> {b : Type} -> (p : a -> Prop) -> (q : b -> Prop) -> (f : a -> b)
+map : @{a : Type} -> @{b : Type} -> (p : a -> Prop) -> (q : b -> Prop) -> (f : a -> b)
    -> ((x : a) -> p x -> q (f x)) -> Subset a p -> Subset b q
 map = p => q => f => preserves => pair => make q (f (fst pair)) (preserves (fst pair) (snd pair))
 

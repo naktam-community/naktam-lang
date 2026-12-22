@@ -11,7 +11,7 @@ Switch = { key : Text, enabled : Bool }
 -- module: an arbitrary store directory cannot satisfy the requirement.
 CMakeTool ::= { FromInput : Path.Path Path.Store Path.Directory -> CMakeTool; }
 
-cmakeTool : {keys : List Text} -> ?{Member "cmake" keys} -> Packages keys -> CMakeTool
+cmakeTool : @{keys : List Text} -> ?{Member "cmake" keys} -> Packages keys -> CMakeTool
 cmakeTool = inputs => FromInput (Path.store inputs.cmake)
 
 Backend ::= {

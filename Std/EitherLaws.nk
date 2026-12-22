@@ -3,34 +3,34 @@
    P = "Std/FunctionalLaws.nk", Fn = "Std/Function.nk", K = "Std/Monad.nk" }
 
 -- Forgetting an error loses its payload. Only this direction is a round trip.
-roundTrip : {e : Type} -> {a : Type} -> (err : e) -> (x : Maybe a)
+roundTrip : @{e : Type} -> @{a : Type} -> (err : e) -> (x : Maybe a)
          -> E.toMaybe (E.fromMaybe err x) === x
 roundTrip = err => \{ Nothing => Refl; Just x => Refl; }
 
-swapTwice : {e : Type} -> {a : Type} -> (x : E.Either e a) -> E.swap (E.swap x) === x
+swapTwice : @{e : Type} -> @{a : Type} -> (x : E.Either e a) -> E.swap (E.swap x) === x
 swapTwice = \{ E.Left err => Refl; E.Right x => Refl; }
 
-bimapIdentity : {e : Type} -> {a : Type} -> (x : E.Either e a) -> B.bimap E.Either Fn.id Fn.id x === x
+bimapIdentity : @{e : Type} -> @{a : Type} -> (x : E.Either e a) -> B.bimap E.Either Fn.id Fn.id x === x
 bimapIdentity = \{ E.Left err => Refl; E.Right x => Refl; }
 
-bimapComposition : {a : Type} -> {b : Type} -> {c : Type} -> {d : Type} -> {e : Type} -> {f : Type}
+bimapComposition : @{a : Type} -> @{b : Type} -> @{c : Type} -> @{d : Type} -> @{e : Type} -> @{f : Type}
                 -> (l : a -> c) -> (r : b -> d) -> (g : c -> e) -> (h : d -> f) -> (x : E.Either a b)
                 -> B.bimap E.Either g h (B.bimap E.Either l r x)
                    === B.bimap E.Either (Fn.compose g l) (Fn.compose h r) x
 bimapComposition = l => r => g => h => \{ E.Left err => Refl; E.Right x => Refl; }
 
-mapIdentity : {e : Type} -> {a : Type} -> (x : E.Either e a) -> F.map Fn.id x === x
+mapIdentity : @{e : Type} -> @{a : Type} -> (x : E.Either e a) -> F.map Fn.id x === x
 mapIdentity = \{ E.Left err => Refl; E.Right x => Refl; }
 
-mapComposition : {e : Type} -> {a : Type} -> {b : Type} -> {c : Type}
+mapComposition : @{e : Type} -> @{a : Type} -> @{b : Type} -> @{c : Type}
               -> (g : b -> c) -> (f : a -> b) -> (x : E.Either e a)
               -> F.map (Fn.compose g f) x === F.map g (F.map f x)
 mapComposition = g => f => \{ E.Left err => Refl; E.Right x => Refl; }
 
-functor : {e : Type} -> P.FunctorLaws (E.Either e)
+functor : @{e : Type} -> P.FunctorLaws (E.Either e)
 functor = p => k => k mapIdentity mapComposition
 
-applyComposition : {e : Type} -> {a : Type} -> {b : Type} -> {c : Type}
+applyComposition : @{e : Type} -> @{a : Type} -> @{b : Type} -> @{c : Type}
                 -> (u : E.Either e (b -> c)) -> (v : E.Either e (a -> b)) -> (w : E.Either e a)
                 -> A.apply (A.lift2 Fn.compose u v) w === A.apply u (A.apply v w)
 applyComposition = \{
@@ -41,28 +41,28 @@ applyComposition = \{
   };
 }
 
-interchange : {e : Type} -> {a : Type} -> {b : Type} -> (g : E.Either e (a -> b)) -> (x : a)
+interchange : @{e : Type} -> @{a : Type} -> @{b : Type} -> (g : E.Either e (a -> b)) -> (x : a)
            -> A.apply g (E.Right x) === A.apply (E.Right ((f : a -> b) => f x)) g
 interchange = \{ E.Left err => x => Refl; E.Right f => x => Refl; }
 
-applicative : {e : Type} -> P.ApplicativeLaws (E.Either e)
+applicative : @{e : Type} -> P.ApplicativeLaws (E.Either e)
 applicative = p => k => k mapIdentity applyComposition (x => y => Refl) interchange
 
-bindRight : {e : Type} -> {a : Type} -> (x : E.Either e a) -> K.bind x K.pure === x
+bindRight : @{e : Type} -> @{a : Type} -> (x : E.Either e a) -> K.bind x K.pure === x
 bindRight = \{ E.Left err => Refl; E.Right x => Refl; }
 
-bindAssociative : {e : Type} -> {a : Type} -> {b : Type} -> {c : Type} -> (x : E.Either e a)
+bindAssociative : @{e : Type} -> @{a : Type} -> @{b : Type} -> @{c : Type} -> (x : E.Either e a)
                -> (f : a -> E.Either e b) -> (g : b -> E.Either e c)
                -> K.bind (K.bind x f) g === K.bind x (y => K.bind (f y) g)
 bindAssociative = \{ E.Left err => f => g => Refl; E.Right x => f => g => Refl; }
 
-monad : {e : Type} -> P.MonadLaws (E.Either e)
+monad : @{e : Type} -> P.MonadLaws (E.Either e)
 monad = p => k => k (x => f => Refl) bindRight bindAssociative
 
-foldMapList : {e : Type} -> {a : Type} -> (x : E.Either e a) -> D.foldMap (y => [y]) x === D.toList x
+foldMapList : @{e : Type} -> @{a : Type} -> (x : E.Either e a) -> D.foldMap (y => [y]) x === D.toList x
 foldMapList = \{ E.Left err => Refl; E.Right x => Refl; }
 
-traverseIdentity : {e : Type} -> {a : Type} -> (x : E.Either e a) -> T.traverse I.Id x === I.Id x
+traverseIdentity : @{e : Type} -> @{a : Type} -> (x : E.Either e a) -> T.traverse I.Id x === I.Id x
 traverseIdentity = \{ E.Left err => Refl; E.Right x => Refl; }
 
 { roundTrip = roundTrip, swapTwice = swapTwice, bimapIdentity = bimapIdentity,

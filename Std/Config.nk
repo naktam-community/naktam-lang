@@ -7,13 +7,13 @@
 -- probe with the actual include paths and flags. No target code is run.
 Feature : T.Platform -> Type
 Feature ::= {
-  Header : {target : T.Platform} -> Text -> Feature target;
-  Function : {target : T.Platform} -> Text -> Text -> Feature target;
+  Header : @{target : T.Platform} -> Text -> Feature target;
+  Function : @{target : T.Platform} -> Text -> Text -> Feature target;
   SSE2 : Feature (T.Linux T.X86_64);
   Neon : Feature (T.Linux T.AArch64);
 }
 
-source : {target : T.Platform} -> Feature target -> Text
+source : @{target : T.Platform} -> Feature target -> Text
 source = \{
   Header name => "#include <${name}>\n";
   Function header name => "#include <${header}>\n_Static_assert(sizeof(&${name}) > 0, \"${name}\");\n";
@@ -26,7 +26,7 @@ source = \{
 Requirement : T.Platform -> Type
 Requirement = target => { feature : Feature target, define : C.Definition }
 
-definitions : {target : T.Platform} -> List (Requirement target) -> List C.Definition
+definitions : @{target : T.Platform} -> List (Requirement target) -> List C.Definition
 definitions = requirements => L.map (r => r.define) requirements
 
 -- Keep -D and generated header definitions consistent, including a bare -D.
@@ -39,7 +39,7 @@ header = defs => {
   foldList (d => rest => "${line d}${rest}") "" defs
 }
 
-checks : {target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List Op.Operation
+checks : @{target : T.Platform} -> C.Compiler target -> List (Requirement target) -> List Op.Operation
 checks = cc => requirements => {
   file = P.file P.work "naktam-probe.c";
   text = foldList (r => rest => "${source r.feature}${rest}") "" requirements;

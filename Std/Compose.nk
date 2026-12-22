@@ -5,14 +5,14 @@
 Compose : (Type -> Type) -> (Type -> Type) -> Type -> Type
 Compose ::= f => g => a => { Wrap : f (g a) -> Compose f g a; }
 
-run : {f : Type -> Type} -> {g : Type -> Type} -> {a : Type} -> Compose f g a -> f (g a)
+run : @{f : Type -> Type} -> @{g : Type -> Type} -> @{a : Type} -> Compose f g a -> f (g a)
 run = \{ Wrap x => x; }
 
-composed : {f : Type -> Type} -> {g : Type -> Type}
+composed : @{f : Type -> Type} -> @{g : Type -> Type}
         -> ?{outer : A.Applicative f} -> ?{inner : A.Applicative g} -> A.Applicative (Compose f g)
 composed = a => b => {
-  pure = x => Wrap (A.pure ?{outer} (A.pure ?{inner} x)),
-  apply = fs => xs => Wrap (A.lift2 ?{outer} (A.apply ?{inner}) (run fs) (run xs)),
+  pure = x => Wrap (A.pure @{f} ?{outer} (A.pure @{g} ?{inner} x)),
+  apply = fs => xs => Wrap (A.lift2 @{f} ?{outer} (A.apply @{g} ?{inner}) (run fs) (run xs)),
 }
 
 { Compose = Compose, Wrap = Wrap, run = run, composed = composed }

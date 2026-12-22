@@ -1,5 +1,5 @@
 -- Child numbers skip the hidden type, payload and middle natural.
-Tree ::= { Leaf : Nat -> Tree; Node : {a : Type} -> a -> Tree -> Nat -> Tree -> Tree; }
+Tree ::= { Leaf : Nat -> Tree; Node : @{a : Type} -> a -> Tree -> Nat -> Tree -> Tree; }
 route : Nat -> Tree -> Nat
 route = acc => \{
   Leaf n => acc + n;

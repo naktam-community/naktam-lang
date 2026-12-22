@@ -6,11 +6,11 @@ plain = r => node r.name r.system r.builder r.args {} Nothing ["out"]
 fixed : { name : Text, system : Text, builder : Text, args : List Text, sha256 : Text } -> Drv
 fixed = r => node r.name r.system r.builder r.args {} (Just r.sha256) ["out"]
 
-environment : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+environment : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
            -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s } -> Drv
 environment = r => node r.name r.system r.builder r.args r.env Nothing ["out"]
 
-fixedEnvironment : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+fixedEnvironment : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
                 -> { name : Text, system : Text, builder : Text, args : List Text,
                      env : Record s, sha256 : Text } -> Drv
 fixedEnvironment = r => node r.name r.system r.builder r.args r.env (Just r.sha256) ["out"]
@@ -18,7 +18,7 @@ fixedEnvironment = r => node r.name r.system r.builder r.args r.env (Just r.sha2
 multiple : { name : Text, system : Text, builder : Text, args : List Text, outputs : List Text } -> Drv
 multiple = r => node r.name r.system r.builder r.args {} Nothing r.outputs
 
-multipleEnvironment : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+multipleEnvironment : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
                    -> { name : Text, system : Text, builder : Text, args : List Text,
                         env : Record s, outputs : List Text } -> Drv
 multipleEnvironment = r => node r.name r.system r.builder r.args r.env Nothing r.outputs

@@ -2,14 +2,14 @@
 
 -- Accessibility in Prop: every induction step closed under predecessors
 -- establishes its predicate here. It cannot be eliminated into data.
-Accessible : {a : Type} -> (a -> a -> Prop) -> a -> Prop
+Accessible : @{a : Type} -> (a -> a -> Prop) -> a -> Prop
 Accessible = rel => x => (p : a -> Prop) ->
   ((y : a) -> ((z : a) -> rel z y -> p z) -> p y) -> p x
 
-WellFounded : {a : Type} -> (a -> a -> Prop) -> Prop
+WellFounded : @{a : Type} -> (a -> a -> Prop) -> Prop
 WellFounded = rel => (x : a) -> Accessible rel x
 
-induction : {a : Type} -> (rel : a -> a -> Prop) -> WellFounded rel -> (p : a -> Prop)
+induction : @{a : Type} -> (rel : a -> a -> Prop) -> WellFounded rel -> (p : a -> Prop)
          -> ((x : a) -> ((y : a) -> rel y x -> p y) -> p x) -> (x : a) -> p x
 induction = rel => wf => p => step => x => wf x p step
 
@@ -31,10 +31,10 @@ below = p => step => \{
 nat : WellFounded Smaller
 nat = x => p => step => step x (below p step x)
 
-By : {a : Type} -> (a -> Nat) -> a -> a -> Prop
+By : @{a : Type} -> (a -> Nat) -> a -> a -> Prop
 By = measure => x => y => Smaller (measure x) (measure y)
 
-measureWF : {a : Type} -> (measure : a -> Nat) -> WellFounded (By measure)
+measureWF : @{a : Type} -> (measure : a -> Nat) -> WellFounded (By measure)
 measureWF = measure => x => p => step =>
   nat (measure x) (n => (y : a) -> (measure y === n) -> p y)
     (n => ih => y => eq => step y (z => zy => ih (measure z)

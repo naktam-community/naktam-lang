@@ -1,6 +1,6 @@
-identity : {a : Type} -> a -> a
+identity : @{a : Type} -> a -> a
 identity = x => x
-reflexivity : {a : Type} -> (x : a) -> x === x
+reflexivity : @{a : Type} -> (x : a) -> x === x
 reflexivity = x => Refl
 positiveSum : (x : Nat) -> (y : Nat) -> ?{x > 0} -> ?{y > 0} -> x + y > 0
 positiveSum = x => y => evidence
@@ -10,13 +10,13 @@ jobs : Positive
 jobs = certify 8
 not : Bool -> Bool
 not = \{True => False; False => True;}
-fromMaybe : {a : Type} -> a -> Maybe a -> a
+fromMaybe : @{a : Type} -> a -> Maybe a -> a
 fromMaybe = fallback => \{ Nothing => fallback; Just x => x; }
 Vec : Type -> Nat -> Type
 Vec ::= {
- Nil : {a : Type} -> Vec a 0;
- Cons : {a : Type} -> {n : Nat} -> a -> Vec a n -> Vec a (n + 1);
+ Nil : @{a : Type} -> Vec a 0;
+ Cons : @{a : Type} -> @{n : Nat} -> a -> Vec a n -> Vec a (n + 1);
 }
-head : {a : Type} -> {n : Nat} -> Vec a (n + 1) -> a
+head : @{a : Type} -> @{n : Nat} -> Vec a (n + 1) -> a
 head = \{ Cons x xs => x; }
 main = head (Cons 2 Nil)

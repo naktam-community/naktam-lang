@@ -442,7 +442,7 @@ impl<P: Phase> fmt::Display for Term<P> {
                         }
                     }
                     Mode::Explicit => write!(f, "({n} : {a})")?,
-                    Mode::Implicit => write!(f, "{{{n} : {a}}}")?,
+                    Mode::Implicit => write!(f, "@{{{n} : {a}}}")?,
                     Mode::Evidence if n.is_empty() => write!(f, "?{{{a}}}")?,
                     Mode::Evidence => write!(f, "?{{{n} : {a}}}")?,
                 }

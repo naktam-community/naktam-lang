@@ -107,7 +107,7 @@ main = [get Nothing, get (Just 2)]"#
         ("x : Option Nat\nx = Just 1", "Option"),
         ("main = Some 1", "Some"),
         ("main = None", "None"),
-        ("main = pure ?{optionMonad} 1", "optionMonad"),
+        ("main = pure @{Maybe} ?{optionMonad} 1", "optionMonad"),
     ] {
         reject(src, &format!("Unknown identifier `{name}`"));
     }
@@ -151,7 +151,7 @@ t : Laws.TraverseIdentity (E.Either Text)
 t = EL.traverseIdentity
 fold : Laws.FoldMapList (E.Either Text)
 fold = EL.foldMapList
-fused : {a : Type} -> {b : Type} -> {c : Type} -> (f : a -> Maybe b) -> (g : b -> Maybe c) -> (xs : List a)
+fused : @{a : Type} -> @{b : Type} -> @{c : Type} -> (f : a -> Maybe b) -> (g : b -> Maybe c) -> (xs : List a)
      -> mapMaybe g (mapMaybe f xs) === mapMaybe (x => andThen g (f x)) xs
 fused = M.mapMaybeFusion"#).unwrap();
     reject(
@@ -172,9 +172,9 @@ fn verified_numeric_structures_retain_their_laws_under_projection() {
 g = V.group (V.additiveGroup V.bits)
 cancel : (x : Bool) -> (y : Bool) -> (z : Bool) -> (B.xor x y === B.xor x z) -> y === z
 cancel = x => y => z => h => V.cancelLeft g x y z h
-inv : {a : Type} -> (v : V.VerifiedGroup a) -> (x : a) -> (fst v).inverse ((fst v).inverse x) === x
+inv : @{a : Type} -> (v : V.VerifiedGroup a) -> (x : a) -> (fst v).inverse ((fst v).inverse x) === x
 inv = V.inverseTwice
-main = { n = D.fold ?{fst (V.multiplicative V.nat)} [2,3,4], b = N.minus ?{fst g} True True }"#
+main = { n = D.fold @{Nat} ?{fst (V.multiplicative V.nat)} [2,3,4], b = N.minus @{Bool} ?{fst g} True True }"#
         ),
         "{ b = False, n = 24 }"
     );
@@ -194,8 +194,8 @@ fn permutations_preserve_membership_and_set_equality() {
 equivalence : R.Equivalence ((s : S.Set Nat) => S.Same s)
 equivalence = SL.equivalence
 sortedSet : (xs : List Nat) -> S.Same (S.fromList xs) (S.fromList (T.sort xs))
-sortedSet = xs => SL.fromListPermutation ?{S.natEq} xs (T.sort xs) (T.permutation R.natLe O.compareNat xs)
-included : {a : Type} -> (xs : List a) -> (ys : List a) -> P.Permutation xs ys -> M.Included xs ys
+sortedSet = xs => SL.fromListPermutation @{Nat} ?{S.natEq} xs (T.sort xs) (T.permutation R.natLe O.compareNat xs)
+included : @{a : Type} -> (xs : List a) -> (ys : List a) -> P.Permutation xs ys -> M.Included xs ys
 included = P.included"#).unwrap();
 }
 
@@ -232,10 +232,10 @@ main = [L.sum (L.map Nat.factorial numbers), Nat.pow 2 5,
 #[test]
 fn set_laws_and_membership_work_with_scoped_equality() {
     let src = r#"!{ S = "Std/Set.nk", M = "Std/ListMembership.nk", D = "Std/Decidable.nk" }
-comm : {a : Type} -> ?{d : D.DecEq a} -> (s : S.Set a) -> (t : S.Set a) -> S.Same (S.union s t) (S.union t s)
-comm = s => t => S.unionCommutative ?{d} s t
+comm : @{a : Type} -> ?{d : D.DecEq a} -> (s : S.Set a) -> (t : S.Set a) -> S.Same (S.union s t) (S.union t s)
+comm = s => t => S.unionCommutative @{a} ?{d} s t
 keep : (x : Nat) -> (s : S.Set Nat) -> (t : S.Set Nat) -> S.Elem x s -> S.Elem x (S.union s t)
-keep = x => s => t => h => S.elemUnion ?{S.natEq} x s t (S.Elem x (S.union ?{S.natEq} s t))
+keep = x => s => t => h => S.elemUnion @{Nat} ?{S.natEq} x s t (S.Elem x (S.union @{Nat} ?{S.natEq} s t))
   (split => join => join (r => f => g => f h))
 orig = S.fromList [Just 2,Nothing,Just 2]
 more = S.insert (Just 1) orig
@@ -277,9 +277,9 @@ bad = p => k => k (q => f => f Refl Refl Refl) Refl (r => g => g Refl Refl Refl 
 #[test]
 fn ordered_maps_replace_entries_and_search_both_sides() {
     let src = r#"!{ M = "Std/SortedMap.nk", T = "Std/BinarySearchTree.nk" }
-mapHit : {v : Type} -> (i : Nat) -> (x : v) -> (m : M.Map v) -> M.lookup i (M.insert i x m) === Just x
+mapHit : @{v : Type} -> (i : Nat) -> (x : v) -> (m : M.Map v) -> M.lookup i (M.insert i x m) === Just x
 mapHit = M.lookupInsert
-treeHit : {v : Type} -> (i : Nat) -> (x : v) -> (t : T.BST v) -> T.lookup i (T.insert i x t) === Just x
+treeHit : @{v : Type} -> (i : Nat) -> (x : v) -> (t : T.BST v) -> T.lookup i (T.insert i x t) === Just x
 treeHit = T.lookupInsert
 sound : (i : Nat) -> (x : Nat) -> (t : T.BST Nat) -> (T.lookup i t === Just x) -> T.Has i x (fst t)
 sound = i => x => t => T.lookupSound i x t
@@ -314,14 +314,14 @@ main = [M.sort [], M.sort [5], B.merge [0,2,4] [0,3,7,10], M.sort [8,7,6,5,4,3,2
 #[test]
 fn length_measure_supports_induction_without_recursive_calls() {
     let src = r#"!{ W = "Std/WellFounded.nk", R = "Std/Relation.nk", L = "Std/List.nk" }
-step : {a : Type} -> (p : List a -> Prop) -> p []
+step : @{a : Type} -> (p : List a -> Prop) -> p []
     -> ((x : a) -> (xs : List a) -> p xs -> p (listCons x xs))
     -> (xs : List a) -> ((ys : List a) -> W.By L.length ys xs -> p ys) -> p xs
 step = p => base => cons => \{
   ListNil => ih => base;
   ListCons x xs => ih => cons x xs (ih xs (R.leRefl (L.length xs)));
 }
-byLength : {a : Type} -> (p : List a -> Prop) -> p []
+byLength : @{a : Type} -> (p : List a -> Prop) -> p []
         -> ((x : a) -> (xs : List a) -> p xs -> p (listCons x xs)) -> (xs : List a) -> p xs
 byLength = p => base => cons => W.induction (W.By L.length) (W.measureWF L.length) p (step p base cons)"#;
     check(src).unwrap();
@@ -402,14 +402,14 @@ main = [get 0, get 1]"#;
 #[test]
 fn list_laws_apply_to_arbitrary_elements_and_folds() {
     check(r#"!{ L = "Std/List.nk", P = "Std/ListLaws.nk" }
-reverse : {a : Type} -> (xs : List a) -> L.reverse (L.reverse xs) === xs
+reverse : @{a : Type} -> (xs : List a) -> L.reverse (L.reverse xs) === xs
 reverse = P.reverseReverse
-size : {a : Type} -> (xs : List a) -> (ys : List a) -> L.length (L.append xs ys) === L.length xs + L.length ys
+size : @{a : Type} -> (xs : List a) -> (ys : List a) -> L.length (L.append xs ys) === L.length xs + L.length ys
 size = P.lengthAppend
-filter : {a : Type} -> (p : a -> Bool) -> (xs : List a) -> (ys : List a)
+filter : @{a : Type} -> (p : a -> Bool) -> (xs : List a) -> (ys : List a)
       -> L.filter p (L.append xs ys) === L.append (L.filter p xs) (L.filter p ys)
 filter = P.filterAppend
-fold : {a : Type} -> {b : Type} -> (s : a -> b -> b) -> (z : b) -> (xs : List a) -> (ys : List a)
+fold : @{a : Type} -> @{b : Type} -> (s : a -> b -> b) -> (z : b) -> (xs : List a) -> (ys : List a)
     -> foldList s z (L.append xs ys) === foldList s (foldList s z ys) xs
 fold = P.foldAppend"#).unwrap();
 }
@@ -421,7 +421,7 @@ fn tree_effects_follow_inorder_and_preserve_shape() {
 tree = B.Node (B.singleton 1) 2 (B.Node B.Empty 3 (B.singleton 4))
 number : Nat -> S.State Nat Nat
 number = x => { i <- S.modify NatSucc; pure (i * 10 + x) }
-restore : {a : Type} -> (xs : B.Tree a) -> B.mirror (B.mirror xs) === xs
+restore : @{a : Type} -> (xs : B.Tree a) -> B.mirror (B.mirror xs) === xs
 restore = B.mirrorTwice
 main = { r = S.run (T.traverse number tree) 5;
   { mirror = B.toList (B.mirror tree), mapped = D.toList (F.map NatSucc tree),
@@ -438,9 +438,9 @@ fn immutable_map_updates_shadow_and_delete_without_changing_old_versions() {
 old = M.insert 1 11 M.empty
 more = M.insert 2 22 (M.insert 1 111 old)
 new = M.remove 1 more
-unchanged : {k : Type} -> ?{d : D.DecEq k} -> (i : k) -> (j : k) -> (m : M.Map k Nat)
+unchanged : @{k : Type} -> ?{d : D.DecEq k} -> (i : k) -> (j : k) -> (m : M.Map k Nat)
          -> D.Not (i === j) -> M.lookup i (M.remove j m) === M.lookup i m
-unchanged = i => j => m => no => M.lookupRemoveOther ?{d} i j m no
+unchanged = i => j => m => no => M.lookupRemoveOther @{k} ?{d} i j m no
 main = [M.lookup 1 old, M.lookup 1 more, M.lookup 1 new, M.lookup 2 new, M.lookup 2 (F.map NatSucc new)]"#;
     assert_eq!(eval(src), "[Just 11, Just 111, Nothing, Just 22, Just 23]");
 }
@@ -449,9 +449,9 @@ main = [M.lookup 1 old, M.lookup 1 more, M.lookup 1 new, M.lookup 2 new, M.looku
 fn logic_and_relations_compose_over_open_propositions() {
     check(
         r#"!{ L = "Std/Logic.nk", R = "Std/Relation.nk" }
-flip : {p : Prop} -> {q : Prop} -> L.Or p q -> L.Or q p
+flip : @{p : Prop} -> @{q : Prop} -> L.Or p q -> L.Or q p
 flip = h => L.cases h (x => L.right x) (y => L.left y)
-comm : {p : Prop} -> {q : Prop} -> L.Iff (L.And p q) (L.And q p)
+comm : @{p : Prop} -> @{q : Prop} -> L.Iff (L.And p q) (L.And q p)
 comm = L.iff (h => L.both (L.second h) (L.first h)) (h => L.both (L.second h) (L.first h))
 byValue : (f : Nat -> Nat) -> R.Equivalence (R.on f)
 byValue = f => R.onEquivalence f
@@ -463,7 +463,7 @@ chain = x => y => z => xy => yz => R.toLe x z (R.leTrans x y z xy yz)"#,
     .unwrap();
     reject(
         r#"!{ L = "Std/Logic.nk" }
-bad : {p : Prop} -> {q : Prop} -> L.And p q -> q
+bad : @{p : Prop} -> @{q : Prop} -> L.And p q -> q
 bad = h => L.first h"#,
         "Type mismatch",
     );
@@ -473,9 +473,9 @@ bad = h => L.first h"#,
 fn finite_round_trips_supply_bounded_equality_and_vector_proofs() {
     assert_eq!(eval(include_str!("../../../examples/Proofs.nk")), "[5, 11]");
     let src = r#"!{ F = "Std/Fin.nk", P = "Std/FinLaws.nk", D = "Std/Decidable.nk" }
-bound : {n : Nat} -> (i : F.Fin n) -> F.toNat i + 1 <= n
+bound : @{n : Nat} -> (i : F.Fin n) -> F.toNat i + 1 <= n
 bound = i => P.bounded i
-roundTrip : {n : Nat} -> (i : F.Fin n) -> F.fromNat n (F.toNat i) === Just i
+roundTrip : @{n : Nat} -> (i : F.Fin n) -> F.fromNat n (F.toNat i) === Just i
 roundTrip = i => P.roundTrip i
 x : F.Fin 3
 x = F.FS F.FZ
@@ -514,16 +514,17 @@ fn traversal_laws_track_the_effect_pair_and_preserving_transformation() {
     let src = r#"!{ X = "Std/TraversalLaws.nk", T = "Std/Traversable.nk", I = "Std/Identity.nk",
     A = "Std/Applicative.nk", C = "Std/Compose.nk" }
 proof : X.TraversalLaws Maybe I.Identity List
-proof = X.maybeTraversal ?{A.listApplicative}
+proof = X.maybeTraversal @{List} ?{A.listApplicative}
 wrap : (a : Type) -> I.Identity a -> Maybe a
 wrap = a => x => Just (I.run x)
 unit : X.PreservesPure wrap
 unit = a => x => Refl
 mapping : X.PreservesMap wrap
 mapping = a => b => k => xs => Refl
-law : {a : Type} -> {b : Type} -> (f : a -> I.Identity b) -> (xs : Maybe a)
+law : @{a : Type} -> @{b : Type} -> (f : a -> I.Identity b) -> (xs : Maybe a)
    -> wrap (Maybe b) (T.traverse f xs) === T.traverse (x => wrap b (f x)) xs
-law = f => xs => X.maybeNaturality ?{A.fromMonad ?{I.identityMonad}} ?{A.fromMonad ?{maybeMonad}}
+law = f => xs => X.maybeNaturality @{I.Identity} @{Maybe}
+  ?{A.fromMonad @{I.Identity} ?{I.identityMonad}} ?{A.fromMonad @{Maybe} ?{maybeMonad}}
   wrap unit mapping f xs
 main = C.run (T.traverse (x => C.Wrap (Just [x,x+1])) [1,3])"#;
     assert_eq!(eval(src), "Just [[1, 3], [1, 4], [2, 3], [2, 4]]");
@@ -533,14 +534,14 @@ main = C.run (T.traverse (x => C.Wrap (Just [x,x+1])) [1,3])"#;
 fn verified_operations_are_tied_to_their_laws() {
     let src = r#"!{ V = "Std/Verified.nk", D = "Std/Foldable.nk",
     R = "Std/Numeric.nk", P = "Std/NumericLaws.nk" }
-insertUnit : {a : Type} -> (v : V.VerifiedMonoid a) -> (x : a) -> (y : a)
+insertUnit : @{a : Type} -> (v : V.VerifiedMonoid a) -> (x : a) -> (y : a)
           -> (fst v).combine ((fst v).combine x (fst v).empty) y === (fst v).combine x y
 insertUnit = v => x => y => cong (z => (fst v).combine z y) (V.right v x)
 natural : P.SemiringLaws R.nat
 natural = P.natSemiring
 bits : P.RingLaws R.bits
 bits = P.bitRing
-main = { folded = D.fold ?{fst V.product} [2,3,4], poly = R.polynomial [2,3,4] 2,
+main = { folded = D.fold @{Nat} ?{fst V.product} [2,3,4], poly = R.polynomial [2,3,4] 2,
          bit = R.minus True True, unit = R.power 0 0 }"#;
     assert_eq!(
         eval(src),
@@ -654,15 +655,272 @@ main = [first ys, V.head (W.tail ys), W.foldVec 0 (x => n => x + n) ys]"#;
 }
 
 #[test]
+fn gadt_rows_preserve_typed_paths_and_reject_duplicate_labels() {
+    assert_eq!(
+        eval(include_str!("../../../examples/RecordGadt.nk")),
+        r#"["demo", "demo", "1.0"]"#
+    );
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+base = R.insert "n" 21 R.empty
+row = R.insert "twice" ((x : Nat) => x + x) base
+same : R.get "n" row === R.get "n" base
+same = R.getOld "twice" ((x : Nat) => x + x) "n" R.Here base
+first : R.get "n" base === 21
+first = R.getNew "n" 21 R.empty
+"#;
+    assert_eq!(
+        eval(&format!(r#"{src}main = R.get "twice" row (R.get "n" row)"#)),
+        "42"
+    );
+    for (expr, message) in [
+        (r#"R.insert "n" True row"#, "cannot establish evidence"),
+        (r#"R.get "missing" base"#, "no implementation"),
+        (r#"R.get "n" ?{R.Here} row"#, "Type mismatch"),
+        (r#"R.get "n" R.empty"#, "no implementation"),
+        ("R.Wrap 0", "does not export `Wrap`"),
+    ] {
+        reject(&format!("{src}main = {expr}"), message);
+    }
+    reject(
+        &format!(
+            r#"{src}main : Bool
+main = R.get "n" base"#
+        ),
+        "no implementation",
+    );
+    let paths = r#"main = [R.get "n" ?{R.There R.Here} row,
+        R.getAt "n" (R.There R.Here) row, R.get "n" ?{evidence} row,
+        R.get "n" (R.get "inner" (R.insert "inner" row R.empty))]"#;
+    assert_eq!(eval(&format!("{src}{paths}")), "[21, 21, 21, 21]");
+}
+
+#[test]
+fn gadt_layout_is_independent_of_insertion_order() {
+    assert_eq!(
+        eval(include_str!("../../../examples/RecordLayout.nk")),
+        r#"["demo", "demo"]"#
+    );
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+layout = ["count", "name", "valid"]
+x = R.finish @{layout} (R.add "count" 42 (R.add "name" "demo" (R.add "valid" True R.start)))
+y = R.finish @{layout} (R.add "valid" True (R.add "name" "demo" (R.add "count" 42 R.start)))
+same : x === y
+same = Refl
+rows = [x, y]
+main = { name = R.get "name" x, valid = R.get "valid" y, count = R.get "count" y }"#;
+    assert_eq!(eval(src), r#"{ count = 42, name = "demo", valid = True }"#);
+    reject(&src.replace("42 R.start", "True R.start"), "Type mismatch");
+    check(
+        r#"!{ R = "Std/RecordGadt.nk" }
+unit : R.finish @{[]} R.start === R.empty
+unit = Refl
+main = 0"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn gadt_builder_tracks_membership_and_preserves_abstract_fields() {
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+withCount : @{ks : List Text} -> @{f : Text -> Type} -> ?{R.Fresh "count" ks}
+         -> R.Builder ks f -> R.Builder (listCons "count" ks) (R.Extend "count" Nat f)
+withCount = b => R.add "count" 42 b
+
+keepName : @{ks : List Text} -> @{f : Text -> Type} -> ?{R.Fresh "count" ks}
+        -> ?{R.At "name" ks} -> (b : R.Builder ks f)
+        -> R.lookup "name" (withCount b) === R.lookup "name" b
+keepName = b => R.addOld "count" 42 "name" b
+
+base = R.add "name" "demo" R.start
+b = withCount base
+first : R.lookup "count" b === 42
+first = R.addNew "count" 42 base
+old : R.lookup "name" b === "demo"
+old = keepName base
+layout = ["name", "count"]
+kept : R.get "count" (R.finish @{layout} b) === R.lookup "count" b
+kept = R.finishAt layout "count" (R.Next R.First) b
+"#;
+    assert_eq!(
+        eval(&format!(r#"{src}main = R.lookup "name" b"#)),
+        r#""demo""#
+    );
+    for (expr, message) in [
+        ("R.finish b", "ambiguous implicit argument"),
+        (r#"R.add "name" True b"#, "cannot establish evidence"),
+        (
+            r#"R.finish @{["name", "count", "name"]} b"#,
+            "cannot establish evidence",
+        ),
+        (r#"R.finish @{["count"]} b"#, "cannot establish evidence"),
+        (
+            r#"R.finish @{["name", "count", "missing"]} b"#,
+            "cannot establish evidence",
+        ),
+        (r#"R.lookup "missing" b"#, "no implementation"),
+        (r#"R.BuildRow (k => 1)"#, "does not export `BuildRow`"),
+    ] {
+        reject(&format!("{src}main = {expr}"), message);
+    }
+    // Compact list literals must expose both candidate positions, not
+    // silently choose the first occurrence when labels repeat.
+    reject(
+        r#"!{ R = "Std/RecordGadt.nk" }
+ambiguous : ?{R.At "n" ["n", "n"]} -> Nat
+ambiguous = 5
+main = ambiguous"#,
+        "ambiguous implementation",
+    );
+}
+
+#[test]
+fn gadt_patterns_and_dot_selection_use_the_imported_reader() {
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+view = 0
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = r => r.name
+row = R.finish @{["count", "name"]} (R.add "name" "demo" (R.add "count" 42 R.start))
+same : row.count === R.view "count" row
+same = Refl
+main = (\{ { name, count } => { n = count, text = name }; }) row"#;
+    assert_eq!(eval(src), r#"{ n = 42, text = "demo" }"#);
+    reject(
+        &src.replace("{ name, count }", "{ name, count, absent }"),
+        "no implementation",
+    );
+    reject(
+        &src.replace("?{R.Has \"name\" Text row} -> ", ""),
+        "no implementation",
+    );
+    let report = naktam_verify::analyze(&naktam_db::compile(src.into(), vec![]).unwrap());
+    assert!(report.errors.is_empty());
+    assert!(report.info.iter().any(|i| i.fields == ["count", "name"]));
+}
+
+#[test]
+fn imported_record_literals_are_canonical_gadt_rows() {
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+First : Type
+First = { z : Bool, a : Nat }
+Second : Type
+Second = { a : Nat, z : Bool }
+left : First
+left = { z = True, a = 42 }
+right : Second
+right = { a = 42, z = True }
+same : First === Second
+same = Refl
+rows = [left, right]
+main = R.mapName rows"#;
+    let src = src
+        .replace("R.mapName rows", r#"map (R.get "a") rows"#)
+        .replace(
+            "!{ R = \"Std/RecordGadt.nk\" }",
+            "!{ R = \"Std/RecordGadt.nk\", L = \"Std/List.nk\" }",
+        );
+    assert_eq!(eval(&src), "[42, 42]");
+    reject(&src.replace("z = True", "z = 1"), "Type mismatch");
+}
+
+#[test]
+fn gadt_open_fields_preserve_the_input_type_and_obey_update_laws() {
+    assert_eq!(
+        eval(include_str!("../../../examples/OpenRecord.nk")),
+        r#"["demo", "demo-1.0", "new-1.0"]"#
+    );
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = R.view "name"
+rename : @{row : Type} -> ?{R.Has "name" Text row} -> Text -> row -> row
+rename = R.put "name"
+
+updated : @{row : Type} -> ?{R.Has "name" Text row} -> (v : Text) -> (xs : row) -> name (rename v xs) === v
+updated = v => xs => R.viewPut "name" v xs
+unchanged : @{row : Type} -> ?{R.Has "name" Text row} -> (xs : row) -> rename (name xs) xs === xs
+unchanged = xs => R.putView "name" xs
+lastWrite : @{row : Type} -> ?{R.Has "name" Text row} -> (x : Text) -> (y : Text) -> (xs : row)
+         -> rename y (rename x xs) === rename y xs
+lastWrite = x => y => xs => R.putPut "name" x y xs
+fields = R.add "count" 42 (R.add "name" "old" R.start)
+first = R.finish @{["name", "count"]} fields
+last = R.finish @{["count", "name"]} fields
+kept : R.view "count" (rename "new" last) === 42
+kept = Refl
+main = [name first, name (rename "new" first), name last, name (rename "new" last)]"#;
+    assert_eq!(eval(src), r#"["old", "new", "old", "new"]"#);
+    assert_eq!(
+        eval(
+            r#"!{ R = "Std/RecordGadt.nk" }
+row = R.insert "f" ((x : Nat) => x + x) R.empty
+main = R.view "f" row 21"#
+        ),
+        "42"
+    );
+}
+
+#[test]
+fn gadt_open_fields_require_an_existing_field_of_the_right_type() {
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = R.view "name"
+row = R.insert "name" 42 R.empty
+"#;
+    for expr in [
+        "name R.empty",
+        "name row",
+        r#"R.put "name" True row"#,
+        r#"R.put "extra" 5 row"#,
+    ] {
+        reject(&format!("{src}main = {expr}"), "no implementation");
+    }
+    reject(
+        &format!("{src}main = R.Field R.Here"),
+        "does not export `Field`",
+    );
+}
+
+#[test]
+fn gadt_rows_keep_the_producer_and_named_output() {
+    let src = r#"!{ R = "Std/RecordGadt.nk" }
+main = p => {
+  base = R.insert "source" p.tool R.empty;
+  xs = R.insert "headers" (output p.tool "dev") base;
+  fields = R.add "source" p.tool (R.add "headers" (output p.tool "dev") R.start);
+  ordered = R.finish @{["headers", "name", "source"]} (R.add "name" "old" fields);
+  changed = R.put "name" "new" ordered;
+  selected = (\{ { source, headers } => { ref = source, path = headers }; }) changed;
+  { first = R.get "headers" xs,
+    second = output (R.get "source" xs) "dev",
+    third = R.get "headers" ordered,
+    fourth = output (R.get "source" ordered) "dev",
+    fifth = selected.path,
+    sixth = output selected.ref "dev" }
+}"#;
+    let program = naktam_db::compile(src.into(), vec!["tool".into()]).unwrap();
+    let graph = naktam_eval::graph(&verify(program).unwrap()).unwrap();
+    assert!(graph.nodes.is_empty());
+    for key in ["second", "third", "fourth", "fifth", "sixth"] {
+        assert_eq!(graph.outputs["first"], graph.outputs[key]);
+    }
+    assert_eq!(
+        graph.outputs["first"],
+        naktam_eval::Export::Selected {
+            drv: naktam_eval::Ref::Input("tool".into()),
+            name: "dev".into(),
+        }
+    );
+}
+
+#[test]
 fn record_and_build_helpers_enforce_evidence_and_keep_dependencies() {
     reject(
         "!{ Record = \"Std/Record.nk\" }\nmain = Record.name { name = 1 }",
-        "HasField",
+        "no implementation",
     );
     reject(
         r#"!{ Record = "Std/Record.nk" }
 main = Record.withVersion "new" { version = "old" }"#,
-        "Missing",
+        "cannot establish evidence",
     );
     let src = r#"!{ B = "Std/Build.nk" }
 main = pkgs => {

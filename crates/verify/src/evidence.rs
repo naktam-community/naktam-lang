@@ -58,7 +58,12 @@ impl Checker {
         call: &mut infer::Arguments<'_>,
     ) -> Term {
         if let Some(key) = self.interface_key(goal) {
-            return self.dictionary_slot(key, call.span.clone(), call.origin);
+            let indexed = self.dictionaries.inductives.contains_key(key.named().0);
+            let slot = self.dictionary_slot(key, call.span.clone(), call.origin);
+            if indexed && let Meta(id) = slot {
+                call.indexed.push(id);
+            }
+            return slot;
         }
         let id = self.id();
         call.proofs.push((id, goal.clone()));

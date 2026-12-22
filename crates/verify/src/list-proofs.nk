@@ -1,23 +1,23 @@
 -- Every element must satisfy p. The empty case is truth; a nonempty
 -- proof supplies the head fact and a proof about the tail to a consumer.
-All : {a : Type} -> (a -> Prop) -> List a -> Prop
+All : @{a : Type} -> (a -> Prop) -> List a -> Prop
 All = p => \{
   ListNil => (r : Prop) -> r -> r;
   ListCons x xs => (r : Prop) -> (p x -> All p xs -> r) -> r;
 }
 
-empty : {a : Type} -> (p : a -> Prop) -> All p []
+empty : @{a : Type} -> (p : a -> Prop) -> All p []
 empty = p => r => unit => unit
 
-prepend : {a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
+prepend : @{a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
        -> p x -> All p xs -> All p (ListCons x xs)
 prepend = p => x => xs => px => ps => r => both => both px ps
 
-head : {a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
+head : @{a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
     -> All p (ListCons x xs) -> p x
 head = p => x => xs => all => all (p x) (px => ps => px)
 
-tail : {a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
+tail : @{a : Type} -> (p : a -> Prop) -> (x : a) -> (xs : List a)
     -> All p (ListCons x xs) -> All p xs
 tail = p => x => xs => all => all (All p xs) (px => ps => ps)
 
@@ -43,7 +43,7 @@ weaken = k => ys => \{
   ListCons x xs => h => there k x (prefix ys xs) (weaken k ys xs h);
 }
 
-join : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (xs : List a)
+join : @{a : Type} -> (p : a -> Prop) -> (ys : List a) -> (xs : List a)
     -> All p xs -> All p ys -> All p (prefix ys xs)
 join = p => ys => \{
   ListNil => left => right => right;
@@ -51,7 +51,7 @@ join = p => ys => \{
     prepend p x (prefix ys xs) (head p x xs left) (join p ys xs (tail p x xs left) right);
 }
 
-suffix : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (xs : List a)
+suffix : @{a : Type} -> (p : a -> Prop) -> (ys : List a) -> (xs : List a)
       -> All p (prefix ys xs) -> All p ys
 suffix = p => ys => \{
   ListNil => h => h;
@@ -65,14 +65,14 @@ weakenBlocks = k => ys => \{
   ListCons xs rest => h => weaken k (blocks ys rest) xs (weakenBlocks k ys rest h);
 }
 
-suffixBlocks : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (bs : List (List a))
+suffixBlocks : @{a : Type} -> (p : a -> Prop) -> (ys : List a) -> (bs : List (List a))
             -> All p (blocks ys bs) -> All p ys
 suffixBlocks = p => ys => \{
   ListNil => h => h;
   ListCons xs rest => h => suffixBlocks p ys rest (suffix p (blocks ys rest) xs h);
 }
 
-joinBlocks : {a : Type} -> (p : a -> Prop) -> (ys : List a) -> (bs : List (List a))
+joinBlocks : @{a : Type} -> (p : a -> Prop) -> (ys : List a) -> (bs : List (List a))
           -> All (All p) bs -> All p ys -> All p (blocks ys bs)
 joinBlocks = p => ys => \{
   ListNil => left => right => right;

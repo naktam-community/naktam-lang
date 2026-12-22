@@ -32,7 +32,7 @@ Descriptor : Access -> Type
 Descriptor ::= mode => { Handle : Word -> Descriptor mode; }
 
 -- Retry EINTR and short transfers. An unexpected EOF is an error.
-transfer : {mode : Access} -> Descriptor mode -> Word -> Word -> Statement
+transfer : @{mode : Access} -> Descriptor mode -> Word -> Word -> Statement
 transfer = \{ Handle fd => pointer => length => {
   number = (\{ Reader => 0; Writer => 1; }) mode;
   block [

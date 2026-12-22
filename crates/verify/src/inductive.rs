@@ -268,6 +268,11 @@ impl Checker {
             }
             self.recursors.insert(name, layout);
         }
+        // Only source declarations participate. Repeating a prelude type
+        // (handled above) must not make Nat, List etc. searchable.
+        if !self.builtin {
+            self.dictionaries.inductives.insert(n.into(), params.len());
+        }
         Ok(())
     }
     // None means the scrutinee is stuck, not that this branch failed. Only

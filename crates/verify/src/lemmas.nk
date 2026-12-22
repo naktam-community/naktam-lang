@@ -1,15 +1,15 @@
 -- These are checked definitions, not primitive proof rules.
-sym : {a : Type} -> {x : a} -> {y : a} -> (x === y) -> y === x
+sym : @{a : Type} -> @{x : a} -> @{y : a} -> (x === y) -> y === x
 sym = xy => rewrite (z => z === x) xy Refl
 
-trans : {a : Type} -> {x : a} -> {y : a} -> {z : a} -> (x === y) -> (y === z) -> x === z
+trans : @{a : Type} -> @{x : a} -> @{y : a} -> @{z : a} -> (x === y) -> (y === z) -> x === z
 trans = xy => yz => rewrite (w => x === w) yz xy
 
-cong : {a : Type} -> {b : Type} -> {x : a} -> {y : a} -> (f : a -> b) -> (x === y) -> f x === f y
+cong : @{a : Type} -> @{b : Type} -> @{x : a} -> @{y : a} -> (f : a -> b) -> (x === y) -> f x === f y
 cong = f => xy => rewrite (z => f x === f z) xy Refl
 
 -- Type-valued functions need a separate signature: Type itself is not small.
-congType : {a : Type} -> {x : a} -> {y : a} -> (f : a -> Type) -> (x === y) -> f x === f y
+congType : @{a : Type} -> @{x : a} -> @{y : a} -> (f : a -> Type) -> (x === y) -> f x === f y
 congType = f => xy => rewrite (z => f x === f z) xy Refl
 
 -- Keep a local hypothesis behind an erased theorem application. Expanding

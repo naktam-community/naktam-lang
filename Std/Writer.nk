@@ -3,7 +3,7 @@
 Writer : Type -> Type -> Type
 Writer = w => a => { value : a, log : w }
 
-writerMonad : {w : Type} -> ?{m : M.Monoid w} -> Monad (Writer w)
+writerMonad : @{w : Type} -> ?{m : M.Monoid w} -> Monad (Writer w)
 writerMonad = a => b => {
   pure = x => { value = x, log = m.empty },
   bind = action => k => {
@@ -12,13 +12,13 @@ writerMonad = a => b => {
   },
 }
 
-write : {w : Type} -> {a : Type} -> w -> a -> Writer w a
+write : @{w : Type} -> @{a : Type} -> w -> a -> Writer w a
 write = log => x => { value = x, log = log }
 
-listen : {w : Type} -> {a : Type} -> Writer w a -> Writer w { value : a, log : w }
+listen : @{w : Type} -> @{a : Type} -> Writer w a -> Writer w { value : a, log : w }
 listen = action => { value = action, log = action.log }
 
-censor : {w : Type} -> {a : Type} -> (w -> w) -> Writer w a -> Writer w a
+censor : @{w : Type} -> @{a : Type} -> (w -> w) -> Writer w a -> Writer w a
 censor = f => action => { value = action.value, log = f action.log }
 
 { Writer = Writer, writerMonad = writerMonad, write = write, listen = listen,

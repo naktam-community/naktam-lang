@@ -1,34 +1,34 @@
 !{ L = "Std/Logic.nk" }
 
-Reflexive : {a : Type} -> (a -> a -> Prop) -> Prop
+Reflexive : @{a : Type} -> (a -> a -> Prop) -> Prop
 Reflexive = r => (x : a) -> r x x
 
-Symmetric : {a : Type} -> (a -> a -> Prop) -> Prop
+Symmetric : @{a : Type} -> (a -> a -> Prop) -> Prop
 Symmetric = r => (x : a) -> (y : a) -> r x y -> r y x
 
-Transitive : {a : Type} -> (a -> a -> Prop) -> Prop
+Transitive : @{a : Type} -> (a -> a -> Prop) -> Prop
 Transitive = r => (x : a) -> (y : a) -> (z : a) -> r x y -> r y z -> r x z
 
-Antisymmetric : {a : Type} -> (a -> a -> Prop) -> Prop
+Antisymmetric : @{a : Type} -> (a -> a -> Prop) -> Prop
 Antisymmetric = r => (x : a) -> (y : a) -> r x y -> r y x -> x === y
 
-Preorder : {a : Type} -> (a -> a -> Prop) -> Prop
+Preorder : @{a : Type} -> (a -> a -> Prop) -> Prop
 Preorder = r => L.And (Reflexive r) (Transitive r)
 
-Equivalence : {a : Type} -> (a -> a -> Prop) -> Prop
+Equivalence : @{a : Type} -> (a -> a -> Prop) -> Prop
 Equivalence = r => L.And (Preorder r) (Symmetric r)
 
-PartialOrder : {a : Type} -> (a -> a -> Prop) -> Prop
+PartialOrder : @{a : Type} -> (a -> a -> Prop) -> Prop
 PartialOrder = r => L.And (Preorder r) (Antisymmetric r)
 
-antisymmetric : {a : Type} -> (r : a -> a -> Prop) -> PartialOrder r -> Antisymmetric r
+antisymmetric : @{a : Type} -> (r : a -> a -> Prop) -> PartialOrder r -> Antisymmetric r
 antisymmetric = r => order => order (Antisymmetric r) (pre => anti => anti)
 
 -- Equality of observations need not imply equality of inputs.
-on : {a : Type} -> {b : Type} -> (a -> b) -> a -> a -> Prop
+on : @{a : Type} -> @{b : Type} -> (a -> b) -> a -> a -> Prop
 on = f => x => y => f x === f y
 
-onEquivalence : {a : Type} -> {b : Type} -> (f : a -> b) -> Equivalence (on f)
+onEquivalence : @{a : Type} -> @{b : Type} -> (f : a -> b) -> Equivalence (on f)
 onEquivalence = f => result => k => k
   (p => use => use (x => Refl) (x => y => z => xy => yz => trans xy yz))
   (x => y => xy => sym xy)

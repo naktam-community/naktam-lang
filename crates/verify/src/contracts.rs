@@ -179,7 +179,7 @@ mod tests {
     fn equality_layouts_require_replayed_projections_and_publish_together() {
         let mut base = Checker::default();
         base.prelude();
-        let wrapper = r#"forward : {x : Nat} -> {y : Nat} -> (x === y) -> (Nat -> Nat) -> Nat -> Nat
+        let wrapper = r#"forward : @{x : Nat} -> @{y : Nat} -> (x === y) -> (Nat -> Nat) -> Nat -> Nat
 forward = xy => f => subst xy ((k : Nat) => Nat -> Nat) (subst xy ((k : Nat) => Nat -> Nat) f)"#;
         let program = foundation(wrapper, None).unwrap();
         let checked = base.equality_library(&program).unwrap();
@@ -189,9 +189,9 @@ forward = xy => f => subst xy ((k : Nat) => Nat -> Nat) (subst xy ((k : Nat) => 
         assert_eq!(ordinary.erased_prefixes, base.erased_prefixes);
         for bad in [
             "bad : Nat -> Nat\nbad = x => x",
-            "bad : {x : Nat} -> {y : Nat} -> (x === y) -> Nat -> Nat\nbad = h => n => subst h ((k : Nat) => Nat) x",
-            "bad : {x : Nat} -> {y : Nat} -> (x === y) -> Nat -> Nat\nbad = h => n => subst h ((k : Nat) => Nat) (n + 0)",
-            "bad : {x : Nat} -> {y : Nat} -> (x === y) -> Nat -> Nat -> Nat\nbad = h => extra => n => subst h ((k : Nat) => Nat) n",
+            "bad : @{x : Nat} -> @{y : Nat} -> (x === y) -> Nat -> Nat\nbad = h => n => subst h ((k : Nat) => Nat) x",
+            "bad : @{x : Nat} -> @{y : Nat} -> (x === y) -> Nat -> Nat\nbad = h => n => subst h ((k : Nat) => Nat) (n + 0)",
+            "bad : @{x : Nat} -> @{y : Nat} -> (x === y) -> Nat -> Nat -> Nat\nbad = h => extra => n => subst h ((k : Nat) => Nat) n",
         ] {
             let program = foundation(&format!("{wrapper}\n{bad}"), None).unwrap();
             let err = base

@@ -10,18 +10,18 @@ Path : Root -> Kind -> Type
 -- resolved relative to an install phase or directly in a builder's argv.
 Path ::= root => kind => { At : (Text -> Text) -> Path root kind; }
 
-at : {root : Root} -> {kind : Kind} -> Text -> Path root kind -> Text
+at : @{root : Root} -> @{kind : Kind} -> Text -> Path root kind -> Text
 at = base => \{ At f => f base; }
 
-render : {root : Root} -> {kind : Kind} -> Path root kind -> Text
+render : @{root : Root} -> @{kind : Kind} -> Path root kind -> Text
 render = path => at "." path
 
 -- Resolve a command path according to its root, without changing Work,
 -- Store or Search paths when an output base is supplied.
-resolve : {root : Root} -> {kind : Kind} -> Text -> Path root kind -> Text
+resolve : @{root : Root} -> @{kind : Kind} -> Text -> Path root kind -> Text
 resolve = outputBase => path => at ((\{ Output => outputBase; _ => "."; }) root) path
 
-resolveOutput : {kind : Kind} -> Text -> Path Output kind -> Text
+resolveOutput : @{kind : Kind} -> Text -> Path Output kind -> Text
 resolveOutput = base => path => at base path
 
 -- A tool resolved by the build environment, not an absolute Nix builder.
@@ -29,7 +29,7 @@ tool : Text -> Path Search Executable
 tool = name => At (base => name)
 
 -- The caller declares the artifact kind; identity alone cannot prove it.
-artifact : {kind : Kind} -> Object.Store -> Path Store kind
+artifact : @{kind : Kind} -> Object.Store -> Path Store kind
 artifact = ref => At (base => ref.path)
 
 store : Drv -> Path Store Directory
@@ -53,19 +53,19 @@ outputFile = At (base => base)
 outputExecutable : Path Output Executable
 outputExecutable = At (base => base)
 
-child : {root : Root} -> {kind : Kind} -> Path root Directory -> Text -> Path root kind
+child : @{root : Root} -> @{kind : Kind} -> Path root Directory -> Text -> Path root kind
 child = parent => name => At (base => "${at base parent}/${name}")
 
-dir : {root : Root} -> Path root Directory -> Text -> Path root Directory
+dir : @{root : Root} -> Path root Directory -> Text -> Path root Directory
 dir = parent => name => child parent name
 
-file : {root : Root} -> Path root Directory -> Text -> Path root File
+file : @{root : Root} -> Path root Directory -> Text -> Path root File
 file = parent => name => child parent name
 
-executable : {root : Root} -> Path root Directory -> Text -> Path root Executable
+executable : @{root : Root} -> Path root Directory -> Text -> Path root Executable
 executable = parent => name => child parent name
 
-bin : {root : Root} -> Path root Directory -> Text -> Path root Executable
+bin : @{root : Root} -> Path root Directory -> Text -> Path root Executable
 bin = parent => name => executable (dir parent "bin") name
 
 -- A single relative component. The narrower module policy also excludes

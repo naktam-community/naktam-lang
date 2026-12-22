@@ -14,7 +14,7 @@ the provider paths, builder images and direct package edges in Nix.
 [Sources.nk](../pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](../pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.program` or `S.library`. For example, with `Png` bound to [PngRecipe.nk](../pkgs/PngRecipe.nk):
 
 ```haskell
-libpng : {headers : List Text} -> {kind : Lib.Linkage}
+libpng : @{headers : List Text} -> @{kind : Lib.Linkage}
        -> ?{Requires ["zlib.h", "zconf.h"] headers} -> ?{Lib.hasShared kind === True}
        -> S.Installed "zlib" "z" headers kind
        -> S.LibraryPlan "libpng" "png16" ["png.h", "pngconf.h", "pnglibconf.h"] Lib.Shared

@@ -31,7 +31,7 @@ fn both_backends_fail_before_touching_the_store_or_emitting_code() {
         );
         reject(
             cmd,
-            "discard : {a : Type} -> a -> Nat\ndiscard = x => 0\np : 0 === 0\np = Refl\nmain = discard p",
+            "discard : @{a : Type} -> a -> Nat\ndiscard = x => 0\np : 0 === 0\np = Refl\nmain = discard p",
             &[],
             "main.nk:5:1: core check failed:",
         );

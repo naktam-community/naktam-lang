@@ -3,41 +3,41 @@
 Set : Type -> Type
 Set = a => U.Subset (List a) M.Unique
 
-empty : {a : Type} -> Set a
+empty : @{a : Type} -> Set a
 empty = U.make M.Unique [] Refl
 
-toList : {a : Type} -> Set a -> List a
+toList : @{a : Type} -> Set a -> List a
 toList = s => fst s
 
-Elem : {a : Type} -> a -> Set a -> Prop
+Elem : @{a : Type} -> a -> Set a -> Prop
 Elem = x => s => M.Elem x (fst s)
 
-contains : {a : Type} -> ?{d : D.DecEq a} -> a -> Set a -> Bool
-contains = x => s => M.contains ?{d} x (fst s)
+contains : @{a : Type} -> ?{d : D.DecEq a} -> a -> Set a -> Bool
+contains = x => s => M.contains @{a} ?{d} x (fst s)
 
 -- Only prepend in the branch that supplies the missing uniqueness proof.
-add : {a : Type} -> (x : a) -> (s : Set a) -> D.Dec (Elem x s) -> Set a
+add : @{a : Type} -> (x : a) -> (s : Set a) -> D.Dec (Elem x s) -> Set a
 add = x => s => \{
   D.Yes _ => s;
   D.No absent => U.make M.Unique (listCons x (fst s)) (p => k => k absent (snd s));
 }
 
-put : {a : Type} -> ?{d : D.DecEq a} -> a -> Set a -> Set a
-put = x => s => add x s (M.decide ?{d} x (fst s))
+put : @{a : Type} -> ?{d : D.DecEq a} -> a -> Set a -> Set a
+put = x => s => add x s (M.decide @{a} ?{d} x (fst s))
 
-addAll : {a : Type} -> ?{d : D.DecEq a} -> List a -> Set a -> Set a
+addAll : @{a : Type} -> ?{d : D.DecEq a} -> List a -> Set a -> Set a
 addAll = \{
   ListNil => s => s;
-  ListCons x xs => s => put ?{d} x (addAll ?{d} xs s);
+  ListCons x xs => s => put @{a} ?{d} x (addAll @{a} ?{d} xs s);
 }
 
-fromList : {a : Type} -> ?{d : D.DecEq a} -> List a -> Set a
-fromList = xs => addAll ?{d} xs empty
+fromList : @{a : Type} -> ?{d : D.DecEq a} -> List a -> Set a
+fromList = xs => addAll @{a} ?{d} xs empty
 
-union : {a : Type} -> ?{d : D.DecEq a} -> Set a -> Set a -> Set a
-union = s => t => addAll ?{d} (fst s) t
+union : @{a : Type} -> ?{d : D.DecEq a} -> Set a -> Set a -> Set a
+union = s => t => addAll @{a} ?{d} (fst s) t
 
-addLaw : {a : Type} -> (z : a) -> (x : a) -> (s : Set a) -> (c : D.Dec (Elem x s))
+addLaw : @{a : Type} -> (z : a) -> (x : a) -> (s : Set a) -> (c : D.Dec (Elem x s))
       -> L.Iff (Elem z (add x s c)) (L.Or (z === x) (Elem z s))
 addLaw = z => x => s => \{
   D.Yes h => p => k => k (hz => r => f => g => g hz)
@@ -45,12 +45,12 @@ addLaw = z => x => s => \{
   D.No _ => p => k => k (h => h) (h => h);
 }
 
-elemInsert : {a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (x : a) -> (s : Set a)
+elemInsert : @{a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (x : a) -> (s : Set a)
           -> L.Iff (Elem z (put x s)) (L.Or (z === x) (Elem z s))
-elemInsert = z => x => s => addLaw z x s (M.decide ?{d} x (fst s))
+elemInsert = z => x => s => addLaw z x s (M.decide @{a} ?{d} x (fst s))
 
 -- Reassociate the two disjunctions introduced by a cons and an insertion.
-step : {a : Prop} -> {b : Prop} -> {c : Prop} -> {u : Prop} -> {v : Prop}
+step : @{a : Prop} -> @{b : Prop} -> @{c : Prop} -> @{u : Prop} -> @{v : Prop}
     -> L.Iff u (L.Or a v) -> L.Iff v (L.Or b c) -> L.Iff u (L.Or (L.Or a b) c)
 step = first => rest => p => k => first p (split => join => rest p (splitTail => joinTail => k
   (h => r => f => g => split h r (x => f (q => i => j => i x))
@@ -58,48 +58,48 @@ step = first => rest => p => k => first p (split => join => rest p (splitTail =>
   (h => join (r => f => g => h r (ab => ab r f (y => g (joinTail (q => i => j => i y))))
     (z => g (joinTail (q => i => j => j z)))))))
 
-elemAddAll : {a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (xs : List a) -> (s : Set a)
+elemAddAll : @{a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (xs : List a) -> (s : Set a)
           -> L.Iff (Elem z (addAll xs s)) (L.Or (M.Elem z xs) (Elem z s))
 elemAddAll = z => \{
   ListNil => s => p => k => k (h => r => f => g => g h) (h => h (Elem z s) (v => v (Elem z s)) (y => y));
-  ListCons x xs => s => step (elemInsert ?{d} z x (addAll ?{d} xs s)) (elemAddAll ?{d} z xs s);
+  ListCons x xs => s => step (elemInsert @{a} ?{d} z x (addAll @{a} ?{d} xs s)) (elemAddAll @{a} ?{d} z xs s);
 }
 
-elemUnion : {a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (s : Set a) -> (t : Set a)
+elemUnion : @{a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (s : Set a) -> (t : Set a)
          -> L.Iff (Elem z (union s t)) (L.Or (Elem z s) (Elem z t))
-elemUnion = z => s => t => elemAddAll ?{d} z (fst s) t
+elemUnion = z => s => t => elemAddAll @{a} ?{d} z (fst s) t
 
-elemFromList : {a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (xs : List a)
+elemFromList : @{a : Type} -> ?{d : D.DecEq a} -> (z : a) -> (xs : List a)
             -> L.Iff (Elem z (fromList xs)) (M.Elem z xs)
-elemFromList = z => xs => p => k => elemAddAll ?{d} z xs empty p (split => join => k
+elemFromList = z => xs => p => k => elemAddAll @{a} ?{d} z xs empty p (split => join => k
   (h => split h (M.Elem z xs) (y => y) (v => v (M.Elem z xs))) (h => join (r => f => g => f h)))
 
 -- Extensional equality ignores enumeration order and proof witnesses.
-Same : {a : Type} -> Set a -> Set a -> Prop
+Same : @{a : Type} -> Set a -> Set a -> Prop
 Same = s => t => (z : a) -> L.Iff (Elem z s) (Elem z t)
 
-unionCommutative : {a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> (t : Set a)
+unionCommutative : @{a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> (t : Set a)
                 -> Same (union s t) (union t s)
-unionCommutative = s => t => z => p => k => elemUnion ?{d} z s t p (split => join =>
-  elemUnion ?{d} z t s p (splitRev => joinRev => k
+unionCommutative = s => t => z => p => k => elemUnion @{a} ?{d} z s t p (split => join =>
+  elemUnion @{a} ?{d} z t s p (splitRev => joinRev => k
     (h => joinRev (r => f => g => split h r g f)) (h => join (r => f => g => splitRev h r g f))))
 
-unionIdempotent : {a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> Same (union s s) s
-unionIdempotent = s => z => p => k => elemUnion ?{d} z s s p (split => join => k
+unionIdempotent : @{a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> Same (union s s) s
+unionIdempotent = s => z => p => k => elemUnion @{a} ?{d} z s s p (split => join => k
   (h => split h (Elem z s) (y => y) (y => y)) (h => join (r => f => g => f h)))
 
-unionRightIdentity : {a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> Same (union s empty) s
-unionRightIdentity = s => z => elemFromList ?{d} z (fst s)
+unionRightIdentity : @{a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> Same (union s empty) s
+unionRightIdentity = s => z => elemFromList @{a} ?{d} z (fst s)
 
-unionLeftIdentity : {a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> Same (union empty s) s
+unionLeftIdentity : @{a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> Same (union empty s) s
 unionLeftIdentity = s => z => p => k => k (h => h) (h => h)
 
-unionAssociative : {a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> (t : Set a) -> (u : Set a)
+unionAssociative : @{a : Type} -> ?{d : D.DecEq a} -> (s : Set a) -> (t : Set a) -> (u : Set a)
                 -> Same (union (union s t) u) (union s (union t u))
 unionAssociative = s => t => u => z => p => k =>
-  elemUnion ?{d} z (union ?{d} s t) u p (split => join =>
-    elemUnion ?{d} z s t p (inner => pack =>
-      step (elemUnion ?{d} z s (union ?{d} t u)) (elemUnion ?{d} z t u) p (unpack => build => k
+  elemUnion @{a} ?{d} z (union @{a} ?{d} s t) u p (split => join =>
+    elemUnion @{a} ?{d} z s t p (inner => pack =>
+      step (elemUnion @{a} ?{d} z s (union @{a} ?{d} t u)) (elemUnion @{a} ?{d} z t u) p (unpack => build => k
         (h => build (r => f => g => split h r (x => f (inner x)) g))
         (h => join (r => f => g => unpack h r (x => f (pack x)) g)))))
 

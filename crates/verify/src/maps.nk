@@ -1,11 +1,11 @@
 -- One observation: supply the value or refute membership of the actual
 -- key. The caller chooses the result type and both continuations.
-probe : {a : Type} -> {ks : List Text} -> KnownMap a ks -> (k : Text)
+probe : @{a : Type} -> @{ks : List Text} -> KnownMap a ks -> (k : Text)
       -> (b : Type) -> (a -> b) -> ((Member k ks -> Void) -> b) -> b
 
 -- The patch determines its own keys. It can neither add a key nor change
 -- the map's element type, including when the original key list is abstract.
-replace : {a : Type} -> {ks : List Text} -> {s : Schema}
+replace : @{a : Type} -> @{ks : List Text} -> @{s : Schema}
        -> ?{Existing s ks}
        -> ?{Uniform s a}
        -> KnownMap a ks -> Record s -> KnownMap a ks

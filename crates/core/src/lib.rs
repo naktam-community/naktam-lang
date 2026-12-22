@@ -27,6 +27,13 @@ pub fn body_type<'a>(
     mut ty: Option<&'a Expr>,
     mut bind: impl FnMut(&str),
 ) -> Option<&'a Expr> {
+    // A written hidden lambda consumes exactly one binder, using its own name.
+    if let Lambda(mode @ (Mode::Implicit | Mode::Evidence), ..) = &e.kind {
+        return match ty.map(|t| &t.kind) {
+            Some(Pi(m, _, _, rest)) if mode == m => Some(rest),
+            _ => None,
+        };
+    }
     while let Some(Pi(Mode::Implicit | Mode::Evidence, n, _, rest)) = ty.map(|t| &t.kind) {
         bind(n);
         ty = Some(rest);

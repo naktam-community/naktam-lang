@@ -69,7 +69,7 @@ unframe = xs => {
   M.andThen (s => (\{ True => Nothing; False => Just s.parts; }) s.payload) end
 }
 
-list : {a : Type} -> Codec a -> Codec (List a)
+list : @{a : Type} -> Codec a -> Codec (List a)
 list = codec => {
   encode : List a -> Bytes = xs => foldList (x => frame (codec.encode x)) [] xs;
   decodePart : Bytes -> Maybe (List a) -> Maybe (List a) = part => rest =>
@@ -79,13 +79,13 @@ list = codec => {
 }
 
 -- The framed header identifies both the envelope version and the schema.
-header : {a : Type} -> Codec a -> Bytes
+header : @{a : Type} -> Codec a -> Bytes
 header = c => L.append [78, 75, 1] c.tag
 
-encode : {a : Type} -> Codec a -> a -> Bytes
+encode : @{a : Type} -> Codec a -> a -> Bytes
 encode = c => x => frame (header c) (frame (c.encode x) [])
 
-decode : {a : Type} -> Codec a -> Bytes -> Maybe a
+decode : @{a : Type} -> Codec a -> Bytes -> Maybe a
 decode = c => xs => {
   payload : List Bytes -> Maybe a = \{
     ListCons h tail => (\{

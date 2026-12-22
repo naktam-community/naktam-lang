@@ -93,7 +93,7 @@ impl Checker {
             position: prefix.len(),
             ..Recursion::default()
         };
-        while let E::Lambda(_, _, next) = &source.kind {
+        while let E::Lambda(_, _, _, next) = &source.kind {
             source = next;
         }
         for (j, (pat, rhs)) in arms.iter().enumerate() {

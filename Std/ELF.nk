@@ -13,29 +13,29 @@ Product ::= {
   Static : P.Path P.Work P.File -> P.Path P.Output P.File -> Product Archive;
 }
 
-install : {kind : Kind} -> Product kind -> Op.Operation
+install : @{kind : Kind} -> Product kind -> Op.Operation
 install = \{
   Executable src dest => Op.Publish src dest;
   Library src dest => Op.InstallLibrary src dest;
   Static src dest => Op.Install src dest;
 }
 
-destination : {kind : Kind} -> Product kind -> Text
+destination : @{kind : Kind} -> Product kind -> Text
 destination = \{
   Executable _ dest => B.destination dest;
   Library _ dest => B.destination dest;
   Static _ dest => B.destination dest;
 }
 
-strip : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "strip" tools}
-      -> {kind : Kind} -> Product kind -> Op.Operation
+strip : @{host : T.Platform} -> @{tools : List Text} -> TC.Kit host tools -> ?{Member "strip" tools}
+      -> @{kind : Kind} -> Product kind -> Op.Operation
 strip = kit => product => Op.run (Cmd.command (TC.resolve kit TC.Strip) ["-S", "-p", destination product])
 
 dynamic : Kind -> Bool
 dynamic = \{ Program => True; Shared => True; Archive => False; }
 
-shrink : {host : T.Platform} -> {tools : List Text} -> TC.Kit host tools -> ?{Member "patchelf" tools}
-       -> {kind : Kind} -> Product kind -> ?{dynamic kind === True} -> Op.Operation
+shrink : @{host : T.Platform} -> @{tools : List Text} -> TC.Kit host tools -> ?{Member "patchelf" tools}
+       -> @{kind : Kind} -> Product kind -> ?{dynamic kind === True} -> Op.Operation
 shrink = kit => product => Op.run (Cmd.command (TC.resolve kit TC.PatchElf) ["--shrink-rpath", destination product])
 
 -- Nix's compiler wrapper takes its search directory via NIX_LDFLAGS.

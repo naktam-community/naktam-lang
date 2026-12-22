@@ -22,10 +22,10 @@ build = t => {
   }))
 }
 
-searchPath : {host : T.Platform} -> {tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
+searchPath : @{host : T.Platform} -> @{tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
 searchPath = \{ Built root => P.dir root "tools"; }
 
-checkPath : {host : T.Platform} -> {tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
+checkPath : @{host : T.Platform} -> @{tools : List Text} -> Runtime host tools -> P.Path P.Store P.Directory
 checkPath = \{ Built root => P.dir root "checks"; }
 
 { Runtime = Runtime, build = build, searchPath = searchPath,

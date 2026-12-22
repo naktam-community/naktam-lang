@@ -13,8 +13,8 @@ push = first => rest => \{
 Hidden : Type -> Prop
 Hidden = a => (p : Prop) -> (a -> p) -> p
 
-hide : {a : Type} -> a -> Hidden a
+hide : @{a : Type} -> a -> Hidden a
 hide = x => p => k => k x
 
-bind : {a : Type} -> {b : Type} -> Hidden a -> (a -> Hidden b) -> Hidden b
+bind : @{a : Type} -> @{b : Type} -> Hidden a -> (a -> Hidden b) -> Hidden b
 bind = h => f => p => k => h p (x => f x p k)

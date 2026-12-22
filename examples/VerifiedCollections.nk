@@ -3,14 +3,14 @@
 
 -- Enumeration order is not part of set equality.
 commute : (s : S.Set Nat) -> (t : S.Set Nat) -> S.Same (S.union s t) (S.union t s)
-commute = s => t => S.unionCommutative ?{S.natEq} s t
+commute = s => t => S.unionCommutative @{Nat} ?{S.natEq} s t
 
 -- The map's strict ordering excludes duplicate keys, even after updates.
-noDuplicates : {v : Type} -> (m : M.Map v) -> L.Unique (M.keys (M.toList m))
+noDuplicates : @{v : Type} -> (m : M.Map v) -> L.Unique (M.keys (M.toList m))
 noDuplicates = M.uniqueKeys
 
 -- A search succeeds exactly when the key/value pair occurs in the tree.
-found : {v : Type} -> (i : Nat) -> (x : v) -> (t : T.BST v)
+found : @{v : Type} -> (i : Nat) -> (x : v) -> (t : T.BST v)
      -> T.Has i x (fst t) -> T.lookup i t === Just x
 found = T.lookupComplete
 
