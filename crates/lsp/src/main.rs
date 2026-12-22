@@ -60,14 +60,14 @@ fn offset(text: &str, pos: &Value) -> usize {
     }
     i
 }
-fn fields(t: &Expr, out: &mut BTreeSet<String>) {
+fn fields(t: &Expr, receiver: Option<&Expr>, out: &mut BTreeSet<String>) {
     match &t.kind {
         Pi(mode, _, a, b) => {
             if *mode == Mode::Evidence {
-                fields(a, out)
+                fields(a, receiver, out)
             }
             if matches!(&b.kind, Pi(..)) {
-                fields(b, out)
+                fields(b, receiver, out)
             }
         }
         Record(_, fs) => out.extend(fs.iter().map(|(k, _)| k.clone())),
@@ -92,11 +92,33 @@ fn fields(t: &Expr, out: &mut BTreeSet<String>) {
                             }
                         }
                     }
-                    "HasField" | "Member" => {
-                        for a in args {
-                            if let Text(k) = &a.kind {
-                                out.insert(k.clone());
+                    "Member" => {
+                        if let Some(Text(k)) = args.first().map(|x| &x.kind) {
+                            out.insert(k.clone());
+                        }
+                    }
+                    // The linker resolves both Record and RecordGadt aliases.
+                    // Has indexes the whole row; Path indexes only its payload.
+                    "Std.RecordGadt.Has" | "Std.RecordGadt.Path" => {
+                        let Some(row) = receiver else { return };
+                        let index = if n == "Std.RecordGadt.Path" {
+                            let (head, params) = spine(row);
+                            let (Var(name), [_, payload]) = (&head.kind, params.as_slice()) else {
+                                return;
+                            };
+                            if name != "#product.Row" {
+                                return;
                             }
+                            *payload
+                        } else {
+                            row
+                        };
+                        if let [key, _, target] = args.as_slice()
+                            && let (Text(k), Var(x), Var(y)) =
+                                (&key.kind, &index.kind, &target.kind)
+                            && x == y
+                        {
+                            out.insert(k.clone());
                         }
                     }
                     _ => {}
@@ -324,11 +346,12 @@ fn answer(
             .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .next()
             .unwrap_or_default();
-        if let Some(ty) = visible.get(receiver) {
-            fields(ty, &mut names)
+        let ty = visible.get(receiver);
+        if let Some(ty) = ty {
+            fields(ty, None, &mut names)
         }
         if let Some(t) = goal {
-            fields(&t, &mut names)
+            fields(&t, ty, &mut names)
         }
         if names.is_empty() {
             names.extend(keys.iter().cloned())
@@ -976,6 +999,30 @@ main = B.workspace"#;
         }
         assert!(!bundle.exports["B"].contains("Step"));
     }
+    #[test]
+    fn open_record_completion_uses_only_evidence_for_the_receiver() {
+        let text = r#"!{ R = "Std/Record.nk" }
+f : @{a : Type} -> @{b : Type} -> @{ks : List Text}
+  -> ?{R.Has "name" Text a} -> ?{R.Path "size" Nat b}
+  -> a -> R.Row ks b -> Nat
+f = x => y => y.size"#;
+        let p = naktam_db::compile(text.into(), vec![]).unwrap();
+        for (receiver, label) in [("x", "name"), ("y", "size")] {
+            let input = text.replace("y.size", &format!("{receiver}."));
+            assert_eq!(
+                answer(
+                    "textDocument/completion",
+                    &input,
+                    input.len(),
+                    Some(&p),
+                    &[],
+                    std::iter::empty()
+                ),
+                json!([{"label":label}])
+            );
+        }
+    }
+
     #[test]
     fn membership() {
         let text = "f : @{k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Drv\nf = p => p.hello";

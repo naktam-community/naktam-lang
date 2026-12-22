@@ -92,9 +92,9 @@ main = {
 - `?{A}` or `?{x : A}` is an automatic parameter. Omitting it asks the checker for `evidence` of type `A`. For `n > 0` that means a proof; for `Equal Nat` or `Monad m` it means a [dictionary](#scoped-computational-dictionaries). [User-defined inductives](#inductive-dictionaries-and-indexed-witnesses) can also supply computational arguments. Prelude data such as `?{Nat}` is not searchable. A bare `?` is still an editor hole.
 - In a call, `?{value}` supplies the next automatic argument at that position. Arguments follow the signature in order. The checker never skips a parameter to find a type that fits. For example, `positiveHalf 4` and `positiveHalf 4 ?{evidence}` ask for the same proof.
 - `==` computes a `Bool`; `===` forms an equality proposition. The [comparison library](../crates/verify/src/comparators.nk) defines comparison of naturals, text, booleans, `Maybe` values and lists. `!=` uses [checked negation](../crates/verify/src/compare.nk). Two plain texts compare equal when each is a prefix of the other. Lists of different lengths compare unequal without comparing elements.
-- `Refl` checks definitional equality. The elaborator can also replace it with a checked arithmetic proof, for example for `n + (n - n) === n`. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record schemas. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
+- `Refl` checks definitional equality. The elaborator can also replace it with a checked arithmetic proof, for example for `n + (n - n) === n`. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record label freshness. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](../crates/verify/src/pairs.nk) and [certification function](../crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](../tests/pairs.nk) for examples with data and proofs in either field.
-- Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. Generic GADT rows use `Std.RecordGadt.Row`, `Path`, and `Has`; see [tests/schemas.nk](../tests/schemas.nk).
+- Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. For [generic records](#records-as-indexed-products), import `Std/Record.nk` or `Std/RecordGadt.nk`; see [tests/schemas.nk](../tests/schemas.nk).
 
 The [order library](../crates/verify/src/order.nk) supplies checked Naktam proofs. For example, proving `5 > 2` uses `NatSucc ((5 - 2) - 1) === 5 - 2`. To prove `x * y > 0`, the checker applies the product theorem to proofs of `x > 0` and `y > 0`. It can also derive `x <= y` from `x < y` or `x === y`, but not the converse. See [tests/order.nk](../tests/order.nk).
 
@@ -914,9 +914,27 @@ into either half and skip proof fields. `R.insert` always prepends, and
 sorted or balanced literal. Without a layout or an expected row type,
 `finish` cannot infer an order.
 
-The older `Record s` / `Schema` interface still exists for compatibility,
-including the private host interfaces. New code should use record literals
-and `R.Has` or `R.Path` rather than depending on that representation.
+#### Migrating from schema records
+
+`Schema`, `Record`, `HasField`, `Missing` and `extend` are no longer prelude
+names. For a fixed layout, use an ordinary record type. For an abstract
+record, replace `HasField` with `R.Has` on the whole row or `R.Path` on its
+payload. To add a field at an abstract key, use `R.Fresh` on the label list
+and describe the new first cell in the result type:
+
+```haskell
+!{ R = "Std/Record.nk" }
+
+name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
+name = r => r.name
+
+putSeven : @{ks : List Text} -> @{r : Type} -> (key : Text) -> ?{R.Fresh key ks}
+         -> R.Row ks r -> R.Row (listCons key ks) (R.Cell key Nat r)
+putSeven = key => row => R.insert key 7 row
+
+main = name (putSeven "count" { name = "demo" })
+-- "demo"
+```
 
 ## Standard library
 
@@ -1066,7 +1084,7 @@ main = T.total (T.map (n => n + 1) [1, 2]) + T.answer
 
 **Migrating older programs:** delete module headers, explicit prelude imports and `rec` prefixes. Replace `import Build as Recipe` with `!{ Recipe = "Build.nk" }`. Move `export` annotations to a final record, for example `{ greeting = greeting }`. The old declaration syntax is no longer accepted.
 
-[examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record schema:
+[examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 
 ```haskell
 !{ Recipe = "Build.nk" }

@@ -50,10 +50,12 @@ applications, including the freshness evidence for `merge` and `insert`.
 
 **Migration boundary.** No assumed telescope, replay rule, library-specific
 kernel recognizer or compact operation was added or removed. The existing
-`Schema`, `Record`, `#row` operations and projection rules still serve
-explicit schema programs, host adapters and mixed input shapes.
-[Machine adapters](src/machine.nk) marshal the fixed
-host representation. The evaluator and continuation runtime now recognize
+`Schema` and `Record` carriers are private to the host interface and mixed
+input shapes. [Checked adapters](src/abi.nk) convert the host pair from
+`independent` to a product and marshal product routines and tokens through
+[fixed layouts](src/machine.nk) for `linuxX86_64`. Source references to these
+functions denote the adapters even when partially applied.
+The evaluator and continuation runtime now recognize
 product constructors for export and [field demand](../eval/src/residual/product.rs).
 They retain label values, delay fields for selection and skip type indices.
 Those execution conventions are not part of conversion or proved in Lean.
@@ -375,6 +377,10 @@ implementation correct.
 
 ### Schema evidence
 
+`Schema`, `Record`, `#row.schemaKeys`, `#row.write` and `#row.transfer`
+remain assumed, but are not source bindings. The following rules concern
+private host records, not the GADT products used by source programs.
+
 Replay forms each field type of a submitted row at `Type` or `Prop`, never
 `#Kind`. For inferred records, replay has already typed the values. It cannot
 always re-infer their types' sorts from scratch: a reduced type family can
@@ -384,24 +390,18 @@ checks the admitted sort of a constant even if an alias outlasts the unfolding
 budget, and treats residual lets as large. This test is conservative, including
 for propositions quantified over large types.
 
-The [schema library](src/schema.nk) defines `Missing` and `HasField` as
-equalities of schemas. Its checked `select` function returns
-an empty row or a singleton with the source field's type under a requested
-destination label. The two predicates select a field under its own label. Selection
-skips a known distinct extension, stops at a matching label and stays neutral
-at unknown labels or schemas. A stuck selection does not imply absence.
+The [schema library](src/schema.nk) defines `#row.HasField` as an equality
+between the selection of a label and a singleton schema with the requested
+field type. The [environment](src/build-policy.nk) and [map replacement](src/map-policy.nk)
+policies check every label enumerated by `#row.schemaKeys` this way. For a
+map patch only the outer container is marshalled; product values retain
+the map's element type.
 
-Consequently a concrete field check is a reflexivity proof. A fact about an
-abstract row remains applicable after extending it at another literal key
-by conversion, not a separate evidence rule. Neither predicate has a rule
-in proof search or replay. Insertion checks equality to the empty selection.
-
-The kernel projects only from a concrete row. For an abstract row `s`,
-`copy` returns a record indexed by the selection, without assuming the
-field exists. If the selection is itself neutral, the elaborator supplies
-the local equation to [narrow](src/row-policy.nk), which uses `transport`
-to give that record a concrete singleton schema. Replay checks the equation
-as an ordinary term.
+`select` writes one field into the empty schema, with an optional change
+of label. Selection skips a known distinct write, stops at a matching label
+and stays neutral at unknown labels or schemas. A stuck selection does not
+imply absence. Concrete field checks use reflexivity, not a dedicated
+proof-search or replay rule. The kernel projects only from a concrete row.
 
 Kernel XXV replaced four assumed operations (`select`, `copy`, `union`,
 `overlay`) by two [transfer signatures](src/rows.nk), reducing 21 assumptions
@@ -415,25 +415,11 @@ enumeration remain trusted. The [Lean model](../../formal/Naktam/Rows.lean)
 proves preservation of field typing for arbitrary schedules and right-biased
 lookup for a complete identity schedule, not Rust's symbolic reduction.
 
-The [checked policy](src/row-policy.nk) defines `copy` by transferring one
-binding to an empty base. `overlay` uses the same label list on both sides.
-The elaborator proposes an executable literal schedule; replay checks its
-equality to `schemaKeys` of the actual patch before transport to the union
-schema. This does not require evaluating a type at runtime. `merge` adds
-an `All` proof over the patch's keys. `override` requires equality of the
-union with the original schema and transports the overlay along that
-equality. Contextual typing for patch literals and diagnostics remain in
-the elaborator. Replay checks both wrappers as applications; neither has a
-special kernel, conversion or evaluator rule.
-
-`extend` is union with a singleton. `insert` overlays a relabeled singleton
-into the base. The elaborator packages its operand as `{ value = x }`, so
-the field can have either a small type or a proposition without conflating
-their sorts. The checked `insert` signature requires the patch keys to be
-exactly `["value"]` and the destination label to be absent. Its body copies
-that field under the new label. No special relabeling primitive or rule for
-enumerating keys at a symbolic label is needed. The evaluator reuses the
-existing field binding rather than forcing an unused recipe.
+Production elaboration no longer emits `#row.transfer`. Its replay and
+execution rules remain installed. The old [row policy](src/kernel/row-policy.nk)
+is a test fixture, not part of the prelude. [Mutation tests](src/kernel/tests.rs)
+check that replay rejects forged schedules, incorrect field selections and
+invalid equality evidence, including in definitions using `transport`.
 
 ## Inductive declarations
 
@@ -1010,7 +996,7 @@ literal representations and primitive reductions below.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
-| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema and record transfer, and symbolic selection. Union and overlay are checked definitions. Retained for the schema compatibility and host interfaces; ordinary records use checked products. |
+| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema and record transfer, and symbolic selection. Private host schemas only; value transfer remains installed but is exercised by a replay fixture rather than ordinary records. |
 | Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use exact record schemas checked again at replay. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

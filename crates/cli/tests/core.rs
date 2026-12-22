@@ -168,6 +168,26 @@ main = p => p.cc"#)
 }
 
 #[test]
+fn host_boundaries_keep_product_types_in_user_code() {
+    let src = r#"PairRow = { first : Nat, second : Bool }
+pair : Build PairRow
+pair = independent (pure 7) (pure True)
+replace : KnownMap PairRow ["x"] -> KnownMap PairRow ["x"]
+replace = m => override m { x = { first = 42, second = True } }
+token = { name = "", op = "const", value = 7 }
+code : List { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } }
+code = [{ name = "main", params = [], body = [token] }]
+compile = linuxX86_64 0
+image = compile code
+main = 0"#;
+    let v = checked(src).unwrap();
+    assert!(v.definitions()["pair"].references_global("#abi.both"));
+    assert!(v.definitions()["compile"].references_global("#abi.compile"));
+    assert!(v.definitions()["replace"].references_global("#map.replace"));
+    assert!(checked(&src.replace("first = 42", "first = False")).is_err());
+}
+
+#[test]
 fn partial_output_calls_share_their_producer_and_preserve_context() {
     use naktam_eval::{Export, Part, Ref};
     let v = checked(r#"lib = drv { name = "lib", system = "os", builder = "x", args = [], outputs = ["dev", "out"] }
@@ -306,42 +326,44 @@ main = p => {
 }
 
 #[test]
-fn abstract_projections_use_restriction_and_checked_transport() {
-    let src = r#"family : Nat -> Type
+fn abstract_projections_use_checked_paths_and_dependent_types() {
+    let src = r#"!{ R = "Std/Record.nk" }
+family : Nat -> Type
 family = \{ NatZero => Nat; NatSucc n => Bool; }
-get : @{s : Schema} -> (n : Nat) -> ?{HasField s "v" (family n)} -> Record s -> family n
+get : @{r : Type} -> (n : Nat) -> ?{R.Has "v" (family n) r} -> r -> family n
 get = n => r => r.v
-added : @{s : Schema} -> ?{Missing s "v"} -> Record s -> Nat
-added = r => (insert "v" 3 r).v
+added : @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "v" ks} -> R.Row ks r -> Nat
+added = r => (R.insert "v" 3 r).v
 ok : get 0 { v = 2 } === 2
 ok = Refl
 more : added {} === 3
 more = Refl
 main = get 0 { v = 2 } + added {}"#;
     let v = checked(src).unwrap();
-    assert!(v.definitions()["get"].references_global("#row.narrow"));
-    assert!(v.definitions()["#row.narrow"].references_global("transport"));
-    assert!(v.definitions()["added"].references_global("#row.copy"));
-    assert!(v.definitions()["#row.narrow"].references_global("#row.copy"));
+    assert!(v.definitions()["get"].references_global("Std.RecordGadt.view"));
+    assert!(v.definitions()["added"].references_global("#product.first"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "5");
+    assert!(checked(&src.replace("get 0", "get 1")).is_err());
 }
 
 #[test]
-fn insert_relabels_a_singleton_without_resizing_its_field() {
-    let src = r#"put : @{s : Schema} -> (key : Text) -> ?{Missing s key} -> Record s -> Record (extend key Nat s)
-put = key => r => insert key 7 r
+fn generic_insertion_preserves_proof_and_data_fields() {
+    let src = r#"!{ R = "Std/Record.nk" }
+put : @{ks : List Text} -> @{r : Type} -> (key : Text) -> ?{R.Fresh key ks}
+   -> R.Row ks r -> R.Row (listCons key ks) (R.Cell key Nat r)
+put = key => r => R.insert key 7 r
 ok : 2 === 2
 ok = Refl
 base = insert "proof" ok { value = 4 }
-proof : 2 === 2
-proof = base.proof
 result = put "count" base
+proof : 2 === 2
+proof = result.proof
 same : result.count === 7
 same = Refl
 main = result.count + result.value"#;
     let v = checked(src).unwrap();
-    assert!(v.definitions()["extend"].references_global("#row.write"));
-    assert!(v.definitions()["#row.insert"].references_global("#row.transfer"));
+    assert!(v.definitions()["base"].references_global("#product.Prove"));
+    assert!(v.definitions()["put"].references_global("Std.RecordGadt.insertField"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "11");
     assert!(checked(&src.replace("put \"count\" base", "put \"value\" base")).is_err());
 }
@@ -380,7 +402,7 @@ main = overlay { default = make "old" } { default = make "new", spare = make "un
 }
 
 #[test]
-fn record_policy_uses_one_overlay_in_conversion_and_execution() {
+fn record_operations_use_products_in_conversion_and_execution() {
     let src = r#"base = { a = 1, b = "text" }
 more = merge base { c = 2 }
 patch = { a = 4 }
@@ -390,19 +412,26 @@ same : result === { a = 4, b = True, c = 2 }
 same = Refl
 main = result"#;
     let v = checked(src).unwrap();
-    for op in ["#row.merge", "#row.override"] {
-        assert!(v.definitions()[op].references_global("#row.overlay"));
+    for name in ["more", "updated", "result"] {
+        assert!(v.definitions()[name].references_global("#product.Wrap"));
     }
-    for (op, primitive) in [
-        ("#row.copy", "#row.transfer"),
-        ("#row.overlay", "#row.transfer"),
-        ("#row.union", "#row.write"),
-        ("#row.select", "#row.write"),
+    assert!(v.definitions()["more"].references_global("#product.disjoint"));
+    for op in [
+        "#row.merge",
+        "#row.override",
+        "#row.overlay",
+        "#row.insert",
+        "#row.copy",
+        "#row.narrow",
+        "#row.union",
+        "#row.Missing",
     ] {
-        assert!(!v.host_layouts().contains_key(op));
-        assert!(v.definitions()[op].references_global(primitive));
+        assert!(!v.definitions().contains_key(op));
     }
-    assert!(v.definitions()["#row.override"].references_global("transport"));
+    for (name, body) in v.definitions() {
+        assert!(!body.references_global("#row.transfer"), "{name}");
+    }
+    assert!(v.definitions()["#row.select"].references_global("#row.write"));
     assert_eq!(
         naktam_eval::evaluate(&v).unwrap(),
         "{ a = 4, b = True, c = 2 }"

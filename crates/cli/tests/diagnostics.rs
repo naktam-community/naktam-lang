@@ -41,20 +41,43 @@ main = drv { args = ["test"], name = "ok", system = "ok", builder = False }"#;
 }
 
 #[test]
-fn abstract_schema_goals_show_public_predicates() {
-    for goal in [
-        "Missing s k",
-        "HasField s k Nat",
-        "HasField s \"name\" Text",
-    ] {
-        let src = format!("f : (s : Schema) -> (k : Text) -> {goal}\nf = s => k => evidence");
-        let p = naktam_db::compile(src, vec![]).unwrap();
-        let errors = diagnostics(verify(p).unwrap_err());
-        assert_eq!(
-            errors[0].message,
-            format!("cannot establish evidence: {goal}")
-        );
+fn old_schema_names_are_not_prelude_bindings_or_reserved_words() {
+    for name in ["Schema", "Record", "HasField", "Missing", "extend"] {
+        assert!(!naktam_verify::is_prelude_global(name));
+        assert!(!naktam_verify::prelude_names().contains(&name.to_owned()));
+        for src in [format!("main = {name}"), format!("{{ exposed = {name} }}")] {
+            let p = naktam_db::compile(src.clone(), vec![]).unwrap();
+            let errors = diagnostics(verify(p).unwrap_err());
+            assert_eq!(&src[errors[0].span.clone().unwrap()], name);
+            assert!(errors[0].message.contains("Unknown identifier"));
+        }
+        let src = format!("{name} = 42\nmain = {name}");
+        let program = verify(naktam_db::compile(src, vec![]).unwrap()).unwrap();
+        assert_eq!(naktam_eval::evaluate(&program).unwrap(), "42");
     }
+    // A user-defined family and its eliminators must not resolve to the
+    // host carriers, even in the root module.
+    let src = r#"Schema ::= { Empty : Schema; }
+Record : Schema -> Type
+Record ::= s => { Mk : Nat -> Record s; }
+read : Record Empty -> Nat
+read = \{ Mk x => x; }
+main = read (Mk 42)"#;
+    let program = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
+    assert_eq!(naktam_eval::evaluate(&program).unwrap(), "42");
+}
+
+#[test]
+fn abstract_freshness_goals_use_the_library_predicate() {
+    let src = r#"!{ R = "Std/Record.nk" }
+f : (ks : List Text) -> (k : Text) -> R.Fresh k ks
+f = ks => k => evidence"#;
+    let p = naktam_db::compile(src.into(), vec![]).unwrap();
+    let errors = diagnostics(verify(p).unwrap_err());
+    assert_eq!(
+        errors[0].message,
+        "cannot establish evidence: Std.Record.Fresh k ks"
+    );
 }
 
 #[test]

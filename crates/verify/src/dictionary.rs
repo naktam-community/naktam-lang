@@ -44,7 +44,7 @@ pub(super) fn record_family(defs: &BTreeMap<String, Term>, name: &str) -> bool {
             body = inner;
         }
         next = body.named().0;
-        if matches!(next, "Record" | records::GADT_ROW) {
+        if next == records::GADT_ROW {
             return true;
         }
     }

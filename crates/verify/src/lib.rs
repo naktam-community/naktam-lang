@@ -29,6 +29,7 @@ use naktam_core::{
     spine,
     term::{Code, Id, Term, arrow, c, call},
 };
+use naktam_elab::resolve::schema_carrier;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -282,11 +283,11 @@ impl Checker {
         Meta(id)
     }
     fn find(&self, n: &str) -> Option<&Binding> {
-        self.locals
-            .iter()
-            .rev()
-            .find(|b| b.name == n)
-            .or_else(|| self.globals.get(n))
+        self.locals.iter().rev().find(|b| b.name == n).or_else(|| {
+            // Only checked bootstrap code can name the raw schema ABI.
+            let name = if self.builtin { n } else { source_global(n)? };
+            self.globals.get(name)
+        })
     }
     fn global(&mut self, n: &str, ty: Term, span: Option<Span>) {
         self.install(n, ty, span, Role::Ordinary);
@@ -464,6 +465,9 @@ impl Checker {
         *self = self
             .checked_library(&foundation(PRODUCTS, Some("#product")).expect("product syntax"))
             .unwrap_or_else(|e| panic!("invalid checked record products: {e:#}"));
+        *self = self
+            .checked_products(&host::abi().expect("host adapter syntax"))
+            .unwrap_or_else(|e| panic!("invalid product adapters: {e:#}"));
         self.assume(&host::BUILD.operations)
             .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
@@ -708,7 +712,7 @@ impl Checker {
             }
         }
         for (span, name) in &p.export_refs {
-            if let Some(binding) = self.globals.get(name).cloned() {
+            if let Some(binding) = self.find(name).cloned() {
                 self.record(span.clone(), &binding.ty, binding.span);
             }
         }
@@ -862,9 +866,18 @@ pub fn product_bindings() -> BTreeMap<String, String> {
     )
 }
 
+fn source_global(name: &str) -> Option<&str> {
+    match name {
+        "independent" => Some("#abi.both"),
+        "linuxX86_64" => Some("#abi.compile"),
+        _ if schema_carrier(name) => None,
+        _ => Some(name),
+    }
+}
+
 /// Only actual globals can be re-exported by reference, not special forms.
 pub fn is_prelude_global(name: &str) -> bool {
-    PRELUDE.with(|p| p.globals.contains_key(name))
+    source_global(name).is_some_and(|n| PRELUDE.with(|p| p.globals.contains_key(n)))
 }
 
 /// Completion names come from the same checked prelude as verification.
@@ -872,6 +885,7 @@ pub fn prelude_names() -> Vec<String> {
     PRELUDE.with(|p| {
         p.globals
             .keys()
+            .filter(|n| source_global(n).is_some())
             .filter(|n| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             .cloned()
             .chain(SPECIAL.iter().map(|s| s.to_string()))

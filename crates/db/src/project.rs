@@ -274,8 +274,6 @@ impl Linker<'_> {
             names.insert("workspaceBuild".into(), "#nix.workspace".into());
         }
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.Machine") {
-            names.insert("hostToken".into(), "#machine.token".into());
-            names.insert("hostRoutine".into(), "#machine.routine".into());
             names.insert("publishImage".into(), "#nix.publishImage".into());
         }
         let mut imports = BTreeMap::new();

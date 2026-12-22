@@ -5,6 +5,12 @@ use std::collections::BTreeMap;
 
 // Public spelling -> canonical name, including across re-exports.
 pub type Exports = BTreeMap<String, String>;
+
+// These two names are fixed by the kernel's private host signatures.
+// They are not prelude bindings and must not reserve source declarations.
+pub fn schema_carrier(name: &str) -> bool {
+    matches!(name, "Schema" | "Record")
+}
 pub fn shift(s: &mut Span, by: usize) {
     s.start += by;
     s.end += by;
@@ -16,6 +22,9 @@ pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
         // (e.g. Std.Path's Store constructor and output value). Keep local
         // declarations and their generated eliminators in the same scope.
         let scope = namespace.or_else(|| {
+            if schema_carrier(owner) {
+                return Some("#local");
+            }
             matches!(
                 owner,
                 "Store"

@@ -425,43 +425,42 @@ f = x => y => z => yz => \{ Just xy => { p = snd xy; evidence }; Nothing => evid
 }
 
 #[test]
-fn schema_evidence_is_equality_of_the_selected_singleton_or_empty_row() {
-    let src = r#"schemaOf : @{s : Schema} -> Record s -> Schema
-schemaOf = r => s
-select = n => n
-row = schemaOf { count = 3, label = "text" }
-present : HasField row "count" Nat
-present = Refl
-absent : Missing row "other"
+fn field_paths_preserve_the_key_and_type_and_insertion_requires_freshness() {
+    let src = r#"!{ R = "Std/Record.nk" }
+present : R.Has "count" Nat { count : Nat, label : Text }
+present = evidence
+absent : R.Fresh "other" ["count", "label"]
 absent = Refl
-keep : (s : Schema) -> HasField s "count" Nat -> HasField (extend "label" Text s) "count" Nat
-keep = s => h => h
-get : @{s : Schema} -> ?{HasField s "count" Nat} -> Record s -> Nat
+keep : @{r : Type} -> R.Path "count" Nat r -> R.Path "count" Nat (R.Cell "label" Text r)
+keep = p => R.There p
+get : @{r : Type} -> ?{R.Has "count" Nat r} -> r -> Nat
 get = r => r.count
-add : @{s : Schema} -> ?{HasField s "count" Nat} -> ?{Missing s "label"} -> Record s -> Nat
-add = r => get (insert "label" "ok" r)
-main = select (add { count = 42 })"#;
+add : @{ks : List Text} -> @{r : Type} -> ?{R.Path "count" Nat r} -> ?{R.Fresh "label" ks}
+   -> R.Row ks r -> Nat
+add = r => get (R.insert "label" "ok" r)
+main = add { count = 42 }"#;
     assert_eq!(eval(src), "42");
     for bad in [
-        src.replace("row \"count\" Nat", "row \"label\" Nat"),
-        src.replace("row \"count\" Nat", "row \"count\" Text"),
-        src.replace("Missing row \"other\"", "Missing row \"count\""),
+        src.replace("count : Nat", "other : Nat"),
+        src.replace("count : Nat", "count : Text"),
+        src.replace("main = add { count", "main = add { other"),
+    ] {
+        reject(&bad, "no implementation");
+    }
+    for bad in [
+        src.replace("Fresh \"other\"", "Fresh \"count\""),
         src.replace("count = 42", "count = 42, label = 5"),
     ] {
         reject(&bad, "cannot establish evidence");
     }
     reject(
-        &src.replace("extend \"label\"", "extend \"count\""),
+        &src.replace("keep = p => R.There p", "keep = p => R.Here"),
         "Type mismatch",
     );
     reject(
-        r#"bad : (s : Schema) -> (k : Text) -> HasField s "count" Nat -> HasField (extend k Text s) "count" Nat
-bad = s => k => h => evidence"#,
-        "cannot establish evidence",
-    );
-    reject(
-        r#"bad : (s : Schema) -> (k : Text) -> Missing s k
-bad = s => k => evidence"#,
+        r#"!{ R = "Std/Record.nk" }
+bad : (ks : List Text) -> (k : Text) -> R.Fresh k ks
+bad = ks => k => evidence"#,
         "cannot establish evidence",
     );
 }

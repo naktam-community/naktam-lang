@@ -49,7 +49,7 @@ execution-time recognizer does not necessarily reduce logical trust. See the
   and scrutinee positions from the same replayed layout. Rust tests distinguish
   partial, open and blocked calls. Lean compares the dispatcher and actual
   list equality executions with `Lists.scan` and `Lists.guarded`.
-- XXV: four row assumptions became [checked definitions](../crates/verify/src/row-policy.nk)
+- XXV: four row assumptions became [checked definitions](../crates/verify/src/kernel/row-policy.nk) (now a replay test fixture)
   and [schema functions](../crates/verify/src/schema.nk). Two transfer assumptions
   take their place: **21 → 19 signatures, 11 → 10 executable bindings**.
   Replay checks overlay schedules against actual patch keys. Symbolic reads

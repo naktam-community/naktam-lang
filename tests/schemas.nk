@@ -1,12 +1,12 @@
-!{ R = "Std/Record.nk", G = "Std/RecordGadt.nk" }
+!{ R = "Std/Record.nk" }
 
-getName : @{keys : List Text} -> @{r : Type} -> ?{G.Path "name" Text r}
-        -> G.Row keys r -> Text
+getName : @{keys : List Text} -> @{r : Type} -> ?{R.Path "name" Text r}
+        -> R.Row keys r -> Text
 getName = row => R.name row
 
-withVersion : @{keys : List Text} -> @{r : Type} -> ?{G.Fresh "version" keys}
-            -> G.Row keys r -> Text
-            -> G.Row (listCons "version" keys) (G.Cell "version" Text r)
+withVersion : @{keys : List Text} -> @{r : Type} -> ?{R.Fresh "version" keys}
+            -> R.Row keys r -> Text
+            -> R.Row (listCons "version" keys) (R.Cell "version" Text r)
 withVersion = row => v => R.withVersion v row
 
-main = getName (withVersion (R.withField "name" "test" G.empty) "1")
+main = getName (withVersion (R.withField "name" "test" R.empty) "1")

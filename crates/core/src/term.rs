@@ -405,32 +405,6 @@ impl Term {
     }
 }
 impl<P: Phase> Term<P> {
-    fn selection(&self) -> Option<(&Self, &Self, &Self)> {
-        match self.named() {
-            ("#row.select", [s, src, dst]) => Some((s, src, dst)),
-            ("#row.write", [Row(base), s, List(src), List(dst)]) if base.is_empty() => {
-                let ([x], [y]) = (src.as_slice(), dst.as_slice()) else {
-                    return None;
-                };
-                Some((s, x, y))
-            }
-            _ => None,
-        }
-    }
-
-    // Recover the public spelling for display, even with an unknown label.
-    fn singleton(&self) -> Option<(Self, &Self)> {
-        if let Row(fs) = self
-            && fs.len() == 1
-        {
-            let (key, ty) = fs.first_key_value()?;
-            return Some((Text(key.clone()), ty));
-        }
-        if let Some((Row(fs), Text(source), target)) = self.selection() {
-            return Some((target.clone(), fs.get(source)?));
-        }
-        None
-    }
     fn comparison(&self) -> Option<(&Self, &Self)> {
         match self.named() {
             ("#cmp.nat" | "#cmp.bool" | "#cmp.text", [x, y])
@@ -441,9 +415,6 @@ impl<P: Phase> Term<P> {
 }
 impl<P: Phase> fmt::Display for Term<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fn call<P: Phase>(name: &str, args: impl IntoIterator<Item = Term<P>>) -> Term<P> {
-            args.into_iter().fold(Const(name.into()), Term::app)
-        }
         match self {
             Const(n) => write!(f, "{}", crate::surface_name(n)),
             Local(_, n) => write!(f, "{n}"),
@@ -477,25 +448,6 @@ impl<P: Phase> fmt::Display for Term<P> {
                     return write!(f, "{x} != {y}");
                 }
                 match self.named() {
-                    ("#row.insert", [_, _, k, _, _, Record(patch), base])
-                        if let Some(x) = patch.get("value") =>
-                    {
-                        return write!(f, "insert {k} {x} {base}");
-                    }
-                    ("#row.union", [s, patch]) if let Some((k, a)) = patch.singleton() => {
-                        return call("extend", [k, a.clone(), s.clone()]).fmt(f);
-                    }
-                    ("#row.write", [s, Row(patch), List(src), List(dst)])
-                        if let ([Text(source)], [target]) = (src.as_slice(), dst.as_slice())
-                            && let Some(ty) = patch.get(source) =>
-                    {
-                        return call("extend", [target.clone(), ty.clone(), s.clone()]).fmt(f);
-                    }
-                    ("#row.overlay", [_, _, l, r, _, _]) => return write!(f, "overlay {l} {r}"),
-                    ("#row.merge", [_, _, _, l, r, _, _]) => return write!(f, "merge {l} {r}"),
-                    ("#row.override", [_, _, _, l, r, _, _]) => {
-                        return write!(f, "override {l} {r}");
-                    }
                     ("#map.get", [_, _, map, Text(k), _]) => return write!(f, "{map}.{k}"),
                     ("#map.lookup", [_, _, map, k]) => return write!(f, "{map}[{k}]"),
                     ("#map.probe", [_, _, map, Text(k), _, Lam(..), _]) => {
@@ -508,20 +460,6 @@ impl<P: Phase> fmt::Display for Term<P> {
                     _ => (),
                 }
                 if let ("=", [_, a, b]) = self.named() {
-                    // Keep the public schema predicate in goals and hovers
-                    // when conversion leaves an abstract selection stuck.
-                    if let Some((s, k, target)) = a.selection()
-                        && k == target
-                    {
-                        if matches!(b, Row(fs) if fs.is_empty()) {
-                            return call("Missing", [s.clone(), k.clone()]).fmt(f);
-                        }
-                        if let Some((key, ty)) = b.singleton()
-                            && &key == k
-                        {
-                            return call("HasField", [s.clone(), key, ty.clone()]).fmt(f);
-                        }
-                    }
                     return write!(f, "{a} = {b}");
                 }
                 if let ("divide", [a, b, _]) | (crate::compact::QUOTIENT, [a, b, _, _]) =
@@ -590,13 +528,7 @@ impl<P: Phase> fmt::Display for Term<P> {
                         .join(", ")
                 )
             }
-            Proj(r, k) => match r.named() {
-                ("#row.copy", [_, Text(source), Text(target), v]) if target == k => {
-                    write!(f, "{v}.{source}")
-                }
-                ("#row.narrow", [_, _, _, v, _]) => write!(f, "{v}.{k}"),
-                _ => write!(f, "{r}.{k}"),
-            },
+            Proj(r, k) => write!(f, "{r}.{k}"),
             Case(..) => write!(f, "<match>"),
         }
     }

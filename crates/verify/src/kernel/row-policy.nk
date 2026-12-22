@@ -1,3 +1,10 @@
+-- Historical schema operations, checked only as replay mutation fixtures.
+union : Schema -> Schema -> Schema
+union = s => t => write s t (schemaKeys t) (schemaKeys t)
+
+Missing : Schema -> Text -> Prop
+Missing = s => k => select s k k === schemaOf {}
+
 copy : @{s : Schema} -> (source : Text) -> (target : Text)
     -> Record s -> Record (select s source target)
 copy = source => target => r => transfer [source] [target] {} r

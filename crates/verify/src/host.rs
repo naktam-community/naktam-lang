@@ -23,6 +23,7 @@ fn build_files() -> anyhow::Result<Interface> {
         .flat_map(|f| declarations(f, Some("#nix")))
         .collect();
     names.insert("schemaKeys".into(), "#row.schemaKeys".into());
+    names.insert("HasField".into(), "#row.HasField".into());
     names.insert("hasPrefix".into(), "#cmp.hasPrefix".into());
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
     for file in &mut files {
@@ -37,6 +38,16 @@ fn build_files() -> anyhow::Result<Interface> {
 }
 pub(super) static BUILD: LazyLock<Interface> =
     LazyLock::new(|| build_files().expect("bundled build interface"));
+
+pub(super) fn abi() -> anyhow::Result<Program> {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut file = naktam_syntax::parse(include_str!("abi.nk"))?;
+    let mut names = declarations(&file, Some("#abi"));
+    names.insert("hostToken".into(), "#machine.token".into());
+    names.insert("hostRoutine".into(), "#machine.routine".into());
+    Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
+    Ok(naktam_elab::elaborate(&file, vec![])?)
+}
 
 fn product_keys(ty: &Term) -> Option<BTreeSet<String>> {
     let (records::GADT_ROW, [List(keys), _]) = ty.named() else {
@@ -88,11 +99,8 @@ impl Checker {
         } else {
             let (value, ty) = self.judge(x, None)?;
             let ty = self.nf(&ty);
-            let keys = match ty.named() {
-                ("Record", [Row(fields)]) => fields.keys().cloned().collect(),
-                _ => product_keys(&ty)
-                    .ok_or_else(|| self.error(x, "expected a derivation specification"))?,
-            };
+            let keys = product_keys(&ty)
+                .ok_or_else(|| self.error(x, "expected a derivation specification"))?;
             (keys, Some((value, ty)))
         };
         let name = self.hints.adapters.get(&keys).ok_or_else(|| {

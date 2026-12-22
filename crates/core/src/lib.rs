@@ -90,9 +90,16 @@ pub fn simple_type(e: &Expr) -> Option<Expr> {
 
 /// Hide internal prefixes on prelude instances and shadowing root bindings.
 pub fn surface_name(name: &str) -> &str {
-    if name.starts_with("#sort.") || name.starts_with("#local.") {
-        name.rsplit('.').next().unwrap_or(name)
-    } else {
-        name
+    match name {
+        "#product.Fresh" => "Std.Record.Fresh",
+        "#product.Row" => "Std.Record.Row",
+        "#product.Cell" => "Std.Record.Cell",
+        "#product.End" => "Std.Record.End",
+        "#abi.both" => "independent",
+        "#abi.compile" => "linuxX86_64",
+        _ if name.starts_with("#sort.") || name.starts_with("#local.") => {
+            name.rsplit('.').next().unwrap_or(name)
+        }
+        _ => name,
     }
 }

@@ -18,9 +18,6 @@ fn row_files() -> anyhow::Result<Rows> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut operations = naktam_syntax::parse(include_str!("rows.nk"))?;
     let mut library = naktam_syntax::parse(include_str!("schema.nk"))?;
-    library
-        .items
-        .extend(naktam_syntax::parse(include_str!("row-policy.nk"))?.items);
     let mut maps = naktam_syntax::parse(include_str!("maps.nk"))?;
     let mut policy = naktam_syntax::parse(include_str!("map-policy.nk"))?;
     let mut reads = naktam_syntax::parse(include_str!("map-reads.nk"))?;
@@ -29,9 +26,6 @@ fn row_files() -> anyhow::Result<Rows> {
     names.extend(declarations(&maps, Some("#map")));
     names.extend(declarations(&policy, Some("#map")));
     names.extend(declarations(&reads, Some("#map")));
-    for name in ["HasField", "Missing", "extend"] {
-        names.remove(name);
-    }
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
     for file in [
         &mut operations,
@@ -51,14 +45,6 @@ fn row_files() -> anyhow::Result<Rows> {
     })
 }
 pub(super) static ROWS: LazyLock<Rows> = LazyLock::new(|| row_files().expect("record interfaces"));
-
-// Only a proposal: the checked policy requires equality to schemaKeys.
-fn schedule(fields: &Fields) -> Judgment {
-    (
-        List(fields.keys().cloned().map(Text).collect()),
-        call("List", [c("Text")]),
-    )
-}
 
 impl Checker {
     pub(super) fn map_read(
@@ -102,7 +88,7 @@ impl Checker {
                 self.form(x)?
             } else {
                 let want = expected.and_then(|row| match row.named() {
-                    ("Record", [s]) => self.infer_field(s, k).map(|(ty, _)| ty),
+                    ("Record", [Row(schema)]) => schema.get(k).cloned(),
                     _ => Self::gadt_field_type(row, k).cloned(),
                 });
                 let (v, ty) = self.judge(x, want.as_ref())?;
@@ -117,7 +103,8 @@ impl Checker {
         // Only the original host interfaces still take schema-indexed
         // records. Ordinary source syntax is independent of imports.
         let head = expected.map(|t| t.named().0);
-        if head == Some("Record") || (self.host_records && head != Some(GADT_ROW)) {
+        if self.builtin && (head == Some("Record") || (self.host_records && head != Some(GADT_ROW)))
+        {
             let ty = call("Record", [Row(types)]);
             return Ok(if is_type {
                 (ty, c("Type"))
@@ -256,14 +243,6 @@ impl Checker {
         Some((id, fields))
     }
 
-    fn schema_product(&self, input: Term, fields: &Fields) -> Option<Judgment> {
-        let values = fields
-            .keys()
-            .map(|k| (k.clone(), Proj(Box::new(input.clone()), k.clone())))
-            .collect();
-        Self::pack_product(self.product_type(fields.clone()), values)
-    }
-
     // A canonical specification passes through unchanged. An explicit
     // builder may have a different field order. Repack it once, converting
     // only fields whose checked domain requires a host record (the env).
@@ -276,24 +255,19 @@ impl Checker {
         if ty == *expected {
             return Some((value, ty));
         }
-        let (id, (body, result)) = if let ("Record", [Row(fields)]) = ty.named() {
-            let id = self.id();
-            (id, self.schema_product(Local(id, String::new()), fields)?)
-        } else {
-            let (id, fields) = self.product_fields(&ty)?;
-            let mut types = Fields::new();
-            let mut values = Fields::new();
-            for (key, (v, t)) in fields {
-                let (v, t) = if Self::gadt_field_type(expected, &key)?.named().0 == "Record" {
-                    self.host_record(v, t)
-                } else {
-                    (v, t)
-                };
-                types.insert(key.clone(), t);
-                values.insert(key, v);
-            }
-            (id, Self::pack_product(self.product_type(types), values)?)
-        };
+        let (id, fields) = self.product_fields(&ty)?;
+        let mut types = Fields::new();
+        let mut values = Fields::new();
+        for (key, (v, t)) in fields {
+            let (v, t) = if Self::gadt_field_type(expected, &key)?.named().0 == "Record" {
+                self.host_record(v, t)
+            } else {
+                (v, t)
+            };
+            types.insert(key.clone(), t);
+            values.insert(key, v);
+        }
+        let (body, result) = Self::pack_product(self.product_type(types), values)?;
         Some((Lam(id, String::new(), Box::new(body)).app(value), result))
     }
 
@@ -313,7 +287,11 @@ impl Checker {
         }
         let index = self.id();
         let input = Local(index, name.clone());
-        let (row, _) = self.schema_product(input, fields)?;
+        let values = fields
+            .keys()
+            .map(|k| (k.clone(), Proj(Box::new(input.clone()), k.clone())))
+            .collect();
+        let (row, _) = Self::pack_product(self.product_type(fields.clone()), values)?;
         let range = self.subst(range, *i, &row);
         let body = value.clone().annotated(ty.clone()).app(row);
         Some((
@@ -329,16 +307,14 @@ impl Checker {
     }
 
     pub(super) fn host_record(&self, value: Term, ty: Term) -> Judgment {
-        if ty.named().0 != GADT_ROW {
-            return (value, ty);
-        }
         let Some((id, fields)) = self.product_fields(&ty) else {
             return (value, ty);
         };
         let mut types = Fields::new();
         let mut values = Fields::new();
+        // Only the container is a host record. A KnownMap element can
+        // itself be a product and must retain its original type and value.
         for (k, (v, t)) in fields {
-            let (v, t) = self.host_record(v, t);
             types.insert(k.clone(), t);
             values.insert(k, v);
         }
@@ -466,33 +442,6 @@ impl Checker {
         }
     }
 
-    // Selecting a local equation only guides elaboration. Replay checks the
-    // witness as an ordinary argument of narrow, never by looking up a slot.
-    fn infer_field(&self, row: &Term, k: &str) -> Option<(Term, Option<Judgment>)> {
-        if let Row(fs) = row {
-            return Some((fs.get(k)?.clone(), None));
-        }
-        let selection = self.nf(&call(
-            "#row.select",
-            [row.clone(), Text(k.into()), Text(k.into())],
-        ));
-        if let Row(mut fs) = selection {
-            return Some((fs.remove(k)?, None));
-        }
-        self.locals
-            .iter()
-            .filter(|b| b.role == Role::Hypothesis)
-            .find_map(|b| {
-                let fact = self.nf(&b.ty);
-                let ("=", [carrier, lhs, Row(fs)]) = fact.named() else {
-                    return None;
-                };
-                if carrier != &c("Schema") || fs.len() != 1 || !self.defeq(lhs, &selection) {
-                    return None;
-                }
-                Some((fs.get(k)?.clone(), Some((b.value.clone(), b.ty.clone()))))
-            })
-    }
     // A family projection may mention only a subset of the dictionary's
     // type parameters. As for d.pure, reuse the first live type for the
     // unused ones. A pattern binds the method, not one specialization of it.
@@ -508,10 +457,7 @@ impl Checker {
         }
         let (params, result) = inductive::peel(t.clone());
         let shape = self.nf(&result);
-        let method = match shape.named() {
-            ("Record", [Row(fields)]) => fields.get(k)?,
-            _ => Self::gadt_field_type(&shape, k)?,
-        };
+        let method = Self::gadt_field_type(&shape, k)?;
         let (_, first, _, _) = params.iter().find(|(_, i, _, _)| method.free(*i))?;
         let mut binders = vec![];
         let mut fresh = |env: &mut Self| {
@@ -538,11 +484,7 @@ impl Checker {
             specialized = self.subst(&specialized, *i, &a);
             record = record.app(a);
         }
-        let mut value = if specialized.named().0 == GADT_ROW {
-            Self::product_read(record, &specialized, k)?.0
-        } else {
-            Proj(Box::new(record), k.into())
-        };
+        let mut value = Self::product_read(record, &specialized, k)?.0;
         for (id, name) in binders.into_iter().rev() {
             value = Lam(id, name.clone(), Box::new(value));
             ty = Pi(Mode::Implicit, id, name, Box::new(c("Type")), Box::new(ty));
@@ -611,21 +553,12 @@ impl Checker {
                 ),
             )),
             ("Store", []) if k == "path" && !pattern => Ok((call("#nix.render", [v]), c("Text"))),
-            ("Record", [s]) => {
-                let (field, witness) = self
-                    .infer_field(s, k)
+            // Checked ABI adapters only inspect fixed, concrete layouts.
+            ("Record", [Row(fields)]) if self.builtin => {
+                let ty = fields
+                    .get(k)
                     .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))?;
-                let record = if let Some(h) = witness {
-                    self.operation(e, "#row.narrow", [(Text(k.into()), c("Text")), (v, t), h])?
-                        .0
-                } else if !matches!(s, Row(_)) {
-                    let key = (Text(k.into()), c("Text"));
-                    self.operation(e, "#row.copy", [key.clone(), key, (v, t)])?
-                        .0
-                } else {
-                    v
-                };
-                Ok((Proj(Box::new(record), k.into()), field))
+                Ok((Proj(Box::new(v), k.into()), ty.clone()))
             }
             _ if pattern => Err(self.error(
                 e,
@@ -637,98 +570,32 @@ impl Checker {
     }
     pub(super) fn package_op(&mut self, e: &Expr, n: &str, args: &[&Expr]) -> Result<Judgment> {
         let err = |msg: &str| Diagnostic::new(e.span.clone(), msg);
-        Ok(match (n, args) {
+        match (n, args) {
             ("insert", [key, x, r]) => {
                 let key = self.check(key, &c("Text"))?;
-                let record = self.judge(r, None)?;
-                let shape = self.nf(&record.1);
-                if shape.named().0 == GADT_ROW {
-                    let Text(label) = self.nf(&key) else {
-                        return Err(err("insert expects a known field name"));
-                    };
-                    return self.product_patch(e, n, (record.0, shape), x, Some(label));
-                }
-                let (v, a) = self.judge(x, None)?;
-                if self.large(&a) {
-                    return Err(self.error(x, "record fields must have small types"));
-                }
-                if shape.named().0 != "Record" {
-                    return Err(err("insert expects a record"));
-                }
-                let patch = Record(Fields::from([("value".into(), v)]));
-                let ty = call("Record", [Row(Fields::from([("value".into(), a)]))]);
-                let (value, result) =
-                    self.operation(e, "#row.insert", [(key, c("Text")), (patch, ty), record])?;
-                (value, self.nf(&result))
+                let (v, t) = self.judge(r, None)?;
+                let Text(label) = self.nf(&key) else {
+                    return Err(err("insert expects a known field name"));
+                };
+                self.product_patch(e, n, (v, self.nf(&t)), x, Some(label))
             }
             ("merge" | "overlay" | "override", [x, y]) => {
                 let (l, left_type) = self.judge(x, None)?;
                 let lt = self.nf(&left_type);
-                if lt.named().0 == GADT_ROW {
-                    return self.product_patch(e, n, (l, lt), y, None);
-                }
-                // An override is a partial record, but each supplied field has
-                // a known type (including indices and empty list elements).
-                if let ("override", ("Record", [Row(left)]), E::Record(false, fields)) =
-                    (n, lt.named(), &y.kind)
-                {
-                    let mut subset = Fields::new();
-                    for (key, _) in fields {
-                        let ty = left.get(key).ok_or_else(|| {
-                            self.error(
-                                y,
-                                format!("override must preserve field `{key}` and its type"),
-                            )
-                        })?;
-                        subset.insert(key.clone(), ty.clone());
+                if n == "override" && lt.named().0 == "KnownMap" {
+                    // Only map replacement takes a schema-indexed host patch.
+                    let (r, t) = self.judge(y, None)?;
+                    let patch = self.host_record(r, self.nf(&t));
+                    if !matches!(patch.1.named(), ("Record", [Row(_)])) {
+                        return Err(err("expected a concrete override record"));
                     }
-                    // The kernel needs the same expected types to replay lambdas.
-                    let keys = schedule(&subset);
-                    let ty = call("Record", [Row(subset)]);
-                    let r = self.check(y, &ty)?;
-                    return self.operation(y, "#row.override", [(l, left_type), (r, ty), keys]);
+                    let (value, ty) = self.operation(y, "#map.replace", [(l, left_type), patch])?;
+                    return Ok((value, self.nf(&ty)));
                 }
-                let (r, right_type) = self.judge(y, None)?;
-                let (r, right_type) = self.host_record(r, self.nf(&right_type));
-                let rt = self.nf(&right_type);
-                let ("Record", [Row(right)]) = rt.named() else {
-                    return Err(err("expected a concrete override record"));
-                };
-                let op = match (n, lt.named()) {
-                    ("override", ("KnownMap", _)) => {
-                        let (value, ty) =
-                            self.operation(y, "#map.replace", [(l, left_type), (r, right_type)])?;
-                        return Ok((value, self.nf(&ty)));
-                    }
-                    ("merge", ("Record", [Row(_)])) => "#row.merge",
-                    ("overlay", ("Record", [Row(_)])) => "#row.overlay",
-                    ("override", ("Record", [Row(_)])) => "#row.override",
-                    _ => return Err(err("expected a concrete record or package collection")),
-                };
-                let (value, result) = self
-                    .operation(y, op, [(l, left_type), (r, right_type), schedule(right)])
-                    .map_err(|d| {
-                        // Attribute a failed policy to a concrete field for diagnostics.
-                        if let ("Record", [Row(left)]) = lt.named() {
-                            for (k, v) in right {
-                                if n == "merge" && left.contains_key(k) {
-                                    return self.error(y, format!("duplicate field `{k}`"));
-                                }
-                                if n == "override" && !left.get(k).is_some_and(|a| self.defeq(a, v))
-                                {
-                                    return self.error(
-                                        y,
-                                        format!("override must preserve field `{k}` and its type"),
-                                    );
-                                }
-                            }
-                        }
-                        d
-                    })?;
-                (value, self.nf(&result))
+                self.product_patch(e, n, (l, lt), y, None)
             }
-            ("drv" | "package", [x]) => return self.derivation(x),
-            _ => return Err(self.error(e, format!("invalid arguments to `{n}`"))),
-        })
+            ("drv" | "package", [x]) => self.derivation(x),
+            _ => Err(self.error(e, format!("invalid arguments to `{n}`"))),
+        }
     }
 }

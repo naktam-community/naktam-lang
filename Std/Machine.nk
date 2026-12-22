@@ -67,7 +67,7 @@ compile = functions => inputs => steps => {
   ];
   entry = function "main" [] (listCons guard steps);
   lower = (f : Function) => (\{ Routine name params code =>
-    hostRoutine name params (L.map (t => hostToken t.op t.name t.value) code); }) f;
+    { name = name, params = params, body = code }; }) f;
   { image = linuxX86_64 count (L.map lower (listCons entry functions)), args = inputs }
 }
 

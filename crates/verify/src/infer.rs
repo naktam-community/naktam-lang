@@ -122,7 +122,9 @@ impl Checker {
         let original = expected;
         let expected = expected.map(|t| {
             if matches!(t, Pi(..))
-                || (self.is_evidence(e) && self.interface_key(t).is_some())
+                // Preserve named goals for diagnostics. Evidence search
+                // itself can unfold predicates such as Record.Fresh.
+                || (self.is_evidence(e) && (self.interface_key(t).is_some() || self.predicate(t)))
                 || self.constructor_application(t)
                 || (matches!(e.kind, E::Var(_) | E::App(..) | E::Block(..))
                     && self.constructor_parts(t).is_some())

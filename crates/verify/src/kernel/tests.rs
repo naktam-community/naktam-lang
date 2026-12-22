@@ -3,7 +3,10 @@
 use super::*;
 
 fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
-    let p = bundled(src).unwrap();
+    reject_program(bundled(src).unwrap(), change, message);
+}
+
+fn reject_program(p: Program, change: impl FnOnce(&mut Checker), message: &str) {
     let mut base = Checker::default();
     base.prelude();
     let mut core = base.prelude_context();
@@ -12,7 +15,10 @@ fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
     base.kernel().recheck(&core.submission(&p)).unwrap();
     assert!(core.proof_terms.is_empty());
     change(&mut core);
-    let d = base.kernel().recheck(&core.submission(&p)).expect_err(src);
+    let d = base
+        .kernel()
+        .recheck(&core.submission(&p))
+        .expect_err("mutation passed replay");
     assert!(d.span.is_some() && d.message.contains(message), "{d:?}");
 }
 
@@ -509,6 +515,26 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
     );
 }
 
+// Replay the old transfer policy explicitly, without installing it in the
+// production prelude or routing surface operations through schema records.
+fn row_fixture(src: &str) -> Program {
+    use naktam_elab::resolve::{Resolver, declarations};
+    let mut file = naktam_syntax::parse(include_str!("row-policy.nk")).unwrap();
+    let mut names = declarations(&file, Some("#row"));
+    for source in [include_str!("../rows.nk"), include_str!("../schema.nk")] {
+        names.extend(declarations(
+            &naktam_syntax::parse(source).unwrap(),
+            Some("#row"),
+        ));
+    }
+    let mut case = naktam_syntax::parse(src).unwrap();
+    let mut resolver = Resolver::new(0, names, BTreeMap::new());
+    resolver.items(&mut file).unwrap();
+    resolver.items(&mut case).unwrap();
+    file.items.extend(case.items);
+    naktam_elab::elaborate(&file, vec![]).unwrap()
+}
+
 #[test]
 fn record_schedule_must_match_the_patch_even_when_the_result_schema_is_unchanged() {
     for op in ["overlay", "override", "merge"] {
@@ -517,15 +543,15 @@ fn record_schedule_must_match_the_patch_even_when_the_result_schema_is_unchanged
         } else {
             "{ a = 1, b = 2 }"
         };
-        let src = format!("main = {op} {left} {{ a = 3, b = 4 }}");
+        let src = format!(r#"main = {op} {left} {{ a = 3, b = 4 }} ["a", "b"]"#);
         for keys in [
             vec!["a"],
             vec!["b", "a"],
             vec!["a", "b", "b"],
             vec!["a", "c"],
         ] {
-            reject(
-                &src,
+            reject_program(
+                row_fixture(&src),
                 |core| {
                     let App(_, args) = core.defs.get_mut("main").unwrap() else {
                         panic!()
@@ -544,26 +570,26 @@ fn record_schedule_must_match_the_patch_even_when_the_result_schema_is_unchanged
 fn record_policy_requires_actual_patch_evidence_before_overlay() {
     for (src, policy, label, ty) in [
         (
-            "main = merge { a = 1 } { b = 2 }",
+            r#"main = merge { a = 1 } { b = 2 } ["b"]"#,
             "#row.merge",
             "a",
             c("Nat"),
         ),
         (
-            "main = override { a = 1 } { a = 2 }",
+            r#"main = override { a = 1 } { a = 2 } ["a"]"#,
             "#row.override",
             "b",
             c("Nat"),
         ),
         (
-            "main = override { a = 1 } { a = 2 }",
+            r#"main = override { a = 1 } { a = 2 } ["a"]"#,
             "#row.override",
             "a",
             c("Text"),
         ),
     ] {
-        reject(
-            src,
+        reject_program(
+            row_fixture(src),
             |core| {
                 let App(f, args) = core.defs.get_mut("main").unwrap() else {
                     panic!()
@@ -577,8 +603,8 @@ fn record_policy_requires_actual_patch_evidence_before_overlay() {
                 "expected All"
             },
         );
-        reject(
-            src,
+        reject_program(
+            row_fixture(src),
             |core| {
                 let App(_, args) = core.defs.get_mut("main").unwrap() else {
                     panic!()
@@ -1183,7 +1209,7 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 fn field_copy_uses_the_source_type_and_the_destination_label() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut kernel = prelude.kernel();
+    let mut kernel = prelude.checked_library(&row_fixture("")).unwrap().kernel();
     let fields = |a, b| Fields::from([("old".into(), a), ("new".into(), b)]);
     let copy = |source: &str, target: &str| {
         call(
@@ -1211,7 +1237,13 @@ fn field_copy_uses_the_source_type_and_the_destination_label() {
         assert_eq!(kernel.environment().nf(&term), Record(output(value)));
     }
     for (source, target) in [("new", "new"), ("absent", "new"), ("old", "other")] {
-        replace("main = { new = 7 }", copy(source, target), "expected");
+        reject_program(
+            row_fixture("main = { new = 7 }"),
+            |core| {
+                core.defs.insert("main".into(), copy(source, target));
+            },
+            "expected",
+        );
     }
 }
 
@@ -1219,6 +1251,7 @@ fn field_copy_uses_the_source_type_and_the_destination_label() {
 fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
     let mut env = Checker::default();
     env.prelude();
+    let env = env.checked_library(&row_fixture("")).unwrap();
     let base = Local(env.id(), "s".into());
     let unknown = Local(env.id(), "key".into());
     let singleton = |key: &str| Row(Fields::from([(key.into(), c("Nat"))]));
@@ -1242,7 +1275,7 @@ fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
 
 #[test]
 fn schema_replay_checks_the_observation_not_the_predicate_name() {
-    let src = r#"main = insert "new" 2 { old = 1 }"#;
+    let src = r#"main = insert "new" { value = 2 } { old = 1 }"#;
     for (slot, bad, error) in [
         (2, Text("old".into()), "cannot establish evidence"),
         (
@@ -1264,8 +1297,8 @@ fn schema_replay_checks_the_observation_not_the_predicate_name() {
             "expected Nat",
         ),
     ] {
-        reject(
-            src,
+        reject_program(
+            row_fixture(src),
             |core| {
                 let App(f, args) = core.defs.get_mut("main").unwrap() else {
                     panic!()
@@ -1286,9 +1319,11 @@ fn schema_replay_checks_the_observation_not_the_predicate_name() {
     );
 
     // Use the wrong local equation while preserving the original goal.
-    reject(
-        r#"get : @{s : Schema} -> ?{HasField s "x" Nat} -> Record s -> Nat
-get = r => r.x"#,
+    reject_program(
+        row_fixture(
+            r#"get : @{s : Schema} -> ?{h : HasField s "x" Nat} -> Record s -> Nat
+get = r => (narrow "x" r h).x"#,
+        ),
         |core| {
             let mut body = core.defs.get_mut("get").unwrap();
             while let Lam(_, _, rest) = body {
@@ -1303,11 +1338,11 @@ get = r => r.x"#,
 
     for (domain, key) in [("s", "x"), ("t", "y")] {
         let src = format!(
-            r#"read : @{{s : Schema}} -> @{{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{HasField t "x" Nat}} -> Record t -> Nat
-read = r => r.x"#
+            r#"read : @{{s : Schema}} -> @{{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{h : HasField t "x" Nat}} -> Record t -> Nat
+read = r => (narrow "x" r h).x"#
         );
-        reject(
-            &src,
+        reject_program(
+            row_fixture(&src),
             |core| {
                 assert!(core.proof_terms.is_empty());
                 let mut body = core.defs.get_mut("read").unwrap();
@@ -1324,7 +1359,7 @@ read = r => r.x"#
                 assert_eq!(args[4], vars[3]);
                 args[4] = vars[2].clone();
             },
-            "expected HasField",
+            "expected #row.write",
         );
     }
 }

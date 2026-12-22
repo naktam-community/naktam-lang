@@ -17,7 +17,7 @@ then : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build b
 then = M.then
 
 both : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
-both = x => y => map (r => { first = r.first, second = r.second }) (independent x y)
+both = independent
 
 traverse : @{a : Type} -> @{b : Type} -> (a -> Build b) -> List a -> Build (List b)
 traverse = M.traverse
