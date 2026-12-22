@@ -20,4 +20,7 @@ withVersion : @{keys : List Text} -> @{r : Type} -> ?{G.Fresh "version" keys}
 withVersion = G.insert "version"
 
 { name = name, version = version, withField = withField, withVersion = withVersion,
-  view = G.view, put = G.put }
+  Row = G.Row, End = G.End, Cell = G.Cell, Fresh = G.Fresh,
+  Path = G.Path, Here = G.Here, There = G.There, Has = G.Has, byPath = G.byPath,
+  SkipProof = G.SkipProof, InLeft = G.InLeft, InRight = G.InRight,
+  empty = G.empty, insert = G.insert, get = G.get, view = G.view, put = G.put }

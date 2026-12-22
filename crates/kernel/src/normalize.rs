@@ -180,7 +180,28 @@ trait Reduce: Normalize {
         if depth >= 96 || fuel.steps == 0 {
             return self.zonk(t);
         }
-        fuel.steps -= 1;
+        // An inert family or constructor spine is not a reduction step.
+        // Its arguments still share the current depth and reduction budget.
+        // Do not exempt compact operations that can actually compute.
+        let inert = match t {
+            Const(n) => !self.defs.contains_key(n) && n != naktam_core::compact::ZERO,
+            Local(i, _) => !self.let_values.contains_key(i),
+            App(..) => {
+                let name = t.named().0;
+                self.families.contains_key(name)
+                    || self.constructors.contains_key(name)
+                        && !matches!(
+                            name,
+                            naktam_core::compact::CONS
+                                | naktam_core::compact::NIL
+                                | naktam_core::compact::SUCC
+                        )
+            }
+            _ => false,
+        };
+        if !inert {
+            fuel.steps -= 1;
+        }
         let mode = fuel.mode;
         let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
         match t {
@@ -281,8 +302,20 @@ trait Reduce: Normalize {
                         Case(_, arms) if self.is_constructor(x) => self.match_pattern(arms, x),
                         _ => None,
                     };
-                    if let Some(v) = step {
-                        let applied = xs.into_iter().skip(1).fold(v, Term::app);
+                    if let Some(mut v) = step {
+                        // Arguments have already been reduced together. Consume
+                        // consecutive lambdas without normalizing the remaining
+                        // spine again after every beta step. Charge each step
+                        // against the same budget, including on exhaustion.
+                        let mut rest = xs.into_iter().skip(1);
+                        while let Lam(id, _, body) = &v
+                            && fuel.steps > 0
+                            && let Some(x) = rest.next()
+                        {
+                            fuel.steps -= 1;
+                            v = self.subst(body, *id, &x);
+                        }
+                        let applied = rest.fold(v, Term::app);
                         return self.reduce(&applied, depth + 1, fuel);
                     }
                     // Unfolding a definition can expose a partial
@@ -360,6 +393,34 @@ trait Reduce: Normalize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fused_beta_keeps_extra_arguments_and_does_not_capture() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.fresh.set(10);
+        let first = Local(1, "f".into());
+        let second = Local(2, "x".into());
+        let app = lambdas(
+            [first.clone(), second.clone()].into_iter(),
+            first.app(second.clone()),
+        )
+        .app(second.clone())
+        .app(Nat(7u8.into()))
+        .app(Nat(9u8.into()));
+        let expected = second.app(Nat(7u8.into())).app(Nat(9u8.into()));
+        assert_eq!(env.nf(&app), expected);
+        // Exhausting the budget may suspend normalization but cannot drop
+        // any arguments. Normalizing that residual gives the same result.
+        for steps in 0..8 {
+            let mut fuel = Fuel::new(Reduction::Compute);
+            fuel.steps = steps;
+            let residual = env.reduce(&app, 0, &mut fuel);
+            assert_eq!(env.nf(&residual), expected);
+        }
+    }
 
     #[test]
     fn comparison_budget_is_local_and_cannot_nest() {

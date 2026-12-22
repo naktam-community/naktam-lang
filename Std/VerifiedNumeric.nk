@@ -20,10 +20,10 @@ verifyAbelian : @{a : Type} -> (g : N.Group a) -> P.AbelianGroup g -> VerifiedAb
 verifyAbelian = U.make P.AbelianGroup
 
 verifySemiring : @{a : Type} -> (s : N.Semiring a) -> P.SemiringLaws s -> VerifiedSemiring a
-verifySemiring = U.make P.SemiringLaws
+verifySemiring = ops => laws => U.make P.SemiringLaws ops laws
 
 verifyRing : @{a : Type} -> (r : N.Ring a) -> P.RingLaws r -> VerifiedRing a
-verifyRing = U.make P.RingLaws
+verifyRing = ops => laws => U.make P.RingLaws ops laws
 
 nat : VerifiedSemiring Nat
 nat = verifySemiring N.nat P.natSemiring

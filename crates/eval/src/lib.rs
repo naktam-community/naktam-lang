@@ -6,6 +6,8 @@ mod eliminate;
 mod host;
 mod native;
 mod persist;
+#[path = "residual/product.rs"]
+mod product;
 mod residual;
 pub use native::executable;
 pub use residual::Native;
@@ -162,7 +164,41 @@ impl<'p> Value<'p> {
         }
         Ok(Cow::Owned(out))
     }
+    // The first hidden parameter of each Cell is its actual label. Keep
+    // the constructor spine for recursors; only consumers at the boundary
+    // need a keyed view. In particular, never force or render a field here.
+    fn row_fields(&self) -> Option<Env<'p>> {
+        let Ctor(name, 0, args) = self else {
+            return None;
+        };
+        if name != "#product.Wrap" {
+            return None;
+        }
+        let mut pending = vec![args.last()?];
+        let mut fields = Env::new();
+        while let Some(cell) = pending.pop() {
+            let Ctor(name, 0, args) = cell else {
+                return None;
+            };
+            match (name.as_str(), args.as_slice()) {
+                ("#product.Nil", []) => (),
+                ("#product.Join", [_, _, left, right]) => pending.extend([left, right]),
+                ("#product.Cons" | "#product.Prove", [Implicit(key), _, _, value, tail]) => {
+                    let key = key.plain().ok()?;
+                    if fields.insert(key, Rc::new(value.clone())).is_some() {
+                        return None;
+                    }
+                    pending.push(tail);
+                }
+                _ => return None,
+            }
+        }
+        Some(fields)
+    }
     fn show(&self) -> String {
+        if let Some(fields) = self.row_fields() {
+            return Rec(Rc::new(fields)).show();
+        }
         match self {
             Nat(n) => n.to_string(),
             Image(image, _) => format!("<ELF x86_64: {} bytes>", image.len()),
@@ -251,7 +287,12 @@ impl<'p> Machine<'p> {
     fn optional_field(&mut self, v: &Value<'p>, k: &str) -> Result<Option<Value<'p>>> {
         match v {
             Rec(r) => r.get(k).map(|field| self.force(field)).transpose(),
-            _ => bail!("cannot project {k}"),
+            _ => v
+                .row_fields()
+                .with_context(|| format!("cannot project {k}"))?
+                .get(k)
+                .map(|field| self.force(field))
+                .transpose(),
         }
     }
     fn field(&mut self, v: &Value<'p>, k: &str) -> Result<Value<'p>> {
@@ -383,9 +424,15 @@ impl<'p> Machine<'p> {
                     if matches!(value, Erased) {
                         return Ok(Erased);
                     }
+                    let slot = match &value {
+                        Ctor(n, _, args) => product::slot(n, args.len()),
+                        _ => product::Slot::Ordinary,
+                    };
                     // A type-level index may itself mention a derivation. It
                     // must not add a graph node just because it was inferred.
-                    let arg = if matches!(value, Transport(1..) | Host(_, [false, ..], _)) {
+                    let arg = if matches!(value, Transport(1..) | Host(_, [false, ..], _))
+                        || slot == product::Slot::Index
+                    {
                         Erased
                     } else if let Eliminator(rec, args) = &value
                         && rec.handlers().contains(&args.len())
@@ -394,7 +441,8 @@ impl<'p> Machine<'p> {
                         // nullary handler (or a host call in it) before selection.
                         Self::delay(env, x)?
                     } else if self.demand
-                        && matches!(value, Closure(..) | Host(HostOp::Pure, ..))
+                        && (matches!(value, Closure(..) | Host(HostOp::Pure, ..))
+                            || slot == product::Slot::Field)
                         && !matches!(x,T::Const(name) if name=="#inputs")
                     {
                         // Semicolon blocks elaborate to lambda applications.
@@ -559,7 +607,7 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
     if let Build(c) = &result {
         let ty = program.entry_type().context("missing result type")?;
         ensure!(
-            matches!(ty.named(), ("Build", [t]) if matches!(t.named(), ("Record" | "KnownMap" | "Objects", _))),
+            matches!(ty.named(), ("Build", [t]) if matches!(t.named(), ("Record" | "KnownMap" | "Objects" | "#product.Row", _))),
             "expected Build of an object collection"
         );
         let generator = residual::generate(&m, c, residual::Product::Exports)?;
@@ -615,6 +663,9 @@ fn known_object(program: &Verified, key: &str) -> bool {
     });
     match ty.map(T::named) {
         Some(("KnownMap", [ty, _])) => matches!(ty.named(), ("Drv" | "Store", [])),
+        Some(("#product.Row", [_, payload])) => payload
+            .product_field(key)
+            .is_some_and(|ty| matches!(ty.named(), ("Drv" | "Store", []))),
         Some(("Record", [T::Row(fields)])) => fields
             .get(key)
             .is_some_and(|ty| matches!(ty.named(), ("Drv" | "Store", []))),

@@ -1,6 +1,7 @@
 // Runtime linked into a native continuation, not into the evaluator. This file
 // plus natural.rs and graph.rs have no dependencies outside the Rust sysroot.
 #![allow(dead_code, unused_variables, unused_imports)]
+mod product;
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -127,7 +128,11 @@ fn constructor(k: &'static str, mask: &'static [u8], args: Vec<V>) -> V {
     }
     function(move |x| {
         let mut a = args.clone();
-        let x = force(&x);
+        let x = match product::slot(k, a.len()) {
+            product::Slot::Index => Unit,
+            product::Slot::Field => x,
+            product::Slot::Ordinary => force(&x),
+        };
         a.push(if mask[a.len()] != 0 {
             x
         } else {

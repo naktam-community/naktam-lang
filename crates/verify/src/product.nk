@@ -1,0 +1,43 @@
+-- Ordered rows. The payload type is a chain of labelled
+-- products, not a list of types. Neither label nor type is a value field.
+End ::= { Nil : End; }
+Cell : Text -> Type -> Type -> Type
+Cell ::= key => a => rest => { Cons : a -> rest -> Cell key a rest; }
+
+first : @{k : Text} -> @{a : Type} -> @{r : Type} -> Cell k a r -> a
+first = \{ Cons x _ => x; }
+
+rest : @{k : Text} -> @{a : Type} -> @{r : Type} -> Cell k a r -> r
+rest = \{ Cons _ xs => xs; }
+
+-- Keep Wrap private. The list used for freshness must track the labels
+-- in the payload, in the same order, including when we finish a builder.
+Row : List Text -> Type -> Type
+Row ::= keys => r => { Wrap : r -> Row keys r; }
+
+unpack : @{ks : List Text} -> @{r : Type} -> Row ks r -> r
+unpack = \{ Wrap xs => xs; }
+
+Fact : Text -> Prop -> Type -> Type
+Fact ::= key => p => r => { Prove : p -> r -> Fact key p r; }
+proof : @{k : Text} -> @{p : Prop} -> @{r : Type} -> Fact k p r -> p
+proof = \{ Prove h _ => h; }
+more : @{k : Text} -> @{p : Prop} -> @{r : Type} -> Fact k p r -> r
+more = \{ Prove _ xs => xs; }
+
+-- Bound the depth of wide products. Both subtrees retain their own labels.
+Fork : Type -> Type -> Type
+Fork ::= a => b => { Join : a -> b -> Fork a b; }
+leftPart : @{a : Type} -> @{b : Type} -> Fork a b -> a
+leftPart = \{ Join x _ => x; }
+rightPart : @{a : Type} -> @{b : Type} -> Fork a b -> b
+rightPart = \{ Join _ y => y; }
+
+-- Check every added label against the input row, even when the compiler
+-- already knows enough to give a more specific duplicate-field diagnostic.
+Fresh : Text -> List Text -> Prop
+Fresh = k => ks => foldList (j => found => foldBool True found (k == j)) False ks === False
+
+disjoint : @{ks : List Text} -> @{r : Type} -> (added : List Text)
+        -> ?{All (k => Fresh k ks) added} -> Row ks r -> Row ks r
+disjoint = added => row => row

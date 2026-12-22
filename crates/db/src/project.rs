@@ -267,10 +267,15 @@ impl Linker<'_> {
         // Never install the raw handler in the public prelude. Only the
         // embedded, checked capability wrappers can reference it, not a
         // workspace source with a similar name or URI.
+        if matches!(src, Input::Standard(_)) && namespace == Some("Std.RecordGadt") {
+            names.extend(naktam_verify::product_bindings());
+        }
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.Scope") {
             names.insert("workspaceBuild".into(), "#nix.workspace".into());
         }
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.Machine") {
+            names.insert("hostToken".into(), "#machine.token".into());
+            names.insert("hostRoutine".into(), "#machine.routine".into());
             names.insert("publishImage".into(), "#nix.publishImage".into());
         }
         let mut imports = BTreeMap::new();
@@ -437,6 +442,7 @@ answer = { f : @{id : Type} -> id -> id = (x : id) => x; f 42 }
                 "Permission.nk",
                 "Platform.nk",
                 "Process.nk",
+                "RecordGadt.nk",
                 "Root.nk",
                 "Scope.nk"
             ]

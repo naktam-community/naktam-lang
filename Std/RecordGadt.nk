@@ -1,41 +1,28 @@
 !{ L = "Std/List.nk" }
 
--- Experimental ordered rows. The payload type is a chain of labelled
--- products, not a list of types. Neither label nor type is a value field.
-End ::= { Nil : End; }
-Cell : Text -> Type -> Type -> Type
-Cell ::= key => a => rest => { Cons : a -> rest -> Cell key a rest; }
-
-head : @{k : Text} -> @{a : Type} -> @{r : Type} -> Cell k a r -> a
-head = \{ Cons x _ => x; }
-
-tail : @{k : Text} -> @{a : Type} -> @{r : Type} -> Cell k a r -> r
-tail = \{ Cons _ xs => xs; }
-
 -- Unlike a proof in Prop, a path computes: it selects the projections to run.
 Path : Text -> Type -> Type -> Type
 Path ::= k => a => {
   Here : @{r : Type} -> Path k a (Cell k a r);
   There : @{j : Text} -> @{b : Type} -> @{r : Type}
        -> Path k a r -> Path k a (Cell j b r);
+  SkipProof : @{j : Text} -> @{p : Prop} -> @{r : Type}
+           -> Path k a r -> Path k a (Fact j p r);
+  InLeft : @{l : Type} -> @{r : Type} -> Path k a l -> Path k a (Fork l r);
+  InRight : @{l : Type} -> @{r : Type} -> Path k a r -> Path k a (Fork l r);
 }
 
 read : @{k : Text} -> @{a : Type} -> @{r : Type} -> Path k a r -> r -> a
 read = \{
-  Here => xs => head xs;
-  There p => xs => read p (tail xs);
+  Here => xs => first xs;
+  There p => xs => read p (rest xs);
+  SkipProof p => xs => read p (more xs);
+  InLeft p => xs => read p (leftPart xs);
+  InRight p => xs => read p (rightPart xs);
 }
-
--- Keep Wrap private. The list used for freshness must track the labels
--- in the payload, in the same order, including when we finish a builder.
-Row : List Text -> Type -> Type
-Row ::= keys => r => { Wrap : r -> Row keys r; }
 
 empty : Row [] End
 empty = Wrap Nil
-
-Fresh : Text -> List Text -> Prop
-Fresh = k => keys => L.any (j => k == j) keys === False
 
 insertField : @{keys : List Text} -> @{r : Type} -> @{a : Type}
            -> (k : Text) -> ?{Fresh k keys} -> a -> Row keys r
@@ -85,8 +72,11 @@ view = k => viewWith d
 -- untouched suffix stay the same.
 replace : @{k : Text} -> @{a : Type} -> @{r : Type} -> Path k a r -> a -> r -> r
 replace = \{
-  Here => x => xs => Cons x (tail xs);
-  There p => x => xs => Cons (head xs) (replace p x (tail xs));
+  Here => x => xs => Cons x (rest xs);
+  There p => x => xs => Cons (first xs) (replace p x (rest xs));
+  SkipProof p => x => xs => Prove (proof xs) (replace p x (more xs));
+  InLeft p => x => xs => Join (replace p x (leftPart xs)) (rightPart xs);
+  InRight p => x => xs => Join (leftPart xs) (replace p x (rightPart xs));
 }
 
 putWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> Has k a row -> a -> row -> row
@@ -102,7 +92,10 @@ readReplace : @{k : Text} -> @{a : Type} -> @{r : Type} -> (p : Path k a r)
            -> (x : a) -> (xs : r) -> read p (replace p x xs) === x
 readReplace = \{
   Here => x => xs => Refl;
-  There p => x => xs => readReplace p x (tail xs);
+  There p => x => xs => readReplace p x (rest xs);
+  SkipProof p => x => xs => readReplace p x (more xs);
+  InLeft p => x => xs => readReplace p x (leftPart xs);
+  InRight p => x => xs => readReplace p x (rightPart xs);
 }
 
 viewPutWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> (d : Has k a row)
@@ -118,6 +111,9 @@ replaceRead : @{k : Text} -> @{a : Type} -> @{r : Type} -> (p : Path k a r)
 replaceRead = \{
   Here => \{ Cons x xs => Refl; };
   There p => \{ Cons x xs => cong (Cons x) (replaceRead p xs); };
+  SkipProof p => \{ Prove h xs => cong (Prove h) (replaceRead p xs); };
+  InLeft p => \{ Join l r => cong (v => Join v r) (replaceRead p l); };
+  InRight p => \{ Join l r => cong (Join l) (replaceRead p r); };
 }
 
 putViewWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> (d : Has k a row)
@@ -132,7 +128,10 @@ replaceTwice : @{k : Text} -> @{a : Type} -> @{r : Type} -> (p : Path k a r)
             -> (x : a) -> (y : a) -> (xs : r) -> replace p y (replace p x xs) === replace p y xs
 replaceTwice = \{
   Here => x => y => xs => Refl;
-  There p => x => y => xs => cong (Cons (head xs)) (replaceTwice p x y (tail xs));
+  There p => x => y => xs => cong (Cons (first xs)) (replaceTwice p x y (rest xs));
+  SkipProof p => x => y => xs => cong (Prove (proof xs)) (replaceTwice p x y (more xs));
+  InLeft p => x => y => xs => cong (v => Join v (rightPart xs)) (replaceTwice p x y (leftPart xs));
+  InRight p => x => y => xs => cong (Join (leftPart xs)) (replaceTwice p x y (rightPart xs));
 }
 
 putPutWith : @{k : Text} -> @{a : Type} -> @{row : Type} -> (d : Has k a row)
@@ -232,6 +231,7 @@ addOld : @{keys : List Text} -> @{f : Text -> Type} -> @{a : Type}
 addOld = k => x => j => \{ BuildRow g => selected x (g j) (k == j) False h; }
 
 { Row = Row, End = End, Cell = Cell, Path = Path, Here = Here, There = There,
+  SkipProof = SkipProof, InLeft = InLeft, InRight = InRight,
   Fresh = Fresh, empty = empty, insert = insertField, get = get, getAt = getAt,
   getNew = getNew, getOld = getOld,
   Has = Has, byPath = byPath, view = view, put = put,

@@ -197,7 +197,7 @@ arm because it cannot fail at runtime: the checker requires every listed
 field, even an unused one. Other fields are allowed.
 
 ```haskell
-!{ R = "Std.RecordGadt.nk" }
+!{ R = "Std/RecordGadt.nk" }
 name : @{row : Type} -> ?{R.Has "name" Text row} -> row -> Text
 name = \{ { name } => name; }
 
@@ -269,7 +269,7 @@ choices, including ambiguous prerequisites, and bounds recursion and total work.
 
 The indices must already be known. One uniform parameter of type `Type` may
 remain unknown if a unique derivation determines it, as in [typed field
-lookup](#experimental-records-as-indexed-products). This does not infer a
+lookup](#records-as-indexed-products). This does not infer a
 label, pick a monad, or default a record dictionary's type argument.
 
 #### Computation constructors and families
@@ -787,12 +787,23 @@ Coverage excludes only constructors with provably incompatible indices. The chec
 
 ### Records as indexed products
 
-[Std.RecordGadt](../Std/RecordGadt.nk) implements heterogeneous rows as
-indexed products. Modules that directly import it (or the `Std.Record` facade)
-now elaborate record types and literals to this representation.
-With `Std.RecordGadt` or its `Std.Record` facade directly imported, record
-literals and record types elaborate to the canonical GADT row. Dot access and
-record patterns use the checked `view` function.
+Ordinary record types and literals use [checked indexed products](../crates/verify/src/product.nk).
+You don't need an import to construct a record or to select or bind its fields.
+The checker sorts labels, so these two records have the same type and value:
+
+```haskell
+left = { name = "demo", count = 42 }
+right : { count : Nat, name : Text }
+right = insert "name" "demo" { count = 42 }
+same : left === right
+same = Refl
+main = (\{ { count } => count; }) left
+-- 42
+```
+
+[Std.RecordGadt](../Std/RecordGadt.nk) and [Std.Record](../Std/Record.nk)
+expose the row type and operations for generic code. For example, the following
+constructs the same two-field record one cell at a time:
 
 ```haskell
 !{ R = "Std/RecordGadt.nk" }
@@ -842,12 +853,12 @@ main = [name base, name original, name changed]
 still has type `Nat` and returns `42`. `put` cannot insert a missing field
 or change its type. The exported `byPath` implementation constructs `Has`
 from a `Path` for a `Row`; the checker finds that path at the call site.
-This works for both `insert` and `finish` rows. Record literals in a module
-that directly imports `Std.RecordGadt` (or its `Std.Record` facade) now
-elaborate to this same row type. For such a row, `r.name` and the `name`
-binding in `\{ { name } => name; }` use the checked `R.view "name" r`
-operation. A transitive import or an unrelated local function named `view`
-does not enable this syntax.
+For a known layout, `r.name` and the `name` binding in
+`\{ { name } => name; }` elaborate to checked product projections, even
+across module boundaries. For an abstract `row`, directly import the row
+library and provide `?{R.Has "name" Text row}`. The checker then uses the
+same reader as `R.view "name" r`. A transitive import or an unrelated local
+function called `view` does not make an abstract field available.
 
 Three checked laws apply to an arbitrary row with the required field:
 `viewPut` reads back the written value, `putView` writes back the current
@@ -895,11 +906,17 @@ for literal labels it computes. `finishAt` turns a position in the layout
 into a typed path and proves that reading the finished row agrees with
 looking up the same key in the builder.
 
-Record literals use their sorted field names as a canonical layout,
-independent of the order in which fields appear in the source. Explicit
-builder layouts are still shared and **not automatically sorted**. With
-neither a layout nor an expected row type, `finish` cannot infer an order.
-No kernel conversion rule or runtime sorting primitive is needed.
+The layout of a literal depends on its sorted field names, not the source
+order. To keep large records shallow, the checker splits rows of more than
+eight fields into halves, recursively. `R.get` and `R.put` can follow paths
+into either half and skip proof fields. `R.insert` always prepends, and
+`finish` produces a linear product in the explicitly chosen order, not a
+sorted or balanced literal. Without a layout or an expected row type,
+`finish` cannot infer an order.
+
+The older `Record s` / `Schema` interface still exists for compatibility,
+including the private host interfaces. New code should use record literals
+and `R.Has` or `R.Path` rather than depending on that representation.
 
 ## Standard library
 
@@ -1061,7 +1078,7 @@ main = pkgs => {
 }
 ```
 
-`main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Maybe Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](../crates/verify/src/row-policy.nk) defines `merge` and `override` in terms of `overlay`, which transfers every binding of the right record and checks that its key list is complete. `merge` requires disjoint records. `insert` copies a single field under the requested label, requiring evidence that the label is absent.
+`main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Maybe Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `overlay` takes every field from the right and keeps the other fields from the left. `merge` and `insert` require [fresh labels](../crates/verify/src/product.nk); they produce the canonical layout. Use `R.insert` when extending an abstract row whose layout is not yet known.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept `Objects` or a record of `Drv` or `Store` exports, optionally wrapped in `Build`. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 

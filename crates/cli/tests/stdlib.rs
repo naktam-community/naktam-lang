@@ -798,8 +798,52 @@ main = (\{ { name, count } => { n = count, text = name }; }) row"#;
 }
 
 #[test]
-fn imported_record_literals_are_canonical_gadt_rows() {
+fn ordinary_records_use_checked_products_without_imports() {
+    let src = r#"Row : Type
+Row = { z : Bool, a : Nat }
+base : Row
+base = insert "z" True { a = 42 }
+other = merge { z = True } { a = 42 }
+same : base === other
+same = Refl
+read : Row -> Nat
+read = \{ { a } => a; }
+main = read (override base { a = 7 })"#;
+    let program = check(src).unwrap();
+    assert_eq!(naktam_eval::evaluate(&program).unwrap(), "7");
+    assert!(program.definitions()["Row"].references_global("#product.Row"));
+    assert!(program.definitions()["base"].references_global("#product.Wrap"));
+    assert!(program.definitions()["other"].references_global("#product.disjoint"));
+    assert!(program.definitions()["read"].references_global("#product.first"));
+    assert!(!program.host_layouts().contains_key("#product.Wrap"));
+}
+
+#[test]
+fn gadt_paths_cross_proofs_and_both_halves_of_wide_literals() {
+    let src = r#"!{ R = "Std/Record.nk" }
+ok : 1 === 1
+ok = Refl
+row = { a = ok, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9 }
+changed = R.put "i" 42 (R.put "b" 10 row)
+still : 1 === 1
+still = changed.a
+main = [R.get "b" changed, changed.i, R.view "i" row]"#;
+    assert_eq!(eval(src), "[10, 42, 9]");
+}
+
+#[test]
+fn override_preserves_an_explicit_noncanonical_layout() {
     let src = r#"!{ R = "Std/RecordGadt.nk" }
+row = R.insert "z" True (R.insert "a" 1 R.empty)
+same : override row { a = 2 } === R.put "a" 2 row
+same = Refl
+main = (override row { a = 2 }).a"#;
+    assert_eq!(eval(src), "2");
+}
+
+#[test]
+fn imported_record_literals_are_canonical_gadt_rows() {
+    let src = r#"!{ R = "Std/RecordGadt.nk", L = "Std/List.nk" }
 First : Type
 First = { z : Bool, a : Nat }
 Second : Type
@@ -811,14 +855,8 @@ right = { a = 42, z = True }
 same : First === Second
 same = Refl
 rows = [left, right]
-main = R.mapName rows"#;
-    let src = src
-        .replace("R.mapName rows", r#"map (R.get "a") rows"#)
-        .replace(
-            "!{ R = \"Std/RecordGadt.nk\" }",
-            "!{ R = \"Std/RecordGadt.nk\", L = \"Std/List.nk\" }",
-        );
-    assert_eq!(eval(&src), "[42, 42]");
+main = L.map (R.get "a") rows"#;
+    assert_eq!(eval(src), "[42, 42]");
     reject(&src.replace("z = True", "z = 1"), "Type mismatch");
 }
 
@@ -877,6 +915,41 @@ row = R.insert "name" 42 R.empty
         &format!("{src}main = R.Field R.Here"),
         "does not export `Field`",
     );
+}
+
+#[test]
+fn mixed_inputs_are_products_inside_the_program() {
+    use naktam_db::lock::Object;
+    let source = r#"!{ R = "Std/RecordGadt.nk" }
+main : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
+main = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }"#;
+    let check = |text: &str| {
+        let mut p = naktam_db::compile(text.into(), vec!["tool".into(), "headers".into()])?;
+        let headers = Object::Output {
+            drv: "symbolic".into(),
+            name: "dev".into(),
+        };
+        p.stores
+            .insert("headers".into(), headers.store_input().unwrap());
+        verify(p)
+    };
+    let signature = source.lines().nth(1).unwrap();
+    for text in [source.to_owned(), source.replace(signature, "")] {
+        let graph = naktam_eval::graph(&check(&text).unwrap()).unwrap();
+        assert!(graph.nodes.is_empty());
+        assert_eq!(
+            graph.outputs["tool"],
+            naktam_eval::Ref::Input("tool".into())
+        );
+        assert_eq!(
+            graph.outputs["headers"],
+            naktam_eval::Export::Selected {
+                drv: naktam_eval::Ref::Input("headers".into()),
+                name: "dev".into(),
+            }
+        );
+    }
+    assert!(check(&source.replace("headers : Store", "headers : Drv")).is_err());
 }
 
 #[test]

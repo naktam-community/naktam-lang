@@ -496,6 +496,21 @@ family = a => x => x === x
             );
         }
     }
+    // Consecutive beta steps may share one traversal of an argument
+    // spine. Check both projections and reject the opposite answers.
+    for (selected, answer) in [(1, 4), (2, 5)] {
+        let projection = lam(1, lam(2, var(selected)))
+            .annotated(arrow(c("Nat"), arrow(c("Nat"), c("Nat"))))
+            .app(lit(4))
+            .app(lit(5));
+        for candidate in [4, 5] {
+            let goal = eq(projection.clone(), lit(candidate));
+            assert_eq!(
+                judgment(out, base, &c("#proof"), &goal),
+                candidate == answer
+            );
+        }
+    }
     let beta = lam(1, var(1)).app(lit(4));
     let mut terms = vec![
         c("Prop"),

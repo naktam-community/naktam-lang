@@ -7,6 +7,6 @@ getName = row => R.name row
 withVersion : @{keys : List Text} -> @{r : Type} -> ?{G.Fresh "version" keys}
             -> G.Row keys r -> Text
             -> G.Row (listCons "version" keys) (G.Cell "version" Text r)
-withVersion = R.withVersion
+withVersion = row => v => R.withVersion v row
 
 main = getName (withVersion (R.withField "name" "test" G.empty) "1")

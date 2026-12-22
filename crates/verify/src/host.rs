@@ -76,7 +76,7 @@ impl Checker {
             (fields.iter().map(|(k, _)| k.clone()).collect(), None)
         } else {
             let (value, ty) = self.judge(x, None)?;
-            let ty = self.nf(&ty);
+            let (value, ty) = self.host_record(value, self.nf(&ty));
             let ("Record", [Row(fields)]) = ty.named() else {
                 return Err(self.error(x, "expected a derivation specification"));
             };

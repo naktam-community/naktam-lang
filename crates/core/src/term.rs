@@ -255,6 +255,22 @@ impl<P: Phase> Term<P> {
             ("", xs)
         }
     }
+    /// Inspect the payload of a normalized checked product, not its index.
+    pub fn product_field(&self, key: &str) -> Option<&Self> {
+        match self.named() {
+            ("#product.Cell" | "#product.Fact", [Text(k), ty, rest]) => {
+                if key == k {
+                    Some(ty)
+                } else {
+                    rest.product_field(key)
+                }
+            }
+            ("#product.Fork", [left, right]) => {
+                left.product_field(key).or_else(|| right.product_field(key))
+            }
+            _ => None,
+        }
+    }
     pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Self)) {
         match self {
             Pi(_, _, _, a, b) | Ann(a, b) => {
@@ -518,6 +534,18 @@ impl<P: Phase> fmt::Display for Term<P> {
                     && matches!(&**op, "+" | "-" | "*" | ">" | ">=" | "<" | "<=")
                 {
                     return write!(f, "{a} {op} {b}");
+                }
+                if let ("#product.Row", [List(keys), payload]) = self.named() {
+                    if let Some(fields) = keys
+                        .iter()
+                        .map(|key| {
+                            let Text(label) = key else { return None };
+                            Some(format!("{label} : {}", payload.product_field(label)?))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                    {
+                        return write!(f, "{{ {} }}", fields.join(", "));
+                    }
                 }
                 if let ("Record", [row @ Row(_)]) = self.named() {
                     return write!(f, "{row}");

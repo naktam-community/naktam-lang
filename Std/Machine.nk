@@ -48,9 +48,6 @@ loop = test => steps => Stmt (L.concat [[op "loop"], words test, [op "while"], b
 function : Text -> List Text -> List Statement -> Function
 function = name => params => steps => Routine name params (body steps)
 
-lower : Function -> { name : Text, params : List Text, body : List Token }
-lower = \{ Routine name params code => { name = name, params = params, body = code }; }
-
 -- Reserve consecutive argv slots at compile time. Their positions do not
 -- depend on the order in which branches or children execute at runtime.
 args = (n : Nat) => Expr [{ op = "args", name = "", value = n }]
@@ -69,6 +66,8 @@ compile = functions => inputs => steps => {
     run (sys 1 [constant 2, string error, constant 37]), exit (constant 1),
   ];
   entry = function "main" [] (listCons guard steps);
+  lower = (f : Function) => (\{ Routine name params code =>
+    hostRoutine name params (L.map (t => hostToken t.op t.name t.value) code); }) f;
   { image = linuxX86_64 count (L.map lower (listCons entry functions)), args = inputs }
 }
 

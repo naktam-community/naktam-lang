@@ -636,7 +636,7 @@ main = { first = map (x => x + 1) [4], second = both, third = step }"#;
 }
 
 #[test]
-fn row_patterns_do_not_enable_transitive_or_unrelated_readers() {
+fn concrete_rows_cross_module_boundaries_without_importing_a_reader() {
     let mut db = Database::default();
     let ws = Workspace::new(&db, Default::default());
     ws.put(
@@ -663,12 +663,7 @@ main = (\{{ {{ name }} => name; }}) V.row"#
             .verify()
             .and_then(|p| naktam_eval::evaluate(&p))
     };
-    assert!(
-        run("")
-            .unwrap_err()
-            .to_string()
-            .contains("record pattern requires a record")
-    );
+    assert_eq!(run("").unwrap(), r#""demo""#);
     assert_eq!(
         run(r#", Fields = "Std/RecordGadt.nk""#).unwrap(),
         r#""demo""#

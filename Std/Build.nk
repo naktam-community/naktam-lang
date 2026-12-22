@@ -1,4 +1,4 @@
-!{ M = "Std/Monad.nk", X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
+!{ R = "Std/RecordGadt.nk", M = "Std/Monad.nk", X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Composition is independent of recipe shape and of when values become known.
 pure : @{a : Type} -> a -> Build a
@@ -17,7 +17,7 @@ then : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build b
 then = M.then
 
 both : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
-both = independent
+both = x => y => map (r => { first = r.first, second = r.second }) (independent x y)
 
 traverse : @{a : Type} -> @{b : Type} -> (a -> Build b) -> List a -> Build (List b)
 traverse = M.traverse
@@ -49,12 +49,14 @@ rename = name => r => override r { name = name }
 appendArgs : List Text -> Recipe -> Recipe
 appendArgs = args => r => override r { args = List.append r.args args }
 
-withEnv : @{s : Schema} -> Record s -> Recipe -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s }
+withEnv : @{ks : List Text} -> @{r : Type} -> R.Row ks r -> Recipe
+        -> { name : Text, system : Text, builder : Text, args : List Text, env : R.Row ks r }
 withEnv = env => r => merge r { env = env }
 
-withOutputs : @{s : Schema} -> ?{Missing s "outputs"} -> List Text -> Record s
-            -> Record (extend "outputs" (List Text) s)
-withOutputs = names => r => insert "outputs" names r
+withOutputs : @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "outputs" ks}
+            -> List Text -> R.Row ks r
+            -> R.Row (listCons "outputs" ks) (R.Cell "outputs" (List Text) r)
+withOutputs = R.insert "outputs"
 
 -- A product spec interprets an existing immutable identity; it never
 -- serializes a directory or copies a producer to change its interface.

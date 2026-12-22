@@ -18,7 +18,7 @@ pub(super) fn key(mut ty: &Term) -> Option<Term> {
         ty = b;
     }
     let (name, args) = ty.named();
-    if name.is_empty() || name == "Record" {
+    if name.is_empty() || matches!(name, "Record" | records::GADT_ROW) {
         return None;
     }
     let (fixed, trailing) = args.split_at(args.len().checked_sub(params.len())?);
@@ -44,7 +44,7 @@ pub(super) fn record_family(defs: &BTreeMap<String, Term>, name: &str) -> bool {
             body = inner;
         }
         next = body.named().0;
-        if next == "Record" {
+        if matches!(next, "Record" | records::GADT_ROW) {
             return true;
         }
     }

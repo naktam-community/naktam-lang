@@ -102,6 +102,10 @@ fn library() -> anyhow::Result<Program> {
         }
     }
     prelude.items.extend(host::BUILD.policy.items.clone());
+    let mut machine = naktam_syntax::parse(include_str!("machine.nk"))?;
+    Resolver::new(0, declarations(&machine, Some("#machine")), BTreeMap::new())
+        .items(&mut machine)?;
+    prelude.items.extend(machine.items);
     Ok(naktam_elab::elaborate(&prelude, vec![])?)
 }
 
@@ -237,7 +241,6 @@ struct Checker {
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,
     collect_info: bool,
-    gadt_records: bool,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     dictionaries: dictionary::Scope,
@@ -248,6 +251,9 @@ struct Checker {
     proof_signatures: BTreeSet<String>,
     report: Analysis,
     builtin: bool,
+    // Only bootstrap batches targeting the schema-based host interface
+    // use the old literal representation. Never selected by imports.
+    host_records: bool,
     arithmetic_laws: Vec<arithmetic::Law>,
 }
 impl std::ops::Deref for Checker {
@@ -380,9 +386,7 @@ impl Checker {
         let fields = match shape.named() {
             ("Record", [Row(fs)]) => fs.keys().cloned().collect(),
             ("KnownMap", [_, List(xs)]) => labels(xs),
-            (records::GADT_ROW, [List(xs), _]) if self.dictionaries.imports(records::GADT_VIEW) => {
-                labels(xs)
-            }
+            (records::GADT_ROW, [List(xs), _]) => labels(xs),
             ("Drv", []) => vec!["out".into()],
             ("Store", []) => vec!["path".into()],
             _ => vec![],
@@ -409,6 +413,7 @@ impl Checker {
             state: self.state.snapshot(),
             dictionaries: self.dictionaries.prelude(),
             builtin: true,
+            host_records: true,
             ..Self::default()
         }
     }
@@ -469,7 +474,13 @@ impl Checker {
         self.offset_lemmas()
             .unwrap_or_else(|e| panic!("invalid index lemma: {e:#}"));
         *self = self
-            .checked_library(&bundled(include_str!("monad.nk")).expect("monad syntax"))
+            .checked_library(&foundation(PRODUCTS, Some("#product")).expect("product syntax"))
+            .unwrap_or_else(|e| panic!("invalid checked record products: {e:#}"));
+        // Dictionary bodies use the same products as source modules, even
+        // though their declarations belong to the checked prelude.
+        let monad = bundled(include_str!("monad.nk")).expect("monad syntax");
+        *self = self
+            .checked_products(&monad)
             .unwrap_or_else(|e| panic!("invalid checked monad library: {e:#}"));
         self.builtin = false;
     }
@@ -538,15 +549,24 @@ impl Checker {
         Ok(())
     }
     fn propose_library(&self, p: &Program) -> anyhow::Result<Self> {
-        let mut lib = self.prelude_context();
-        lib.elaborate(p);
-        if !lib.report.errors.is_empty() {
-            return Err(diagnostics::Errors(lib.report.errors).into());
+        self.prelude_context().elaborated(p)
+    }
+    fn elaborated(mut self, p: &Program) -> anyhow::Result<Self> {
+        self.elaborate(p);
+        if !self.report.errors.is_empty() {
+            return Err(diagnostics::Errors(self.report.errors).into());
         }
-        Ok(lib)
+        Ok(self)
+    }
+    fn checked_products(&self, p: &Program) -> anyhow::Result<Self> {
+        let mut lib = self.prelude_context();
+        lib.host_records = false;
+        self.replay_library(lib.elaborated(p)?, p)
     }
     fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
-        let lib = self.propose_library(p)?;
+        self.replay_library(self.propose_library(p)?, p)
+    }
+    fn replay_library(&self, lib: Self, p: &Program) -> anyhow::Result<Self> {
         // Keep only the replayed environment, never elaborator state or spans.
         let checked = self.kernel().recheck_library(&lib.submission(p))?;
         let mut next = Self {
@@ -630,6 +650,7 @@ impl Checker {
     fn run(p: &Program, collect_info: bool) -> (Analysis, Option<naktam_kernel::Executable>) {
         let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
+        s.host_records = false;
         s.collect_info = collect_info;
         s.elaborate(p);
         if s.report.errors.is_empty() {
@@ -657,8 +678,6 @@ impl Checker {
                 continue;
             }
             self.dictionaries.enter(item, p);
-            self.gadt_records = self.dictionaries.imports(records::GADT_VIEW)
-                || self.dictionaries.imports("Std.Record.view");
             let before = self.report.errors.len();
             let result = self.item(item, &inputs);
             if result.is_ok() {
@@ -743,7 +762,11 @@ impl Checker {
                     && sig.is_none()
                     && matches!(e.kind, E::Lambda(Mode::Explicit, _, None, _) | E::Match(_))
                 {
-                    sig = Some(arrow(inputs.clone(), self.meta()));
+                    let domain = match inputs.named() {
+                        ("Record", [Row(fields)]) => self.product_type(fields.clone()),
+                        _ => inputs.clone(),
+                    };
+                    sig = Some(arrow(domain, self.meta()));
                 }
                 let info_start = self.deferred_info.len();
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
@@ -775,6 +798,15 @@ impl Checker {
                     // Never make an unlowered recursive body available to
                     // conversion while checking later declarations.
                     return Err(bad(format!("residual recursion in `{n}`")));
+                }
+                if n == "main"
+                    && let Some(adapter) = self.input_adapter(&v, &ty, inputs)
+                {
+                    (v, ty) = adapter;
+                    if let Some(signature) = self.signatures.get_mut(n) {
+                        *signature = ty.clone();
+                        self.global(n, ty.clone(), span.clone());
+                    }
                 }
                 if n == "main" && matches!(self.nf(&ty), Pi(..)) {
                     let mut obligations = infer::Arguments::default();
@@ -819,6 +851,17 @@ impl Checker {
         Ok(())
     }
 }
+const PRODUCTS: &str = include_str!("product.nk");
+
+/// The bundled row library shares the private product constructors used
+/// by literal elaboration. These names are not user prelude bindings.
+pub fn product_bindings() -> BTreeMap<String, String> {
+    naktam_elab::resolve::declarations(
+        &naktam_syntax::parse(PRODUCTS).expect("product syntax"),
+        Some("#product"),
+    )
+}
+
 /// Only actual globals can be re-exported by reference, not special forms.
 pub fn is_prelude_global(name: &str) -> bool {
     PRELUDE.with(|p| p.globals.contains_key(name))

@@ -101,6 +101,9 @@ pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
     if let Rec(fields) = result {
         return Ok(fields);
     }
+    if let Some(fields) = result.row_fields() {
+        return Ok(Rc::new(fields));
+    }
     if let Ctor(name, 0, fields) = result
         && name == "Exports"
         && let [Seq(entries)] = fields.as_slice()

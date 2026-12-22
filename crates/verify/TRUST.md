@@ -33,17 +33,38 @@ erasure rule, trusted signature or runtime lookup.
 
 A record pattern introduces local projections from one lambda parameter,
 not a new case rule. Record-family methods abstract their live type arguments
-so each use can specialize independently. For experimental GADT rows the
-elaborator can propose a call to a directly imported `Std.RecordGadt.view`,
-with the same dictionary search as a written call. Replay checks those
-applications and projections; neither field presence nor a field type is
-assumed on the strength of a pattern or a module name.
+so each use can specialize independently. Concrete field access uses the
+[checked product projections](src/product.nk); for abstract rows the
+elaborator can propose a call to a directly imported `Std.RecordGadt.view`
+with the same dictionary search as a written call. Neither field presence
+nor its type is a kernel assumption.
 
-Source record literals are now elaborated to checked GADT row constructors
-when the module directly imports `Std.RecordGadt` or its `Std.Record` facade.
-The old primitive record representation remains in the kernel for bundled
-host interfaces and modules not yet migrated; this is a staged transition,
-not yet the removal of that representation.
+Ordinary record syntax and the monad dictionaries use the same private
+`Row` and `Cell` declarations regardless of imports. `Fact` stores a proof
+without resizing it; `Fork` bounds the depth of wide rows. The frontend
+constructs the label index and payload in the same order. This correspondence
+is a library invariant, not a theorem about every inhabitant of `Row`:
+`Wrap` is private. The bundled row module can use the constructors, but a
+workspace file cannot introduce those bindings. Replay checks the resulting
+applications, including the freshness evidence for `merge` and `insert`.
+
+**Migration boundary.** No assumed telescope, replay rule, library-specific
+kernel recognizer or compact operation was added or removed. The existing
+`Schema`, `Record`, `#row` operations and projection rules still serve
+explicit schema programs, host adapters, mixed input shapes and internal
+recursion histories. [Machine adapters](src/machine.nk) marshal the fixed
+host representation. The evaluator and continuation runtime now recognize
+product constructors for export and [field demand](../eval/src/residual/product.rs).
+They retain label values, delay fields for selection and skip type indices.
+Those execution conventions are not part of conversion or proved in Lean.
+
+The normalization schedule changed, not the set of equations. Consecutive
+beta steps use the same capture-avoiding substitution and share one reduced
+argument spine. Inert heads do not consume unfolding fuel; reductions in
+their arguments still share the depth and step limits. See the [rule
+audit](../kernel/AUDIT.md), [exhaustion test](../kernel/src/normalize.rs)
+and [Rust/Lean projection judgments](src/kernel/crosscheck.rs). The Lean
+comparisons cover the modeled beta equations, not Rust resource bounds.
 
 The practical boundary is what can make replay accept a judgment, not the
 size of the Rust crate. A new library predicate should need a checked
@@ -986,7 +1007,7 @@ literal representations and primitive reductions below.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
-| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema and record transfer, and symbolic selection. Union and overlay are checked definitions. The language has no ordinary encoding yet for inferring arbitrary field types by label. |
+| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema and record transfer, and symbolic selection. Union and overlay are checked definitions. Retained for the schema compatibility and host interfaces; ordinary records use checked products. |
 | Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use exact record schemas checked again at replay. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
