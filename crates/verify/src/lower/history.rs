@@ -64,7 +64,7 @@ impl Recursion {
                 .map(|(k, _)| &args[*k])
                 .chain(&args[self.position + 1..])
                 .map(|x| self.replace(x, changing, ih, kind))
-                .fold(self.history.read(&h.value, path, kind), Term::app);
+                .fold(self.history.read(h, path, kind), Term::app);
         }
         t.map_children(|x| self.replace(x, changing, ih, kind))
     }
@@ -189,10 +189,14 @@ impl History {
         env: &Checker,
         root: &Column,
         ty: &Term,
+        kind: Elimination,
         plan: &mut Plan,
     ) -> Option<Term> {
         if self.is_empty() {
             return Some(ty.clone());
+        }
+        if kind == Elimination::Family {
+            return Some(arrow(c("Nat"), c("Type")));
         }
         let Local(id, _) = root.value else {
             return None;
@@ -226,12 +230,24 @@ impl History {
             }
             fields.insert(Self::label(path), arrow(c("Nat"), target));
         }
-        Some(call("Record", [Row(fields)]))
+        // Local predicate binders have left scope by lowering time. The
+        // motive already determines the sort of every delayed result.
+        Some(Checker::product_type_by(fields, |_| {
+            kind == Elimination::Induct
+        }))
     }
 
-    pub(super) fn read(&self, ih: &Term, path: &[usize], kind: Elimination) -> Term {
+    fn thunk(ih: &Column, path: &[usize]) -> Term {
+        // Use the child's specialized layout, not the parent's. Suffix
+        // closure ensures every requested slot is present.
+        Checker::product_read(ih.value.clone(), &ih.ty, &Self::label(path))
+            .expect("history suffix")
+            .0
+    }
+
+    pub(super) fn read(&self, ih: &Column, path: &[usize], kind: Elimination) -> Term {
         if self.is_empty() {
-            return ih.clone();
+            return ih.value.clone();
         }
         if kind == Elimination::Family {
             // Suffix closure guarantees that every read has a slot. The
@@ -241,21 +257,25 @@ impl History {
                 .iter()
                 .position(|p| p == path)
                 .expect("history suffix");
-            return ih.clone().app(Nat(index.into()));
+            return ih.value.clone().app(Nat(index.into()));
         }
-        Proj(Box::new(ih.clone()), Self::label(path)).app(Nat(0u8.into()))
+        Self::thunk(ih, path).app(Nat(0u8.into()))
     }
 
-    pub(super) fn pack(&self, env: &Checker, body: Term, ih: &[Term], kind: Elimination) -> Term {
-        if self.is_empty() {
-            return body;
-        }
+    pub(super) fn pack(
+        &self,
+        env: &Checker,
+        body: Term,
+        ty: &Term,
+        ih: &[Column],
+        kind: Elimination,
+    ) -> Option<Term> {
         if kind == Elimination::Family {
             // Generate only the slot order and child references. The
             // checked library defines both Nat handlers and the default.
             // Delay *both* arguments: otherwise conversion may recursively
             // force the next slot even for a read at zero.
-            return self.0.iter().rev().fold(c("#history.empty"), |rest, path| {
+            return Some(self.0.iter().rev().fold(c("#history.empty"), |rest, path| {
                 let value = match path.split_first() {
                     None => body.clone(),
                     Some((i, tail)) if *i < ih.len() => self.read(&ih[*i], tail, kind),
@@ -267,25 +287,29 @@ impl History {
                     "#history.push",
                     [Lam(env.id(), String::new(), Box::new(value)), tail],
                 )
-            });
+            }));
         }
         // A missing child means the corresponding pattern cannot match.
         // Use the current result as a total, unforced default for that slot.
         let here = Lam(env.id(), String::new(), Box::new(body));
-        Record(
-            self.0
-                .iter()
-                .map(|path| {
-                    let thunk = match path.split_first() {
-                        Some((i, tail)) if *i < ih.len() => {
-                            Proj(Box::new(ih[*i].clone()), Self::label(tail))
-                        }
-                        _ => here.clone(),
-                    };
-                    (Self::label(path), thunk)
-                })
-                .collect(),
-        )
+        let fields = self
+            .0
+            .iter()
+            .map(|path| {
+                let thunk = match path.split_first() {
+                    // Suspend the projection itself, not just its result:
+                    // normalization of the product visits every argument.
+                    Some((i, tail)) if *i < ih.len() => Lam(
+                        env.id(),
+                        String::new(),
+                        Box::new(self.read(&ih[*i], tail, kind)),
+                    ),
+                    _ => here.clone(),
+                };
+                (Self::label(path), thunk)
+            })
+            .collect();
+        Some(Checker::pack_product(ty.clone(), fields)?.0)
     }
 }
 

@@ -80,6 +80,7 @@ struct Matrix<'a> {
     env: &'a Checker,
     kind: Elimination,
     calls: &'a Recursion,
+    history: &'a Term,
     changing: &'a [(usize, Term)],
     trailing: &'a [Term],
     indices: &'a [Term],
@@ -180,13 +181,7 @@ impl Matrix<'_> {
             None
         };
         let x = env.var();
-        let history = if table {
-            arrow(c("Nat"), c("Type"))
-        } else if root {
-            self.calls.history.result(env, column, goal, self.plan)?
-        } else {
-            goal.clone()
-        };
+        let history = if root { self.history } else { goal };
         let proof_table = root && self.calls.history.erased(self.kind);
         let mut result = if proof_table {
             self.plan.probe = true;
@@ -239,7 +234,7 @@ impl Matrix<'_> {
         }
         let mut term = call(&rec, params.iter().cloned());
         if self.kind == Elimination::Family {
-            if result != history || (!table && result != c("Type")) {
+            if result != *history || (!table && result != c("Type")) {
                 return None;
             }
         } else {
@@ -317,7 +312,7 @@ impl Matrix<'_> {
                     .zip(&ih)
                     .map(|(j, value)| Column {
                         value: value.clone(),
-                        ty: specialize(&history, &fields[*j]),
+                        ty: specialize(history, &fields[*j]),
                     })
                     .collect(),
             };
@@ -339,14 +334,19 @@ impl Matrix<'_> {
                 let inner = env.subst(&body, *i, &Local(*fresh, String::new()));
                 body = Lam(*fresh, String::new(), Box::new(inner));
             }
-            if root {
-                body = self.calls.history.pack(env, body, &ih, self.kind);
+            if root && !self.calls.history.is_empty() {
+                let ty = specialize(history, &handler.node);
+                body = self
+                    .calls
+                    .history
+                    .pack(env, body, &ty, &hypotheses, self.kind)?;
+                if proof_table {
+                    body = History::introduce(env, body, ty, &hypotheses);
+                }
             }
-            body = if proof_table {
-                History::introduce(env, body, specialize(&history, &handler.node), &hypotheses)
-            } else {
-                lambdas(ih.into_iter(), body)
-            };
+            if !proof_table {
+                body = lambdas(ih.into_iter(), body);
+            }
             let binders = handler.fields.into_iter().map(|f| f.value);
             term = term.app(lambdas(binders, body));
         }
@@ -556,7 +556,11 @@ impl Checker {
             if domain.free(i) {
                 return None;
             }
-            range = Box::new(Pi(m, i, n, a, range));
+            // A history projection carries this motive under the handler's
+            // lambda for i. Its Pi must not rebind that lambda's identity.
+            let fresh = self.id();
+            let tail = self.subst(&range, i, &Local(fresh, n.clone()));
+            range = Box::new(Pi(m, fresh, n, a, Box::new(tail)));
         }
         // A polymorphic result can be too large for recD. For a uniform
         // trailing binder, return a lambda and eliminate at its small
@@ -593,8 +597,10 @@ impl Checker {
                 branch,
             })
             .collect();
+        let history = calls.history.result(self, &column, &goal, kind, plan)?;
         let mut matrix = Matrix {
             env: self,
+            history: &history,
             kind,
             calls,
             changing: &changing,
@@ -610,25 +616,36 @@ impl Checker {
             outer.extend(trailing);
         } else if !changing.is_empty() || !indices.is_empty() || !calls.history.is_empty() {
             let value = self.var();
-            let mut target = calls
-                .history
-                .erased(kind)
-                .then(|| self.subst(&range, id, &value));
+            let mut bindings = vec![];
             for index in indices {
                 let pos = prefix.iter().position(|x| x == index)?;
                 term = term.app(outer[pos].clone());
                 if let Local(i, _) = index {
-                    target = target.map(|ty| self.subst(&ty, *i, &outer[pos]));
+                    bindings.push((*i, outer[pos].clone()));
                 }
             }
             term = term.app(value.clone());
-            term = if let Some(target) = target {
-                let table = self.var();
-                let read = calls.history.read(&table, &[], kind);
-                term.app(target).app(lambdas([table].into_iter(), read))
-            } else {
-                calls.history.read(&term, &[], kind)
-            };
+            if !calls.history.is_empty() {
+                // Instantiate the handlers' motive at the caller's node
+                // and indices before projecting the final result.
+                let Local(root, _) = column.value else {
+                    return None;
+                };
+                bindings.push((root, value.clone()));
+                let ty = self.specialize(history, &bindings);
+                term = if calls.history.erased(kind) {
+                    let table = Column {
+                        value: self.var(),
+                        ty,
+                    };
+                    let read = calls.history.read(&table, &[], kind);
+                    let target = self.specialize(goal, &bindings);
+                    term.app(target)
+                        .app(lambdas([table.value].into_iter(), read))
+                } else {
+                    calls.history.read(&Column { value: term, ty }, &[], kind)
+                };
+            }
             for (j, _) in &changing {
                 term = term.app(outer[*j].clone());
             }

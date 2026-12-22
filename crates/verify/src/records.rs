@@ -162,30 +162,37 @@ impl Checker {
     // bounds constructor depth and avoids a copy of a long suffix type at
     // every position. No record-specific rule is needed for conversion.
     pub(super) fn product_type(&self, fields: Fields) -> Term {
+        Self::product_type_by(fields, |ty| self.proof_field(ty))
+    }
+
+    pub(super) fn product_type_by(fields: Fields, proof: impl Fn(&Term) -> bool) -> Term {
         let keys = List(fields.keys().cloned().map(Text).collect());
         call(
             GADT_ROW,
             [
                 keys,
-                self.product_layout(&fields.into_iter().collect::<Vec<_>>()),
+                Self::product_layout(&fields.into_iter().collect::<Vec<_>>(), &proof),
             ],
         )
     }
 
-    fn product_layout(&self, fields: &[(String, Term)]) -> Term {
+    fn product_layout(fields: &[(String, Term)], proof: &impl Fn(&Term) -> bool) -> Term {
         const BLOCK: usize = 8;
         if fields.len() > BLOCK {
             let (l, r) = fields.split_at(fields.len() / 2);
             return call(
                 "#product.Fork",
-                [self.product_layout(l), self.product_layout(r)],
+                [
+                    Self::product_layout(l, proof),
+                    Self::product_layout(r, proof),
+                ],
             );
         }
         fields
             .iter()
             .rev()
             .fold(c("#product.End"), |rest, (key, ty)| {
-                let cell = if self.proof_field(ty) {
+                let cell = if proof(ty) {
                     "#product.Fact"
                 } else {
                     "#product.Cell"
@@ -196,7 +203,7 @@ impl Checker {
 
     // Follow the actual layout rather than re-sorting it: override must
     // preserve even a noncanonical layout constructed by the library.
-    fn pack_product(ty: Term, mut fields: Fields) -> Option<Judgment> {
+    pub(super) fn pack_product(ty: Term, mut fields: Fields) -> Option<Judgment> {
         fn pack(layout: &Term, fields: &mut Fields) -> Option<Term> {
             match layout.named() {
                 ("#product.End", []) => Some(c("#product.Nil")),
@@ -385,7 +392,7 @@ impl Checker {
 
     // Project known products with ordinary, fully instantiated eliminators.
     // This also works before a polymorphic method has been specialized.
-    fn product_read(record: Term, row: &Term, k: &str) -> Option<Judgment> {
+    pub(super) fn product_read(record: Term, row: &Term, k: &str) -> Option<Judgment> {
         let (GADT_ROW, [keys, payload]) = row.named() else {
             return None;
         };

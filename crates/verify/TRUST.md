@@ -51,8 +51,8 @@ applications, including the freshness evidence for `merge` and `insert`.
 **Migration boundary.** No assumed telescope, replay rule, library-specific
 kernel recognizer or compact operation was added or removed. The existing
 `Schema`, `Record`, `#row` operations and projection rules still serve
-explicit schema programs, host adapters, mixed input shapes and internal
-recursion histories. [Machine adapters](src/machine.nk) marshal the fixed
+explicit schema programs, host adapters and mixed input shapes.
+[Machine adapters](src/machine.nk) marshal the fixed
 host representation. The evaluator and continuation runtime now recognize
 product constructors for export and [field demand](../eval/src/residual/product.rs).
 They retain label values, delay fields for selection and skip type indices.
@@ -585,8 +585,9 @@ motive. Independent index binders can occur anywhere in the prefix. Each
 hypothesis is already specialized at its child's indices, and the outer
 lambda restores the source argument order.
 
-For a deeper call, a computational motive can return a finite record of
-delayed results. The empty path means the current result. For
+For a deeper call, a computational motive can return a [GADT product](src/product.nk)
+of delayed results. Each child projection is itself delayed, so normalizing
+the product does not demand every path. The empty path means the current result. For
 `i :: tail` the handler projects `tail` from its `i`th child hypothesis;
 only recursive slots count. The elaborator closes required paths under
 suffixes. Missing children use the current thunk as a total default, never
@@ -600,7 +601,8 @@ descendant as nested `Sigma` pairs. Local projections keep the dependencies
 between indices. Nested splits abstract the affected hypotheses along with
 the fields they depend on. Replay must check each projected suffix's type.
 
-For [deep proofs](../../tests/proof-descent.nk), a record `T` of proofs is
+For [deep proofs](../../tests/proof-descent.nk), the product `T` uses `Fact`
+instead of `Cell` so each suspended proof stays in `Prop` while `T` is
 still a type. To keep the motive in `Prop`, each induction hypothesis has
 type `Hidden T`, defined as `(p : Prop) -> (T -> p) -> p`. The
 [checked history library](src/history.nk) supplies `bind` to open each

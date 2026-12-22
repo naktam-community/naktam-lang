@@ -1527,25 +1527,34 @@ len = \{ ListNil => 0; ListCons x xs => NatSucc (len xs); }";
     );
 }
 
+fn assert_product_history(body: &Term, constructor: &str) {
+    assert!(body.references_global("#product.Wrap"));
+    assert!(body.references_global(constructor));
+    assert!(!body.references_global("Record"));
+    assert!(!body.any(&|t| matches!(t, Case(..) | Record(..) | Row(..) | Proj(..))));
+}
+
 #[test]
 fn history_slots_are_ordinary_checked_projections() {
     reject(
         include_str!("../../../../tests/descent.nk"),
         |core| {
             let route = &core.defs["route"];
-            assert!(!route.any(&|x| matches!(x, Case(..))));
+            assert_product_history(route, "#product.Cons");
             fn corrupt(t: &Term) -> Term {
-                if let Proj(record, _) = t
-                    && matches!(**record, Local(..))
-                {
-                    return Proj(record.clone(), "absent".into());
+                if let ("#product.first", [_, args @ ..]) = t.named() {
+                    return args
+                        .iter()
+                        .cloned()
+                        .fold(c("#product.first").app(Text("absent".into())), Term::app);
                 }
                 t.map_children(corrupt)
             }
             let changed = corrupt(route);
+            assert_ne!(&changed, route);
             core.defs.insert("route".into(), changed);
         },
-        "missing field",
+        "expected",
     );
 }
 
@@ -1582,6 +1591,20 @@ prev = \{ S x => x; }";
     }
 }
 
+// Both fixtures have two paths. Rebuild a well-typed projection of the
+// child instead of the grandchild, including the correct product indices.
+fn read_child(t: &Term) -> Term {
+    if let ("#product.first" | "#product.proof", [Text(k), _, _, cells, args @ ..]) = t.named()
+        && k == "#result[0]"
+        && let ("#product.unpack", [keys, payload, table]) = cells.named()
+    {
+        let row = call("#product.Row", [keys.clone(), payload.clone()]);
+        let (child, _) = Checker::product_read(table.clone(), &row, "#result[]").unwrap();
+        return args.iter().cloned().fold(child, Term::app);
+    }
+    t.map_children(read_child)
+}
+
 #[test]
 fn dependent_history_rejects_the_wrong_existing_projection() {
     reject(
@@ -1589,19 +1612,11 @@ fn dependent_history_rejects_the_wrong_existing_projection() {
         |core| {
             for name in ["make", "copy", "withProof"] {
                 let body = &core.defs[name];
-                assert!(!body.any(&|x| matches!(x, Case(..))));
+                assert_product_history(body, "#product.Cons");
                 assert!(!body.references_global(name));
             }
-            fn corrupt(t: &Term) -> Term {
-                if let Proj(record, key) = t
-                    && key == "#result[0]"
-                {
-                    // A real slot, but for the child rather than the grandchild.
-                    return Proj(record.clone(), "#result[]".into());
-                }
-                t.map_children(corrupt)
-            }
-            let changed = corrupt(&core.defs["make"]);
+            let changed = read_child(&core.defs["make"]);
+            assert_ne!(changed, core.defs["make"]);
             core.defs.insert("make".into(), changed);
         },
         "expected D",
@@ -1613,21 +1628,14 @@ fn proof_history_cannot_read_the_child_instead_of_the_grandchild() {
     reject(
         include_str!("../../../../tests/proof-descent.nk"),
         |core| {
-            fn corrupt(t: &Term) -> Term {
-                if let Proj(record, key) = t
-                    && key == "#result[0]"
-                {
-                    return Proj(record.clone(), "#result[]".into());
-                }
-                t.map_children(corrupt)
-            }
             let body = &core.defs["lengthProof"];
             assert!(body.references_global("inductD"));
             for helper in ["#history.Hidden", "#history.hide", "#history.bind"] {
                 assert!(body.references_global(helper));
             }
-            assert!(!body.any(&|t| matches!(t, Case(..))));
-            let changed = corrupt(body);
+            assert_product_history(body, "#product.Prove");
+            let changed = read_child(body);
+            assert_ne!(&changed, body);
             core.defs.insert("lengthProof".into(), changed);
         },
         "expected",
