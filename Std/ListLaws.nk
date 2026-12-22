@@ -1,0 +1,99 @@
+!{ L = "Std/List.nk", B = "Std/Bool.nk", R = "Std/Reasoning.nk", N = "Std/NatLaws.nk",
+   Fn = "Std/Function.nk" }
+
+lengthMap : {a : Type} -> {b : Type} -> (f : a -> b) -> (xs : List a)
+         -> L.length (L.map f xs) === L.length xs
+lengthMap = f => \{
+  ListNil => Refl;
+  ListCons x xs => R.under NatSucc (L.length (L.map f xs)) (L.length xs) (lengthMap f xs);
+}
+
+-- Addition computes on its right operand, append on its left.
+lengthSum : {a : Type} -> (xs : List a) -> (ys : List a)
+         -> L.length (L.append xs ys) === L.length ys + L.length xs
+lengthSum = \{
+  ListNil => ys => Refl;
+  ListCons x xs => ys => R.under NatSucc (L.length (L.append xs ys))
+    (L.length ys + L.length xs) (lengthSum xs ys);
+}
+
+lengthAppend : {a : Type} -> (xs : List a) -> (ys : List a)
+            -> L.length (L.append xs ys) === L.length xs + L.length ys
+lengthAppend = xs => ys => R.via (L.length (L.append xs ys)) (L.length ys + L.length xs)
+  (L.length xs + L.length ys) (lengthSum xs ys) (N.sumCommutative (L.length ys) (L.length xs))
+
+-- Reverse onto a supplied suffix, using the same left fold as List.reverse.
+onto : {a : Type} -> List a -> List a -> List a
+onto = xs => suffix => L.foldLeft (acc => x => listCons x acc) suffix xs
+
+-- Generalizing both suffixes makes the induction step compute directly.
+twice : {a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a)
+     -> onto (onto xs ys) zs === onto ys (L.append xs zs)
+twice = \{
+  ListNil => ys => zs => Refl;
+  ListCons x xs => ys => zs => twice xs (listCons x ys) zs;
+}
+
+appendLeft : {a : Type} -> (xs : List a) -> L.append [] xs === xs
+appendLeft = xs => Refl
+
+appendRight : {a : Type} -> (xs : List a) -> L.append xs [] === xs
+appendRight = \{
+  ListNil => Refl;
+  ListCons x xs => R.under (listCons x) (L.append xs []) xs (appendRight xs);
+}
+
+appendAssociative : {a : Type} -> (xs : List a) -> (ys : List a) -> (zs : List a)
+                 -> L.append (L.append xs ys) zs === L.append xs (L.append ys zs)
+appendAssociative = \{
+  ListNil => ys => zs => Refl;
+  ListCons x xs => ys => zs => R.under (listCons x) (L.append (L.append xs ys) zs)
+    (L.append xs (L.append ys zs)) (appendAssociative xs ys zs);
+}
+
+mapId : {a : Type} -> (xs : List a) -> L.map Fn.id xs === xs
+mapId = \{
+  ListNil => Refl;
+  ListCons x xs => R.under (listCons x) (L.map Fn.id xs) xs (mapId xs);
+}
+
+mapCompose : {a : Type} -> {b : Type} -> {c : Type}
+          -> (g : b -> c) -> (h : a -> b) -> (xs : List a)
+          -> L.map (Fn.compose g h) xs === L.map g (L.map h xs)
+mapCompose = g => h => \{
+  ListNil => Refl;
+  ListCons x xs => R.under (listCons (g (h x))) (L.map (Fn.compose g h) xs)
+    (L.map g (L.map h xs)) (mapCompose g h xs);
+}
+
+reverseReverse : {a : Type} -> (xs : List a) -> L.reverse (L.reverse xs) === xs
+reverseReverse = xs => R.via (L.reverse (L.reverse xs)) (L.append xs []) xs (twice xs [] []) (appendRight xs)
+
+filterStep : {a : Type} -> (x : a) -> (xs : List a) -> (ys : List a) -> (zs : List a)
+          -> (keep : Bool) -> (xs === L.append ys zs)
+          -> B.choose keep (listCons x xs) xs === L.append (B.choose keep (listCons x ys) ys) zs
+filterStep = x => xs => ys => zs => \{
+  True => eq => R.under (listCons x) xs (L.append ys zs) eq;
+  False => eq => eq;
+}
+
+filterAppend : {a : Type} -> (p : a -> Bool) -> (xs : List a) -> (ys : List a)
+            -> L.filter p (L.append xs ys) === L.append (L.filter p xs) (L.filter p ys)
+filterAppend = p => \{
+  ListNil => ys => Refl;
+  ListCons x xs => ys => filterStep x (L.filter p (L.append xs ys)) (L.filter p xs)
+    (L.filter p ys) (p x) (filterAppend p xs ys);
+}
+
+foldAppend : {a : Type} -> {b : Type} -> (step : a -> b -> b) -> (base : b)
+          -> (xs : List a) -> (ys : List a)
+          -> foldList step base (L.append xs ys) === foldList step (foldList step base ys) xs
+foldAppend = step => base => \{
+  ListNil => ys => Refl;
+  ListCons x xs => ys => R.under (step x) (foldList step base (L.append xs ys))
+    (foldList step (foldList step base ys) xs) (foldAppend step base xs ys);
+}
+
+{ lengthMap = lengthMap, lengthAppend = lengthAppend, reverseReverse = reverseReverse,
+  appendLeft = appendLeft, appendRight = appendRight, appendAssociative = appendAssociative,
+  mapId = mapId, mapCompose = mapCompose, filterAppend = filterAppend, foldAppend = foldAppend }

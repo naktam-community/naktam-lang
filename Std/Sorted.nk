@@ -1,0 +1,89 @@
+!{ L = "Std/Logic.nk", R = "Std/Relation.nk", D = "Std/Decidable.nk" }
+
+-- A comparison returns a proof of the branch it chose. Ties may go either way.
+Choice : Prop -> Prop -> Type
+Choice ::= p => q => { Before : p -> Choice p q; After : q -> Choice p q; }
+
+Compare : {a : Type} -> (a -> a -> Prop) -> Type
+Compare = le => (x : a) -> (y : a) -> Choice (le x y) (le y x)
+
+-- If x - y is nonzero then y - x is zero. Only the proof recurses;
+-- the executable comparison inspects the truncated difference once.
+reverseLe : (x : Nat) -> (y : Nat) -> D.Not (x - y === 0) -> y - x === 0
+reverseLe = \{
+  NatZero => y => no => no Refl (y - 0 === 0);
+  NatSucc x => \{
+    NatZero => no => Refl;
+    NatSucc y => no => reverseLe x y no;
+  };
+}
+
+compareNat : Compare R.natLe
+compareNat = x => y => (\{
+  D.Yes eq => Before eq;
+  D.No no => After (reverseLe x y no);
+}) (D.zero (x - y))
+
+-- Adjacent elements must be related; no fictitious minimum for [].
+BeforeHead : {a : Type} -> (a -> a -> Prop) -> a -> List a -> Prop
+BeforeHead = le => x => \{ ListNil => 0 === 0; ListCons y ys => le x y; }
+
+Sorted : {a : Type} -> (a -> a -> Prop) -> List a -> Prop
+Sorted = le => \{
+  ListNil => 0 === 0;
+  ListCons x xs => L.And (BeforeHead le x xs) (Sorted le xs);
+}
+
+cons : {a : Type} -> (le : a -> a -> Prop) -> (x : a) -> (xs : List a)
+    -> BeforeHead le x xs -> Sorted le xs -> Sorted le (listCons x xs)
+cons = le => x => xs => h => s => p => k => k h s
+
+head : {a : Type} -> (le : a -> a -> Prop) -> (x : a) -> (xs : List a)
+    -> Sorted le (listCons x xs) -> BeforeHead le x xs
+head = le => x => xs => h => h (BeforeHead le x xs) (first => rest => first)
+
+tail : {a : Type} -> (le : a -> a -> Prop) -> (x : a) -> (xs : List a)
+    -> Sorted le (listCons x xs) -> Sorted le xs
+tail = le => x => xs => h => h (Sorted le xs) (first => rest => rest)
+
+-- With transitivity the local certificate implies that every earlier
+-- element is related to every later one, not only to its successor.
+LowerBound : {a : Type} -> (a -> a -> Prop) -> a -> List a -> Prop
+LowerBound = le => z => \{
+  ListNil => 0 === 0;
+  ListCons x xs => L.And (le z x) (LowerBound le z xs);
+}
+
+Pairwise : {a : Type} -> (a -> a -> Prop) -> List a -> Prop
+Pairwise = le => \{
+  ListNil => 0 === 0;
+  ListCons x xs => L.And (LowerBound le x xs) (Pairwise le xs);
+}
+
+advance : {a : Type} -> (le : a -> a -> Prop) -> R.Transitive le -> (z : a) -> (x : a)
+       -> (xs : List a) -> le z x -> BeforeHead le x xs -> BeforeHead le z xs
+advance = le => chain => z => x => \{
+  ListNil => zx => h => Refl;
+  ListCons y ys => zx => xy => chain z x y zx xy;
+}
+
+lower : {a : Type} -> (le : a -> a -> Prop) -> R.Transitive le -> (z : a)
+     -> (xs : List a) -> BeforeHead le z xs -> Sorted le xs -> LowerBound le z xs
+lower = le => chain => z => \{
+  ListNil => h => s => Refl;
+  ListCons x xs => zx => s => p => k => k zx
+    (lower le chain z xs (advance le chain z x xs zx (head le x xs s)) (tail le x xs s));
+}
+
+pairwise : {a : Type} -> (le : a -> a -> Prop) -> R.Transitive le -> (xs : List a)
+        -> Sorted le xs -> Pairwise le xs
+pairwise = le => chain => \{
+  ListNil => s => Refl;
+  ListCons x xs => s => p => k => k
+    (lower le chain x xs (head le x xs s) (tail le x xs s))
+    (pairwise le chain xs (tail le x xs s));
+}
+
+{ Choice = Choice, Before = Before, After = After, Compare = Compare, compareNat = compareNat,
+  BeforeHead = BeforeHead, Sorted = Sorted, LowerBound = LowerBound, Pairwise = Pairwise,
+  pairwise = pairwise, cons = cons, head = head, tail = tail }

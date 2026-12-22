@@ -208,7 +208,7 @@ all 16 tables through the shared list dispatcher against `Lists.scan`,
 including a mismatch before or after a stuck element. Actual evaluator
 results for empty, mismatched and equal lists are compared to `Lists.guarded`.
 `Lists.textEq_correct` proves mutual prefix testing characterizes equality
-of character lists. Plain text fixtures compare nested `List (Option Text)`
+of character lists. Plain text fixtures compare nested `List (Maybe Text)`
 execution and direct conversion, including proper prefixes and distinct
 Unicode sequences. They do not model contextual store references.
 The exporter runs each comparison with and without the shortcut on prefixes

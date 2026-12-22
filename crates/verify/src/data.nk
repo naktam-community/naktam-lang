@@ -2,4 +2,4 @@
 Nat ::= { NatZero : Nat; NatSucc : Nat -> Nat; }
 List ::= a => { ListNil : List a; ListCons : a -> List a -> List a; }
 Bool ::= { True : Bool; False : Bool; }
-Option ::= a => { None : Option a; Some : a -> Option a; }
+Maybe ::= a => { Nothing : Maybe a; Just : a -> Maybe a; }

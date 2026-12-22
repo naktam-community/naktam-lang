@@ -1,0 +1,17 @@
+Bifunctor : (Type -> Type -> Type) -> Type -> Type -> Type -> Type -> Type
+Bifunctor = t => a => b => c => d => { bimap : (a -> c) -> (b -> d) -> t a b -> t c d }
+
+bimap : (t : Type -> Type -> Type) -> ?{impl : Bifunctor t}
+     -> {a : Type} -> {b : Type} -> {c : Type} -> {d : Type}
+     -> (a -> c) -> (b -> d) -> t a b -> t c d
+bimap = t => f => g => x => impl.bimap f g x
+
+first : (t : Type -> Type -> Type) -> ?{Bifunctor t} -> {a : Type} -> {b : Type} -> {c : Type}
+     -> (a -> c) -> t a b -> t c b
+first = t => f => x => bimap t f (y => y) x
+
+second : (t : Type -> Type -> Type) -> ?{Bifunctor t} -> {a : Type} -> {b : Type} -> {c : Type}
+      -> (b -> c) -> t a b -> t a c
+second = t => g => x => bimap t (y => y) g x
+
+{ Bifunctor = Bifunctor, bimap = bimap, first = first, second = second }

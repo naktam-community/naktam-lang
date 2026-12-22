@@ -2,7 +2,7 @@
 -- actual environment schema, not to a list of keys supplied by the caller.
 node : {s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
      -> (name : Text) -> (system : Text) -> (builder : Text)
-     -> List Text -> Record s -> Option Text -> List Text -> Drv
+     -> List Text -> Record s -> Maybe Text -> List Text -> Drv
 render : Store -> Text
 -- One private handler for checked workspace callbacks.
 workspace : Text -> Text -> List Text -> Text -> Text

@@ -7,8 +7,8 @@ Bytes ::= { Packed : List Nat -> Bytes; }
 toOctets : Bytes -> List Nat
 toOctets = \{ Packed xs => xs; }
 
-fromOctets : List Nat -> Option Bytes
-fromOctets = xs => (\{ True => Some (Packed xs); False => None; }) (L.all (x => (x - 255) == 0) xs)
+fromOctets : List Nat -> Maybe Bytes
+fromOctets = xs => (\{ True => Just (Packed xs); False => Nothing; }) (L.all (x => (x - 255) == 0) xs)
 
 length : Bytes -> Nat
 length = x => L.length (toOctets x)
@@ -31,7 +31,7 @@ slice = offset => count => bytes => {
 encode : Text -> Bytes
 encode = s => Packed (utf8Bytes s)
 
-decode : Bytes -> Option Text
+decode : Bytes -> Maybe Text
 decode = x => decodeUtf8 (toOctets x)
 
 read : Store -> Build Bytes

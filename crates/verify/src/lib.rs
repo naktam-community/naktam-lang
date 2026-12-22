@@ -498,7 +498,7 @@ impl Checker {
             ("Nat", [ZERO, SUCC]),
             ("List", [NIL, CONS]),
             ("Bool", ["True", "False"]),
-            ("Option", ["None", "Some"]),
+            ("Maybe", ["Nothing", "Just"]),
         ] {
             anyhow::ensure!(
                 self.families.get(family).is_some_and(|cs| cs == &ctors),
@@ -507,7 +507,7 @@ impl Checker {
         }
         self.check_layouts(
             &naktam_syntax::parse(include_str!("literal-layouts.nk"))?,
-            &[ZERO, SUCC, NIL, CONS, "True", "False", "None", "Some"],
+            &[ZERO, SUCC, NIL, CONS, "True", "False", "Nothing", "Just"],
         )
     }
 

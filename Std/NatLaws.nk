@@ -1,0 +1,83 @@
+!{ A = "Std/Algebra.nk" }
+
+-- Addition and multiplication compute on the right. Move the successor
+-- through the left operand before using the induction hypothesis.
+zeroAdd : (x : Nat) -> 0 + x === x
+zeroAdd = x => evidence
+
+succAdd : (x : Nat) -> (y : Nat) -> NatSucc x + y === NatSucc (x + y)
+succAdd = x => \{
+  NatZero => Refl;
+  NatSucc n => cong NatSucc (succAdd x n);
+}
+
+addComm : (x : Nat) -> (y : Nat) -> x + y === y + x
+addComm = x => \{
+  NatZero => sym (zeroAdd x);
+  NatSucc n => trans (cong NatSucc (addComm x n)) (sym (succAdd n x));
+}
+
+addAssoc : (x : Nat) -> (y : Nat) -> (z : Nat) -> x + y + z === x + (y + z)
+addAssoc = x => y => \{
+  NatZero => Refl;
+  NatSucc n => cong NatSucc (addAssoc x y n);
+}
+
+addSwap : (x : Nat) -> (y : Nat) -> (z : Nat) -> x + y + z === x + z + y
+addSwap = x => y => z => trans (addAssoc x y z)
+  (trans (cong (w => x + w) (addComm y z)) (sym (addAssoc x z y)))
+
+zeroMul : (x : Nat) -> 0 * x === 0
+zeroMul = x => evidence
+
+oneMul : (x : Nat) -> 1 * x === x
+oneMul = x => evidence
+
+succMul : (x : Nat) -> (y : Nat) -> NatSucc x * y === x * y + y
+succMul = x => \{
+  NatZero => Refl;
+  NatSucc n => cong NatSucc (trans (cong (w => w + x) (succMul x n)) (addSwap (x * n) n x));
+}
+
+mulComm : (x : Nat) -> (y : Nat) -> x * y === y * x
+mulComm = x => \{
+  NatZero => sym (zeroMul x);
+  NatSucc n => trans (cong (w => w + x) (mulComm x n)) (sym (succMul n x));
+}
+
+mulAdd : (x : Nat) -> (y : Nat) -> (z : Nat) -> x * (y + z) === x * y + x * z
+mulAdd = x => y => \{
+  NatZero => Refl;
+  NatSucc n => trans (cong (w => w + x) (mulAdd x y n)) (addAssoc (x * y) (x * n) x);
+}
+
+mulAssoc : (x : Nat) -> (y : Nat) -> (z : Nat) -> x * y * z === x * (y * z)
+mulAssoc = x => y => \{
+  NatZero => Refl;
+  NatSucc n => trans (cong (w => w + x * y) (mulAssoc x y n)) (sym (mulAdd x (y * n) y));
+}
+
+-- Check that the operations and units in the exported dictionaries agree
+-- with those in the proofs. No law is assumed for an arbitrary Monoid.
+sumLeft : A.LeftIdentity A.sum.combine A.sum.empty
+sumLeft = zeroAdd
+sumRight : A.RightIdentity A.sum.combine A.sum.empty
+sumRight = A.rightFromLeft A.sum.combine A.sum.empty addComm sumLeft
+sumAssociative : A.Associative A.sum.combine
+sumAssociative = addAssoc
+sumCommutative : A.Commutative A.sum.combine
+sumCommutative = addComm
+
+productLeft : A.LeftIdentity A.product.combine A.product.empty
+productLeft = oneMul
+productRight : A.RightIdentity A.product.combine A.product.empty
+productRight = A.rightFromLeft A.product.combine A.product.empty mulComm productLeft
+productAssociative : A.Associative A.product.combine
+productAssociative = mulAssoc
+productCommutative : A.Commutative A.product.combine
+productCommutative = mulComm
+
+{ sumLeft = sumLeft, sumRight = sumRight, sumAssociative = sumAssociative,
+  sumCommutative = sumCommutative, productLeft = productLeft, productRight = productRight,
+  productAssociative = productAssociative, productCommutative = productCommutative,
+  succAdd = succAdd, mulAdd = mulAdd, zeroMul = zeroMul }

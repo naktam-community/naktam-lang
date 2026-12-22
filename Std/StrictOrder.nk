@@ -1,0 +1,42 @@
+!{ R = "Std/Relation.nk", D = "Std/Decidable.nk", W = "Std/WellFounded.nk" }
+
+-- A three-way comparison with strict branches, unlike Sorted.Choice.
+Comparison : Nat -> Nat -> Type
+Comparison ::= x => y => {
+  Less : W.Smaller x y -> Comparison x y;
+  Equal : (x === y) -> Comparison x y;
+  Greater : W.Smaller y x -> Comparison x y;
+}
+
+reverse : (x : Nat) -> (y : Nat) -> D.Not (R.natLe x y) -> W.Smaller y x
+reverse = \{
+  NatZero => y => no => no Refl (W.Smaller y 0);
+  NatSucc x => \{
+    NatZero => no => Refl;
+    NatSucc y => no => reverse x y no;
+  };
+}
+
+compare : (x : Nat) -> (y : Nat) -> Comparison x y
+compare = x => y => (\{
+  D.No no => Greater (reverse x y no);
+  D.Yes xy => (\{
+    D.No no => Less (reverse y x no);
+    D.Yes yx => Equal (R.leAntisym x y xy yx);
+  }) (D.zero (y - x));
+}) (D.zero (x - y))
+
+next : (x : Nat) -> R.natLe x (NatSucc x)
+next = \{ NatZero => Refl; NatSucc x => next x; }
+
+weaken : (x : Nat) -> (y : Nat) -> W.Smaller x y -> R.natLe x y
+weaken = x => y => R.leTrans x (NatSucc x) y (next x)
+
+chain : R.Transitive W.Smaller
+chain = x => y => z => xy => yz => R.leTrans (NatSucc x) y z xy (weaken y z yz)
+
+irrefl : (x : Nat) -> D.Not (W.Smaller x x)
+irrefl = \{ NatZero => D.succNotZero 0; NatSucc x => irrefl x; }
+
+{ Comparison = Comparison, Less = Less, Equal = Equal, Greater = Greater,
+  compare = compare, Smaller = W.Smaller, weaken = weaken, chain = chain, irrefl = irrefl }

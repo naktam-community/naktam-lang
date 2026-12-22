@@ -33,9 +33,9 @@ fn positive() {
     for (src, want) in [
         (include_str!("../../../tests/indexed.nk"), "2"),
         (include_str!("../../../tests/schemas.nk"), "\"test\""),
-        (include_str!("../../../tests/option.nk"), "4"),
+        (include_str!("../../../tests/maybe.nk"), "4"),
         (
-            r"main = \{ None => 0; Some x => { doubled = x * 2; doubled + 1 }; } (Some 8)",
+            r"main = \{ Nothing => 0; Just x => { doubled = x * 2; doubled + 1 }; } (Just 8)",
             "17",
         ),
         ("main = { x = 2; x = x * 3; x; }", "6"),
@@ -103,7 +103,7 @@ main = pkgs => 5"#;
 }
 #[test]
 fn dynamic_package_lookup() {
-    let s = r#"main = p => \{ None => 0; Some d => 1; } p["bash"]"#;
+    let s = r#"main = p => \{ Nothing => 0; Just d => 1; } p["bash"]"#;
     for (keys, want) in [(vec![], "0"), (vec!["bash".into()], "1")] {
         let v = naktam_verify::verify(naktam_db::compile(s.into(), keys).unwrap()).unwrap();
         assert_eq!(naktam_eval::evaluate(&v).unwrap(), want)

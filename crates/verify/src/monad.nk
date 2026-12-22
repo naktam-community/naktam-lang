@@ -8,10 +8,10 @@ Monad = m => a => b => {
 buildMonad : Monad Build
 buildMonad = a => b => { pure = pure, bind = bind }
 
-optionMonad : Monad Option
-optionMonad = a => b => {
-  pure = Some,
-  bind = value => k => (\{ None => None; Some x => k x; }) value,
+maybeMonad : Monad Maybe
+maybeMonad = a => b => {
+  pure = Just,
+  bind = value => k => (\{ Nothing => Nothing; Just x => k x; }) value,
 }
 
 monadPure : {m : Type -> Type} -> ?{d : Monad m} -> {a : Type} -> a -> m a

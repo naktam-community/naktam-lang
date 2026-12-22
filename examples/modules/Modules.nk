@@ -9,8 +9,8 @@ finish : Lines -> Lines
 finish = s => (\{
   ListNil => override s { valid = False };
   ListCons _ _ => (\{
-    Some name => { line = [], names = listCons name s.names, valid = Bool.and (P.moduleName name) s.valid };
-    None => { line = [], names = s.names, valid = False };
+    Just name => { line = [], names = listCons name s.names, valid = Bool.and (P.moduleName name) s.valid };
+    Nothing => { line = [], names = s.names, valid = False };
   }) (decodeUtf8 s.line);
 }) s.line
 

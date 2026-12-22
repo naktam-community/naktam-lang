@@ -108,8 +108,8 @@ launcher = """
   genericBuild
 """
 
-checkArgs : Option (Process.Command Path.Output) -> List Text
-checkArgs = \{ None => []; Some cmd => options "check" (Process.argv cmd); }
+checkArgs : Maybe (Process.Command Path.Output) -> List Text
+checkArgs = \{ Nothing => []; Just cmd => options "check" (Process.argv cmd); }
 
 prepare = (shell : Path.Path Path.Store Path.Executable) => backend => check => edits => {
   f = flags backend;

@@ -28,7 +28,7 @@ sequence = M.sequence
 -- Raw files have explicit interfaces. Typed data additionally validates
 -- its version, schema, framing and payload on every load, including imports.
 storeBytes : Build (List Nat) -> Build (Ref (List Nat))
-storeBytes = m => bind (persistBytes m) (s => pure (DataRef s Some))
+storeBytes = m => bind (persistBytes m) (s => pure (DataRef s Just))
 
 reference : {a : Type} -> C.Codec a -> Store -> Ref a
 reference = codec => source => DataRef source (C.decode codec)

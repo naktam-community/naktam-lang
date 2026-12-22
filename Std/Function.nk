@@ -1,0 +1,13 @@
+id : {a : Type} -> a -> a
+id = x => x
+
+const : {a : Type} -> {b : Type} -> a -> b -> a
+const = x => _ => x
+
+compose : {a : Type} -> {b : Type} -> {c : Type} -> (b -> c) -> (a -> b) -> a -> c
+compose = g => f => x => g (f x)
+
+flip : {a : Type} -> {b : Type} -> {c : Type} -> (a -> b -> c) -> b -> a -> c
+flip = f => y => x => f x y
+
+{ id = id, const = const, compose = compose, flip = flip }

@@ -3,8 +3,8 @@
 length : {a : Type} -> List a -> Nat
 length = xs => foldList (x => n => n + 1) 0 xs
 
-head : {a : Type} -> List a -> Option a
-head = \{ ListNil => None; ListCons x _ => Some x; }
+head : {a : Type} -> List a -> Maybe a
+head = \{ ListNil => Nothing; ListCons x _ => Just x; }
 
 map : {a : Type} -> {b : Type} -> (a -> b) -> List a -> List b
 map = f => xs => foldList (x => rest => listCons (f x) rest) [] xs

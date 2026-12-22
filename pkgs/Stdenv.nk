@@ -3,7 +3,7 @@
   Export = "CMakeExport.nk", A = "Std/Operation.nk", Runtime = "Runtime.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
   B = "Std/Build.nk", P = "Phases.nk", L = "Std/List.nk",
-  File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", O = "Std/Option.nk",
+  File = "Std/File.nk", Path = "Std/Path.nk", Process = "Std/Process.nk", M = "Std/Maybe.nk",
 }
 
 Role ::= { Program : Role; Library : Role; }
@@ -70,11 +70,11 @@ Checks ::= {
   TestVersion : Path.Path Path.Output Path.Executable -> Checks Program;
 }
 
-checks : {role : Role} -> Checks role -> { test : Bool, version : Option (Process.Command Path.Output) }
+checks : {role : Role} -> Checks role -> { test : Bool, version : Maybe (Process.Command Path.Output) }
 checks = \{
-  Skip => { test = False, version = None };
-  Test => { test = True, version = None };
-  TestVersion exe => { test = True, version = Some (Process.command exe ["--version"]) };
+  Skip => { test = False, version = Nothing };
+  Test => { test = True, version = Nothing };
+  TestVersion exe => { test = True, version = Just (Process.command exe ["--version"]) };
 }
 
 Plan : Role -> Text -> Type
@@ -202,11 +202,11 @@ interface = stem => headers => Exports
 
 Extras : Type
 Extras = {
-  generate : List A.Operation, propagates : List LibraryInput, includeSubdir : Option Text,
+  generate : List A.Operation, propagates : List LibraryInput, includeSubdir : Maybe Text,
   companions : Lib.Layout -> List Native.Companion, tests : List Native.Check,
 }
 noExtras : Extras
-noExtras = { generate = [], propagates = [], includeSubdir = None, companions = names => [], tests = [] }
+noExtras = { generate = [], propagates = [], includeSubdir = Nothing, companions = names => [], tests = [] }
 
 LibraryPlan : Text -> Text -> List Text -> Lib.Linkage -> Type
 LibraryPlan = name => stem => headers => kind => {
@@ -255,7 +255,7 @@ librarySteps = engine => spec => {
   installHeader = file => {
     src = Path.file spec.headerRoot file;
     dest = Path.file include file;
-    (\{ None => [A.Install src dest]; Some sub => {
+    (\{ Nothing => [A.Install src dest]; Just sub => {
       nested = Path.file (Path.dir include sub) file;
       [A.Install src nested, A.Symlink nested dest]
     }; }) extra.includeSubdir
@@ -263,8 +263,8 @@ librarySteps = engine => spec => {
   propagated = P.words (L.map libPath extra.propagates);
   support = Path.dir Path.output "nix-support";
   metadata = (\{
-    None => [];
-    Some _ => [A.Write (Path.file support "propagated-build-inputs") propagated];
+    Nothing => [];
+    Just _ => [A.Write (Path.file support "propagated-build-inputs") propagated];
   }) (L.head extra.propagates);
   edits = L.append (spec.configure v) (L.map Export.configure spec.exports);
   resources = L.append spec.files (L.concat (L.map (Export.files v names) spec.exports));
@@ -291,7 +291,7 @@ build = tools => spec => {
   base = override inputs { nativeBuildInputs = "${phases.tool} ${inputs.nativeBuildInputs}" };
   env = merge base {
     pname = name,
-    doCheck = P.bit tests.test, doInstallCheck = P.bit (O.isSome tests.version),
+    doCheck = P.bit tests.test, doInstallCheck = P.bit (M.isJust tests.version),
     dontConfigure = phases.dontConfigure, cmakeDir = phases.cmakeDir,
     buildInputs = P.words (L.map libPath spec.links),
     propagatedBuildInputs = P.words (L.map libPath spec.propagates),

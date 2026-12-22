@@ -1,0 +1,27 @@
+Fin : Nat -> Type
+Fin ::= {
+  FZ : {n : Nat} -> Fin (n + 1);
+  FS : {n : Nat} -> Fin n -> Fin (n + 1);
+}
+
+toNat : {n : Nat} -> Fin n -> Nat
+toNat = \{ FZ => 0; FS i => NatSucc (toNat i); }
+
+-- Extend the bound without changing the position.
+weaken : {n : Nat} -> Fin n -> Fin (n + 1)
+weaken = \{ FZ => FZ; FS i => FS (weaken i); }
+
+weakenValue : {n : Nat} -> (i : Fin n) -> toNat (weaken i) === toNat i
+weakenValue = \{ FZ => Refl; FS i => cong NatSucc (weakenValue i); }
+
+fromNat : (bound : Nat) -> Nat -> Maybe (Fin bound)
+fromNat = \{
+  NatZero => x => Nothing;
+  NatSucc n => \{
+    NatZero => Just FZ;
+    NatSucc k => (\{ Nothing => Nothing; Just i => Just (FS i); }) (fromNat n k);
+  };
+}
+
+{ Fin = Fin, FZ = FZ, FS = FS, toNat = toNat, fromNat = fromNat,
+  weaken = weaken, weakenValue = weakenValue }

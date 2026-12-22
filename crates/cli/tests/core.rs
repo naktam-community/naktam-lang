@@ -23,13 +23,13 @@ fn prelude_definitions_compute_in_conversion_and_at_runtime() {
 same : (x : Nat) -> (n : Nat) -> ?{n > 0} -> divide x n === (x / n)
 same = x => n => Refl
 quotient = divide 21
-get : Option Nat -> Nat
-get = foldOption 0 (x => x)
-p : get (Some (quotient 3)) === foldBool 8 7 False
+get : Maybe Nat -> Nat
+get = foldMaybe 0 (x => x)
+p : get (Just (quotient 3)) === foldBool 8 7 False
 p = Refl
 q : (b : Bool) -> b === b
 q = inductBool (b => b === b) Refl Refl
-main = [get None, get (Some (quotient 3)), recBool (b => Nat) 8 7 True]
+main = [get Nothing, get (Just (quotient 3)), recBool (b => Nat) 8 7 True]
 "#;
     let v = checked(src).unwrap();
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[0, 7, 8]");
@@ -38,7 +38,7 @@ main = [get None, get (Some (quotient 3)), recBool (b => Nat) 8 7 True]
     assert!(!v.definitions().contains_key("sym"));
     assert!(!v.types.contains_key("divide"));
     assert!(checked("quotient = divide 21\nmain = quotient 0").is_err());
-    assert!(checked("Option ::= a => { None : Option a; Some : Nat -> Option a; }").is_err());
+    assert!(checked("Maybe ::= a => { Nothing : Maybe a; Just : Nat -> Maybe a; }").is_err());
     assert!(checked("Bool ::= { True : Bool; False : Bool; Other : Bool; }").is_err());
 }
 
@@ -153,7 +153,7 @@ fn packages_are_known_maps_with_checked_keys_and_values() {
 replace : Packages ["cc"] -> KnownMap Drv ["cc"]
 replace = p => override p { cc = p.cc }
 main : KnownMap Drv ["cc"] -> Nat
-main = p => foldOption 0 (d => 1) ((replace p)["cc"])
+main = p => foldMaybe 0 (d => 1) ((replace p)["cc"])
 "#;
     let run = |s: &str| verify(naktam_db::compile(s.into(), vec!["cc".into()])?);
     assert_eq!(naktam_eval::evaluate(&run(src).unwrap()).unwrap(), "1");
@@ -205,7 +205,7 @@ fn map_interfaces_preserve_typed_indices_without_running_them() {
 keys = \{ NatZero => ["a"]; NatSucc n => ["b"]; }
 Tools : Nat -> Type
 Tools = n => Packages (keys (n / 2))
-read : (n : Nat) -> Tools n -> Option Drv
+read : (n : Nat) -> Tools n -> Maybe Drv
 read = n => p => p["x"]
 update : (n : Nat) -> ?{Member "a" (keys (n / 2))} -> Tools n -> Tools n
 update = n => p => override p { a = p.a }
@@ -230,15 +230,15 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
         assert!(v.definitions()[adapter].references_global("#map.probe"));
     }
     assert!(v.definitions()["#map.get"].references_global("#map.foldVoid"));
-    assert!(v.definitions()["#map.lookup"].references_global("Some"));
-    assert!(v.definitions()["#map.lookup"].references_global("None"));
+    assert!(v.definitions()["#map.lookup"].references_global("Just"));
+    assert!(v.definitions()["#map.lookup"].references_global("Nothing"));
     assert!(v.definitions()["read"].references_global("#map.probe"));
     assert!(v.definitions()["update"].references_global("#map.probe"));
     assert_eq!(
         v.host_layouts()["#map.replace"],
         [false, false, false, false, false, true, true]
     );
-    assert!(v.definitions()["read"].references_global("Some"));
+    assert!(v.definitions()["read"].references_global("Just"));
     assert!(v.definitions()["update"].references_global("#map.replace"));
     assert!(v.definitions()["update"].references_global("#map.foldVoid"));
 }
@@ -255,7 +255,7 @@ fn formal_map_reads_and_replacements() {
         let src = format!(
             r#"main = p => {{
   m = override p {{ {bindings} }};
-  read = (k : Text) => \{{ Some v => v; None => m.c; }} m[k];
+  read = (k : Text) => \{{ Just v => v; Nothing => m.c; }} m[k];
   {{ a = read "a", b = read "b", c = read "c", absent = read "absent", static = m.a }}
 }}"#
         );
@@ -290,7 +290,7 @@ key = d => "a"
 main : Packages (manifest (make "index")) -> { default : Drv }
 main = p => {
   updated = override p { a = p.b };
-  { default = \{ Some value => value; None => p.a; } updated[key (make "key")] }
+  { default = \{ Just value => value; Nothing => p.a; } updated[key (make "key")] }
 }"#;
     for (key, want) in [("a", "b"), ("missing", "a")] {
         let src = src.replace(r#"d => "a""#, &format!("d => \"{key}\""));
@@ -468,7 +468,7 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
     for rhs in [
         r"f = \{ Leaf x => x; Node (Leaf n) _ => n; }",
         r"f = \{ Leaf x => x; Node x x => 0; }",
-        r"f = \{ Leaf x => x; Node (Some n) _ => 0; _ => 1; }",
+        r"f = \{ Leaf x => x; Node (Just n) _ => 0; _ => 1; }",
     ] {
         assert!(checked(&format!("{prefix}{rhs}")).is_err(), "{rhs}");
     }
@@ -483,7 +483,7 @@ fn reject_bad_induction_coverage_and_escaping_locals() {
         "x : 1 === 2\nx = ?",
         "main = { x = ?; 1 }",
         "main = []",
-        "main = None",
+        "main = Nothing",
         "main = [Nat]",
         "main = { field = Type }",
         "main = (x => 1) evidence",
@@ -524,11 +524,11 @@ fn recursion_requires_a_signature_and_structural_decrease() {
 fn shadowed_names_do_not_trigger_recursion() {
     let src = r"id : {id : Type} -> id -> id
 id = (x : id) => x
-get : Option Nat -> Nat
-get = \{ None => 0; Some get => get; }
+get : Maybe Nat -> Nat
+get = \{ Nothing => 0; Just get => get; }
 f = f => f
 n = { local : {n : Type} -> n -> n = (x : n) => x; n : Nat = local 2; n }
-main = id (get (Some (f n)))";
+main = id (get (Just (f n)))";
     assert_eq!(eval(src), "2");
 }
 #[test]
@@ -691,7 +691,7 @@ fn formal_text_comparison() {
 right = "{y}"
 test : (left == right) === {want}
 test = Refl
-main = [Some left, None] == [Some right, None]"#
+main = [Just left, Nothing] == [Just right, Nothing]"#
         );
         let value = eval(&src);
         assert_eq!(value, want);

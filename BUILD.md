@@ -74,8 +74,8 @@ for how the checker selects `bind`.
 
 [Std.Bytes](Std/Bytes.nk) has an ordinary `Bytes` type with `empty`, `length`,
 `append`, `slice offset count` (zero based, clipped), `encodeUtf8`, and
-`toOctets`. `fromOctets` returns `None` for values outside 0–255 and
-`decodeUtf8` returns `None` for malformed UTF-8. Use `F.readBytes` for a
+`toOctets`. `fromOctets` returns `Nothing` for values outside 0–255 and
+`decodeUtf8` returns `Nothing` for malformed UTF-8. Use `F.readBytes` for a
 `Build X.Bytes`, `X.persist` for raw bytes or `B.storeWith Codec.binary` for
 framed data. The existing `readBytes`, `B.storeBytes` and `Codec.bytes`
 list interfaces are still available. Neither encoding nor decoding plain
@@ -214,7 +214,7 @@ by the schema tag **within the first frame**, then the payload. Tags are
 The standard readers reject wrong versions or schemas, bad framing,
 trailing data, invalid UTF-8 and noncanonical naturals. Writes reject
 non-octets; `utf8Bytes` rejects contextual text. User codecs supply a tag,
-encoder and `Option` decoder. Their round-trip laws are the author's
+encoder and `Maybe` decoder. Their round-trip laws are the author's
 responsibility. File contents cannot create `Store` or `Drv` identities.
 
 Try the [raw text example](examples/persist.nk) or [typed chain](tests/build/typed.nk):

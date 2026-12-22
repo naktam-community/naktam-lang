@@ -41,23 +41,23 @@ publish = name => src => {
 -- A test script is source data, never a shell command string. Run it only
 -- after the link succeeds and before publishing anything to the output.
 Check ::= {
-  SuiteScript : P.Path P.Work P.File -> List Text -> List A.Binding -> Option Text -> Check;
+  SuiteScript : P.Path P.Work P.File -> List Text -> List A.Binding -> Maybe Text -> Check;
   Version : P.Path P.Work P.Executable -> Check;
 }
 
 check : (helpers : List Text) -> ?{Requires (listCons "bash" helpers) Runtime.checkTools}
       -> P.Path P.Work P.File -> List Text -> Check
-check = helpers => script => args => SuiteScript script args [] None
+check = helpers => script => args => SuiteScript script args [] Nothing
 
 -- Append a directory only for this suite. In particular the newly built sed
 -- is not available to compilers or to any other package's checks.
 checkUsing : {root : P.Root} -> P.Path root P.Directory
            -> (helpers : List Text) -> ?{Requires (listCons "bash" helpers) Runtime.checkTools}
            -> P.Path P.Work P.File -> List Text -> Check
-checkUsing = dir => helpers => script => args => SuiteScript script args [] (Some (P.resolve (B.destination P.output) dir))
+checkUsing = dir => helpers => script => args => SuiteScript script args [] (Just (P.resolve (B.destination P.output) dir))
 
 sourceTest : ?{Member "bash" Runtime.checkTools} -> P.Path P.Work P.File -> Check
-sourceTest = script => SuiteScript script [] [A.Set "srcdir" (P.render P.work)] None
+sourceTest = script => SuiteScript script [] [A.Set "srcdir" (P.render P.work)] Nothing
 
 runCheck : {tools : List Text} -> Runtime.Runtime host tools -> Check -> A.Operation
 runCheck = engine => \{
@@ -65,7 +65,7 @@ runCheck = engine => \{
   SuiteScript script args env extra => {
     dir = Runtime.checkPath engine;
     cmd = Process.command (P.executable dir "bash") (listCons (P.render script) args);
-    path = (\{ None => P.render dir; Some bin => "${P.render dir}:${bin}"; }) extra;
+    path = (\{ Nothing => P.render dir; Just bin => "${P.render dir}:${bin}"; }) extra;
     A.Execute cmd (listCons (A.Set "PATH" path) env)
   };
 }

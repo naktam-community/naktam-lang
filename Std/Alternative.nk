@@ -1,0 +1,31 @@
+!{ A = "Std/Applicative.nk", L = "Std/List.nk" }
+
+-- Choice is separate from application. Helpers that use both ask for both.
+Alternative : (Type -> Type) -> Type -> Type
+Alternative = f => a => { empty : f a, orElse : f a -> f a -> f a }
+
+maybeAlternative : Alternative Maybe
+maybeAlternative = a => {
+  empty = Nothing,
+  orElse = \{ Nothing => ys => ys; Just x => ys => Just x; },
+}
+
+listAlternative : Alternative List
+listAlternative = a => { empty = [], orElse = L.append }
+
+empty : {f : Type -> Type} -> ?{d : Alternative f} -> {a : Type} -> f a
+empty = d.empty
+
+orElse : {f : Type -> Type} -> ?{d : Alternative f} -> {a : Type} -> f a -> f a -> f a
+orElse = xs => ys => d.orElse xs ys
+
+choice : {f : Type -> Type} -> ?{d : Alternative f} -> {a : Type} -> List (f a) -> f a
+choice = xs => foldList d.orElse d.empty xs
+
+optional : {f : Type -> Type} -> ?{Alternative f} -> ?{A.Applicative f} -> {a : Type}
+        -> f a -> f (Maybe a)
+optional = xs => orElse (A.map Just xs) (A.pure Nothing)
+
+{ Alternative = Alternative, empty = empty, orElse = orElse, choice = choice, optional = optional,
+  maybeAlternative = maybeAlternative, listAlternative = listAlternative,
+  fromMonad = A.fromMonad, listApplicative = A.listApplicative }

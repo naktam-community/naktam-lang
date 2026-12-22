@@ -1,0 +1,27 @@
+!{ Sort = "Std/Sort.nk", S = "Std/Sorted.nk", P = "Std/Permutation.nk",
+   R = "Std/Relation.nk", U = "Std/Subset.nk" }
+
+Job : Type
+Job = { priority : Nat, name : Text }
+
+precedes : Job -> Job -> Prop
+precedes = x => y => R.natLe x.priority y.priority
+
+compare : S.Compare precedes
+compare = x => y => S.compareNat x.priority y.priority
+
+schedule : (xs : List Job) -> U.Subset (List Job) (Sort.Correct precedes xs)
+schedule = Sort.verifiedBy precedes compare
+
+-- The certificate is about the original jobs, not just their priorities.
+-- Any predicate can be counted, including one testing a job's name.
+keepsCounts : (p : Job -> Bool) -> (xs : List Job)
+           -> P.count p xs === P.count p (fst (schedule xs))
+keepsCounts = p => xs => P.countPreserved p xs (fst (schedule xs))
+  (Sort.resultPermutation precedes xs (schedule xs))
+
+jobs : List Job
+jobs = [{ priority = 2, name = "build" }, { priority = 1, name = "fetch" },
+        { priority = 2, name = "test" }]
+
+main = fst (schedule jobs)

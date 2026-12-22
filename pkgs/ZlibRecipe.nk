@@ -18,7 +18,7 @@ objects = Lib.Inputs (compile "adler32") (L.map compile [
   "compress", "uncompr", "gzclose", "gzlib", "gzread", "gzwrite",
 ])
 products = Lib.Dual ar cc {
-  versionScript = Some (P.file P.work "zlib.map"), flags = ["-static-libgcc"],
+  versionScript = Just (P.file P.work "zlib.map"), flags = ["-static-libgcc"],
 } objects
 
 configure : Text -> List File.Rewrite

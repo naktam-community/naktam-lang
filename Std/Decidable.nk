@@ -1,0 +1,81 @@
+!{ L = "Std/Logic.nk", R = "Std/Relation.nk" }
+
+-- The tag is computational. Its payload proves or refutes the exact goal.
+Dec : Prop -> Type
+Dec ::= p => { Yes : p -> Dec p; No : L.Not p -> Dec p; }
+
+isYes : {p : Prop} -> Dec p -> Bool
+isYes = \{ Yes _ => True; No _ => False; }
+
+DecEq : Type -> Type
+DecEq = a => { decide : (x : a) -> (y : a) -> Dec (x === y) }
+
+decide : {a : Type} -> ?{d : DecEq a} -> (x : a) -> (y : a) -> Dec (x === y)
+decide = x => y => d.decide x y
+
+-- An injection carries a positive decision forward and a negative decision
+-- backward. Its left inverse only needs to work at the two endpoints.
+lift : {a : Type} -> {b : Type} -> (f : a -> b) -> (x : a) -> (y : a)
+    -> ((f x === f y) -> x === y) -> Dec (x === y) -> Dec (f x === f y)
+lift = f => x => y => cancel => \{
+  Yes eq => Yes (cong f eq);
+  No neq => No (eq => neq (cancel eq));
+}
+
+positive : Nat -> Prop
+positive = \{ NatZero => L.Void; NatSucc x => 0 === 0; }
+
+succNotZero : (n : Nat) -> L.Not (NatSucc n === 0)
+succNotZero = n => eq => rewrite positive eq Refl
+
+-- Unlike general structural equality, testing against zero only needs one match.
+zero : (n : Nat) -> Dec (n === 0)
+zero = \{ NatZero => Yes Refl; NatSucc n => No (succNotZero n); }
+
+-- Decide equality without expanding a large numeral into successors.
+-- Both truncated differences vanish precisely when the inputs agree.
+compareDiffs : (x : Nat) -> (y : Nat) -> Dec (R.natLe x y) -> Dec (R.natLe y x) -> Dec (x === y)
+compareDiffs = x => y => \{
+  No no => other => No (eq => no (rewrite (R.natLe x) eq (R.leRefl x)));
+  Yes xy => \{
+    No no => No (eq => no (rewrite (R.natLe y) (sym eq) (R.leRefl y)));
+    Yes yx => Yes (R.leAntisym x y xy yx);
+  };
+}
+
+natEq : DecEq Nat
+natEq = { decide = x => y => compareDiffs x y (zero (x - y)) (zero (y - x)) }
+
+holds : Bool -> Prop
+holds = \{ True => 0 === 0; False => L.Void; }
+
+trueNotFalse : L.Not (True === False)
+trueNotFalse = eq => rewrite holds eq Refl
+
+boolEq : DecEq Bool
+boolEq = { decide = \{
+  True => \{ True => Yes Refl; False => No trueNotFalse; };
+  False => \{ True => No (eq => trueNotFalse (sym eq)); False => Yes Refl; };
+} }
+
+present : {a : Type} -> Maybe a -> Prop
+present = \{ Just x => 0 === 0; Nothing => L.Void; }
+
+justNotNothing : {a : Type} -> (x : a) -> L.Not (Just x === Nothing)
+justNotNothing = x => eq => rewrite present eq Refl
+
+unwrap : {a : Type} -> a -> Maybe a -> a
+unwrap = fallback => \{ Nothing => fallback; Just x => x; }
+
+maybeEq : {a : Type} -> ?{DecEq a} -> DecEq (Maybe a)
+maybeEq = { decide = \{
+  Nothing => \{ Nothing => Yes Refl; Just y => No (eq => justNotNothing y (sym eq)); };
+  Just x => \{
+    Nothing => No (justNotNothing x);
+    Just y => lift Just x y (eq => cong (unwrap x) eq) (decide x y);
+  };
+} }
+
+{ Void = L.Void, Not = L.Not, Dec = Dec, Yes = Yes, No = No, isYes = isYes,
+  DecEq = DecEq, decide = decide, zero = zero, succNotZero = succNotZero, justNotNothing = justNotNothing,
+  lift = lift, natEq = natEq, boolEq = boolEq, maybeEq = maybeEq }

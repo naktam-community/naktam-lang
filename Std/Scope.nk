@@ -34,7 +34,7 @@ run = \{ Active base handle => exe => args => vars =>
 
 receive : {caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> Build X.Bytes
 receive = \{ Active base handle => op => args => vars => bind (handle op args (L.append base vars) []) (xs =>
-  (\{ Some b => pure b; None => failBuild "invalid workspace bytes"; }) (X.fromOctets xs)); }
+  (\{ Just b => pure b; Nothing => failBuild "invalid workspace bytes"; }) (X.fromOctets xs)); }
 
 capture : {caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> {root : P.Root}
         -> P.Path root P.Executable -> List Text -> List Text -> Build X.Bytes

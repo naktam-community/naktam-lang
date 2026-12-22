@@ -3,7 +3,7 @@
   Eq = "Std/Equality.nk",
   List = "Std/List.nk",
   Nat = "Std/Nat.nk",
-  Option = "Std/Option.nk",
+  M = "Std/Maybe.nk",
   Record = "Std/Record.nk",
   V = "Std/Vec.nk",
 }
@@ -25,6 +25,6 @@ main = {
   info = Record.withVersion "1.0" { name = "demo" };
   { name = Record.name info, version = Record.version info,
     evens = evens, total = List.sum evens,
-    first = Option.getOr 0 (List.head values),
+    first = M.fromMaybe 0 (List.head values),
     valid = Bool.not (List.any Nat.isZero values) }
 }

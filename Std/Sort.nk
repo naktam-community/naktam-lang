@@ -1,0 +1,114 @@
+!{ S = "Std/Sorted.nk", P = "Std/Permutation.nk", R = "Std/Relation.nk",
+   L = "Std/Logic.nk", U = "Std/Subset.nk" }
+
+-- Insert before the first element that compares greater or equal. A
+-- comparator choosing Before on ties preserves input order among equals.
+place : {a : Type} -> {p : Prop} -> {q : Prop} -> a -> a -> List a -> List a -> S.Choice p q -> List a
+place = x => y => ys => rest => \{
+  S.Before _ => listCons x (listCons y ys);
+  S.After _ => listCons y rest;
+}
+
+insertBy : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> a -> List a -> List a
+insertBy = le => cmp => x => \{
+  ListNil => [x];
+  ListCons y ys => place x y ys (insertBy le cmp x ys) (cmp x y);
+}
+
+sortBy : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> List a -> List a
+sortBy = le => cmp => foldList (insertBy le cmp) []
+
+-- A previous lower bound survives insertion if it bounds the new item too.
+boundPlace : {a : Type} -> (le : a -> a -> Prop) -> (z : a) -> (x : a) -> (y : a)
+          -> (ys : List a) -> (rest : List a) -> (c : S.Choice (le x y) (le y x))
+          -> le z x -> le z y -> S.BeforeHead le z (place x y ys rest c)
+boundPlace = le => z => x => y => ys => rest => \{
+  S.Before _ => zx => zy => zx;
+  S.After _ => zx => zy => zy;
+}
+
+boundInsert : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (z : a) -> (x : a)
+           -> (ys : List a) -> le z x -> S.BeforeHead le z ys -> S.BeforeHead le z (insertBy le cmp x ys)
+boundInsert = le => cmp => z => x => \{
+  ListNil => zx => zy => zx;
+  ListCons y ys => zx => zy => boundPlace le z x y ys (insertBy le cmp x ys) (cmp x y) zx zy;
+}
+
+sortedPlace : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (x : a) -> (y : a)
+           -> (ys : List a) -> (c : S.Choice (le x y) (le y x))
+           -> S.Sorted le (listCons y ys) -> S.Sorted le (insertBy le cmp x ys)
+           -> S.Sorted le (place x y ys (insertBy le cmp x ys) c)
+sortedPlace = le => cmp => x => y => ys => \{
+  S.Before xy => sorted => rest => S.cons le x (listCons y ys) xy sorted;
+  S.After yx => sorted => rest => S.cons le y (insertBy le cmp x ys)
+    (boundInsert le cmp y x ys yx (S.head le y ys sorted)) rest;
+}
+
+sortedInsert : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (x : a)
+            -> (ys : List a) -> S.Sorted le ys -> S.Sorted le (insertBy le cmp x ys)
+sortedInsert = le => cmp => x => \{
+  ListNil => sorted => S.cons le x [] Refl Refl;
+  ListCons y ys => sorted => sortedPlace le cmp x y ys (cmp x y) sorted
+    (sortedInsert le cmp x ys (S.tail le y ys sorted));
+}
+
+ordered : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le)
+       -> (xs : List a) -> S.Sorted le (sortBy le cmp xs)
+ordered = le => cmp => \{
+  ListNil => Refl;
+  ListCons x xs => sortedInsert le cmp x (sortBy le cmp xs) (ordered le cmp xs);
+}
+
+permPlace : {a : Type} -> {p : Prop} -> {q : Prop} -> (x : a) -> (y : a) -> (ys : List a)
+         -> (rest : List a) -> (c : S.Choice p q) -> P.Permutation (listCons x ys) rest
+         -> P.Permutation (listCons x (listCons y ys)) (place x y ys rest c)
+permPlace = x => y => ys => rest => \{
+  S.Before _ => h => P.refl (listCons x (listCons y ys));
+  S.After _ => h => P.compose (listCons x (listCons y ys)) (listCons y (listCons x ys))
+    (listCons y rest) (P.swap x y ys) (P.cons y (listCons x ys) rest h);
+}
+
+permInsert : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (x : a)
+          -> (ys : List a) -> P.Permutation (listCons x ys) (insertBy le cmp x ys)
+permInsert = le => cmp => x => \{
+  ListNil => P.refl [x];
+  ListCons y ys => permPlace x y ys (insertBy le cmp x ys) (cmp x y) (permInsert le cmp x ys);
+}
+
+permutation : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le)
+           -> (xs : List a) -> P.Permutation xs (sortBy le cmp xs)
+permutation = le => cmp => \{
+  ListNil => P.refl [];
+  ListCons x xs => P.compose (listCons x xs) (listCons x (sortBy le cmp xs))
+    (insertBy le cmp x (sortBy le cmp xs)) (P.cons x xs (sortBy le cmp xs) (permutation le cmp xs))
+    (permInsert le cmp x (sortBy le cmp xs));
+}
+
+Correct : {a : Type} -> (a -> a -> Prop) -> List a -> List a -> Prop
+Correct = le => xs => ys => L.And (S.Sorted le ys) (P.Permutation xs ys)
+
+-- Project each guarantee without unfolding the sort or asking the checker
+-- to reconstruct a predicate from the normal form of an open fold.
+resultSorted : {a : Type} -> (le : a -> a -> Prop) -> (xs : List a)
+            -> (result : U.Subset (List a) (Correct le xs)) -> S.Sorted le (fst result)
+resultSorted = le => xs => result => (snd result) (S.Sorted le (fst result)) (s => p => s)
+
+resultPermutation : {a : Type} -> (le : a -> a -> Prop) -> (xs : List a)
+                 -> (result : U.Subset (List a) (Correct le xs)) -> P.Permutation xs (fst result)
+resultPermutation = le => xs => result => (snd result) (P.Permutation xs (fst result)) (s => p => p)
+
+verifiedBy : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> (xs : List a)
+          -> U.Subset (List a) (Correct le xs)
+verifiedBy = le => cmp => xs => U.make (Correct le xs) (sortBy le cmp xs)
+  (p => k => k (ordered le cmp xs) (permutation le cmp xs))
+
+sort : List Nat -> List Nat
+sort = sortBy R.natLe S.compareNat
+
+verified : (xs : List Nat) -> U.Subset (List Nat) (Correct R.natLe xs)
+verified = verifiedBy R.natLe S.compareNat
+
+{ sort = sort, sortBy = sortBy, verified = verified, verifiedBy = verifiedBy,
+  insert = insertBy, sortedInsert = sortedInsert, permInsert = permInsert,
+  ordered = ordered, permutation = permutation, Correct = Correct,
+  resultSorted = resultSorted, resultPermutation = resultPermutation }

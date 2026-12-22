@@ -1,0 +1,39 @@
+!{ L = "Std/List.nk", F = "Std/Functor.nk", A = "Std/Applicative.nk",
+   D = "Std/Foldable.nk", T = "Std/Traversable.nk", M = "Std/Algebra.nk" }
+
+NonEmpty ::= a => { More : a -> List a -> NonEmpty a; }
+
+head : {a : Type} -> NonEmpty a -> a
+head = \{ More x _ => x; }
+
+tail : {a : Type} -> NonEmpty a -> List a
+tail = \{ More _ xs => xs; }
+
+fromList : {a : Type} -> List a -> Maybe (NonEmpty a)
+fromList = \{ ListNil => Nothing; ListCons x xs => Just (More x xs); }
+
+toList : {a : Type} -> NonEmpty a -> List a
+toList = \{ More x xs => listCons x xs; }
+
+roundTrip : {a : Type} -> (xs : NonEmpty a) -> fromList (toList xs) === Just xs
+roundTrip = \{ More x xs => Refl; }
+
+-- No empty case, so a Semigroup is sufficient.
+fold : {a : Type} -> ?{s : M.Semigroup a} -> NonEmpty a -> a
+fold = \{ More x xs => L.foldLeft s.combine x xs; }
+
+nonEmptyFunctor : F.Functor NonEmpty
+nonEmptyFunctor = a => b => { map = g => \{ More x xs => More (g x) (L.map g xs); } }
+
+nonEmptyFoldable : D.Foldable NonEmpty
+nonEmptyFoldable = a => b => { foldRight = step => base => xs => foldList step base (toList xs) }
+
+nonEmptyTraversable : {f : Type -> Type} -> ?{A.Applicative f} -> T.Traversable NonEmpty f
+nonEmptyTraversable = a => b => {
+  traverse = g => \{ More x xs => A.lift2 More (g x) (T.traverse g xs); },
+}
+
+{ NonEmpty = NonEmpty, More = More, head = head, tail = tail, fold = fold,
+  fromList = fromList, toList = toList, roundTrip = roundTrip,
+  nonEmptyFunctor = nonEmptyFunctor, nonEmptyFoldable = nonEmptyFoldable,
+  nonEmptyTraversable = nonEmptyTraversable }

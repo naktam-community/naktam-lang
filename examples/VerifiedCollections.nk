@@ -1,0 +1,22 @@
+!{ S = "Std/Set.nk", M = "Std/SortedMap.nk", T = "Std/BinarySearchTree.nk",
+   L = "Std/ListMembership.nk", Sort = "Std/MergeSort.nk" }
+
+-- Enumeration order is not part of set equality.
+commute : (s : S.Set Nat) -> (t : S.Set Nat) -> S.Same (S.union s t) (S.union t s)
+commute = s => t => S.unionCommutative ?{S.natEq} s t
+
+-- The map's strict ordering excludes duplicate keys, even after updates.
+noDuplicates : {v : Type} -> (m : M.Map v) -> L.Unique (M.keys (M.toList m))
+noDuplicates = M.uniqueKeys
+
+-- A search succeeds exactly when the key/value pair occurs in the tree.
+found : {v : Type} -> (i : Nat) -> (x : v) -> (t : T.BST v)
+     -> T.Has i x (fst t) -> T.lookup i t === Just x
+found = T.lookupComplete
+
+keys = S.union (S.fromList [3,1,1]) (S.fromList [2,3])
+entries = M.insert 2 "new" (M.insert 1 "one" (M.insert 2 "old" M.empty))
+tree = T.insert 1 "one" (T.insert 3 "three" (T.insert 2 "two" T.empty))
+
+main = { keys = fst (Sort.verified (S.toList keys)), entries = M.toList entries,
+         found = T.lookup 3 tree, missing = T.lookup 4 tree }

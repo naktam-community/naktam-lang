@@ -1,5 +1,0 @@
-Option : Type -> Type
-Option ::= a => { None : Option a; Some : a -> Option a; }
-fromOption : {a : Type} -> a -> Option a -> a
-fromOption = fallback => \{ None => fallback; Some x => x; }
-main = fromOption 0 (Some 4)

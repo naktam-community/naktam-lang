@@ -33,7 +33,7 @@ fn open_imports_preserve_local_scope_and_reject_collisions() {
 main = { xs = map succ [1, 2]; n = sum xs; sum = 3; n + sum }"#;
     assert_eq!(eval(src), "8");
     reject(
-        r#"!{ _ = "Std/List.nk", _ = "Std/Option.nk" }"#,
+        r#"!{ _ = "Std/List.nk", _ = "Std/Maybe.nk" }"#,
         "conflicting unqualified import `map`",
     );
     reject(
@@ -53,7 +53,7 @@ valid : private === 20
 valid = Refl
 {
   Vector = V.Vec, Empty = V.Nil, Add = V.Cons, transform = V.map,
-  Just = Some, Nothing = None,
+  Present = Just, Absent = Nothing,
   proof = valid, n = private, answer = private + 22, id = x => x,
 }"#,
     )
@@ -73,9 +73,9 @@ first : A.Vector Nat 1 -> Nat
 first = \{ A.Add n _ => n; }
 p : A.n === 20
 p = A.proof
-get : Option Nat -> Nat
-get = \{ A.Just n => n; A.Nothing => 0; }
-main = { n = A.id (first xs + get (A.Just A.answer)), flag = A.id True }"#);
+get : Maybe Nat -> Nat
+get = \{ A.Present n => n; A.Absent => 0; }
+main = { n = A.id (first xs + get (A.Present A.answer)), flag = A.id True }"#);
     assert!(
         result.status.success(),
         "{}",
@@ -94,24 +94,130 @@ main = { n = A.id (first xs + get (A.Just A.answer)), flag = A.id True }"#);
 }
 
 #[test]
-fn folds_options_and_boolean_proofs_compute() {
+fn maybe_is_the_only_optional_prelude_family() {
+    assert_eq!(
+        eval(
+            r#"get : Maybe Nat -> Nat
+get = foldMaybe 0 NatSucc
+main = [get Nothing, get (Just 2)]"#
+        ),
+        "[0, 3]"
+    );
+    for (src, name) in [
+        ("x : Option Nat\nx = Just 1", "Option"),
+        ("main = Some 1", "Some"),
+        ("main = None", "None"),
+        ("main = pure ?{optionMonad} 1", "optionMonad"),
+    ] {
+        reject(src, &format!("Unknown identifier `{name}`"));
+    }
+    reject(
+        r#"!{ O = "Std/Option.nk" }
+main = 1"#,
+        "unknown standard module",
+    );
+}
+
+#[test]
+fn maybe_filters_and_either_projections_preserve_order() {
+    let src = r#"!{ M = "Std/Maybe.nk", E = "Std/Either.nk" }
+positive : Nat -> Maybe Nat
+positive = \{ NatZero => Nothing; NatSucc n => Just (NatSucc n); }
+xs : List (E.Either Text Nat)
+xs = [E.Left "a", E.Right 3, E.Left "b", E.Right 5]
+main = { filtered = M.mapMaybe positive [0,2,0,2,1], only = M.catMaybes [Nothing, Just 2, Just 1],
+         missing = M.isNothing (E.toMaybe (E.fromMaybe "absent" (positive 0))),
+         first = M.listToMaybe (E.rights xs), errors = E.lefts xs, swapped = E.swap (E.fromMaybe "absent" (Just 4)) }"#;
+    assert_eq!(
+        eval(src),
+        r#"{ errors = ["a", "b"], filtered = [2, 2, 1], first = Just 3, missing = True, only = [2, 1], swapped = Std.Either.Left 4 }"#
+    );
+}
+
+#[test]
+fn maybe_and_either_laws_check_against_the_selected_implementations() {
+    check(r#"!{ _ = "Std/Maybe.nk", E = "Std/Either.nk", M = "Std/MaybeLaws.nk", EL = "Std/EitherLaws.nk",
+  P = "Std/FunctionalLaws.nk", A = "Std/Applicative.nk", F = "Std/Functor.nk", D = "Std/Foldable.nk",
+  T = "Std/Traversable.nk", I = "Std/Identity.nk", Laws = "Std/Laws.nk" }
+m : P.MonadLaws Maybe
+m = M.monad
+f : P.FunctorLaws (E.Either Text)
+f = EL.functor
+a : P.ApplicativeLaws (E.Either Text)
+a = EL.applicative
+e : P.MonadLaws (E.Either Text)
+e = EL.monad
+t : Laws.TraverseIdentity (E.Either Text)
+t = EL.traverseIdentity
+fold : Laws.FoldMapList (E.Either Text)
+fold = EL.foldMapList
+fused : {a : Type} -> {b : Type} -> {c : Type} -> (f : a -> Maybe b) -> (g : b -> Maybe c) -> (xs : List a)
+     -> mapMaybe g (mapMaybe f xs) === mapMaybe (x => andThen g (f x)) xs
+fused = M.mapMaybeFusion"#).unwrap();
+    reject(
+        r#"!{ _ = "Std/Maybe.nk", L = "Std/MaybeLaws.nk", F = "Std/Functor.nk", P = "Std/FunctionalLaws.nk" }
+drop : F.Functor Maybe
+drop = a => b => { map = f => x => Nothing }
+bad : P.FunctorLaws Maybe ?{drop}
+bad = L.functor"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn verified_numeric_structures_retain_their_laws_under_projection() {
+    assert_eq!(
+        eval(
+            r#"!{ V = "Std/VerifiedNumeric.nk", N = "Std/Numeric.nk", D = "Std/Foldable.nk", B = "Std/Bool.nk" }
+g = V.group (V.additiveGroup V.bits)
+cancel : (x : Bool) -> (y : Bool) -> (z : Bool) -> (B.xor x y === B.xor x z) -> y === z
+cancel = x => y => z => h => V.cancelLeft g x y z h
+inv : {a : Type} -> (v : V.VerifiedGroup a) -> (x : a) -> (fst v).inverse ((fst v).inverse x) === x
+inv = V.inverseTwice
+main = { n = D.fold ?{fst (V.multiplicative V.nat)} [2,3,4], b = N.minus ?{fst g} True True }"#
+        ),
+        "{ b = False, n = 24 }"
+    );
+    reject(
+        r#"!{ V = "Std/VerifiedNumeric.nk", N = "Std/Numeric.nk", P = "Std/NumericLaws.nk" }
+bad : N.Ring Bool
+bad = { semiring = N.bits.semiring, negate = x => False }
+forged = V.verifyRing bad P.bitRing"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn permutations_preserve_membership_and_set_equality() {
+    check(r#"!{ S = "Std/Set.nk", SL = "Std/SetLaws.nk", T = "Std/MergeSort.nk", P = "Std/Permutation.nk",
+   R = "Std/Relation.nk", O = "Std/Sorted.nk", M = "Std/ListMembership.nk" }
+equivalence : R.Equivalence ((s : S.Set Nat) => S.Same s)
+equivalence = SL.equivalence
+sortedSet : (xs : List Nat) -> S.Same (S.fromList xs) (S.fromList (T.sort xs))
+sortedSet = xs => SL.fromListPermutation ?{S.natEq} xs (T.sort xs) (T.permutation R.natLe O.compareNat xs)
+included : {a : Type} -> (xs : List a) -> (ys : List a) -> P.Permutation xs ys -> M.Included xs ys
+included = P.included"#).unwrap();
+}
+
+#[test]
+fn folds_maybes_and_boolean_proofs_compute() {
     let src = r#"!{
   Nat = "Std/Nat.nk",
   Bool = "Std/Bool.nk",
   L = "Std/List.nk",
-  O = "Std/Option.nk",
+  M = "Std/Maybe.nk",
 }
 -- These inferred dependent types must retain their named matches for replay.
 doubleNegation = (x : Bool) => Bool.notNot x
-identity = (x : Option Nat) => O.mapIdentity x
+identity = (x : Maybe Nat) => M.mapIdentity x
 numbers = L.concat [[1, 2], [], [3]]
 order : L.foldLeft (acc => n => 10 * acc + n) 0 numbers === 123
 order = Refl
 p : L.reverse numbers === [3, 2, 1]
 p = Refl
 main = [L.sum (L.map Nat.factorial numbers), Nat.pow 2 5,
-        O.getOr 8 (L.head (L.filter Nat.isZero numbers)),
-        O.getOr 0 (O.map Nat.succ (L.head numbers))]"#;
+        M.fromMaybe 8 (L.head (L.filter Nat.isZero numbers)),
+        M.fromMaybe 0 (M.map Nat.succ (L.head numbers))]"#;
     assert_eq!(eval(src), "[9, 32, 8, 2]");
     reject(
         &src.replace("=== 123", "=== 321"),
@@ -120,6 +226,397 @@ main = [L.sum (L.map Nat.factorial numbers), Nat.pow 2 5,
     reject(
         "!{ List = \"Std/List.nk\" }\nmain = List.sum [True]",
         "expected Nat",
+    );
+}
+
+#[test]
+fn set_laws_and_membership_work_with_scoped_equality() {
+    let src = r#"!{ S = "Std/Set.nk", M = "Std/ListMembership.nk", D = "Std/Decidable.nk" }
+comm : {a : Type} -> ?{d : D.DecEq a} -> (s : S.Set a) -> (t : S.Set a) -> S.Same (S.union s t) (S.union t s)
+comm = s => t => S.unionCommutative ?{d} s t
+keep : (x : Nat) -> (s : S.Set Nat) -> (t : S.Set Nat) -> S.Elem x s -> S.Elem x (S.union s t)
+keep = x => s => t => h => S.elemUnion ?{S.natEq} x s t (S.Elem x (S.union ?{S.natEq} s t))
+  (split => join => join (r => f => g => f h))
+orig = S.fromList [Just 2,Nothing,Just 2]
+more = S.insert (Just 1) orig
+main = { old = S.contains (Just 1) orig, new = S.contains (Just 1) more, xs = S.toList more,
+         absent = M.contains False [True,True] }"#;
+    assert_eq!(
+        eval(src),
+        "{ absent = False, new = True, old = False, xs = [Just 1, Nothing, Just 2] }"
+    );
+    reject(
+        r#"!{ S = "Std/Set.nk", M = "Std/ListMembership.nk", U = "Std/Subset.nk" }
+bad : S.Set Nat
+bad = U.make M.Unique [1,1] (p => k => k (h => h) (r => f => f (v => v) Refl))"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn ordered_collections_share_certificates_and_reject_invalid_bounds() {
+    assert_eq!(
+        eval(include_str!("../../../examples/VerifiedCollections.nk")),
+        r#"{ entries = [{ key = 1, value = "one" }, { key = 2, value = "new" }], found = Just "three", keys = [1, 2, 3], missing = Nothing }"#
+    );
+    reject(
+        r#"!{ O = "Std/StrictOrder.nk" }
+tie : O.Comparison 5 5
+tie = O.Less Refl"#,
+        "cannot establish evidence",
+    );
+    reject(
+        r#"!{ T = "Std/BinarySearchTree.nk", B = "Std/BinaryTree.nk" }
+t = B.Node (B.singleton { key = 7, value = True }) { key = 4, value = False } B.Empty
+bad : T.Ordered t
+bad = p => k => k (q => f => f Refl Refl Refl) Refl (r => g => g Refl Refl Refl Refl) Refl"#,
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn ordered_maps_replace_entries_and_search_both_sides() {
+    let src = r#"!{ M = "Std/SortedMap.nk", T = "Std/BinarySearchTree.nk" }
+mapHit : {v : Type} -> (i : Nat) -> (x : v) -> (m : M.Map v) -> M.lookup i (M.insert i x m) === Just x
+mapHit = M.lookupInsert
+treeHit : {v : Type} -> (i : Nat) -> (x : v) -> (t : T.BST v) -> T.lookup i (T.insert i x t) === Just x
+treeHit = T.lookupInsert
+sound : (i : Nat) -> (x : Nat) -> (t : T.BST Nat) -> (T.lookup i t === Just x) -> T.Has i x (fst t)
+sound = i => x => t => T.lookupSound i x t
+big = 1000000000000000000000000
+m = M.insert 2 22 (M.insert big 3 (M.insert 1 1 (M.insert 2 2 M.empty)))
+t = T.insert 1 11 (T.insert big 3 (T.insert 1 1 (T.insert 2 2 T.empty)))
+main = { keys = M.keys (T.toList t), map = [M.lookup 2 m, M.lookup big m, M.lookup 0 m],
+         tree = [T.lookup 1 t, T.lookup big t, T.lookup 3 t] }"#;
+    assert_eq!(
+        eval(src),
+        "{ keys = [1, 2, 1000000000000000000000000], map = [Just 22, Just 3, Nothing], tree = [Just 11, Just 3, Nothing] }"
+    );
+}
+
+#[test]
+fn merge_sort_handles_carries_and_unpaired_runs() {
+    let src = r#"!{ M = "Std/MergeSort.nk", B = "Std/Merge.nk", S = "Std/Sorted.nk",
+  P = "Std/Permutation.nk", R = "Std/Relation.nk", L = "Std/List.nk" }
+mergePerm : (xs : List Nat) -> (ys : List Nat) -> P.Permutation (L.append xs ys) (B.merge xs ys)
+mergePerm = xs => ys => B.permutation R.natLe S.compareNat xs ys
+mergeSorted : (xs : List Nat) -> (ys : List Nat) -> S.Sorted R.natLe xs -> S.Sorted R.natLe ys
+           -> S.Sorted R.natLe (B.merge xs ys)
+mergeSorted = xs => ys => B.ordered R.natLe S.compareNat xs ys
+main = [M.sort [], M.sort [5], B.merge [0,2,4] [0,3,7,10], M.sort [8,7,6,5,4,3,2,1],
+        fst (M.verified [13,7,0,9,9,1,7,4,0,11,8,2,6,6,5])]"#;
+    assert_eq!(
+        eval(src),
+        "[[], [5], [0, 0, 2, 3, 4, 7, 10], [1, 2, 3, 4, 5, 6, 7, 8], [0, 0, 1, 2, 4, 5, 6, 6, 7, 7, 8, 9, 9, 11, 13]]"
+    );
+}
+
+#[test]
+fn length_measure_supports_induction_without_recursive_calls() {
+    let src = r#"!{ W = "Std/WellFounded.nk", R = "Std/Relation.nk", L = "Std/List.nk" }
+step : {a : Type} -> (p : List a -> Prop) -> p []
+    -> ((x : a) -> (xs : List a) -> p xs -> p (listCons x xs))
+    -> (xs : List a) -> ((ys : List a) -> W.By L.length ys xs -> p ys) -> p xs
+step = p => base => cons => \{
+  ListNil => ih => base;
+  ListCons x xs => ih => cons x xs (ih xs (R.leRefl (L.length xs)));
+}
+byLength : {a : Type} -> (p : List a -> Prop) -> p []
+        -> ((x : a) -> (xs : List a) -> p xs -> p (listCons x xs)) -> (xs : List a) -> p xs
+byLength = p => base => cons => W.induction (W.By L.length) (W.measureWF L.length) p (step p base cons)"#;
+    check(src).unwrap();
+    reject(&src.replace("ih xs", "ih (listCons x xs)"), "Type mismatch");
+}
+
+#[test]
+fn verified_sort_preserves_the_input_and_orders_every_pair() {
+    let src = r#"!{ T = "Std/Sort.nk", S = "Std/Sorted.nk", R = "Std/Relation.nk",
+   P = "Std/Permutation.nk", L = "Std/List.nk" }
+sorted : (xs : List Nat) -> S.Pairwise R.natLe (fst (T.verified xs))
+sorted = xs => S.pairwise R.natLe R.leTrans (fst (T.verified xs)) (T.resultSorted R.natLe xs (T.verified xs))
+size : (xs : List Nat) -> L.length xs === L.length (fst (T.verified xs))
+size = xs => P.length xs (fst (T.verified xs)) (T.resultPermutation R.natLe xs (T.verified xs))
+main = [T.sort [], T.sort [2,1,1,2], fst (T.verified [4,3,2,1]), T.sort [0,1,2]]"#;
+    for module in ["Std/Sort.nk", "Std/MergeSort.nk"] {
+        assert_eq!(
+            eval(&src.replace("Std/Sort.nk", module)),
+            "[[], [1, 1, 2, 2], [1, 2, 3, 4], [0, 1, 2]]"
+        );
+        let jobs = include_str!("../../../examples/VerifiedSort.nk").replace("Std/Sort.nk", module);
+        assert_eq!(
+            eval(&jobs),
+            r#"[{ name = "fetch", priority = 1 }, { name = "build", priority = 2 }, { name = "test", priority = 2 }]"#
+        );
+    }
+}
+
+#[test]
+fn certificates_cannot_drop_duplicates_or_justify_a_wrong_comparison() {
+    reject(
+        r#"!{ P = "Std/Permutation.nk" }
+lose : P.Permutation [1,1] [1]
+lose = P.refl [1]"#,
+        "Type mismatch",
+    );
+    reject(
+        r#"!{ S = "Std/Sorted.nk", R = "Std/Relation.nk" }
+bad : S.Compare R.natLe
+bad = x => y => S.Before Refl"#,
+        "cannot establish evidence",
+    );
+    reject(
+        r#"!{ S = "Std/Sorted.nk", R = "Std/Relation.nk" }
+wrong : S.Sorted R.natLe [2,1]
+wrong = S.cons R.natLe 2 [1] Refl (S.cons R.natLe 1 [] Refl Refl)"#,
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn sorting_and_decisions_keep_large_numerals_compact() {
+    let src = r#"!{ T = "Std/Sort.nk", D = "Std/Decidable.nk" }
+big = 1000000000000000000000000
+main = { same = D.isYes (D.decide big big), different = D.isYes (D.decide 1 big),
+         ordered = fst (T.verified [big + 1, big, 0]) }"#;
+    assert_eq!(
+        eval(src),
+        "{ different = False, ordered = [0, 1000000000000000000000000, 1000000000000000000000001], same = True }"
+    );
+}
+
+#[test]
+fn subset_checks_and_maps_require_the_correct_predicate() {
+    let src = r#"!{ S = "Std/Subset.nk", D = "Std/Decidable.nk" }
+Zero : Nat -> Prop
+Zero = x => x === 0
+checked : Nat -> Maybe (S.Subset Nat Zero)
+checked = S.check Zero D.zero
+next : S.Subset Nat Zero -> S.Subset Nat (x => x === 1)
+next = S.map Zero (x => x === 1) NatSucc (x => eq => cong NatSucc eq)
+get = x => (\{ Just z => Just (fst (next z)); Nothing => Nothing; }) (checked x)
+main = [get 0, get 1]"#;
+    assert_eq!(eval(src), "[Just 1, Nothing]");
+    reject(&src.replace("cong NatSucc eq", "eq"), "Type mismatch");
+}
+
+#[test]
+fn list_laws_apply_to_arbitrary_elements_and_folds() {
+    check(r#"!{ L = "Std/List.nk", P = "Std/ListLaws.nk" }
+reverse : {a : Type} -> (xs : List a) -> L.reverse (L.reverse xs) === xs
+reverse = P.reverseReverse
+size : {a : Type} -> (xs : List a) -> (ys : List a) -> L.length (L.append xs ys) === L.length xs + L.length ys
+size = P.lengthAppend
+filter : {a : Type} -> (p : a -> Bool) -> (xs : List a) -> (ys : List a)
+      -> L.filter p (L.append xs ys) === L.append (L.filter p xs) (L.filter p ys)
+filter = P.filterAppend
+fold : {a : Type} -> {b : Type} -> (s : a -> b -> b) -> (z : b) -> (xs : List a) -> (ys : List a)
+    -> foldList s z (L.append xs ys) === foldList s (foldList s z ys) xs
+fold = P.foldAppend"#).unwrap();
+}
+
+#[test]
+fn tree_effects_follow_inorder_and_preserve_shape() {
+    let src = r#"!{ B = "Std/BinaryTree.nk", F = "Std/Functor.nk", D = "Std/Foldable.nk",
+    T = "Std/Traversable.nk", S = "Std/State.nk" }
+tree = B.Node (B.singleton 1) 2 (B.Node B.Empty 3 (B.singleton 4))
+number : Nat -> S.State Nat Nat
+number = x => { i <- S.modify NatSucc; pure (i * 10 + x) }
+restore : {a : Type} -> (xs : B.Tree a) -> B.mirror (B.mirror xs) === xs
+restore = B.mirrorTwice
+main = { r = S.run (T.traverse number tree) 5;
+  { mirror = B.toList (B.mirror tree), mapped = D.toList (F.map NatSucc tree),
+    numbered = B.toList r.value, final = r.state } }"#;
+    assert_eq!(
+        eval(src),
+        "{ final = 9, mapped = [2, 3, 4, 5], mirror = [4, 3, 2, 1], numbered = [51, 62, 73, 84] }"
+    );
+}
+
+#[test]
+fn immutable_map_updates_shadow_and_delete_without_changing_old_versions() {
+    let src = r#"!{ M = "Std/Map.nk", F = "Std/Functor.nk", D = "Std/Decidable.nk" }
+old = M.insert 1 11 M.empty
+more = M.insert 2 22 (M.insert 1 111 old)
+new = M.remove 1 more
+unchanged : {k : Type} -> ?{d : D.DecEq k} -> (i : k) -> (j : k) -> (m : M.Map k Nat)
+         -> D.Not (i === j) -> M.lookup i (M.remove j m) === M.lookup i m
+unchanged = i => j => m => no => M.lookupRemoveOther ?{d} i j m no
+main = [M.lookup 1 old, M.lookup 1 more, M.lookup 1 new, M.lookup 2 new, M.lookup 2 (F.map NatSucc new)]"#;
+    assert_eq!(eval(src), "[Just 11, Just 111, Nothing, Just 22, Just 23]");
+}
+
+#[test]
+fn logic_and_relations_compose_over_open_propositions() {
+    check(
+        r#"!{ L = "Std/Logic.nk", R = "Std/Relation.nk" }
+flip : {p : Prop} -> {q : Prop} -> L.Or p q -> L.Or q p
+flip = h => L.cases h (x => L.right x) (y => L.left y)
+comm : {p : Prop} -> {q : Prop} -> L.Iff (L.And p q) (L.And q p)
+comm = L.iff (h => L.both (L.second h) (L.first h)) (h => L.both (L.second h) (L.first h))
+byValue : (f : Nat -> Nat) -> R.Equivalence (R.on f)
+byValue = f => R.onEquivalence f
+antisym : (x : Nat) -> (y : Nat) -> R.natLe x y -> R.natLe y x -> x === y
+antisym = R.antisymmetric R.natLe R.natPartialOrder
+chain : (x : Nat) -> (y : Nat) -> (z : Nat) -> R.natLe x y -> R.natLe y z -> x <= z
+chain = x => y => z => xy => yz => R.toLe x z (R.leTrans x y z xy yz)"#,
+    )
+    .unwrap();
+    reject(
+        r#"!{ L = "Std/Logic.nk" }
+bad : {p : Prop} -> {q : Prop} -> L.And p q -> q
+bad = h => L.first h"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn finite_round_trips_supply_bounded_equality_and_vector_proofs() {
+    assert_eq!(eval(include_str!("../../../examples/Proofs.nk")), "[5, 11]");
+    let src = r#"!{ F = "Std/Fin.nk", P = "Std/FinLaws.nk", D = "Std/Decidable.nk" }
+bound : {n : Nat} -> (i : F.Fin n) -> F.toNat i + 1 <= n
+bound = i => P.bounded i
+roundTrip : {n : Nat} -> (i : F.Fin n) -> F.fromNat n (F.toNat i) === Just i
+roundTrip = i => P.roundTrip i
+x : F.Fin 3
+x = F.FS F.FZ
+main = [D.isYes (D.decide x F.FZ), D.isYes (D.decide x x)]"#;
+    assert_eq!(eval(src), "[False, True]");
+    reject(
+        r#"!{ R = "Std/Reasoning.nk" }
+bad : 2 === 3
+bad = R.step 2 Refl (R.end 3)"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn law_packages_do_not_certify_an_unrelated_implementation() {
+    check(
+        r#"!{ P = "Std/FunctionalLaws.nk", F = "Std/Functor.nk", A = "Std/Applicative.nk" }
+list : P.FunctorLaws List
+list = P.listFunctor
+maybe : P.ApplicativeLaws Maybe
+maybe = P.maybeApplicative"#,
+    )
+    .unwrap();
+    reject(
+        r#"!{ P = "Std/FunctionalLaws.nk" }
+drop : Monad Maybe
+drop = a => b => { pure = Just, bind = x => k => Nothing }
+bad : P.MonadLaws Maybe
+bad = P.maybeMonadLaws"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn traversal_laws_track_the_effect_pair_and_preserving_transformation() {
+    let src = r#"!{ X = "Std/TraversalLaws.nk", T = "Std/Traversable.nk", I = "Std/Identity.nk",
+    A = "Std/Applicative.nk", C = "Std/Compose.nk" }
+proof : X.TraversalLaws Maybe I.Identity List
+proof = X.maybeTraversal ?{A.listApplicative}
+wrap : (a : Type) -> I.Identity a -> Maybe a
+wrap = a => x => Just (I.run x)
+unit : X.PreservesPure wrap
+unit = a => x => Refl
+mapping : X.PreservesMap wrap
+mapping = a => b => k => xs => Refl
+law : {a : Type} -> {b : Type} -> (f : a -> I.Identity b) -> (xs : Maybe a)
+   -> wrap (Maybe b) (T.traverse f xs) === T.traverse (x => wrap b (f x)) xs
+law = f => xs => X.maybeNaturality ?{A.fromMonad ?{I.identityMonad}} ?{A.fromMonad ?{maybeMonad}}
+  wrap unit mapping f xs
+main = C.run (T.traverse (x => C.Wrap (Just [x,x+1])) [1,3])"#;
+    assert_eq!(eval(src), "Just [[1, 3], [1, 4], [2, 3], [2, 4]]");
+}
+
+#[test]
+fn verified_operations_are_tied_to_their_laws() {
+    let src = r#"!{ V = "Std/Verified.nk", D = "Std/Foldable.nk",
+    R = "Std/Numeric.nk", P = "Std/NumericLaws.nk" }
+insertUnit : {a : Type} -> (v : V.VerifiedMonoid a) -> (x : a) -> (y : a)
+          -> (fst v).combine ((fst v).combine x (fst v).empty) y === (fst v).combine x y
+insertUnit = v => x => y => cong (z => (fst v).combine z y) (V.right v x)
+natural : P.SemiringLaws R.nat
+natural = P.natSemiring
+bits : P.RingLaws R.bits
+bits = P.bitRing
+main = { folded = D.fold ?{fst V.product} [2,3,4], poly = R.polynomial [2,3,4] 2,
+         bit = R.minus True True, unit = R.power 0 0 }"#;
+    assert_eq!(
+        eval(src),
+        "{ bit = False, folded = 24, poly = 24, unit = 1 }"
+    );
+    reject(
+        r#"!{ V = "Std/Verified.nk", A = "Std/Algebra.nk", N = "Std/NatLaws.nk" }
+bad = V.verifyMonoid A.product N.sumLeft N.productRight N.productAssociative"#,
+        "expected (x : Nat) -> 1 * x = x",
+    );
+    reject(
+        "!{ R = \"Std/Numeric.nk\" }\nmain = R.minus 1 2",
+        "no implementation of Std.Numeric.Group Nat",
+    );
+}
+
+#[test]
+fn decisions_and_finite_positions_supply_checked_vector_inputs() {
+    assert_eq!(
+        eval(include_str!("../../../examples/CheckedIndex.nk")),
+        "{ invalid = Nothing, other = Nothing, same = Just [4, 8], valid = Just 8 }"
+    );
+    let src = r#"!{ V = "Std/Vec.nk", F = "Std/Fin.nk" }
+xs = V.Cons 1 (V.singleton 2)
+ys = V.replace (F.FS F.FZ) 5 xs
+readBack : V.index (F.FS F.FZ) ys === 5
+readBack = V.indexReplace (F.FS F.FZ) 5 xs
+main = V.toList (V.append (V.zipWith (x => y => x + y) xs ys) (V.singleton (V.index F.FZ ys)))"#;
+    assert_eq!(eval(src), "[2, 7, 1]");
+    reject(
+        r#"!{ F = "Std/Fin.nk", V = "Std/Vec.nk" }
+main = V.index (F.FS F.FZ) (V.singleton 1)"#,
+        "Type mismatch",
+    );
+    reject(
+        "!{ D = \"Std/Decidable.nk\" }\nbad : D.Dec (2 === 3)\nbad = D.Yes Refl",
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn ordering_and_decidable_equality_are_distinct() {
+    let src = r#"!{ O = "Std/Order.nk", D = "Std/Decidable.nk" }
+main = [O.same [Just 1, Nothing] [Just 1, Nothing], O.same "left" "right",
+        O.same (O.min [1,2] [1,3]) [1,2], O.same (O.max [1] [1,2]) [1,2],
+        D.isYes (D.decide (Just True) (Just False)), D.isYes (D.decide (Just 7) (Just 7))]"#;
+    assert_eq!(eval(src), "[True, False, True, True, False, True]");
+}
+
+#[test]
+fn alternatives_bimaps_and_new_traversable_containers() {
+    let src = r#"!{ B = "Std/Bifunctor.nk", E = "Std/Either.nk", F = "Std/Functor.nk",
+    D = "Std/Foldable.nk", T = "Std/Traversable.nk", A = "Std/Alternative.nk", N = "Std/NonEmpty.nk" }
+x : E.Either Nat Nat
+x = E.Right 2
+y : E.Either Nat Nat
+y = E.Left 7
+same = n => n
+main = {
+  left = E.either same same (B.first E.Either NatSucc y),
+  right = E.toMaybe (B.second E.Either NatSucc x),
+  fail = E.toMaybe (T.sequence [x,y]),
+  ok = F.map N.toList (T.traverse (z => Just (z + 1)) (N.More 2 [3,4])),
+  size = D.length y, fallback = A.choice [Nothing, Just 2, Just 3], all = A.optional [2,3],
+}"#;
+    assert_eq!(
+        eval(src),
+        "{ all = [Just 2, Just 3, Nothing], fail = Nothing, fallback = Just 2, left = 8, ok = Just [3, 4, 5], right = Just 3, size = 0 }"
+    );
+}
+
+#[test]
+fn reader_scope_writer_order_and_state_threading() {
+    assert_eq!(
+        eval(include_str!("../../../examples/monads/Effects.nk")),
+        r#"{ numbered = { state = 9, value = [{ index = 7, name = "first" }, { index = 8, name = "second" }] }, reader = 9, writer = { log = [2, 3], value = 5 } }"#
     );
 }
 

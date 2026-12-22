@@ -29,7 +29,7 @@ impl Checker {
         span: &Span,
     ) -> Result<()> {
         let err = |msg: String| Diagnostic::new(span.clone(), msg);
-        // A file can repeat a prelude declaration (tests/option.nk), but
+        // A file can repeat a prelude declaration (tests/maybe.nk), but
         // cannot change its constructors or the order of their handlers.
         let previous = self.recursors.get(&Elimination::Fold.name(n));
         let existing = previous.is_some();
@@ -476,12 +476,12 @@ Tree ::= {
         };
         let wildcard = pat("_", false, vec![]);
         let first = pat(
-            "Some",
+            "Just",
             true,
             vec![wildcard.clone(), pat("True", true, vec![])],
         );
         let arms = [(first, c("True")), (wildcard, c("False"))];
-        let select = |field| checker.select(&arms, &call("Some", [c("Bool"), field]));
+        let select = |field| checker.select(&arms, &call("Just", [c("Bool"), field]));
         assert_eq!(select(c("True")), Some(c("True")));
         assert_eq!(select(c("False")), Some(c("False")));
         // This can happen when normalization runs out of fuel. No local or

@@ -10,10 +10,10 @@ text = x => y => \{ False => False; True => hasPrefix y x; } (hasPrefix x y)
 bool : Bool -> Bool -> Bool
 bool = \{ True => b => b; False => not; }
 
-option : {a : Type} -> (a -> a -> Bool) -> Option a -> Option a -> Bool
-option = eq => \{
-  None => \{ None => True; Some y => False; };
-  Some x => \{ None => False; Some y => eq x y; };
+maybe : {a : Type} -> (a -> a -> Bool) -> Maybe a -> Maybe a -> Bool
+maybe = eq => \{
+  Nothing => \{ Nothing => True; Just y => False; };
+  Just x => \{ Nothing => False; Just y => eq x y; };
 }
 
 list : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool

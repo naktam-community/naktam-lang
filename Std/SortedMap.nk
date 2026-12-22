@@ -1,0 +1,137 @@
+!{ O = "Std/StrictOrder.nk", S = "Std/Sorted.nk", U = "Std/Subset.nk",
+   M = "Std/ListMembership.nk", L = "Std/List.nk", D = "Std/Decidable.nk" }
+
+Entry : Type -> Type
+Entry = v => { key : Nat, value : v }
+
+keys : {v : Type} -> List (Entry v) -> List Nat
+keys = L.map (e => e.key)
+
+Ordered : {v : Type} -> List (Entry v) -> Prop
+Ordered = xs => S.Sorted O.Smaller (keys xs)
+
+Map : Type -> Type
+Map = v => U.Subset (List (Entry v)) Ordered
+
+empty : {v : Type} -> Map v
+empty = U.make Ordered [] Refl
+
+toList : {v : Type} -> Map v -> List (Entry v)
+toList = m => fst m
+
+place : {v : Type} -> (i : Nat) -> v -> (e : Entry v) -> List (Entry v) -> List (Entry v)
+     -> O.Comparison i e.key -> List (Entry v)
+place = i => x => e => es => rest => \{
+  O.Less _ => listCons { key = i, value = x } (listCons e es);
+  O.Equal _ => listCons { key = e.key, value = x } es;
+  O.Greater _ => listCons e rest;
+}
+
+update : {v : Type} -> Nat -> v -> List (Entry v) -> List (Entry v)
+update = i => x => \{
+  ListNil => [{ key = i, value = x }];
+  ListCons e es => place i x e es (update i x es) (O.compare i e.key);
+}
+
+boundPlace : {v : Type} -> (z : Nat) -> (i : Nat) -> (x : v) -> (e : Entry v)
+          -> (es : List (Entry v)) -> (rest : List (Entry v)) -> (c : O.Comparison i e.key)
+          -> O.Smaller z i -> O.Smaller z e.key -> S.BeforeHead O.Smaller z (keys (place i x e es rest c))
+boundPlace = z => i => x => e => es => rest => \{
+  O.Less _ => zi => ze => zi;
+  O.Equal _ => zi => ze => ze;
+  O.Greater _ => zi => ze => ze;
+}
+
+bound : {v : Type} -> (z : Nat) -> (i : Nat) -> (x : v) -> (es : List (Entry v))
+     -> O.Smaller z i -> S.BeforeHead O.Smaller z (keys es) -> S.BeforeHead O.Smaller z (keys (update i x es))
+bound = z => i => x => \{
+  ListNil => zi => h => zi;
+  ListCons e es => boundPlace z i x e es (update i x es) (O.compare i e.key);
+}
+
+orderedPlace : {v : Type} -> (i : Nat) -> (x : v) -> (e : Entry v) -> (es : List (Entry v))
+            -> (c : O.Comparison i e.key) -> Ordered (listCons e es) -> Ordered (update i x es)
+            -> Ordered (place i x e es (update i x es) c)
+orderedPlace = i => x => e => es => \{
+  O.Less lt => sorted => rest => S.cons O.Smaller i (keys (listCons e es)) lt sorted;
+  O.Equal _ => sorted => rest => sorted;
+  O.Greater gt => sorted => rest => S.cons O.Smaller e.key (keys (update i x es))
+    (bound e.key i x es gt (S.head O.Smaller e.key (keys es) sorted)) rest;
+}
+
+ordered : {v : Type} -> (i : Nat) -> (x : v) -> (es : List (Entry v)) -> Ordered es -> Ordered (update i x es)
+ordered = i => x => \{
+  ListNil => sorted => S.cons O.Smaller i [] Refl Refl;
+  ListCons e es => sorted => orderedPlace i x e es (O.compare i e.key) sorted
+    (ordered i x es (S.tail O.Smaller e.key (keys es) sorted));
+}
+
+put : {v : Type} -> Nat -> v -> Map v -> Map v
+put = i => x => m => U.make Ordered (update i x (fst m)) (ordered i x (fst m) (snd m))
+
+-- A strict lower bound excludes the bound itself, at every position.
+absent : (i : Nat) -> (xs : List Nat) -> S.LowerBound O.Smaller i xs -> D.Not (M.Elem i xs)
+absent = i => \{
+  ListNil => h => member => member;
+  ListCons j js => h => member => h D.Void (ij => rest => member D.Void
+    (eq => O.irrefl j (rewrite (z => O.Smaller z j) eq ij)) (absent i js rest));
+}
+
+unique : (xs : List Nat) -> S.Pairwise O.Smaller xs -> M.Unique xs
+unique = \{
+  ListNil => h => Refl;
+  ListCons i is => h => p => k => h p (lower => rest => k (absent i is lower) (unique is rest));
+}
+
+uniqueKeys : {v : Type} -> (m : Map v) -> M.Unique (keys (fst m))
+uniqueKeys = m => unique (keys (fst m)) (S.pairwise O.Smaller O.chain (keys (fst m)) (snd m))
+
+pick : {v : Type} -> {i : Nat} -> {j : Nat} -> v -> Maybe v -> O.Comparison i j -> Maybe v
+pick = x => rest => \{ O.Less _ => Nothing; O.Equal _ => Just x; O.Greater _ => rest; }
+
+find : {v : Type} -> Nat -> List (Entry v) -> Maybe v
+find = i => \{
+  ListNil => Nothing;
+  ListCons e es => pick e.value (find i es) (O.compare i e.key);
+}
+
+lookup : {v : Type} -> Nat -> Map v -> Maybe v
+lookup = i => m => find i (fst m)
+
+hit : {v : Type} -> (i : Nat) -> (x : v) -> (rest : Maybe v) -> (c : O.Comparison i i)
+   -> pick x rest c === Just x
+hit = i => x => rest => \{
+  O.Less lt => O.irrefl i lt (Nothing === Just x);
+  O.Equal _ => Refl;
+  O.Greater gt => O.irrefl i gt (rest === Just x);
+}
+
+goRight : {v : Type} -> (i : Nat) -> (j : Nat) -> (x : v) -> (y : v) -> (rest : Maybe v)
+       -> O.Smaller j i -> (rest === Just x) -> (c : O.Comparison i j) -> pick y rest c === Just x
+goRight = i => j => x => y => rest => gt => ih => \{
+  O.Less lt => O.irrefl i (O.chain i j i lt gt) (Nothing === Just x);
+  O.Equal eq => O.irrefl j (rewrite (O.Smaller j) eq gt) (Just y === Just x);
+  O.Greater _ => ih;
+}
+
+findPlace : {v : Type} -> (i : Nat) -> (x : v) -> (e : Entry v) -> (es : List (Entry v))
+         -> (rest : List (Entry v)) -> (c : O.Comparison i e.key) -> (find i rest === Just x)
+         -> find i (place i x e es rest c) === Just x
+findPlace = i => x => e => es => rest => \{
+  O.Less _ => ih => hit i x (find i (listCons e es)) (O.compare i i);
+  O.Equal eq => ih => rewrite (j => find i (listCons { key = j, value = x } es) === Just x)
+    eq (hit i x (find i es) (O.compare i i));
+  O.Greater gt => ih => goRight i e.key x e.value (find i rest) gt ih (O.compare i e.key);
+}
+
+findUpdate : {v : Type} -> (i : Nat) -> (x : v) -> (es : List (Entry v)) -> find i (update i x es) === Just x
+findUpdate = i => x => \{
+  ListNil => hit i x Nothing (O.compare i i);
+  ListCons e es => findPlace i x e es (update i x es) (O.compare i e.key) (findUpdate i x es);
+}
+
+lookupInsert : {v : Type} -> (i : Nat) -> (x : v) -> (m : Map v) -> lookup i (put i x m) === Just x
+lookupInsert = i => x => m => findUpdate i x (fst m)
+
+{ Entry = Entry, Map = Map, empty = empty, toList = toList, keys = keys,
+  insert = put, lookup = lookup, Ordered = Ordered, uniqueKeys = uniqueKeys, lookupInsert = lookupInsert }

@@ -1,0 +1,18 @@
+!{ A = "Std/Applicative.nk" }
+
+Functor : (Type -> Type) -> Type -> Type -> Type
+Functor = f => a => b => { map : (a -> b) -> f a -> f b }
+
+fromApplicative : {f : Type -> Type} -> ?{A.Applicative f} -> Functor f
+fromApplicative = a => b => { map = A.map }
+
+map : {f : Type -> Type} -> ?{d : Functor f} -> {a : Type} -> {b : Type}
+   -> (a -> b) -> f a -> f b
+map = g => xs => d.map g xs
+
+replace : {f : Type -> Type} -> ?{Functor f} -> {a : Type} -> {b : Type}
+       -> b -> f a -> f b
+replace = y => xs => map (x => y) xs
+
+{ Functor = Functor, map = map, replace = replace, fromApplicative = fromApplicative,
+  fromMonad = A.fromMonad, listApplicative = A.listApplicative }

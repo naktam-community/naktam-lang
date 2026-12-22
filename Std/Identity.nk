@@ -1,0 +1,10 @@
+Identity : Type -> Type
+Identity ::= a => { Id : a -> Identity a; }
+
+run : {a : Type} -> Identity a -> a
+run = \{ Id x => x; }
+
+identityMonad : Monad Identity
+identityMonad = a => b => { pure = Id, bind = v => k => k (run v) }
+
+{ Identity = Identity, Id = Id, run = run, identityMonad = identityMonad }

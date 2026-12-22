@@ -1,0 +1,86 @@
+!{ A = "Std/Algebra.nk", V = "Std/Verified.nk", R = "Std/Numeric.nk",
+   N = "Std/NatLaws.nk", B = "Std/Bool.nk" }
+
+Inverses : {a : Type} -> A.Monoid a -> (a -> a) -> Prop
+Inverses = m => inv => (p : Prop) ->
+  (((x : a) -> m.combine (inv x) x === m.empty) ->
+   ((x : a) -> m.combine x (inv x) === m.empty) -> p) -> p
+
+GroupLaws : {a : Type} -> R.Group a -> Prop
+GroupLaws = g => (p : Prop) -> (V.MonoidLaws g.monoid -> Inverses g.monoid g.inverse -> p) -> p
+
+AbelianGroup : {a : Type} -> R.Group a -> Prop
+AbelianGroup = g => (p : Prop) -> (GroupLaws g -> A.Commutative g.monoid.combine -> p) -> p
+
+-- Multiplication need not commute; require both directions explicitly.
+Distributes : {a : Type} -> (a -> a -> a) -> (a -> a -> a) -> Prop
+Distributes = mul => add => (x : a) -> (y : a) -> (z : a) -> mul x (add y z) === add (mul x y) (mul x z)
+
+SemiringLaws : {a : Type} -> R.Semiring a -> Prop
+SemiringLaws = s => (p : Prop) ->
+  (V.MonoidLaws s.additive -> A.Commutative s.additive.combine -> V.MonoidLaws s.multiplicative
+   -> Distributes s.multiplicative.combine s.additive.combine
+   -> Distributes (x => y => s.multiplicative.combine y x) s.additive.combine
+   -> ((x : a) -> s.multiplicative.combine s.additive.empty x === s.additive.empty)
+   -> ((x : a) -> s.multiplicative.combine x s.additive.empty === s.additive.empty) -> p) -> p
+
+RingLaws : {a : Type} -> R.Ring a -> Prop
+RingLaws = r => (p : Prop) -> (SemiringLaws r.semiring -> Inverses r.semiring.additive r.negate -> p) -> p
+
+addMul : (x : Nat) -> (y : Nat) -> (z : Nat) -> (y + z) * x === y * x + z * x
+addMul = x => y => z => trans (N.productCommutative (y + z) x)
+  (trans (N.mulAdd x y z) (trans (cong (w => w + x * z) (N.productCommutative x y))
+                                (cong (w => y * x + w) (N.productCommutative x z))))
+
+natSemiring : SemiringLaws R.nat
+natSemiring = p => k => k (snd V.sum) N.sumCommutative (snd V.product) N.mulAdd addMul N.zeroMul (x => Refl)
+
+xorLeft : (x : Bool) -> B.xor False x === x
+xorLeft = x => Refl
+xorRight : (x : Bool) -> B.xor x False === x
+xorRight = \{ True => Refl; False => Refl; }
+xorAssoc : (x : Bool) -> (y : Bool) -> (z : Bool) -> B.xor (B.xor x y) z === B.xor x (B.xor y z)
+xorAssoc = \{
+  False => y => z => Refl;
+  True => \{ False => z => Refl; True => z => sym (B.notNot z); };
+}
+xorComm : (x : Bool) -> (y : Bool) -> B.xor x y === B.xor y x
+xorComm = \{ False => y => sym (xorRight y); True => \{ False => Refl; True => Refl; }; }
+xorSelf : (x : Bool) -> B.xor x x === False
+xorSelf = \{ True => Refl; False => Refl; }
+
+andRight : (x : Bool) -> B.and x True === x
+andRight = \{ True => Refl; False => Refl; }
+andZero : (x : Bool) -> B.and x False === False
+andZero = \{ True => Refl; False => Refl; }
+andAssoc : (x : Bool) -> (y : Bool) -> (z : Bool) -> B.and (B.and x y) z === B.and x (B.and y z)
+andAssoc = \{ True => y => z => Refl; False => y => z => Refl; }
+andXor : (x : Bool) -> (y : Bool) -> (z : Bool)
+      -> B.and x (B.xor y z) === B.xor (B.and x y) (B.and x z)
+andXor = \{ True => y => z => Refl; False => y => z => Refl; }
+xorAnd : (x : Bool) -> (y : Bool) -> (z : Bool)
+      -> B.and (B.xor y z) x === B.xor (B.and y x) (B.and z x)
+xorAnd = x => \{
+  False => z => Refl;
+  True => \{ False => sym (xorRight x); True => sym (xorSelf x); };
+}
+
+xorMonoid : V.MonoidLaws R.bits.semiring.additive
+xorMonoid = p => k => k xorLeft xorRight xorAssoc
+
+xorInverses : Inverses R.bits.semiring.additive R.bits.negate
+xorInverses = p => k => k xorSelf xorSelf
+
+xorGroup : AbelianGroup (R.additiveGroup ?{R.bits})
+xorGroup = p => k => k (q => use => use xorMonoid xorInverses) xorComm
+
+bitSemiring : SemiringLaws R.bits.semiring
+bitSemiring = p => k => k xorMonoid xorComm (q => use => use (x => Refl) andRight andAssoc)
+  andXor xorAnd (x => Refl) andZero
+
+bitRing : RingLaws R.bits
+bitRing = p => k => k bitSemiring xorInverses
+
+{ Inverses = Inverses, GroupLaws = GroupLaws, AbelianGroup = AbelianGroup,
+  Distributes = Distributes, SemiringLaws = SemiringLaws, RingLaws = RingLaws,
+  natSemiring = natSemiring, bitSemiring = bitSemiring, xorGroup = xorGroup, bitRing = bitRing }

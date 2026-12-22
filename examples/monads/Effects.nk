@@ -1,0 +1,16 @@
+!{ R = "Std/Reader.nk", W = "Std/Writer.nk", S = "Std/State.nk", T = "Std/Traversable.nk" }
+
+-- The local change is visible only to the nested action.
+readTwice : R.Reader Nat Nat
+readTwice = { x <- R.local NatSucc R.ask; y <- R.ask; pure (x + y) }
+
+-- Record the inputs in order while returning their sum.
+logged : W.Writer (List Nat) Nat
+logged = { x <- W.write [2] 2; y <- W.write [3] 3; pure (x + y) }
+
+-- Each action sees the state left by the preceding one.
+number : Text -> S.State Nat { index : Nat, name : Text }
+number = name => { i <- S.modify NatSucc; pure { index = i, name = name } }
+
+main = { reader = R.run readTwice 4, writer = logged,
+         numbered = S.run (T.traverse number ["first", "second"]) 7 }

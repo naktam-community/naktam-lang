@@ -34,14 +34,14 @@ impl<'p> Machine<'p> {
                     .collect();
                 Ok(match bytes.and_then(|b| String::from_utf8(b).ok()) {
                     Some(s) => Ctor(
-                        "Some".into(),
+                        "Just".into(),
                         0,
                         vec![
                             Implicit(Box::new(Erased)),
                             Str(Rc::new(vec![Part::Literal(s)])),
                         ],
                     ),
-                    None => Ctor("None".into(), 0, vec![Implicit(Box::new(Erased))]),
+                    None => Ctor("Nothing".into(), 0, vec![Implicit(Box::new(Erased))]),
                 })
             }
             (HostOp::ReadText, [Object(r)]) => Ok(Build(Rc::new(Computation::ReadText(r.clone())))),
@@ -83,8 +83,8 @@ impl<'p> Machine<'p> {
                     .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
                     .collect::<Result<_>>()?;
                 let sha256 = match hash {
-                    Ctor(n, 0, _) if n == "None" => None,
-                    Ctor(n, 0, fields) if n == "Some" => Some(fields[1].plain()?),
+                    Ctor(n, 0, _) if n == "Nothing" => None,
+                    Ctor(n, 0, fields) if n == "Just" => Some(fields[1].plain()?),
                     _ => bail!("expected optional hash"),
                 };
                 let Seq(outputs) = outputs else {

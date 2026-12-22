@@ -10,8 +10,8 @@ jobs : Positive
 jobs = certify 8
 not : Bool -> Bool
 not = \{True => False; False => True;}
-fromOption : {a : Type} -> a -> Option a -> a
-fromOption = fallback => \{ None => fallback; Some x => x; }
+fromMaybe : {a : Type} -> a -> Maybe a -> a
+fromMaybe = fallback => \{ Nothing => fallback; Just x => x; }
 Vec : Type -> Nat -> Type
 Vec ::= {
  Nil : {a : Type} -> Vec a 0;

@@ -19,4 +19,4 @@ persistText : Build Text -> Build Store
 readBytes : Store -> Build (List Nat)
 persistBytes : Build (List Nat) -> Build Store
 utf8Bytes : Text -> List Nat
-decodeUtf8 : List Nat -> Option Text
+decodeUtf8 : List Nat -> Maybe Text

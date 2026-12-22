@@ -1,0 +1,38 @@
+!{ A = "Std/Algebra.nk", N = "Std/NatLaws.nk", L = "Std/Laws.nk" }
+
+-- Package proofs in Prop. The consumer chooses the proposition to prove;
+-- it cannot use the evidence to compute a runtime value.
+MonoidLaws : {a : Type} -> A.Monoid a -> Prop
+MonoidLaws = m => (p : Prop) ->
+  (A.LeftIdentity m.combine m.empty -> A.RightIdentity m.combine m.empty -> A.Associative m.combine -> p) -> p
+
+VerifiedMonoid : Type -> Type
+VerifiedMonoid = a => Sigma (A.Monoid a) (m => MonoidLaws m)
+
+verifyMonoid : {a : Type} -> (m : A.Monoid a) -> A.LeftIdentity m.combine m.empty
+            -> A.RightIdentity m.combine m.empty -> A.Associative m.combine -> VerifiedMonoid a
+verifyMonoid = m => l => r => assoc => {
+  v : Sigma (A.Monoid a) (d => MonoidLaws d) = Pair m (p => k => k l r assoc);
+  v
+}
+
+left : {a : Type} -> (v : VerifiedMonoid a) -> A.LeftIdentity (fst v).combine (fst v).empty
+left = v => (snd v) (A.LeftIdentity (fst v).combine (fst v).empty) (l => r => assoc => l)
+
+right : {a : Type} -> (v : VerifiedMonoid a) -> A.RightIdentity (fst v).combine (fst v).empty
+right = v => (snd v) (A.RightIdentity (fst v).combine (fst v).empty) (l => r => assoc => r)
+
+associative : {a : Type} -> (v : VerifiedMonoid a) -> A.Associative (fst v).combine
+associative = v => (snd v) (A.Associative (fst v).combine) (l => r => assoc => assoc)
+
+sum : VerifiedMonoid Nat
+sum = verifyMonoid A.sum N.sumLeft N.sumRight N.sumAssociative
+
+product : VerifiedMonoid Nat
+product = verifyMonoid A.product N.productLeft N.productRight N.productAssociative
+
+list : {a : Type} -> VerifiedMonoid (List a)
+list = verifyMonoid A.listMonoid L.appendLeft L.appendRight L.appendAssociative
+
+{ MonoidLaws = MonoidLaws, VerifiedMonoid = VerifiedMonoid, verifyMonoid = verifyMonoid,
+  left = left, right = right, associative = associative, sum = sum, product = product, list = list }

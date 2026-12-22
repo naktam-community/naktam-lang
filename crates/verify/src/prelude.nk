@@ -30,7 +30,7 @@ Ref ::= {
   ProductRef : {a : Type} -> Drv -> (Store -> a) -> Ref a;
   ProvidedRef : {a : Type} -> Store -> (Store -> a) -> Ref a;
   TextRef : Store -> Ref Text;
-  DataRef : {a : Type} -> Store -> (List Nat -> Option a) -> Ref a;
+  DataRef : {a : Type} -> Store -> (List Nat -> Maybe a) -> Ref a;
 }
 
 refStore : {a : Type} -> Ref a -> Store
@@ -49,5 +49,5 @@ load = \{
   ProvidedRef s view => pure (view s);
   TextRef s => readText s;
   DataRef s decode => bind (readBytes s) (xs =>
-    (\{ Some x => pure x; None => failBuild "invalid persisted data"; }) (decode xs));
+    (\{ Just x => pure x; Nothing => failBuild "invalid persisted data"; }) (decode xs));
 }

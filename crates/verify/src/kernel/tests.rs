@@ -646,7 +646,7 @@ f = p => p.cc"#;
         "expected KnownMap",
     );
     reject(
-        r#"f : Packages ["cc"] -> Option Drv
+        r#"f : Packages ["cc"] -> Maybe Drv
 f = p => p["cc"]"#,
         |core| probe(core)[0] = c("Nat"),
         "expected KnownMap",
@@ -1060,7 +1060,7 @@ fn literal_bridge_rejects_an_incompatible_checked_family() {
             "NatSucc : Nat -> Nat; NatZero : Nat;",
         ),
         src.replace("ListCons : a ->", "ListCons : Nat ->"),
-        src.replace("Some : a ->", "Some : Nat ->"),
+        src.replace("Just : a ->", "Just : Nat ->"),
     ] {
         assert_ne!(changed, src, "expected to change a prelude constructor");
         let mut base = Checker {
@@ -1382,7 +1382,7 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
                     r["builder"].clone(),
                     r["args"].clone(),
                     r["env"].clone(),
-                    c("None").app(c("Text")),
+                    c("Nothing").app(c("Text")),
                     List(vec![Text("out".into())]),
                 ],
             );

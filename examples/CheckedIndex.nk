@@ -1,0 +1,18 @@
+!{ D = "Std/Decidable.nk", V = "Std/Vec.nk", F = "Std/Fin.nk", M = "Std/Maybe.nk" }
+
+-- A successful comparison supplies exactly the proof V.reindex needs.
+withLength : {a : Type} -> {n : Nat} -> (m : Nat) -> V.Vec a n -> Maybe (V.Vec a m)
+withLength = m => xs => (\{
+  D.No _ => Nothing;
+  D.Yes eq => Just (V.reindex eq xs);
+}) (D.decide n m)
+
+lookup : {a : Type} -> {n : Nat} -> Nat -> V.Vec a n -> Maybe a
+lookup = k => xs => (\{
+  Nothing => Nothing;
+  Just i => Just (V.index i xs);
+}) (F.fromNat n k)
+
+xs = V.Cons 4 (V.singleton 8)
+main = { same = M.map V.toList (withLength 2 xs), other = M.map V.toList (withLength 3 xs),
+         valid = lookup 1 xs, invalid = lookup 2 xs }

@@ -1,0 +1,44 @@
+!{ R = "Std/Relation.nk", D = "Std/Decidable.nk" }
+
+-- Accessibility in Prop: every induction step closed under predecessors
+-- establishes its predicate here. It cannot be eliminated into data.
+Accessible : {a : Type} -> (a -> a -> Prop) -> a -> Prop
+Accessible = rel => x => (p : a -> Prop) ->
+  ((y : a) -> ((z : a) -> rel z y -> p z) -> p y) -> p x
+
+WellFounded : {a : Type} -> (a -> a -> Prop) -> Prop
+WellFounded = rel => (x : a) -> Accessible rel x
+
+induction : {a : Type} -> (rel : a -> a -> Prop) -> WellFounded rel -> (p : a -> Prop)
+         -> ((x : a) -> ((y : a) -> rel y x -> p y) -> p x) -> (x : a) -> p x
+induction = rel => wf => p => step => x => wf x p step
+
+-- Use an exposed strict inequality for proof by predecessor cancellation.
+Smaller : Nat -> Nat -> Prop
+Smaller = x => y => R.natLe (NatSucc x) y
+
+impossible : (x : Nat) -> Smaller x 0 -> D.Void
+impossible = x => h => D.succNotZero x h
+
+-- At bound n we know the predicate for all indices strictly below n.
+below : (p : Nat -> Prop) -> ((x : Nat) -> ((y : Nat) -> Smaller y x -> p y) -> p x)
+     -> (n : Nat) -> (x : Nat) -> Smaller x n -> p x
+below = p => step => \{
+  NatZero => x => h => impossible x h (p x);
+  NatSucc n => x => h => step x (y => yx => below p step n y (R.leTrans (NatSucc y) x n yx h));
+}
+
+nat : WellFounded Smaller
+nat = x => p => step => step x (below p step x)
+
+By : {a : Type} -> (a -> Nat) -> a -> a -> Prop
+By = measure => x => y => Smaller (measure x) (measure y)
+
+measureWF : {a : Type} -> (measure : a -> Nat) -> WellFounded (By measure)
+measureWF = measure => x => p => step =>
+  nat (measure x) (n => (y : a) -> (measure y === n) -> p y)
+    (n => ih => y => eq => step y (z => zy => ih (measure z)
+      (rewrite (Smaller (measure z)) eq zy) z Refl)) x Refl
+
+{ Accessible = Accessible, WellFounded = WellFounded, induction = induction,
+  Smaller = Smaller, nat = nat, By = By, measureWF = measureWF }

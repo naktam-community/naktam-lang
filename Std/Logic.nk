@@ -1,0 +1,57 @@
+-- These connectives live in Prop: their eliminators can only produce proofs.
+Void : Prop
+Void = (p : Prop) -> p
+
+Not : Prop -> Prop
+Not = p => p -> Void
+
+And : Prop -> Prop -> Prop
+And = p => q => (r : Prop) -> (p -> q -> r) -> r
+
+both : {p : Prop} -> {q : Prop} -> p -> q -> And p q
+both = x => y => r => k => k x y
+
+first : {p : Prop} -> {q : Prop} -> And p q -> p
+first = h => h p (x => y => x)
+
+second : {p : Prop} -> {q : Prop} -> And p q -> q
+second = h => h q (x => y => y)
+
+Or : Prop -> Prop -> Prop
+Or = p => q => (r : Prop) -> (p -> r) -> (q -> r) -> r
+
+left : {p : Prop} -> {q : Prop} -> p -> Or p q
+left = x => r => f => g => f x
+
+right : {p : Prop} -> {q : Prop} -> q -> Or p q
+right = y => r => f => g => g y
+
+cases : {p : Prop} -> {q : Prop} -> {r : Prop} -> Or p q -> (p -> r) -> (q -> r) -> r
+cases = h => f => g => h r f g
+
+-- Implication is the ordinary function arrow between propositions.
+Iff : Prop -> Prop -> Prop
+Iff = p => q => And (p -> q) (q -> p)
+
+iff : {p : Prop} -> {q : Prop} -> (p -> q) -> (q -> p) -> Iff p q
+iff = f => g => both f g
+
+forward : {p : Prop} -> {q : Prop} -> Iff p q -> p -> q
+forward = h => x => first h x
+
+backward : {p : Prop} -> {q : Prop} -> Iff p q -> q -> p
+backward = h => y => second h y
+
+absurd : {p : Prop} -> Void -> p
+absurd = impossible => impossible p
+
+contradiction : {p : Prop} -> {q : Prop} -> p -> Not p -> q
+contradiction = x => no => no x q
+
+contrapose : {p : Prop} -> {q : Prop} -> (p -> q) -> Not q -> Not p
+contrapose = f => no => x => no (f x)
+
+{ Void = Void, Not = Not, And = And, both = both, first = first, second = second,
+  Or = Or, left = left, right = right, cases = cases, Iff = Iff, iff = iff,
+  forward = forward, backward = backward, absurd = absurd, contradiction = contradiction,
+  contrapose = contrapose }

@@ -121,7 +121,7 @@ main = inputs => {
     F.Write (P.file dir "empty") "",
   ];
   flags = Ph.Configure ["a b", "", "edits"] ["V=$(literal) *"];
-  phases = Ph.prepare (P.bin tools "bash") flags None changes;
+  phases = Ph.prepare (P.bin tools "bash") flags Nothing changes;
   { default = package (B.process "x86_64-linux" "fixture" phases.command) }
 }
 NK

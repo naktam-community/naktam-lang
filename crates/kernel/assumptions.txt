@@ -2,7 +2,7 @@
 #cmp.hasPrefix Run(HasPrefix) (E Text (E Text Bool))
 #map.probe Run(Probe) (I Type (I (List Text) (E (KnownMap $1 $0) (E Text (E Type (E (E $4 $1) (E (E (E (Member $2 $4) #map.Void) $2) $2)))))))
 #map.replace Run(Replace) (I Type (I (List Text) (I Schema (P (#map.Existing $0 $1) (P (#map.Uniform $1 $3) (E (KnownMap $4 $3) (E (Record $3) (KnownMap $6 $5))))))))
-#nix.node Run(Node) (I Schema (P (#nix.TextFields $0) (P (#nix.AllowedKeys $1) (E Text (E Text (E Text (E (List Text) (E (Record $6) (E (Option Text) (E (List Text) Drv))))))))))
+#nix.node Run(Node) (I Schema (P (#nix.TextFields $0) (P (#nix.AllowedKeys $1) (E Text (E Text (E Text (E (List Text) (E (Record $6) (E (Maybe Text) (E (List Text) Drv))))))))))
 #nix.publishImage Run(PublishImage) (E Text (E NativeImage (E (List Text) (Build Drv))))
 #nix.render Run(Render) (E Store Text)
 #nix.workspace Run(Workspace) (E Text (E Text (E (List Text) (E Text (E Text (E (E (E Text (E (List Text) (E (List Text) (E (List Nat) (Build (List Nat)))))) (Build (List Nat))) (Build Drv)))))))
@@ -18,7 +18,7 @@ Schema Carrier Type
 Store Carrier Type
 Text Carrier Type
 bind Run(Bind) (I Type (I Type (E (Build $1) (E (E $2 (Build $2)) (Build $2)))))
-decodeUtf8 Run(DecodeUtf8) (E (List Nat) (Option Text))
+decodeUtf8 Run(DecodeUtf8) (E (List Nat) (Maybe Text))
 failBuild Run(FailBuild) (I Type (E Text (Build $1)))
 imageChunks Run(Chunks) (E NativeImage (List Text))
 independent Run(Independent) (I Type (I Type (E (Build $1) (E (Build $1) (Build (Record {"first":$3,"second":$2}))))))

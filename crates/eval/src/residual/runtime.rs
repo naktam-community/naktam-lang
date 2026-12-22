@@ -365,8 +365,8 @@ fn host(op: Op, slots: &'static [u8], args: Vec<V>) -> V {
         (PersistText | PersistBytes, [m]) => persist(m.clone(), matches!(op, PersistBytes)),
         (Utf8Bytes, [x]) => bytes(plain(x).as_bytes()),
         (DecodeUtf8, [xs]) => match octets(xs).and_then(|b| String::from_utf8(b).ok()) {
-            None => Tag("None", vec![Unit]),
-            Some(s) => Tag("Some", vec![Unit, text(&s)]),
+            None => Tag("Nothing", vec![Unit]),
+            Some(s) => Tag("Just", vec![Unit, text(&s)]),
         },
         (Concat, [xs]) => concat(items(xs).iter().cloned().collect()),
         (HasPrefix, [prefix, x]) => boolean(plain(x).starts_with(&plain(prefix))),

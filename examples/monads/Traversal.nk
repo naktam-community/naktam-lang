@@ -1,0 +1,24 @@
+!{ A = "Std/Applicative.nk", T = "Std/Traversable.nk", F = "Std/Functor.nk",
+   D = "Std/Foldable.nk", M = "Std/Algebra.nk" }
+
+-- Count all the issues, even when more than one input fails. There is no
+-- Monad instance: apply sees both independent checks before combining them.
+Checked : Type -> Type
+Checked ::= a => { Valid : a -> Checked a; Invalid : Nat -> Checked a; }
+
+checked : A.Applicative Checked
+checked = a => b => {
+  pure = Valid,
+  apply = \{
+    Invalid n => \{ Invalid m => Invalid (n + m); Valid x => Invalid n; };
+    Valid g => \{ Invalid m => Invalid m; Valid x => Valid (g x); };
+  },
+}
+
+positive : Nat -> Checked Nat
+positive = \{ NatZero => Invalid 1; NatSucc n => Valid (NatSucc n); }
+
+total : List Nat -> Checked Nat
+total = xs => F.map (D.fold ?{M.sum}) (T.traverse positive xs)
+
+main = [total [2, 3, 5], total [0, 3, 0], total []]

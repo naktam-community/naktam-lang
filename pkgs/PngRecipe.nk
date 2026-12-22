@@ -109,14 +109,14 @@ recipe = \{ Roots dev runtime => {
   compile = stem => C.compilePIC cc (C.Unit P.work stem);
   rest = L.map compile ["pngerror", "pngget", "pngmem", "pngpread", "pngread", "pngrio", "pngrtran", "pngrutil",
     "pngset", "pngtrans", "pngwio", "pngwrite", "pngwtran", "pngwutil"];
-  opts = override Lib.defaults { versionScript = Some (P.file P.work "libpng.vers") };
+  opts = override Lib.defaults { versionScript = Just (P.file P.work "libpng.vers") };
   {
     src = src, api = S.interface api.stem headers, headerRoot = P.work,
     abi = api.abi, binaryVersion = version => LT.version api,
     products = Lib.Dependent cc opts (Lib.Inputs (compile "png") rest) deps,
     extra = override S.noExtras {
       generate = generate (S.version src) cc, propagates = [S.External runtime],
-      includeSubdir = Some "libpng16", tests = tests,
+      includeSubdir = Just "libpng16", tests = tests,
     },
     suites = [suite cc deps], files = resources, exports = [], configure = configure, check = names => itxt cc deps,
   }

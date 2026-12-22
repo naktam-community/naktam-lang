@@ -26,14 +26,14 @@ are equivalent:
 
 ```haskell
 linear = {
-  job = Some 20;
+  job = Just 20;
   x : Nat <- job;
   y = x + 1;
-  _ <- Some y;
+  _ <- Just y;
   pure (y * 2)
 }
 
-explicit = bind (Some 20) (x => bind (Some (x + 1)) (ignored => pure ((x + 1) * 2)))
+explicit = bind (Just 20) (x => bind (Just (x + 1)) (ignored => pure ((x + 1) * 2)))
 ```
 
 An initializer and its annotation can see earlier bindings, never their own
@@ -43,13 +43,13 @@ A bare intermediate expression is not a statement. The last expression may
 end with a semicolon and is returned directly: use `pure x` to lift a value.
 Commas still separate record fields; `<-` isn't a field or declaration.
 
-Each chain uses one computation constructor. `Some` establishes `Option`,
+Each chain uses one computation constructor. `Just` establishes `Maybe`,
 `readText` establishes `Build`, and a nested block in an ordinary initializer
 can have its own constructor. Interpret failures explicitly when moving
 between them. The arrows do not create a workspace, producer or persistence
 boundary. See [module discovery](../examples/modules/Modules.nk),
 [workspace commands](../examples/workspace.nk) and the
-[Option laws](../examples/monads/Option.nk).
+[Maybe laws](../examples/monads/Maybe.nk).
 
 ### Local annotations and inference
 
@@ -76,14 +76,14 @@ For a top-level function like `identity = x => x`, the checker turns an unconstr
 ## Types and evidence
 
 ```haskell
-fromOption : {a : Type} -> a -> Option a -> a
-fromOption = fallback => \{ None => fallback; Some x => x; }
+fromMaybe : {a : Type} -> a -> Maybe a -> a
+fromMaybe = fallback => \{ Nothing => fallback; Just x => x; }
 
 positiveHalf : (n : Nat) -> ?{positive : n > 0} -> Nat
 positiveHalf = n => divide n 2
 
 main = {
-  x = fromOption 0 (Some 8);
+  x = fromMaybe 0 (Just 8);
   positiveHalf x
 }
 ```
@@ -91,7 +91,7 @@ main = {
 - `(n : Nat)` names an explicit parameter. `{a : Type}` lets the checker infer an argument by unification.
 - `?{A}` or `?{x : A}` is an automatic parameter. Omitting it asks the checker for `evidence` of type `A`. For `n > 0` that means a proof; for `Equal Nat` or `Monad m` it means a [dictionary](#scoped-computational-dictionaries). Other requirements, such as `?{Nat}`, are rejected. A bare `?` is still an editor hole.
 - In a call, `?{value}` supplies the next automatic argument at that position. Arguments follow the signature in order. The checker never skips a parameter to find a type that fits. For example, `positiveHalf 4` and `positiveHalf 4 ?{evidence}` ask for the same proof.
-- `==` computes a `Bool`; `===` forms an equality proposition. The [comparison library](../crates/verify/src/comparators.nk) defines comparison of naturals, text, booleans, options and lists. `!=` uses [checked negation](../crates/verify/src/compare.nk). Two plain texts compare equal when each is a prefix of the other. Lists of different lengths compare unequal without comparing elements.
+- `==` computes a `Bool`; `===` forms an equality proposition. The [comparison library](../crates/verify/src/comparators.nk) defines comparison of naturals, text, booleans, `Maybe` values and lists. `!=` uses [checked negation](../crates/verify/src/compare.nk). Two plain texts compare equal when each is a prefix of the other. Lists of different lengths compare unequal without comparing elements.
 - `Refl` checks definitional equality. The elaborator can also replace it with a checked arithmetic proof, for example for `n + (n - n) === n`. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record schemas. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](../crates/verify/src/pairs.nk) and [certification function](../crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](../tests/pairs.nk) for examples with data and proofs in either field.
 - Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. `Record s`, `HasField`, `Missing` and `extend` describe generic schemas; concrete schemas are inferred. [`HasField` and `Missing`](../crates/verify/src/schema.nk) compare the selected schema with a singleton or an empty row. See [tests/schemas.nk](../tests/schemas.nk).
@@ -162,13 +162,13 @@ collect : {m : Type -> Type} -> ?{Monad m} -> {a : Type}
        -> List (m a) -> m (List a)
 collect = xs => M.traverse (x => x) xs
 
-main = collect [Some 1, Some 2]
+main = collect [Just 1, Just 2]
 ```
 
-`m a` can be matched against a known application like `Option Nat`,
+`m a` can be matched against a known application like `Maybe Nat`,
 `Build Text` or `State Nat Text` (here `m = State Nat`). Inference does not
 invent arbitrary type-level functions. Give an expected type, use
-`pure ?{optionMonad} 1`, or use a concrete interface like `B.pure`.
+`pure ?{maybeMonad} 1`, or use a concrete interface like `B.pure`.
 The prelude retains the old Build interpretation of otherwise unconstrained
 bare `pure` and `bind` calls for compatibility. Generic operations such as
 `M.pure` never choose a constructor by searching for a dictionary.
@@ -178,9 +178,390 @@ position `Monad m` denotes `(a : Type) -> (b : Type) -> Monad m a b`.
 An implementation takes `a` and `b` and returns a small record of specialized
 methods. In a generic function with `?{d : Monad m}`, `d.bind` infers these
 type arguments; `(d a b).bind` spells out the specialization. The prelude
-supplies `buildMonad` and `optionMonad`. [State](../examples/monads/State.nk)
-implements the same interface entirely in Naktam. `Std.Option.bind` keeps
-its continuation-first argument order; generic `bind` takes the action first.
+supplies `buildMonad` and `maybeMonad`. [State](../examples/monads/State.nk)
+implements the same interface entirely in Naktam. `Std.Maybe.andThen` takes
+the continuation first; generic `bind` takes the action first.
+
+#### Mapping, folding and traversing
+
+Ask only for the operations a function uses. `F.Functor t` maps a pure
+function over `t`; `D.Foldable t` reduces it to one value. `A.Applicative f`
+combines independent effects, while `Monad f` also lets the next effect
+depend on the previous result. The standard modules export ordinary signed
+adapters from `Monad` to `Applicative` and from `Applicative` to `Functor`.
+That means a [State](../examples/monads/State.nk) implementation of `Monad`
+already works with `F.map` and `A.lift2`. No superclass search is built in.
+
+```haskell
+!{ F = "Std/Functor.nk", D = "Std/Foldable.nk", T = "Std/Traversable.nk",
+   M = "Std/Algebra.nk" }
+
+main = {
+  totals = F.map (D.fold ?{M.sum}) (T.sequence [Just 2, Just 3]),
+  choices = T.sequence [[1, 2], [3, 4]],
+  product = D.fold ?{M.product} [2, 3],
+}
+-- { choices = [[1, 3], [1, 4], [2, 3], [2, 4]], product = 6, totals = Just 5 }
+```
+
+`T.Traversable t f` names both the container `t` and effect `f` so each
+method record stays small. The `List` and `Maybe` implementations require
+only `A.Applicative f`. `T.traverse g` visits the elements left to right
+and preserves the container shape inside the effect; `T.sequence` is the
+case where the elements are already effects. See [validation without a
+Monad](../examples/monads/Traversal.nk), which counts errors across all inputs.
+`Std.Monad.traverse` keeps its original list-only signature.
+
+`D.foldMap` maps each element to a monoid and combines the results in order,
+starting from its identity on an empty container. `D.fold` skips the mapping.
+Lists use append with `[]`. For `Nat`, addition and multiplication are both
+available from `Std.Algebra`, so choose one explicitly as above or bind
+`local : M.Monoid Nat = M.product;` in a block. A `Monoid` also supplies
+`Semigroup` through `M.fromMonoid`.
+
+#### Proving laws
+
+A dictionary supplies methods, not a proof that they obey any laws. The
+[algebra predicates](../Std/Algebra.nk) and [container laws](../Std/Laws.nk)
+are ordinary propositions. A proof concerns the operation or dictionary in
+its statement; replacing the dictionary can change what needs to be proved.
+
+```haskell
+!{ P = "Std/Laws.nk", F = "Std/Functor.nk", Fn = "Std/Function.nk",
+   N = "Std/NatLaws.nk" }
+
+identity : {a : Type} -> (xs : List a) -> F.map Fn.id xs === xs
+identity = xs => P.listMapIdentity xs
+
+swap : (x : Nat) -> (y : Nat) -> x + y === y + x
+swap = N.sumCommutative
+```
+
+These are proofs for arbitrary inputs, not tests on sample values.
+`Std.Laws` proves map identity and composition, applicative identity,
+`foldMap` into singleton lists agreeing with `toList`, and traversal with
+`Identity` for both `Maybe` and `List`. List append is associative and has
+left and right identities, but is not commutative. [Std.NatLaws](../Std/NatLaws.nk)
+proves both identities, associativity and commutativity for addition and
+multiplication, plus distributivity. Import the proof modules only when needed.
+
+#### Combining proofs
+
+[Std.Logic](../Std/Logic.nk) keeps logical connectives in `Prop`. Use
+`both` to prove `And p q`, `first` and `second` to recover either proof,
+and `left`, `right` and `cases` for `Or p q`. Implication is just `p -> q`.
+`Iff p q` packages both implications. `Not p` is `p -> Void`, shared with
+`Std.Decidable`. Use a `Dec p` rather than a proof of `Or p (Not p)` when
+the program needs to branch and return data.
+
+[Std.Relation](../Std/Relation.nk) defines `Preorder`, `PartialOrder` and
+`Equivalence` over relations returning `Prop`. `on f` compares the results
+of applying `f` to two inputs; `onEquivalence f` proves that this is an
+equivalence even when `f` is not injective. For natural numbers, `natLe x y`
+is the equation `x - y === 0`. Its partial-order proof uses induction on
+naturals. `toLe x y` turns a proof of this equation into `x <= y`.
+
+[Std.Reasoning](../Std/Reasoning.nk) lets you name intermediate results.
+For a goal `x === z`, `step y` takes `x === y` and `y === z`; `back y`
+reverses the first equality. `end z` proves `z === z`. For example:
+
+```haskell
+!{ R = "Std/Reasoning.nk", N = "Std/NatLaws.nk" }
+
+rotate : (x : Nat) -> (y : Nat) -> (z : Nat) -> x + y + z === y + z + x
+rotate = x => y => z =>
+  R.step (x + (y + z)) (N.sumAssociative x y z)
+    (R.back (y + z + x) (N.sumCommutative (y + z) x)
+      (R.end (y + z + x)))
+```
+
+#### Functional law packages
+
+[Std.FunctionalLaws](../Std/FunctionalLaws.nk) groups related proofs about
+one selected dictionary. The program supplies the dictionary and its proof
+separately. For example, `bindRight` extracts right identity from `MonadLaws`:
+
+```haskell
+!{ H = "Std/FunctionalLaws.nk" }
+
+finish : {m : Type -> Type} -> ?{d : Monad m} -> H.MonadLaws m -> {a : Type}
+      -> (x : m a) -> bind x (pure ?{d}) === x
+finish = laws => x => H.bindRight ?{d} laws x
+
+finishMaybe : (x : Maybe Nat) -> bind x Just === x
+finishMaybe = x => finish ?{maybeMonad} H.maybeMonadLaws x
+```
+
+The library supplies `FunctorLaws` for `List` and all three packages
+(`FunctorLaws`, `ApplicativeLaws`, `MonadLaws`) for `Maybe` and `Either e`.
+A different implementation
+cannot reuse a proof unless its operations satisfy the same statement by
+conversion. See [Proofs.nk](../examples/Proofs.nk) for a complete program.
+
+[Std.Compose](../Std/Compose.nk) wraps `f (g a)` as one applicative effect.
+[Std.TraversalLaws](../Std/TraversalLaws.nk) compares traversing once with
+this effect to traversing twice. `TraversalLaws t f g` packages identity
+and composition **for the specified effect pair**. `maybeTraversal` proves
+this for `t = Maybe`, `f = Identity` and any applicative `g`. Separately,
+`maybeNaturality` proves that a transformation preserving `pure` and `map`
+commutes with `Maybe` traversal.
+
+#### Verified algebra
+
+`Std.Verified` packages an operation with its proofs. A `V.VerifiedMonoid a`
+is a dependent pair: `fst v` is the `Monoid a` dictionary and `snd v` proves
+`V.MonoidLaws (fst v)`. Construct one with `V.verifyMonoid` by supplying the
+dictionary, both identities and associativity. Use `V.left`, `V.right` and
+`V.associative` to recover the individual laws. For example, the following
+proof works for *any* verified monoid, including noncommutative list append:
+
+```haskell
+!{ V = "Std/Verified.nk", D = "Std/Foldable.nk" }
+
+insertUnit : {a : Type} -> (v : V.VerifiedMonoid a) -> (x : a) -> (y : a)
+          -> (fst v).combine ((fst v).combine x (fst v).empty) y === (fst v).combine x y
+insertUnit = v => x => y => cong (z => (fst v).combine z y) (V.right v x)
+
+main = D.fold ?{fst V.product} [2,3,4]
+-- 24
+```
+
+[Std.Numeric](../Std/Numeric.nk) keeps the additive and multiplicative
+monoids of a `Semiring` separate. `polynomial [2,3,4] 2` evaluates
+`2 + 3*2 + 4*2*2`. A `Ring` supplies a semiring and additive inverses.
+[Std.NumericLaws](../Std/NumericLaws.nk) proves the semiring laws for `Nat`
+and the ring laws for `Bool` with XOR and AND. `AbelianGroup` is a
+proposition about a `Group`, not another copy of its operations. Natural
+subtraction saturates at zero, so there is no default `Group Nat` for `minus`.
+
+[Std.VerifiedNumeric](../Std/VerifiedNumeric.nk) pairs semiring, ring, group
+and abelian group dictionaries with their laws. Its projections carry the
+proofs along: `V.group (V.additiveGroup V.bits)` gives the verified XOR group.
+`cancelLeft`, `cancelRight` and `inverseTwice` work for any verified group,
+without assuming commutativity. For a fold, `V.additive V.nat` and
+`V.multiplicative V.nat` select the verified sum and product monoids.
+
+#### Decisions and bounded positions
+
+`Std.Order.same` gives a `Bool` using an `Eq` dictionary. An `Ord` dictionary
+also supplies `Eq` by testing whether `compare` returns `Equal`. Neither
+changes `==` nor proves a propositional equality. For the latter, use
+`Std.Decidable.decide x y`: `Yes eq` contains `x === y`, and `No refute`
+contains a function from `x === y` to a contradiction. There are `DecEq`
+implementations for `Bool`, `Nat` and `Maybe a` given `DecEq a`.
+
+A `Fin n` represents one of the positions `0` through `n - 1`. `FZ` is zero
+and `FS` advances one position. `Fin 0` has no constructor. `F.fromNat n k`
+checks a dynamic position, returning `Nothing` if `k` is out of bounds.
+`V.index` and `V.replace` need no fallback; `V.indexReplace` proves that
+reading the same position returns the replacement. See [checked indexing
+and vector reindexing](../examples/CheckedIndex.nk) for both kinds of check.
+
+[Std.FinLaws](../Std/FinLaws.nk) proves that `fromNat n (toNat i)` returns
+`Just i`, that `toNat i + 1 <= n`, and that `toNat` is injective at a fixed
+bound. Importing it also makes `DecEq (Fin n)` available. [Std.VecLaws](../Std/VecLaws.nk)
+proves map identity and composition, that indexing commutes with mapping,
+that mapping distributes over append, and that conversion to lists preserves
+both map and append.
+
+#### Verified sorting
+
+Use `Sort.sort` for a sorted list of naturals. Use `Sort.verified` when
+later code needs both the result and a proof about it:
+
+```haskell
+!{ Sort = "Std/Sort.nk", P = "Std/Permutation.nk", R = "Std/Relation.nk",
+   L = "Std/List.nk" }
+
+sameLength : (xs : List Nat) -> L.length xs === L.length (fst (Sort.verified xs))
+sameLength = xs => P.length xs (fst (Sort.verified xs))
+  (Sort.resultPermutation R.natLe xs (Sort.verified xs))
+
+main = fst (Sort.verified [3, 1, 3, 2])
+-- [1, 2, 3, 3]
+```
+
+[Std.Subset](../Std/Subset.nk) uses `Sigma` to pair a value with evidence
+that it satisfies a predicate. `make` requires an explicit proof, `check`
+uses a decision procedure and returns `Nothing` on failure, and `map` requires
+a proof that its function preserves the requested property. Use `fst` for
+the value and `snd` for its proof.
+
+For `result = Sort.verified xs`, the predicate `Sort.Correct R.natLe xs`
+requires two facts about `fst result`:
+
+- `Sort.resultSorted R.natLe xs result` proves that every adjacent pair is
+  ordered. `Sorted.pairwise` upgrades this to every earlier/later pair given
+  transitivity, for example `R.leTrans` for natural numbers.
+- `Sort.resultPermutation R.natLe xs result` proves the output is a
+  permutation of the input. [Std.Permutation](../Std/Permutation.nk) builds
+  this relation from reflexivity, prefixing, adjacent swaps and composition.
+  `countPreserved` proves that **any** Boolean predicate matches the same
+  number of elements before and after sorting. No equality test on the
+  elements is required.
+
+`Sort.sortBy le compare` and `Sort.verifiedBy le compare` work on arbitrary
+items. Unlike a Boolean comparator, `compare x y` supplies `Before` with a
+proof of `le x y` or `After` with a proof of `le y x`. The [job scheduling
+example](../examples/VerifiedSort.nk) compares priorities but proves a
+permutation of whole records. The right fold inserts each job before equal
+priorities when using `Sorted.compareNat`, preserving input order on ties.
+The certificate covers order and permutation, not stability. This is
+insertion sort with quadratic worst-case work.
+
+[Std.MergeSort](../Std/MergeSort.nk) provides the same `sort`, `sortBy`,
+`verified` and `verifiedBy` interface and the **same certificate type**. To
+switch algorithms in either example, change only the import to
+`Sort = "Std/MergeSort.nk"`. Each singleton enters a row of slots like a
+binary counter: two occupied runs of equal size merge and carry into the next
+slot. The final fold merges the remaining runs. This uses O(n log n)
+comparisons in the worst case; the proof covers order and permutation, not a
+runtime bound or stability.
+
+[Std.Merge](../Std/Merge.nk) also works independently. `mergeBy le cmp xs ys`
+uses the sum of the input lengths as its recursion budget. Each comparison
+consumes a head, and `ordered` proves that this budget suffices for two sorted
+inputs. `permutation` relates the result to `List.append xs ys` even if neither
+input is sorted.
+
+#### Membership and sets
+
+[Std.ListMembership](../Std/ListMembership.nk) defines `Elem x xs` for any
+list, independently of the manifest predicate `Member`. `here` proves a match
+at the head and `there` carries a proof from the tail. Only `decide` and the
+Boolean `contains` require `DecEq`. `Included` and `Disjoint` are statements
+about all elements; `Unique` excludes each head from its tail.
+
+[Std.Set](../Std/Set.nk) pairs a list with a proof of `Unique`. `fromList`
+folds from the right, retaining the last occurrence of each item. `elemInsert`,
+`elemFromList` and `elemUnion` state exactly which items occur in the result.
+`Same s t` means each element belongs to `s` if and only if it belongs to `t`.
+Union is associative, commutative and idempotent under `Same`, with `empty` as
+both left and right identity. These are not equalities of enumeration order.
+[Std.SetLaws](../Std/SetLaws.nk) proves that `Same` is an equivalence, that
+union respects this equivalence, and that permuting a list before `fromList`
+does not change the resulting set.
+
+```haskell
+!{ S = "Std/Set.nk" }
+
+commute : (s : S.Set Nat) -> (t : S.Set Nat) -> S.Same (S.union s t) (S.union t s)
+commute = s => t => S.unionCommutative ?{S.natEq} s t
+
+main = S.toList (S.union (S.fromList [3,1,1]) (S.fromList [2,3]))
+-- [1, 2, 3]
+```
+
+#### Trees and immutable maps
+
+[Std.BinaryTree](../Std/BinaryTree.nk) provides `Empty` and `Node left x right`.
+The generic `Foldable` and `Traversable` implementations visit the left tree,
+then the node, then the right tree. `sizeMap` proves that mapping preserves
+size; `mirrorTwice` proves that mirroring twice restores the entire tree.
+
+[Std.Map](../Std/Map.nk) is an immutable collection, separate from the
+manifest-indexed `KnownMap` used for build inputs. Insertion and removal
+prepend an update, sharing the previous map. Lookup uses `DecEq` and takes
+linear time in the number of updates. A deletion hides all earlier values
+at that key. The lookup laws cover both the updated key and keys proved
+distinct from it.
+
+```haskell
+!{ M = "Std/Map.nk" }
+
+old = M.insert 1 "first" M.empty
+new = M.insert 1 "second" old
+main = [M.lookup 1 old, M.lookup 1 new, M.lookup 1 (M.remove 1 new)]
+-- [Just "first", Just "second", Nothing]
+```
+
+Two other immutable collections use **natural keys** and arbitrary values.
+[Std.StrictOrder](../Std/StrictOrder.nk) compares keys with proofs of strict
+inequality or equality. In both collections, inserting an existing key replaces
+its value, and `lookupInsert` proves that a lookup at the inserted key returns
+`Just` of the new value.
+
+- [Std.SortedMap](../Std/SortedMap.nk) stores entries in strictly increasing
+  key order. `uniqueKeys` derives `ListMembership.Unique` from the ordering.
+- [Std.BinarySearchTree](../Std/BinarySearchTree.nk) requires every key in the
+  left subtree to be smaller than the root key and every key in the right
+  subtree to be larger, recursively. `Has i x tree` describes occurrence
+  anywhere, without running a search. `lookupSound` proves a returned entry
+  occurs; `lookupComplete` proves the converse. The tree is not balanced, and
+  the evaluator can visit both subtrees when computing recursive arguments.
+
+See [verified collections](../examples/VerifiedCollections.nk) for a client
+using these proofs alongside sets and merge sort.
+
+#### Induction by a measure
+
+[Std.WellFounded](../Std/WellFounded.nk) proves strong induction for naturals
+and lifts it to any `measure : a -> Nat`. With `W.By measure` the induction
+step may use the hypothesis at **any** input with a provably smaller measure.
+For example, `W.measureWF L.length` supports induction on shorter lists,
+not only the immediate tail.
+
+```haskell
+!{ W = "Std/WellFounded.nk", L = "Std/List.nk" }
+
+byLength : {a : Type} -> (p : List a -> Prop)
+        -> ((xs : List a) -> ((ys : List a) -> W.By L.length ys xs -> p ys) -> p xs)
+        -> (xs : List a) -> p xs
+byLength = p => step => W.induction (W.By L.length) (W.measureWF L.length) p step
+```
+
+`Accessible` lives in `Prop`: this principle produces proofs, not executable
+recursion on an arbitrary well-founded relation. Programs still use structural
+recursion, for example on the merge budget or the list of slots.
+
+#### Optional values with Maybe
+
+`Maybe a`, `Just x` and `Nothing` are in the prelude. No import is needed to
+construct, match or bind them. `foldMaybe fallback f` handles the missing
+case first and applies `f` to a present value. [Std.Maybe](../Std/Maybe.nk)
+exports this operation as `maybe` and provides list conversions and filters.
+
+```haskell
+!{ M = "Std/Maybe.nk" }
+
+predecessor : Nat -> Maybe Nat
+predecessor = \{ NatZero => Nothing; NatSucc n => Just n; }
+
+main = { first = M.fromMaybe 7 (predecessor 0),
+         values = M.mapMaybe predecessor [0, 2, 1, 0, 2] }
+-- { first = 7, values = [1, 0, 1] }
+```
+
+`mapMaybe f xs` keeps only successful results, in input order. In contrast,
+`Traversable.traverse f xs` returns `Nothing` if any result is missing.
+[Std.MaybeLaws](../Std/MaybeLaws.nk) proves that `mapMaybe f xs` equals
+`catMaybes (List.map f xs)` and that two `mapMaybe` passes fuse into one
+using `andThen`. It also proves both identities and associativity for
+left-biased choice. Choice is not commutative: the first `Just` wins.
+
+**Migration:** `Option`, `Some`, `None` and `optionMonad` have been replaced
+by `Maybe`, `Just`, `Nothing` and `maybeMonad`. Replace `Std/Option.nk` imports
+with `Std/Maybe.nk` and use `fromMaybe`, `isJust`, `andThen` and `maybeToList`
+in place of `getOr`, `isSome`, `bind` and `toList` from the removed module.
+The prelude's action-first `bind` is unchanged.
+
+#### Choice, containers and effects
+
+- `Std.Alternative.choice` takes the first `Just` for `Maybe` and concatenates
+  lists in order for lists. `orElse` combines values; it does not make the
+  evaluator lazy.
+- `Std.Either` maps, binds, folds and traverses the `Right` side. `Left`
+  carries an error. To transform both sides with `Std.Bifunctor`, pass the
+  binary type constructor explicitly: `B.bimap E.Either onError onValue result`.
+  [Std.EitherLaws](../Std/EitherLaws.nk) proves the `bimap` identity and
+  composition laws, and `toMaybe (fromMaybe err x) === x`. The converse need
+  not hold: `toMaybe` discards the payload of a `Left`.
+- `Std.NonEmpty.More x xs` stores a head and a list tail. Its `fold` needs
+  only a `Semigroup`, not a default for an empty input.
+- [Reader, Writer and State](../examples/monads/Effects.nk) use ordinary
+  monadic blocks. `Reader.local` scopes an environment change, `Writer`
+  combines logs with a `Monoid`, and `State.put` and `State.modify` return
+  the previous state. These are pure values, not staged IO.
 
 ### Using equality proofs
 
@@ -303,10 +684,59 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 |---|---|
 | [Std.Bool](../Std/Bool.nk) | `not`, `choose`, `and`, `or`, `xor`, `notNot` |
 | [Std.Nat](../Std/Nat.nk) | `succ`, `pred`, `even`, `odd`, `min`, `max`, `pow`, `factorial`, `succPositive` |
-| [Std.List](../Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Option` |
-| [Std.Monad](../Std/Monad.nk) | `Monad`, `buildMonad`, `optionMonad`, `pure`, `bind`, `map`, `apply`, `then`, `sequence`, `traverse`, `forEach` |
-| [Std.Option](../Std/Option.nk) | `getOr`, `isSome`, `map`, `bind`, `toList`, `mapIdentity` |
-| [Std.Vec](../Std/Vec.nk) | `Vec`, `Nil`, `Cons`, `singleton`, length-preserving `map`, `head`, `tail`, `toList`, `reindex` |
+| [Std.List](../Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Maybe` |
+| [Std.ListLaws](../Std/ListLaws.nk) | `lengthMap`, `lengthAppend`, `reverseReverse`, `appendAssociative`, `filterAppend`, `foldAppend` |
+| [Std.ListMembership](../Std/ListMembership.nk) | `Elem`, `here`, `there`, `decide`, `contains`, `Included`, `Disjoint`, `Unique` |
+| [Std.Set](../Std/Set.nk) | `Set`, `insert`, `fromList`, `contains`, `union`, `elemUnion`, `Same`, `unionCommutative` |
+| [Std.SetLaws](../Std/SetLaws.nk) | `equivalence`, `unionCongruence`, `fromListPermutation` |
+| [Std.Subset](../Std/Subset.nk) | `Subset`, `make`, `check`, `map` |
+| [Std.Permutation](../Std/Permutation.nk) | `Permutation`, `cons`, `swap`, `compose`, `inverse`, `included`, `move`, `prefix`, `suffix`, `fold`, `length`, `countPreserved` |
+| [Std.Sorted](../Std/Sorted.nk) | `Sorted`, `Pairwise`, `pairwise`, `Compare`, `compareNat`, `Before`, `After` |
+| [Std.Sort](../Std/Sort.nk) | `sort`, `sortBy`, `verified`, `verifiedBy`, `resultSorted`, `resultPermutation` |
+| [Std.Merge](../Std/Merge.nk) | `merge`, `mergeBy`, `ordered`, `permutation` |
+| [Std.MergeSort](../Std/MergeSort.nk) | `sort`, `sortBy`, `verified`, `verifiedBy`, `resultSorted`, `resultPermutation` |
+| [Std.BinaryTree](../Std/BinaryTree.nk) | `Tree`, `Empty`, `Node`, `foldTree`, `toList`, `mirror`, `mirrorTwice`, `sizeMap` |
+| [Std.Map](../Std/Map.nk) | `Map`, `empty`, `insert`, `remove`, `lookup`, `map`, `lookupInsert`, `lookupRemoveOther` |
+| [Std.StrictOrder](../Std/StrictOrder.nk) | `Comparison`, `compare`, `Smaller`, `chain`, `irrefl` |
+| [Std.SortedMap](../Std/SortedMap.nk) | `Map`, `empty`, `insert`, `lookup`, `toList`, `uniqueKeys`, `lookupInsert` |
+| [Std.BinarySearchTree](../Std/BinarySearchTree.nk) | `BST`, `insert`, `lookup`, `Has`, `lookupSound`, `lookupComplete`, `lookupInsert` |
+| [Std.WellFounded](../Std/WellFounded.nk) | `Accessible`, `WellFounded`, `induction`, `Smaller`, `By`, `measureWF` |
+| [Std.Function](../Std/Function.nk) | `id`, `const`, `compose`, `flip` |
+| [Std.Algebra](../Std/Algebra.nk) | `Semigroup`, `Monoid`, `combine`, `empty`, `sum`, `product`, `Associative`, `Commutative` |
+| [Std.Functor](../Std/Functor.nk) | `Functor`, `map`, `replace`, `fromApplicative` |
+| [Std.Applicative](../Std/Applicative.nk) | `Applicative`, `pure`, `apply`, `map`, `lift2`, `fromMonad` |
+| [Std.Foldable](../Std/Foldable.nk) | `Foldable`, `foldRight`, `foldLeft`, `foldMap`, `fold`, `toList`, `length` |
+| [Std.Traversable](../Std/Traversable.nk) | `Traversable`, `traverse`, `sequence` |
+| [Std.Identity](../Std/Identity.nk) | `Identity`, `Id`, `run`, `identityMonad` |
+| [Std.Logic](../Std/Logic.nk) | `And`, `Or`, `Iff`, `Not`, `Void`, `cases`, `contradiction`, `contrapose` |
+| [Std.Relation](../Std/Relation.nk) | `Reflexive`, `Symmetric`, `Transitive`, `Antisymmetric`, `Equivalence`, `Preorder`, `PartialOrder`, `natPartialOrder` |
+| [Std.Reasoning](../Std/Reasoning.nk) | `step`, `back`, `end`, `via`, `under`, `cong2` |
+| [Std.FunctionalLaws](../Std/FunctionalLaws.nk) | `FunctorLaws`, `ApplicativeLaws`, `MonadLaws`, `mapIdentity`, `bindRight` |
+| [Std.Compose](../Std/Compose.nk) | `Compose`, `Wrap`, `run`, `composed` |
+| [Std.TraversalLaws](../Std/TraversalLaws.nk) | `TraversalLaws`, `TraverseComposition`, `maybeTraversal`, `maybeNaturality` |
+| [Std.FinLaws](../Std/FinLaws.nk) | `roundTrip`, `atBound`, `bounded`, `injective`, `finEq` |
+| [Std.VecLaws](../Std/VecLaws.nk) | `mapIdentity`, `mapComposition`, `indexMap`, `mapAppend`, `toListMap`, `toListAppend` |
+| [Std.Laws](../Std/Laws.nk) | `MapIdentity`, `MapComposition`, `ApplyIdentity`, `FoldMapList`, `TraverseIdentity`, `appendAssociative` |
+| [Std.NatLaws](../Std/NatLaws.nk) | `sumCommutative`, `productAssociative`, `productRight`, `mulAdd` |
+| [Std.Monad](../Std/Monad.nk) | `Monad`, `buildMonad`, `maybeMonad`, `pure`, `bind`, `map`, `apply`, `then`, `sequence`, `traverse`, `forEach` |
+| [Std.Maybe](../Std/Maybe.nk) | `maybe`, `fromMaybe`, `isJust`, `isNothing`, `map`, `andThen`, `maybeToList`, `listToMaybe`, `catMaybes`, `mapMaybe` |
+| [Std.MaybeLaws](../Std/MaybeLaws.nk) | `roundTrip`, `catMap`, `mapMaybeFusion`, `choiceAssociative`, `functor`, `applicative`, `monad` |
+| [Std.Alternative](../Std/Alternative.nk) | `Alternative`, `empty`, `orElse`, `choice`, `optional` |
+| [Std.Bifunctor](../Std/Bifunctor.nk) | `Bifunctor`, `bimap`, `first`, `second` |
+| [Std.Either](../Std/Either.nk) | `Either`, `Left`, `Right`, `either`, `toMaybe`, `fromMaybe`, `swap`, `lefts`, `rights` |
+| [Std.EitherLaws](../Std/EitherLaws.nk) | `roundTrip`, `swapTwice`, `bimapIdentity`, `bimapComposition`, `functor`, `applicative`, `monad` |
+| [Std.NonEmpty](../Std/NonEmpty.nk) | `NonEmpty`, `More`, `head`, `tail`, `fold`, `fromList`, `roundTrip` |
+| [Std.Order](../Std/Order.nk) | `Eq`, `Ord`, `Ordering`, `same`, `compare`, `min`, `max` |
+| [Std.Decidable](../Std/Decidable.nk) | `Dec`, `Yes`, `No`, `Not`, `DecEq`, `decide`, `zero`, `isYes` |
+| [Std.Fin](../Std/Fin.nk) | `Fin`, `FZ`, `FS`, `fromNat`, `toNat`, `weaken`, `weakenValue` |
+| [Std.Vec](../Std/Vec.nk) | `Vec`, `Nil`, `Cons`, `singleton`, `map`, `head`, `tail`, `toList`, `reindex`, `index`, `replace`, `indexReplace`, `zipWith`, `append` |
+| [Std.Verified](../Std/Verified.nk) | `VerifiedMonoid`, `verifyMonoid`, `left`, `right`, `associative`, `sum`, `product`, `list` |
+| [Std.Numeric](../Std/Numeric.nk) | `Semiring`, `Group`, `Ring`, `plus`, `times`, `minus`, `power`, `polynomial` |
+| [Std.NumericLaws](../Std/NumericLaws.nk) | `SemiringLaws`, `GroupLaws`, `AbelianGroup`, `RingLaws`, `natSemiring`, `xorGroup`, `bitRing` |
+| [Std.VerifiedNumeric](../Std/VerifiedNumeric.nk) | `VerifiedGroup`, `VerifiedAbelianGroup`, `VerifiedSemiring`, `VerifiedRing`, `cancelLeft`, `cancelRight`, `inverseTwice` |
+| [Std.Reader](../Std/Reader.nk) | `Reader`, `ask`, `asks`, `local`, `run` |
+| [Std.Writer](../Std/Writer.nk) | `Writer`, `write`, `listen`, `censor` |
+| [Std.State](../Std/State.nk) | `State`, `get`, `put`, `modify`, `run` |
 | [Std.Equality](../Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](../Std/Record.nk) | `name`, `version`, `withField`, `withVersion` with schema evidence |
 | [Std.Platform](../Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
@@ -395,7 +825,7 @@ main = pkgs => {
 }
 ```
 
-`main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Option Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](../crates/verify/src/row-policy.nk) defines `merge` and `override` in terms of `overlay`, which transfers every binding of the right record and checks that its key list is complete. `merge` requires disjoint records. `insert` copies a single field under the requested label, requiring evidence that the label is absent.
+`main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Maybe Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. The [checked record policy](../crates/verify/src/row-policy.nk) defines `merge` and `override` in terms of `overlay`, which transfers every binding of the right record and checks that its key list is complete. `merge` requires disjoint records. `insert` copies a single field under the requested label, requiring evidence that the label is absent.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept `Objects` or a record of `Drv` or `Store` exports, optionally wrapped in `Build`. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 

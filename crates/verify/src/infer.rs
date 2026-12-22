@@ -1033,7 +1033,7 @@ mod tests {
         let extra = bundled("other : Text -> Text -> Bool\nother = x => y => False").unwrap();
         let mut env = base.checked_library(&extra).unwrap();
         assert_eq!(env.hints.comparators.len(), 5);
-        let ty = call("List", [call("Option", [c("Text")])]);
+        let ty = call("List", [call("Maybe", [c("Text")])]);
         let selected = env.comparison(&ty).unwrap();
         assert!(selected.references_global("#cmp.text"));
         assert!(!selected.references_global("#cmp.hasPrefix"));

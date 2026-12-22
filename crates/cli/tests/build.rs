@@ -53,9 +53,9 @@ m = pure 20
     }
     let src = format!(
         r#"{defs}
-step : Nat -> Option Nat -> Build Nat
-step = n => \{{ None => pure n; Some x => f (n + x); }}
-main = bind m (n => B.both (B.traverse (step n) [None, Some 1])
+step : Nat -> Maybe Nat -> Build Nat
+step = n => \{{ Nothing => pure n; Just x => f (n + x); }}
+main = bind m (n => B.both (B.traverse (step n) [Nothing, Just 1])
  (B.then (pure 0) (B.sequence [B.apply (pure (x => x + n)) m, g n])))"#
     );
     assert_eq!(eval(&src), "{ first = [20, 22], second = [40, 40] }");
@@ -307,13 +307,13 @@ main = {body}"#
         (
             "C.natural",
             "[0,1,255,256,511]",
-            "Some [0, 1, 255, 256, 511]",
+            "Just [0, 1, 255, 256, 511]",
         ),
-        ("C.bytes", "[[],[0,1,255]]", "Some [[], [0, 1, 255]]"),
+        ("C.bytes", "[[],[0,1,255]]", "Just [[], [0, 1, 255]]"),
         (
             "C.list C.text",
             r#"[[""],[],["🐧", "a"]]"#,
-            r#"Some [[""], [], ["🐧", "a"]]"#,
+            r#"Just [[""], [], ["🐧", "a"]]"#,
         ),
     ] {
         assert_eq!(
@@ -334,7 +334,7 @@ main = {body}"#
         "C.natural.decode [256]",
         "C.bytes.decode [300]",
     ] {
-        assert_eq!(run(invalid), "None", "{invalid}");
+        assert_eq!(run(invalid), "Nothing", "{invalid}");
     }
     let v = checked("main = p => utf8Bytes p.tool.out");
     assert!(format!("{:#}", evaluate(&v).unwrap_err()).contains("context-free"));
@@ -356,11 +356,11 @@ main = p => {
 #[test]
 fn ordinary_bytes_validate_and_clip() {
     let run = |body: &str| eval(&format!("!{{ X = \"Std/Bytes.nk\" }}\nmain = {body}"));
-    assert_eq!(run("X.fromOctets [0,256]"), "None");
+    assert_eq!(run("X.fromOctets [0,256]"), "Nothing");
     assert_eq!(run("X.length X.empty"), "0");
     assert_eq!(
         run(r#"X.decodeUtf8 (X.slice 0 1 (X.encodeUtf8 "é"))"#),
-        "None"
+        "Nothing"
     );
     assert_eq!(
         run(r#"X.toOctets (X.slice 1 999999999999999999999999 (X.encodeUtf8 "a漢"))"#),
@@ -399,7 +399,7 @@ transform = input => {
             .output()
             .unwrap();
         let reference = evaluate(&checked(&format!(
-            r#"{defs}main = (\{{ Some x => B.map X.toOctets (transform x); None => failBuild "bad"; }}) (X.fromOctets {data:?})"#
+            r#"{defs}main = (\{{ Just x => B.map X.toOctets (transform x); Nothing => failBuild "bad"; }}) (X.fromOctets {data:?})"#
         )));
         if data == b"!" {
             assert!(reference.unwrap_err().to_string().contains("stopped"));

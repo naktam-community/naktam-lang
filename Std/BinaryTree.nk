@@ -1,0 +1,61 @@
+!{ F = "Std/Functor.nk", D = "Std/Foldable.nk", A = "Std/Applicative.nk",
+   T = "Std/Traversable.nk", R = "Std/Reasoning.nk" }
+
+Tree ::= a => { Empty : Tree a; Node : Tree a -> a -> Tree a -> Tree a; }
+
+singleton : {a : Type} -> a -> Tree a
+singleton = x => Node Empty x Empty
+
+size : {a : Type} -> Tree a -> Nat
+size = foldTree 0 (l => x => r => NatSucc (l + r))
+
+map : {a : Type} -> {b : Type} -> (a -> b) -> Tree a -> Tree b
+map = f => foldTree Empty (l => x => r => Node l (f x) r)
+
+mirror : {a : Type} -> Tree a -> Tree a
+mirror = foldTree Empty (l => x => r => Node r x l)
+
+-- Fold in left, node, right order without appending intermediate lists.
+foldRight : {a : Type} -> {b : Type} -> (a -> b -> b) -> b -> Tree a -> b
+foldRight = step => base => tree =>
+  foldTree ((z : b) => z) (l => x => r => z => l (step x (r z))) tree base
+
+toList : {a : Type} -> Tree a -> List a
+toList = foldRight listCons []
+
+treeFunctor : F.Functor Tree
+treeFunctor = a => b => { map = map }
+
+treeFoldable : D.Foldable Tree
+treeFoldable = a => b => { foldRight = foldRight }
+
+treeTraversable : {f : Type -> Type} -> ?{A.Applicative f} -> T.Traversable Tree f
+treeTraversable = a => b => {
+  traverse = g => foldTree (A.pure Empty) (l => x => r => A.apply (A.lift2 Node l (g x)) r),
+}
+
+-- Keep the named subtrees as explicit endpoints of the induction steps.
+nodeEq : {a : Type} -> (l : Tree a) -> (x : a) -> (r : Tree a) -> (u : Tree a) -> (v : Tree a)
+      -> (l === u) -> (r === v) -> Node l x r === Node u x v
+nodeEq = l => x => r => u => v => R.cong2 (left => right => Node left x right)
+
+mirrorTwice : {a : Type} -> (tree : Tree a) -> mirror (mirror tree) === tree
+mirrorTwice = \{
+  Empty => Refl;
+  Node l x r => nodeEq (mirror (mirror l)) x (mirror (mirror r)) l r (mirrorTwice l) (mirrorTwice r);
+}
+
+sizeEq : (l : Nat) -> (r : Nat) -> (u : Nat) -> (v : Nat)
+      -> (l === u) -> (r === v) -> NatSucc (l + r) === NatSucc (u + v)
+sizeEq = l => r => u => v => R.cong2 (m => n => NatSucc (m + n))
+
+sizeMap : {a : Type} -> {b : Type} -> (f : a -> b) -> (tree : Tree a) -> size (map f tree) === size tree
+sizeMap = f => \{
+  Empty => Refl;
+  Node l x r => sizeEq (size (map f l)) (size (map f r)) (size l) (size r) (sizeMap f l) (sizeMap f r);
+}
+
+{ Tree = Tree, Empty = Empty, Node = Node, singleton = singleton, size = size,
+  foldTree = foldTree, foldRight = foldRight, toList = toList, map = map, mirror = mirror,
+  treeFunctor = treeFunctor, treeFoldable = treeFoldable, treeTraversable = treeTraversable,
+  mirrorTwice = mirrorTwice, sizeMap = sizeMap }

@@ -136,7 +136,7 @@ later declaration cannot publish a partial batch or an orphan mask.
 
 Each signature must precede exactly one declaration in that batch. Definitions
 cannot replace preceding globals, primitive operators or internal markers.
-A program can repeat a bundled data declaration (for example `Option`),
+A program can repeat a bundled data declaration (for example `Maybe`),
 but its family, constructors, handler order and eliminator layouts must
 agree with those already admitted. Opaque interfaces and programs reserve
 fresh binder identities from the terms themselves, not a supplied counter.
@@ -759,7 +759,7 @@ and key and choose the return type and both
 branches. Static projection requires a membership proof, returns the value
 on a hit, and eliminates the empty family `Void` on a miss by applying the
 refutation to that proof. Dynamic lookup needs no proof; it constructs
-`Some` or `None` itself. The evaluator has no separate rule for either
+`Just` or `Nothing` itself. The evaluator has no separate rule for either
 adapter. The kernel checks the adapter against the whole probe type, so
 changing just the probed key invalidates an otherwise valid static read.
 
@@ -824,7 +824,7 @@ computed from `s`: each field must contain `Text`, and each key must satisfy
 `allowed`. The caller cannot supply a different key list. Replay checks the
 schema and both proofs even for a direct call that bypasses the adapter.
 The host accepts the name, system, builder, argument list, `Record s` and
-`Option Text` hash and `List Text` output names as typed operands, not a recipe record to decode. Private
+`Maybe Text` hash and `List Text` output names as typed operands, not a recipe record to decode. Private
 operations compute [schema keys](src/rows.nk) and [text prefixes](src/scalars.nk)
 during conversion; neither is a public function. `.out` on a
 derivation renders `output d "out"` as contextual text. Rendering a `Store`
@@ -919,7 +919,7 @@ calls. The signatures live in [primitives](src/primitives.nk),
 | `#nix.publishImage` | `EEE` | Publish a closed image as a producer, checking argument arity and rejecting contextual arguments. |
 | `#nix.workspace` | `EEEEEE` | Scope an operation callback and publish only a producer. No logical reduction or host IO during evaluation. |
 | `utf8Bytes` | `E` | Encode plain text only; never discard context. |
-| `decodeUtf8` | `E` | Validate octet range and UTF-8, returning None on malformed input. |
+| `decodeUtf8` | `E` | Validate octet range and UTF-8, returning Nothing on malformed input. |
 | `readText` | `E` | Describe an unavailable UTF-8 artifact; never read it in evaluation. |
 | `failBuild` | `IE` | Signal a failed computation, never inhabit its result type. |
 | `Text` | `-` | Carrier for literal strings and opaque store references. |

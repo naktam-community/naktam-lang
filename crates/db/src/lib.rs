@@ -69,7 +69,7 @@ mod tests {
         let b = Source::new(&db, "main = 2".into(), vec![]);
         let initial = analyze(&db, b).clone();
         assert!(analyze(&db, a).is_ok());
-        a.edit(&mut db, "main = |{ None => 1; }".into());
+        a.edit(&mut db, "main = |{ Nothing => 1; }".into());
         assert!(analyze(&db, a).is_err());
         assert_eq!(analyze(&db, b), &initial);
         a.edit(&mut db, "main = 2".into());

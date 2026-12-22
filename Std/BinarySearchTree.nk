@@ -1,0 +1,195 @@
+!{ T = "Std/BinaryTree.nk", M = "Std/SortedMap.nk", O = "Std/StrictOrder.nk",
+   U = "Std/Subset.nk", L = "Std/Logic.nk", D = "Std/Decidable.nk" }
+
+Tree : Type -> Type
+Tree = v => T.Tree (M.Entry v)
+
+Every : {v : Type} -> (Nat -> Prop) -> Tree v -> Prop
+Every = pred => \{
+  T.Empty => 0 === 0;
+  T.Node l e r => (p : Prop) -> (pred e.key -> Every pred l -> Every pred r -> p) -> p;
+}
+
+-- Both bounds apply to entire subtrees, not just immediate children.
+Below : Nat -> Nat -> Prop
+Below = i => j => O.Smaller j i
+
+Ordered : {v : Type} -> Tree v -> Prop
+Ordered = \{
+  T.Empty => 0 === 0;
+  T.Node l e r => (p : Prop) -> (Every (Below e.key) l -> Every (O.Smaller e.key) r
+    -> Ordered l -> Ordered r -> p) -> p;
+}
+
+BST : Type -> Type
+BST = v => U.Subset (Tree v) Ordered
+
+empty : {v : Type} -> BST v
+empty = U.make Ordered T.Empty Refl
+
+toList : {v : Type} -> BST v -> List (M.Entry v)
+toList = t => T.toList (fst t)
+
+place : {v : Type} -> (i : Nat) -> v -> Tree v -> (e : M.Entry v) -> Tree v -> Tree v -> Tree v
+     -> O.Comparison i e.key -> Tree v
+place = i => x => l => e => r => left => right => \{
+  O.Less _ => T.Node left e r;
+  O.Equal _ => T.Node l { key = e.key, value = x } r;
+  O.Greater _ => T.Node l e right;
+}
+
+update : {v : Type} -> Nat -> v -> Tree v -> Tree v
+update = i => x => \{
+  T.Empty => T.singleton { key = i, value = x };
+  T.Node l e r => place i x l e r (update i x l) (update i x r) (O.compare i e.key);
+}
+
+allPlace : {v : Type} -> (pred : Nat -> Prop) -> (i : Nat) -> (x : v) -> (l : Tree v)
+        -> (e : M.Entry v) -> (r : Tree v) -> (left : Tree v) -> (right : Tree v)
+        -> (c : O.Comparison i e.key) -> Every pred (T.Node l e r) -> Every pred left -> Every pred right
+        -> Every pred (place i x l e r left right c)
+allPlace = pred => i => x => l => e => r => left => right => \{
+  O.Less _ => h => a => b => p => k => h p (he => hl => hr => k he a hr);
+  O.Equal _ => h => a => b => h;
+  O.Greater _ => h => a => b => p => k => h p (he => hl => hr => k he hl b);
+}
+
+allUpdate : {v : Type} -> (pred : Nat -> Prop) -> (i : Nat) -> (x : v) -> (t : Tree v)
+         -> pred i -> Every pred t -> Every pred (update i x t)
+allUpdate = pred => i => x => \{
+  T.Empty => hi => h => p => k => k hi Refl Refl;
+  T.Node l e r => hi => h => h (Every pred (update i x (T.Node l e r))) (he => hl => hr =>
+    allPlace pred i x l e r (update i x l) (update i x r) (O.compare i e.key) h
+      (allUpdate pred i x l hi hl) (allUpdate pred i x r hi hr));
+}
+
+orderedPlace : {v : Type} -> (i : Nat) -> (x : v) -> (l : Tree v) -> (e : M.Entry v) -> (r : Tree v)
+            -> (c : O.Comparison i e.key) -> Ordered (T.Node l e r) -> Ordered (update i x l)
+            -> Ordered (update i x r) -> Ordered (place i x l e r (update i x l) (update i x r) c)
+orderedPlace = i => x => l => e => r => \{
+  O.Less lt => h => a => b => p => k => h p (lo => hi => hl => hr =>
+    k (allUpdate (Below e.key) i x l lt lo) hi a hr);
+  O.Equal _ => h => a => b => h;
+  O.Greater gt => h => a => b => p => k => h p (lo => hi => hl => hr =>
+    k lo (allUpdate (O.Smaller e.key) i x r gt hi) hl b);
+}
+
+ordered : {v : Type} -> (i : Nat) -> (x : v) -> (t : Tree v) -> Ordered t -> Ordered (update i x t)
+ordered = i => x => \{
+  T.Empty => h => p => k => k Refl Refl Refl Refl;
+  T.Node l e r => h => h (Ordered (update i x (T.Node l e r))) (lo => hi => hl => hr =>
+    orderedPlace i x l e r (O.compare i e.key) h (ordered i x l hl) (ordered i x r hr));
+}
+
+put : {v : Type} -> Nat -> v -> BST v -> BST v
+put = i => x => t => U.make Ordered (update i x (fst t)) (ordered i x (fst t) (snd t))
+
+pick : {v : Type} -> {i : Nat} -> {j : Nat} -> Maybe v -> v -> Maybe v -> O.Comparison i j -> Maybe v
+pick = left => x => right => \{ O.Less _ => left; O.Equal _ => Just x; O.Greater _ => right; }
+
+find : {v : Type} -> Nat -> Tree v -> Maybe v
+find = i => \{
+  T.Empty => Nothing;
+  T.Node l e r => pick (find i l) e.value (find i r) (O.compare i e.key);
+}
+
+lookup : {v : Type} -> Nat -> BST v -> Maybe v
+lookup = i => t => find i (fst t)
+
+-- Membership is independent of the search algorithm: either subtree counts.
+Has : {v : Type} -> Nat -> v -> Tree v -> Prop
+Has = i => x => \{
+  T.Empty => L.Void;
+  T.Node l e r => L.Or (L.And (i === e.key) (x === e.value)) (L.Or (Has i x l) (Has i x r));
+}
+
+everyHas : {v : Type} -> (pred : Nat -> Prop) -> (i : Nat) -> (x : v) -> (t : Tree v)
+        -> Every pred t -> Has i x t -> pred i
+everyHas = pred => i => x => \{
+  T.Empty => all => h => h (pred i);
+  T.Node l e r => all => h => all (pred i) (he => hl => hr => h (pred i)
+    (root => root (pred i) (eq => value => rewrite pred (sym eq) he))
+    (child => child (pred i) (everyHas pred i x l hl) (everyHas pred i x r hr)));
+}
+
+-- If the search skips a subtree, its bound rules out a matching key there.
+completeNode : {v : Type} -> (i : Nat) -> (x : v) -> (l : Tree v) -> (e : M.Entry v) -> (r : Tree v)
+            -> (c : O.Comparison i e.key) -> Every (Below e.key) l -> Every (O.Smaller e.key) r
+            -> (Has i x l -> find i l === Just x) -> (Has i x r -> find i r === Just x)
+            -> Has i x (T.Node l e r) -> pick (find i l) e.value (find i r) c === Just x
+completeNode = i => x => l => e => r => \{
+  O.Less lt => lo => hi => left => right => h => h (find i l === Just x)
+    (root => root (find i l === Just x) (eq => value => O.irrefl e.key
+      (rewrite (Below e.key) eq lt) (find i l === Just x)))
+    (child => child (find i l === Just x) left (hr => O.irrefl i
+      (O.chain i e.key i lt (everyHas (O.Smaller e.key) i x r hi hr)) (find i l === Just x)));
+  O.Equal eq => lo => hi => left => right => h => h (Just e.value === Just x)
+    (root => root (Just e.value === Just x) (key => value => cong Just (sym value)))
+    (child => child (Just e.value === Just x)
+      (hl => O.irrefl e.key (rewrite (Below e.key) eq (everyHas (Below e.key) i x l lo hl))
+        (Just e.value === Just x))
+      (hr => O.irrefl e.key (rewrite (O.Smaller e.key) eq (everyHas (O.Smaller e.key) i x r hi hr))
+        (Just e.value === Just x)));
+  O.Greater gt => lo => hi => left => right => h => h (find i r === Just x)
+    (root => root (find i r === Just x) (eq => value => O.irrefl e.key
+      (rewrite (O.Smaller e.key) eq gt) (find i r === Just x)))
+    (child => child (find i r === Just x) (hl => O.irrefl i
+      (O.chain i e.key i (everyHas (Below e.key) i x l lo hl) gt) (find i r === Just x)) right);
+}
+
+complete : {v : Type} -> (i : Nat) -> (x : v) -> (t : Tree v) -> Ordered t -> Has i x t -> find i t === Just x
+complete = i => x => \{
+  T.Empty => ordered => h => h (Nothing === Just x);
+  T.Node l e r => ordered => ordered (Has i x (T.Node l e r) -> find i (T.Node l e r) === Just x)
+    (lo => hi => hl => hr => completeNode i x l e r (O.compare i e.key) lo hi
+      (complete i x l hl) (complete i x r hr));
+}
+
+lookupComplete : {v : Type} -> (i : Nat) -> (x : v) -> (t : BST v) -> Has i x (fst t) -> lookup i t === Just x
+lookupComplete = i => x => t => complete i x (fst t) (snd t)
+
+valueOf : {v : Type} -> v -> Maybe v -> v
+valueOf = x => \{ Nothing => x; Just y => y; }
+
+soundNode : {v : Type} -> (i : Nat) -> (x : v) -> (l : Tree v) -> (e : M.Entry v) -> (r : Tree v)
+         -> (c : O.Comparison i e.key) -> ((find i l === Just x) -> Has i x l)
+         -> ((find i r === Just x) -> Has i x r)
+         -> (pick (find i l) e.value (find i r) c === Just x) -> Has i x (T.Node l e r)
+soundNode = i => x => l => e => r => \{
+  O.Less _ => left => right => eq => p => root => child => child (q => f => g => f (left eq));
+  O.Equal key => left => right => eq => p => root => child =>
+    root (q => k => k key (sym (cong (valueOf x) eq)));
+  O.Greater _ => left => right => eq => p => root => child => child (q => f => g => g (right eq));
+}
+
+sound : {v : Type} -> (i : Nat) -> (x : v) -> (t : Tree v) -> (find i t === Just x) -> Has i x t
+sound = i => x => \{
+  T.Empty => eq => D.justNotNothing x (sym eq);
+  T.Node l e r => soundNode i x l e r (O.compare i e.key) (sound i x l) (sound i x r);
+}
+
+lookupSound : {v : Type} -> (i : Nat) -> (x : v) -> (t : BST v) -> (lookup i t === Just x) -> Has i x (fst t)
+lookupSound = i => x => t => sound i x (fst t)
+
+hasPlace : {v : Type} -> (i : Nat) -> (x : v) -> (l : Tree v) -> (e : M.Entry v) -> (r : Tree v)
+        -> (left : Tree v) -> (right : Tree v) -> (c : O.Comparison i e.key)
+        -> Has i x left -> Has i x right -> Has i x (place i x l e r left right c)
+hasPlace = i => x => l => e => r => left => right => \{
+  O.Less _ => hl => hr => p => root => child => child (q => f => g => f hl);
+  O.Equal key => hl => hr => p => root => child => root (q => k => k key Refl);
+  O.Greater _ => hl => hr => p => root => child => child (q => f => g => g hr);
+}
+
+hasUpdate : {v : Type} -> (i : Nat) -> (x : v) -> (t : Tree v) -> Has i x (update i x t)
+hasUpdate = i => x => \{
+  T.Empty => p => root => child => root (q => k => k Refl Refl);
+  T.Node l e r => hasPlace i x l e r (update i x l) (update i x r) (O.compare i e.key)
+    (hasUpdate i x l) (hasUpdate i x r);
+}
+
+lookupInsert : {v : Type} -> (i : Nat) -> (x : v) -> (t : BST v) -> lookup i (put i x t) === Just x
+lookupInsert = i => x => t => lookupComplete i x (put i x t) (hasUpdate i x (fst t))
+
+{ BST = BST, empty = empty, insert = put, lookup = lookup, toList = toList,
+  Tree = Tree, Ordered = Ordered, Every = Every, Has = Has,
+  lookupComplete = lookupComplete, lookupSound = lookupSound, lookupInsert = lookupInsert }

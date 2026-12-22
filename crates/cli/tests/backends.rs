@@ -784,7 +784,7 @@ fn selected_build_checks_the_whole_program_but_forces_only_needed_recipes() {
     let source = r#"main = inputs => {
       broken = drv { name = inputs.tool.out, builder = "x", system = "x", args = [] };
       pkgs = override inputs { tool = broken };
-      pick : Option Drv -> Drv = \{ Some d => d; None => inputs.tool; };
+      pick : Maybe Drv -> Drv = \{ Just d => d; Nothing => inputs.tool; };
       { good = inputs.tool, default = pick pkgs["tool"] }
     }"#;
     let good = &["tool", "--output", "good"];

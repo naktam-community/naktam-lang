@@ -1,0 +1,159 @@
+!{ S = "Std/Sorted.nk", P = "Std/Permutation.nk", L = "Std/List.nk", A = "Std/ListLaws.nk",
+   N = "Std/NatLaws.nk", R = "Std/Relation.nk", D = "Std/Decidable.nk" }
+
+Merge : Type -> Type
+Merge = a => List a -> List a -> List a
+
+-- Pass the previous merge function, not two eagerly evaluated results.
+choose : {a : Type} -> {p : Prop} -> {q : Prop} -> Merge a -> a -> List a -> a -> List a -> S.Choice p q -> List a
+choose = next => x => xs => y => ys => \{
+  S.Before _ => listCons x (next xs (listCons y ys));
+  S.After _ => listCons y (next (listCons x xs) ys);
+}
+
+step : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Merge a -> Merge a
+step = le => cmp => next => \{
+  ListNil => ys => ys;
+  ListCons x xs => \{
+    ListNil => listCons x xs;
+    ListCons y ys => choose next x xs y ys (cmp x y);
+  };
+}
+
+-- Each comparison consumes one item. At zero the public caller has no
+-- items left; append preserves permutation even for a shorter budget.
+run : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Nat -> Merge a
+run = le => cmp => \{
+  NatZero => L.append;
+  NatSucc n => step le cmp (run le cmp n);
+}
+
+mergeBy : {a : Type} -> (le : a -> a -> Prop) -> S.Compare le -> Merge a
+mergeBy = le => cmp => xs => ys => run le cmp (L.length ys + L.length xs) xs ys
+
+mergeNat : Merge Nat
+mergeNat = mergeBy R.natLe S.compareNat
+
+-- Relate each merge to the concatenation of its inputs.
+Permutes : {a : Type} -> Merge a -> Prop
+Permutes = f => (xs : List a) -> (ys : List a) -> P.Permutation (L.append xs ys) (f xs ys)
+
+permChoose : {a : Type} -> {p : Prop} -> {q : Prop} -> (next : Merge a) -> Permutes next
+          -> (x : a) -> (xs : List a) -> (y : a) -> (ys : List a) -> (c : S.Choice p q)
+          -> P.Permutation (L.append (listCons x xs) (listCons y ys)) (choose next x xs y ys c)
+permChoose = next => ih => x => xs => y => ys => \{
+  S.Before _ => P.cons x (L.append xs (listCons y ys)) (next xs (listCons y ys)) (ih xs (listCons y ys));
+  S.After _ => P.compose (L.append (listCons x xs) (listCons y ys)) (listCons y (L.append (listCons x xs) ys))
+    (listCons y (next (listCons x xs) ys)) (P.move (listCons x xs) y ys)
+    (P.cons y (L.append (listCons x xs) ys) (next (listCons x xs) ys) (ih (listCons x xs) ys));
+}
+
+permStep : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (next : Merge a)
+        -> Permutes next -> Permutes (step le cmp next)
+permStep = le => cmp => next => ih => \{
+  ListNil => ys => P.refl ys;
+  ListCons x xs => \{
+    ListNil => rewrite (zs => P.Permutation zs (listCons x xs)) (sym (A.appendRight (listCons x xs)))
+      (P.refl (listCons x xs));
+    ListCons y ys => permChoose next ih x xs y ys (cmp x y);
+  };
+}
+
+permRun : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (n : Nat) -> Permutes (run le cmp n)
+permRun = le => cmp => \{
+  NatZero => xs => ys => P.refl (L.append xs ys);
+  NatSucc n => permStep le cmp (run le cmp n) (permRun le cmp n);
+}
+
+permutation : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> Permutes (mergeBy le cmp)
+permutation = le => cmp => xs => ys => permRun le cmp (L.length ys + L.length xs) xs ys
+
+Bound : {a : Type} -> (a -> a -> Prop) -> Merge a -> Prop
+Bound = le => f => (z : a) -> (xs : List a) -> (ys : List a)
+  -> S.BeforeHead le z xs -> S.BeforeHead le z ys -> S.BeforeHead le z (f xs ys)
+
+boundChoose : {a : Type} -> (le : a -> a -> Prop) -> (next : Merge a) -> (z : a) -> (x : a)
+           -> (xs : List a) -> (y : a) -> (ys : List a) -> (c : S.Choice (le x y) (le y x))
+           -> le z x -> le z y -> S.BeforeHead le z (choose next x xs y ys c)
+boundChoose = le => next => z => x => xs => y => ys => \{
+  S.Before _ => zx => zy => zx;
+  S.After _ => zx => zy => zy;
+}
+
+boundStep : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (next : Merge a)
+         -> (z : a) -> (xs : List a) -> (ys : List a) -> S.BeforeHead le z xs -> S.BeforeHead le z ys
+         -> S.BeforeHead le z (step le cmp next xs ys)
+boundStep = le => cmp => next => z => \{
+  ListNil => ys => zx => zy => zy;
+  ListCons x xs => \{
+    ListNil => zx => zy => zx;
+    ListCons y ys => boundChoose le next z x xs y ys (cmp x y);
+  };
+}
+
+boundZero : {a : Type} -> (le : a -> a -> Prop) -> (z : a) -> (xs : List a) -> (ys : List a)
+         -> S.BeforeHead le z xs -> S.BeforeHead le z ys -> S.BeforeHead le z (L.append xs ys)
+boundZero = le => z => \{ ListNil => ys => zx => zy => zy; ListCons x xs => ys => zx => zy => zx; }
+
+boundRun : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (n : Nat) -> Bound le (run le cmp n)
+boundRun = le => cmp => \{
+  NatZero => boundZero le;
+  NatSucc n => boundStep le cmp (run le cmp n);
+}
+
+-- This invariant rules out exhausting the budget with either list nonempty.
+Orders : {a : Type} -> (a -> a -> Prop) -> Nat -> Merge a -> Prop
+Orders = le => n => f => (xs : List a) -> (ys : List a) -> R.natLe (L.length ys + L.length xs) n
+  -> S.Sorted le xs -> S.Sorted le ys -> S.Sorted le (f xs ys)
+
+shift : (m : Nat) -> (k : Nat) -> (n : Nat) -> R.natLe (NatSucc m + k) n -> R.natLe (NatSucc (m + k)) n
+shift = m => k => n => rewrite (i => R.natLe i n) (N.succAdd m k)
+
+orderedChoose : {a : Type} -> (le : a -> a -> Prop) -> (n : Nat) -> (next : Merge a)
+             -> Bound le next -> Orders le n next -> (x : a) -> (xs : List a) -> (y : a) -> (ys : List a)
+             -> (c : S.Choice (le x y) (le y x)) -> R.natLe (NatSucc (L.length ys) + L.length xs) n
+             -> S.Sorted le (listCons x xs) -> S.Sorted le (listCons y ys)
+             -> S.Sorted le (choose next x xs y ys c)
+orderedChoose = le => n => next => bound => ih => x => xs => y => ys => \{
+  S.Before xy => room => sx => sy => S.cons le x (next xs (listCons y ys))
+    (bound x xs (listCons y ys) (S.head le x xs sx) xy)
+    (ih xs (listCons y ys) room (S.tail le x xs sx) sy);
+  S.After yx => room => sx => sy => S.cons le y (next (listCons x xs) ys)
+    (bound y (listCons x xs) ys yx (S.head le y ys sy))
+    (ih (listCons x xs) ys (shift (L.length ys) (L.length xs) n room)
+      sx (S.tail le y ys sy));
+}
+
+orderedStep : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (n : Nat) -> (next : Merge a)
+           -> Bound le next -> Orders le n next -> (xs : List a) -> (ys : List a)
+           -> R.natLe (L.length ys + L.length xs) (NatSucc n) -> S.Sorted le xs -> S.Sorted le ys
+           -> S.Sorted le (step le cmp next xs ys)
+orderedStep = le => cmp => n => next => bound => ih => \{
+  ListNil => ys => room => sx => sy => sy;
+  ListCons x xs => \{
+    ListNil => room => sx => sy => sx;
+    ListCons y ys => orderedChoose le n next bound ih x xs y ys (cmp x y);
+  };
+}
+
+orderedZero : {a : Type} -> (le : a -> a -> Prop) -> (xs : List a) -> (ys : List a)
+           -> R.natLe (L.length ys + L.length xs) 0 -> S.Sorted le xs -> S.Sorted le ys
+           -> S.Sorted le (L.append xs ys)
+orderedZero = le => \{
+  ListNil => ys => room => sx => sy => sy;
+  ListCons x xs => ys => room => sx => sy => D.succNotZero (L.length ys + L.length xs) room
+    (S.Sorted le (L.append (listCons x xs) ys));
+}
+
+orderedRun : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (n : Nat) -> Orders le n (run le cmp n)
+orderedRun = le => cmp => \{
+  NatZero => orderedZero le;
+  NatSucc n => orderedStep le cmp n (run le cmp n) (boundRun le cmp n) (orderedRun le cmp n);
+}
+
+ordered : {a : Type} -> (le : a -> a -> Prop) -> (cmp : S.Compare le) -> (xs : List a) -> (ys : List a)
+       -> S.Sorted le xs -> S.Sorted le ys -> S.Sorted le (mergeBy le cmp xs ys)
+ordered = le => cmp => xs => ys => orderedRun le cmp (L.length ys + L.length xs) xs ys
+  (R.leRefl (L.length ys + L.length xs))
+
+{ merge = mergeNat, mergeBy = mergeBy, ordered = ordered, permutation = permutation }

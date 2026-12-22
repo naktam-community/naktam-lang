@@ -1,0 +1,29 @@
+!{ R = "Std/Reasoning.nk", N = "Std/NatLaws.nk", H = "Std/FunctionalLaws.nk",
+   ML = "Std/MaybeLaws.nk",
+   F = "Std/Fin.nk", V = "Std/Vec.nk", P = "Std/VecLaws.nk" }
+
+-- A chain with both forward and backward steps.
+rotate : (x : Nat) -> (y : Nat) -> (z : Nat) -> x + y + z === y + z + x
+rotate = x => y => z =>
+  R.step (x + (y + z)) (N.sumAssociative x y z)
+    (R.back (y + z + x) (N.sumCommutative (y + z) x)
+      (R.end (y + z + x)))
+
+-- The proof is about the same dictionary as the computation.
+finish : {m : Type -> Type} -> ?{d : Monad m} -> H.MonadLaws m -> {a : Type}
+      -> (x : m a) -> bind x (pure ?{d}) === x
+finish = laws => x => H.bindRight ?{d} laws x
+
+finishMaybe : (x : Maybe Nat) -> bind x Just === x
+finishMaybe = x => finish ?{maybeMonad} ML.monad x
+
+-- Mapping after replacing an element changes the value at that position.
+readMapped : {a : Type} -> {b : Type} -> {n : Nat}
+          -> (f : a -> b) -> (i : F.Fin n) -> (x : a) -> (xs : V.Vec a n)
+          -> V.index i (V.map f (V.replace i x xs)) === f x
+readMapped = f => i => x => xs =>
+  R.step (f (V.index i (V.replace i x xs))) (P.indexMap f i (V.replace i x xs))
+    (cong f (P.indexReplace i x xs))
+
+xs = V.Cons 4 (V.singleton 8)
+main = V.toList (V.map NatSucc (V.replace (F.FS F.FZ) 10 xs))

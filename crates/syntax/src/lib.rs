@@ -753,8 +753,8 @@ mod tests {
         for src in [
             include_str!("../../../examples/main.nk"),
             "x = ?\nf : ?{p : P} -> ?{Q} -> Nat",
-            r"f = x => \{ None => 0; Some y => { z = y; z; }; } x",
-            "Option : Type -> Type\nOption ::= a => { None : Option a; Some : a -> Option a; }\nfoo = 1",
+            r"f = x => \{ Nothing => 0; Just y => { z = y; z; }; } x",
+            "Maybe : Type -> Type\nMaybe ::= a => { Nothing : Maybe a; Just : a -> Maybe a; }\nfoo = 1",
         ] {
             assert_eq!(parse(src).unwrap().tree.to_string(), src)
         }
@@ -855,7 +855,7 @@ rec = export
     #[test]
     fn invalid() {
         for src in [
-            "Option a ::= { None : Option a; }",
+            "Maybe a ::= { Nothing : Maybe a; }",
             "Bool ::= True | False",
             "Unit ::= Done",
             "Box ::= a => Wrap a",
@@ -888,7 +888,7 @@ rec = export
             "x = { a <- f; }",
             "x = { a <- f y = 2; y }",
             "x = { run a; run b }",
-            r"x = \{ None <- a; Some v => v; }",
+            r"x = \{ Nothing <- a; Just v => v; }",
         ] {
             assert!(parse(src).is_err(), "{src}")
         }

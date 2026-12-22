@@ -29,4 +29,4 @@ forEach = f => xs => foldList (x => next => then (f x) next) (pure S.done) xs
 
 { Monad = Monad, pure = monadPure, bind = monadBind, map = map, apply = apply,
   then = then, traverse = traverse, sequence = sequence, forEach = forEach,
-  buildMonad = buildMonad, optionMonad = optionMonad }
+  buildMonad = buildMonad, maybeMonad = maybeMonad }

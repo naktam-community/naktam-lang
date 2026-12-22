@@ -34,10 +34,10 @@ layout = stem => abi => version => {
 }
 
 SharedOptions : Type
-SharedOptions = { versionScript : Option (P.Path P.Work P.File), flags : List Text }
+SharedOptions = { versionScript : Maybe (P.Path P.Work P.File), flags : List Text }
 
 defaults : SharedOptions
-defaults = { versionScript = None, flags = [] }
+defaults = { versionScript = Nothing, flags = [] }
 
 Linkage ::= { Static : Linkage; Shared : Linkage; Both : Linkage; }
 hasArchive : Linkage -> Bool
@@ -95,8 +95,8 @@ archive : {target : T.Platform} -> {mode : C.Relocation} -> Layout
 archive = names => \{ Ar tool => objs => Process.command tool
   (L.append ["rcs", "./${names.archive}"] (paths objs)); }
 
-scriptFlags : Option (P.Path P.Work P.File) -> List Text
-scriptFlags = \{ None => []; Some file => ["-Xlinker", "--version-script", "-Xlinker", P.render file]; }
+scriptFlags : Maybe (P.Path P.Work P.File) -> List Text
+scriptFlags = \{ Nothing => []; Just file => ["-Xlinker", "--version-script", "-Xlinker", P.render file]; }
 
 shared : {target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
        -> Objects target C.PIC -> Process.Command P.Search

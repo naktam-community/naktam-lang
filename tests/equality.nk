@@ -5,4 +5,4 @@ join = x => y => z => xy => zy => evidence
 check : 6 === 6
 check = join 6 (2 * 3) (4 + 2) Refl Refl
 
-main = [Some 6, None] == [Some (2 * 3), None]
+main = [Just 6, Nothing] == [Just (2 * 3), Nothing]

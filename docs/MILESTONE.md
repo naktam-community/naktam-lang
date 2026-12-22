@@ -68,7 +68,7 @@ proof requirements, but resolves to a computational argument through scoped
 dictionary search. No kernel rule, primitive layout,
 native opcode or realization boundary changed.
 
-- [Std.Monad](../Std/Monad.nk) shares one traversal across Build, Option and
+- [Std.Monad](../Std/Monad.nk) shares one traversal across Build, Maybe and
   [user-defined State](../examples/monads/State.nk). [Equal](../examples/monads/Equal.nk)
   exercises nested prerequisites and local selection independently of Monad.
 - `make verify` passed with 325 workspace tests and 8,083 Rust/Lean cases.

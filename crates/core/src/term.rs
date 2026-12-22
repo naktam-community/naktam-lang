@@ -418,7 +418,7 @@ impl<P: Phase> Term<P> {
     fn comparison(&self) -> Option<(&Self, &Self)> {
         match self.named() {
             ("#cmp.nat" | "#cmp.bool" | "#cmp.text", [x, y])
-            | ("#cmp.option" | "#cmp.list", [_, _, x, y]) => Some((x, y)),
+            | ("#cmp.maybe" | "#cmp.list", [_, _, x, y]) => Some((x, y)),
             _ => None,
         }
     }

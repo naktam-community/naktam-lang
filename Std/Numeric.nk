@@ -1,0 +1,50 @@
+!{ A = "Std/Algebra.nk", B = "Std/Bool.nk" }
+
+-- Keep the two monoids distinct: a Semiring cannot determine which one a
+-- fold should use. A ring's inverse is for addition, not multiplication.
+Semiring : Type -> Type
+Semiring = a => { additive : A.Monoid a, multiplicative : A.Monoid a }
+
+Group : Type -> Type
+Group = a => { monoid : A.Monoid a, inverse : a -> a }
+
+Ring : Type -> Type
+Ring = a => { semiring : Semiring a, negate : a -> a }
+
+fromRing : {a : Type} -> ?{d : Ring a} -> Semiring a
+fromRing = d.semiring
+
+additiveGroup : {a : Type} -> ?{d : Ring a} -> Group a
+additiveGroup = { monoid = d.semiring.additive, inverse = d.negate }
+
+nat : Semiring Nat
+nat = { additive = A.sum, multiplicative = A.product }
+
+-- Arithmetic modulo two: addition is XOR; each bit is its own inverse.
+bits : Ring Bool
+bits = {
+  semiring = { additive = { empty = False, combine = B.xor },
+               multiplicative = { empty = True, combine = B.and } },
+  negate = x => x,
+}
+
+plus : {a : Type} -> ?{d : Semiring a} -> a -> a -> a
+plus = x => y => d.additive.combine x y
+
+times : {a : Type} -> ?{d : Semiring a} -> a -> a -> a
+times = x => y => d.multiplicative.combine x y
+
+minus : {a : Type} -> ?{d : Group a} -> a -> a -> a
+minus = x => y => d.monoid.combine x (d.inverse y)
+
+power : {a : Type} -> ?{d : Semiring a} -> a -> Nat -> a
+power = x => n => foldNat d.multiplicative.empty (i => acc => times acc x) n
+
+-- Coefficients in ascending order, evaluated with Horner's rule.
+polynomial : {a : Type} -> ?{d : Semiring a} -> List a -> a -> a
+polynomial = coefficients => x =>
+  foldList (c => rest => plus c (times x rest)) d.additive.empty coefficients
+
+{ Semiring = Semiring, Group = Group, Ring = Ring, fromRing = fromRing,
+  additiveGroup = additiveGroup, nat = nat, bits = bits,
+  plus = plus, times = times, minus = minus, power = power, polynomial = polynomial }

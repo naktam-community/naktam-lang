@@ -1,0 +1,62 @@
+!{ D = "Std/Decidable.nk", M = "Std/Maybe.nk", F = "Std/Functor.nk" }
+
+-- A persistent chain of updates. A newer entry shadows all older entries
+-- at its key; Nothing records deletion. Only lookup needs key equality.
+Map ::= k => v => {
+  Empty : Map k v;
+  Update : k -> Maybe v -> Map k v -> Map k v;
+}
+
+put : {k : Type} -> {v : Type} -> k -> v -> Map k v -> Map k v
+put = key => x => m => Update key (Just x) m
+
+remove : {k : Type} -> {v : Type} -> k -> Map k v -> Map k v
+remove = key => m => Update key Nothing m
+
+choose : {p : Prop} -> {v : Type} -> Maybe v -> Maybe v -> D.Dec p -> Maybe v
+choose = current => older => \{ D.Yes _ => current; D.No _ => older; }
+
+lookup : {k : Type} -> ?{d : D.DecEq k} -> {v : Type} -> k -> Map k v -> Maybe v
+lookup = key => \{
+  Empty => Nothing;
+  Update i x rest => choose x (lookup ?{d} key rest) (d.decide key i);
+}
+
+map : {k : Type} -> {a : Type} -> {b : Type} -> (a -> b) -> Map k a -> Map k b
+map = f => \{ Empty => Empty; Update i x rest => Update i (M.map f x) (map f rest); }
+
+mapFunctor : {k : Type} -> F.Functor (Map k)
+mapFunctor = a => b => { map = map }
+
+-- The negative branch is impossible at the same key, even for an
+-- abstract DecEq implementation. No assumption about Boolean equality.
+same : {p : Prop} -> {v : Type} -> (x : Maybe v) -> (y : Maybe v) -> p
+    -> (c : D.Dec p) -> choose x y c === x
+same = x => y => h => \{ D.Yes _ => Refl; D.No no => no h (y === x); }
+
+other : {p : Prop} -> {v : Type} -> (x : Maybe v) -> (y : Maybe v) -> D.Not p
+     -> (c : D.Dec p) -> choose x y c === y
+other = x => y => no => \{ D.Yes h => no h (x === y); D.No _ => Refl; }
+
+lookupInsert : {k : Type} -> ?{d : D.DecEq k} -> {v : Type} -> (i : k) -> (x : v) -> (m : Map k v)
+            -> lookup i (put i x m) === Just x
+lookupInsert = i => x => m => same (Just x) (lookup ?{d} i m) Refl (d.decide i i)
+
+lookupRemove : {k : Type} -> ?{d : D.DecEq k} -> {v : Type} -> (i : k) -> (m : Map k v)
+            -> lookup i (remove i m) === Nothing
+lookupRemove = i => m => same Nothing (lookup ?{d} i m) Refl (d.decide i i)
+
+lookupInsertOther : {k : Type} -> ?{d : D.DecEq k} -> {v : Type}
+                 -> (i : k) -> (j : k) -> (x : v) -> (m : Map k v) -> D.Not (i === j)
+                 -> lookup i (put j x m) === lookup i m
+lookupInsertOther = i => j => x => m => no => other (Just x) (lookup ?{d} i m) no (d.decide i j)
+
+lookupRemoveOther : {k : Type} -> ?{d : D.DecEq k} -> {v : Type}
+                 -> (i : k) -> (j : k) -> (m : Map k v) -> D.Not (i === j)
+                 -> lookup i (remove j m) === lookup i m
+lookupRemoveOther = i => j => m => no => other Nothing (lookup ?{d} i m) no (d.decide i j)
+
+{ Map = Map, empty = Empty, insert = put, remove = remove, lookup = lookup,
+  map = map, mapFunctor = mapFunctor, lookupInsert = lookupInsert, lookupRemove = lookupRemove,
+  lookupInsertOther = lookupInsertOther, lookupRemoveOther = lookupRemoveOther,
+  natEq = D.natEq, boolEq = D.boolEq, maybeEq = D.maybeEq }

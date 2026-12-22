@@ -1,0 +1,19 @@
+!{ E = "Std/Equality.nk" }
+
+-- Name the intermediate endpoint, not the implicit carrier or final goal.
+step : {a : Type} -> {x : a} -> {z : a} -> (y : a) -> (x === y) -> (y === z) -> x === z
+step = y => xy => yz => trans xy yz
+
+back : {a : Type} -> {x : a} -> {z : a} -> (y : a) -> (y === x) -> (y === z) -> x === z
+back = y => yx => yz => trans (sym yx) yz
+
+-- The endpoints are explicit for inductive proofs over open computations.
+via : {a : Type} -> (x : a) -> (y : a) -> (z : a) -> (x === y) -> (y === z) -> x === z
+via = x => y => z => xy => yz => trans xy yz
+
+under : {a : Type} -> {b : Type} -> (f : a -> b) -> (x : a) -> (y : a)
+     -> (x === y) -> f x === f y
+under = f => x => y => xy => cong f xy
+
+{ step = step, back = back, end = E.refl, via = via, under = under,
+  join = E.join, cong2 = E.cong2, applyAt = E.applyAt }

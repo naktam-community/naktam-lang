@@ -1,0 +1,5 @@
+Maybe : Type -> Type
+Maybe ::= a => { Nothing : Maybe a; Just : a -> Maybe a; }
+fromMaybe : {a : Type} -> a -> Maybe a -> a
+fromMaybe = fallback => \{ Nothing => fallback; Just x => x; }
+main = fromMaybe 0 (Just 4)

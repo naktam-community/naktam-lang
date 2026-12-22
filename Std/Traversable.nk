@@ -1,0 +1,27 @@
+!{ A = "Std/Applicative.nk", Fn = "Std/Function.nk" }
+
+-- Specialize to an effect before building the small method record.
+Traversable : (Type -> Type) -> (Type -> Type) -> Type -> Type -> Type
+Traversable = t => f => a => b => { traverse : (a -> f b) -> t a -> f (t b) }
+
+listTraversable : {f : Type -> Type} -> ?{A.Applicative f} -> Traversable List f
+listTraversable = a => b => {
+  traverse = g => xs => foldList (x => rest => A.lift2 listCons (g x) rest) (A.pure []) xs,
+}
+
+maybeTraversable : {f : Type -> Type} -> ?{A.Applicative f} -> Traversable Maybe f
+maybeTraversable = a => b => {
+  traverse = g => \{ Nothing => A.pure Nothing; Just x => A.map Just (g x); },
+}
+
+traverse : {t : Type -> Type} -> {f : Type -> Type} -> ?{d : Traversable t f}
+        -> {a : Type} -> {b : Type} -> (a -> f b) -> t a -> f (t b)
+traverse = g => xs => d.traverse g xs
+
+sequence : {t : Type -> Type} -> {f : Type -> Type} -> ?{Traversable t f}
+        -> {a : Type} -> t (f a) -> f (t a)
+sequence = xs => traverse Fn.id xs
+
+{ Traversable = Traversable, traverse = traverse, sequence = sequence,
+  listTraversable = listTraversable, maybeTraversable = maybeTraversable,
+  fromMonad = A.fromMonad, listApplicative = A.listApplicative }

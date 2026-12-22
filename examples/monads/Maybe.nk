@@ -1,0 +1,25 @@
+Compiler : Type
+Compiler = { version : Maybe Text }
+Config : Type
+Config = { compiler : Maybe Compiler }
+
+lookupVersion : Config -> Maybe Text
+lookupVersion = config => {
+  compiler <- config.compiler;
+  version <- compiler.version;
+  pure version
+}
+
+leftIdentity : {a : Type} -> {b : Type} -> (x : a) -> (k : a -> Maybe b)
+            -> bind (Just x) k === k x
+leftIdentity = x => k => Refl
+
+rightIdentity : {a : Type} -> (v : Maybe a) -> bind v Just === v
+rightIdentity = \{ Nothing => Refl; Just x => Refl; }
+
+associativity : {a : Type} -> {b : Type} -> {c : Type}
+             -> (v : Maybe a) -> (f : a -> Maybe b) -> (g : b -> Maybe c)
+             -> bind (bind v f) g === bind v (x => bind (f x) g)
+associativity = \{ Nothing => f => g => Refl; Just x => f => g => Refl; }
+
+main = [lookupVersion { compiler = Nothing }, lookupVersion { compiler = Just { version = Just "1" } }]

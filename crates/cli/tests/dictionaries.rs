@@ -80,8 +80,8 @@ main = {
         "ambiguous implementation",
     );
     assert_eq!(
-        eval("main = { impl : Monad Option = evidence; pure ?{impl} 4 }"),
-        "Some 4"
+        eval("main = { impl : Monad Maybe = evidence; pure ?{impl} 4 }"),
+        "Just 4"
     );
     assert_eq!(eval("main = pure ?{evidence} 4"), eval("main = pure 4"));
     reject(
@@ -243,10 +243,84 @@ impl = {{ equal = x => y => {body} }}
 }
 
 #[test]
+fn applicative_traversal_preserves_shape_and_effect_order() {
+    assert_eq!(
+        eval(include_str!("../../../examples/monads/Traversal.nk")),
+        "[Valid 10, Invalid 2, Valid 0]"
+    );
+    let src = r#"!{ T = "Std/Traversable.nk" }
+empty : List Nat
+empty = []
+missing : Maybe (List Nat)
+missing = Nothing
+main = { choices = T.sequence [[1,2],[3,4]], fail = T.sequence [Just 1, Nothing],
+         absent = T.sequence missing, ok = T.traverse Just empty }"#;
+    assert_eq!(
+        eval(src),
+        "{ absent = [Nothing], choices = [[1, 3], [1, 4], [2, 3], [2, 4]], fail = Nothing, ok = Just [] }"
+    );
+    let state = include_str!("../../../examples/monads/State.nk")
+        .replace("Std/Monad.nk", "Std/Traversable.nk");
+    assert_eq!(eval(&state), "{ state = 10, value = [7, 8, 9] }");
+    assert_eq!(
+        eval(
+            r#"!{ T = "Std/Traversable.nk" }
+main = T.traverse (x => pure ?{buildMonad} (x + 1)) [1,2]"#
+        ),
+        "[2, 3]"
+    );
+}
+
+#[test]
+fn foldable_selects_the_monoid_without_defaulting_nat() {
+    let src = r#"!{ D = "Std/Foldable.nk", A = "Std/Algebra.nk" }
+none : Maybe Nat
+none = Nothing
+main = {
+  digits = D.foldLeft (acc => x => acc * 10 + x) 0 [1,2,3];
+  local : A.Monoid Nat = A.product;
+  [digits, D.fold ?{A.sum} [2,3], D.fold [2,3], D.fold none,
+   D.foldMap NatSucc (Just 7), A.combine 4 5, D.length (D.fold [[1],[2,3]])]
+}"#;
+    assert_eq!(eval(src), "[123, 5, 6, 1, 8, 20, 3]");
+    reject(
+        &src.replace("local : A.Monoid Nat = A.product;", ""),
+        "ambiguous implementation of Std.Algebra.Monoid Nat",
+    );
+}
+
+#[test]
+fn proofs_apply_to_open_inputs_and_the_selected_dictionary() {
+    let src = r#"!{ P = "Std/Laws.nk", N = "Std/NatLaws.nk", A = "Std/Algebra.nk",
+    F = "Std/Functor.nk", Fn = "Std/Function.nk", T = "Std/Traversable.nk",
+    I = "Std/Identity.nk", L = "Std/List.nk" }
+identity : {a : Type} -> (xs : List a) -> F.map Fn.id xs === xs
+identity = xs => P.listMapIdentity xs
+traversal : {a : Type} -> (xs : List a) -> T.traverse I.Id xs === I.Id xs
+traversal = xs => P.listTraverseIdentity xs
+assoc : {a : Type} -> A.Associative ((xs : List a) => L.append xs)
+assoc = P.appendAssociative
+flipMul : (x : Nat) -> (y : Nat) -> x * y === y * x
+flipMul = N.productCommutative
+flipAdd : (x : Nat) -> (y : Nat) -> x + y === y + x
+flipAdd = N.sumCommutative
+main = I.run (T.traverse I.Id [1,2,3])"#;
+    assert_eq!(eval(src), "[1, 2, 3]");
+    reject(
+        r#"!{ F = "Std/Functor.nk", P = "Std/Laws.nk" }
+drop : F.Functor Maybe
+drop = a => b => { map = f => v => Nothing }
+bad : P.MapIdentity Maybe
+bad = P.maybeMapIdentity"#,
+        "Type mismatch",
+    );
+}
+
+#[test]
 fn higher_kinded_traversal_and_checked_laws() {
     assert_eq!(
-        eval(include_str!("../../../examples/monads/Option.nk")),
-        "[None, Some \"1\"]"
+        eval(include_str!("../../../examples/monads/Maybe.nk")),
+        "[Nothing, Just \"1\"]"
     );
     assert_eq!(
         eval(include_str!("../../../examples/monads/State.nk")),
@@ -269,15 +343,18 @@ fn higher_kinded_traversal_and_checked_laws() {
         "4"
     );
     let src = r#"!{ M = "Std/Monad.nk" }
-main = M.traverse (x => Some (x+1)) [1,2,3]"#;
-    assert_eq!(eval(src), "Some [2, 3, 4]");
-    reject(&src.replace("Some", "pure"), "cannot determine");
+main = M.traverse (x => Just (x+1)) [1,2,3]"#;
+    assert_eq!(eval(src), "Just [2, 3, 4]");
+    reject(&src.replace("Just", "pure"), "cannot determine");
     assert_eq!(
-        eval(&src.replace("Some", "pure ?{buildMonad}")),
+        eval(&src.replace("Just", "pure ?{buildMonad}")),
         "[2, 3, 4]"
     );
-    assert_eq!(eval("main = { n : Nat <- None; pure (n + 1) }"), "None");
-    assert_eq!(eval("main = pure ?{optionMonad} 4"), "Some 4");
+    assert_eq!(
+        eval("main = { n : Nat <- Nothing; pure (n + 1) }"),
+        "Nothing"
+    );
+    assert_eq!(eval("main = pure ?{maybeMonad} 4"), "Just 4");
     reject(
         "!{ M = \"Std/Monad.nk\" }\nmain = M.pure 2",
         "cannot determine",
@@ -287,25 +364,25 @@ main = M.traverse (x => Some (x+1)) [1,2,3]"#;
 #[test]
 fn blocks_have_sequential_scope_and_never_lift_or_mix() {
     assert_eq!(
-        eval("main = { x = 1; x <- Some (x+1); x = x + 1; _ <- Some 0; _ <- Some 1; pure x; }"),
-        "Some 3"
+        eval("main = { x = 1; x <- Just (x+1); x = x + 1; _ <- Just 0; _ <- Just 1; pure x; }"),
+        "Just 3"
     );
     assert_eq!(
-        eval("main = { m = Some 1; x <- m; more = { y <- Some x; pure y }; pure more }"),
-        "Some Some 1"
+        eval("main = { m = Just 1; x <- m; more = { y <- Just x; pure y }; pure more }"),
+        "Just Just 1"
     );
     for (src, err) in [
-        ("main = { _ <- Some 1; pure _ }", "Unknown identifier `_`"),
-        ("main = { x <- Some x; pure x }", "Unknown identifier `x`"),
+        ("main = { _ <- Just 1; pure _ }", "Unknown identifier `_`"),
+        ("main = { x <- Just x; pure x }", "Unknown identifier `x`"),
         (
-            "main = { x <- Some y; y = 2; pure x }",
+            "main = { x <- Just y; y = 2; pure x }",
             "Unknown identifier `y`",
         ),
-        ("main = { x <- Some 1; x + 1 }", "explicit `pure`"),
+        ("main = { x <- Just 1; x + 1 }", "explicit `pure`"),
         ("main = { x <- 1; pure x }", "expects a computation"),
-        ("main = { x : Text <- Some 1; pure x }", "annotation"),
+        ("main = { x : Text <- Just 1; pure x }", "annotation"),
         (
-            "main = { x <- Some 1; y <- failBuild \"bad\"; pure x }",
+            "main = { x <- Just 1; y <- failBuild \"bad\"; pure x }",
             "same constructor",
         ),
     ] {
@@ -315,7 +392,7 @@ fn blocks_have_sequential_scope_and_never_lift_or_mix() {
 
 #[test]
 fn editor_exposes_selected_dictionary_and_result_not_generated_binders() {
-    let src = "main = { x <- Some 2; pure x }";
+    let src = "main = { x <- Just 2; pure x }";
     let report = analyze(&naktam_db::compile(src.into(), vec![]).unwrap());
     assert!(report.errors.is_empty());
     let find = |text: &str| {
@@ -326,8 +403,8 @@ fn editor_exposes_selected_dictionary_and_result_not_generated_binders() {
             .unwrap()
     };
     assert_eq!(find("x").ty, "Nat");
-    assert_eq!(find("Some 2").ty, "Option Nat");
-    assert!(find("<-").ty.contains("Monad Option via optionMonad"));
+    assert_eq!(find("Just 2").ty, "Maybe Nat");
+    assert!(find("<-").ty.contains("Monad Maybe via maybeMonad"));
     assert_eq!(find("<-").definition, None);
     let src = include_str!("../../../examples/monads/Equal.nk");
     let report = analyze(&naktam_db::compile(src.into(), vec![]).unwrap());

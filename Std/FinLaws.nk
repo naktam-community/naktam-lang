@@ -1,0 +1,44 @@
+!{ O = "Std/Relation.nk", D = "Std/Decidable.nk", F = "Std/Fin.nk", R = "Std/Reasoning.nk" }
+
+-- Increment a successfully decoded position when extending its bound.
+next : {n : Nat} -> Maybe (F.Fin n) -> Maybe (F.Fin (n + 1))
+next = \{ Nothing => Nothing; Just i => Just (F.FS i); }
+
+roundTrip : {n : Nat} -> (i : F.Fin n) -> F.fromNat n (F.toNat i) === Just i
+roundTrip = \{
+  F.FZ => Refl;
+  F.FS i => cong next (roundTrip i);
+}
+
+atBound : (n : Nat) -> F.fromNat n n === Nothing
+atBound = \{ NatZero => Refl; NatSucc n => cong next (atBound n); }
+
+within : {n : Nat} -> (i : F.Fin n) -> (F.toNat i + 1) - n === 0
+within = \{
+  F.FZ => Refl;
+  F.FS i => within i;
+}
+bounded : {n : Nat} -> (i : F.Fin n) -> F.toNat i + 1 <= n
+bounded = i => O.toLe (F.toNat i + 1) n (within i)
+
+-- Recover both positions by decoding at their common bound.
+injective : {n : Nat} -> (i : F.Fin n) -> (j : F.Fin n) -> (F.toNat i === F.toNat j) -> i === j
+injective = i => j => eq => {
+  get : Maybe (F.Fin n) -> F.Fin n = \{ Nothing => i; Just k => k; };
+  cong get (R.back (F.fromNat n (F.toNat i)) (roundTrip i)
+    (R.step (F.fromNat n (F.toNat j)) (cong (F.fromNat n) eq) (roundTrip j)))
+}
+
+-- Equality at a shared bound is decidable by comparing the positions.
+reflect : {n : Nat} -> (i : F.Fin n) -> (j : F.Fin n)
+       -> D.Dec (F.toNat i === F.toNat j) -> D.Dec (i === j)
+reflect = i => j => \{
+  D.Yes eq => D.Yes (injective i j eq);
+  D.No no => D.No (eq => no (cong F.toNat eq));
+}
+
+finEq : {n : Nat} -> D.DecEq (F.Fin n)
+finEq = { decide = i => j => reflect i j (D.decide (F.toNat i) (F.toNat j)) }
+
+{ finEq = finEq, roundTrip = roundTrip, atBound = atBound, injective = injective,
+  bounded = bounded, weakenValue = F.weakenValue }

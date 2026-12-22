@@ -7,7 +7,7 @@ main = p => {
   env = B.environment caps (T.Linux T.X86_64) "";
   tmp = P.dir P.work "src dir";
   blob = P.file tmp "file";
-  bytes = (\{ Some data => pure data; None => failBuild "invalid bytes"; }) (X.fromOctets [0, 255, 1]);
+  bytes = (\{ Just data => pure data; Nothing => failBuild "invalid bytes"; }) (X.fromOctets [0, 255, 1]);
   executable = B.workspace env "tool" P.Executable (w => B.sequence [
     F.mkdir w tmp, F.writeText w blob "#!${P.render bash}\nprintf '%s' \"$LABEL\" \"$@\" > \"$out\"\n",
     F.script w blob P.outputExecutable,

@@ -1,0 +1,65 @@
+!{ A = "Std/Applicative.nk", T = "Std/Traversable.nk", C = "Std/Compose.nk",
+   P = "Std/Laws.nk", I = "Std/Identity.nk", L = "Std/Logic.nk" }
+
+-- Compare a single traversal with nested effects to two successive traversals.
+CompositionAt : {t : Type -> Type} -> {f : Type -> Type} -> {g : Type -> Type}
+  -> ?{outer : A.Applicative f} -> ?{tf : T.Traversable t f} -> ?{tg : T.Traversable t g}
+  -> ?{tc : T.Traversable t (C.Compose f g)} -> {a : Type} -> {b : Type} -> {c : Type}
+  -> (a -> f b) -> (b -> g c) -> t a -> Prop
+CompositionAt = u => v => xs =>
+  C.run (T.traverse ?{tc} (x => C.Wrap (A.map ?{outer} v (u x))) xs)
+     === A.map ?{outer} (T.traverse ?{tg} v) (T.traverse ?{tf} u xs)
+
+TraverseComposition : (t : Type -> Type) -> (f : Type -> Type) -> (g : Type -> Type)
+  -> ?{outer : A.Applicative f} -> ?{tf : T.Traversable t f} -> ?{tg : T.Traversable t g}
+  -> ?{tc : T.Traversable t (C.Compose f g)} -> Prop
+TraverseComposition = t => f => g => {a : Type} -> {b : Type} -> {c : Type}
+  -> (u : a -> f b) -> (v : b -> g c) -> (xs : t a)
+  -> CompositionAt ?{outer} ?{tf} ?{tg} ?{tc} u v xs
+
+maybeComp : {g : Type -> Type} -> ?{inner : A.Applicative g} -> {a : Type} -> {b : Type} -> {c : Type}
+  -> (u : a -> I.Identity b) -> (v : b -> g c) -> (xs : Maybe a) -> CompositionAt u v xs
+maybeComp = u => v => \{ Nothing => Refl; Just x => Refl; }
+
+maybeCompose : {g : Type -> Type} -> ?{inner : A.Applicative g} -> TraverseComposition Maybe I.Identity g
+maybeCompose = maybeComp ?{inner}
+
+-- Each traversal is specialized to its effect. Thread the dictionaries
+-- explicitly so even coincident effect constructors cannot swap roles.
+TraversalLaws : (t : Type -> Type) -> (f : Type -> Type) -> (g : Type -> Type)
+  -> ?{ti : T.Traversable t I.Identity} -> ?{outer : A.Applicative f}
+  -> ?{tf : T.Traversable t f} -> ?{tg : T.Traversable t g}
+  -> ?{tc : T.Traversable t (C.Compose f g)} -> Prop
+TraversalLaws = t => f => g => L.And (P.TraverseIdentity t ?{ti})
+  (TraverseComposition t f g ?{outer} ?{tf} ?{tg} ?{tc})
+
+maybeTraversal : {g : Type -> Type} -> ?{inner : A.Applicative g} -> TraversalLaws Maybe I.Identity g
+maybeTraversal = p => k => k P.maybeTraverseIdentity (maybeCompose ?{inner})
+
+-- A transformation preserving pure and map commutes with traversal of
+-- Maybe. Unlike composition this law relates two different effects.
+PreservesPure : {f : Type -> Type} -> {g : Type -> Type}
+  -> ?{df : A.Applicative f} -> ?{dg : A.Applicative g}
+  -> ((a : Type) -> f a -> g a) -> Prop
+PreservesPure = h => (a : Type) -> (x : a) -> h a (A.pure ?{df} x) === A.pure ?{dg} x
+
+PreservesMap : {f : Type -> Type} -> {g : Type -> Type}
+  -> ?{df : A.Applicative f} -> ?{dg : A.Applicative g}
+  -> ((a : Type) -> f a -> g a) -> Prop
+PreservesMap = h => (a : Type) -> (b : Type) -> (k : a -> b) -> (xs : f a)
+  -> h b (A.map ?{df} k xs) === A.map ?{dg} k (h a xs)
+
+maybeNaturality : {f : Type -> Type} -> {g : Type -> Type}
+  -> ?{df : A.Applicative f} -> ?{dg : A.Applicative g}
+  -> (h : (a : Type) -> f a -> g a)
+  -> PreservesPure ?{df} ?{dg} h -> PreservesMap ?{df} ?{dg} h
+  -> {a : Type} -> {b : Type} -> (u : a -> f b) -> (xs : Maybe a)
+  -> h (Maybe b) (T.traverse u xs) === T.traverse (x => h b (u x)) xs
+maybeNaturality = h => unit => map => u => \{
+  Nothing => unit (Maybe b) Nothing;
+  Just x => map b (Maybe b) Just (u x);
+}
+
+{ PreservesPure = PreservesPure, PreservesMap = PreservesMap, maybeNaturality = maybeNaturality,
+  CompositionAt = CompositionAt, TraverseComposition = TraverseComposition,
+  TraversalLaws = TraversalLaws, maybeTraversal = maybeTraversal }

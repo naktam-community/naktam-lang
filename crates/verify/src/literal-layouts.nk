@@ -5,5 +5,5 @@ ListNil : {a : Type} -> List a
 ListCons : {a : Type} -> a -> List a -> List a
 True : Bool
 False : Bool
-None : {a : Type} -> Option a
-Some : {a : Type} -> a -> Option a
+Nothing : {a : Type} -> Maybe a
+Just : {a : Type} -> a -> Maybe a

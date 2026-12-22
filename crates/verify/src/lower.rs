@@ -672,8 +672,8 @@ b = Refl";
     #[test]
     fn lowering_computes_expected_constructor_results() {
         let p = bundled(
-            r"choose : Option Nat -> Nat
-choose = \{ Some n => n; None => 9; }
+            r"choose : Maybe Nat -> Nat
+choose = \{ Just n => n; Nothing => 9; }
 count : Nat -> Nat -> Nat
 count = n => \{ NatSucc k => count (NatSucc n) k; NatZero => n; }",
         )
@@ -684,15 +684,15 @@ count = n => \{ NatSucc k => count (NatSucc n) k; NatZero => n; }",
         env.elaborate(&p);
         assert!(env.report.errors.is_empty());
         let new = base.kernel().recheck_library(&env.submission(&p)).unwrap();
-        assert!(new.defs["choose"].references_global("recOption"));
+        assert!(new.defs["choose"].references_global("recMaybe"));
         for i in 0..15u8 {
             let n = Nat(i.into());
             assert_eq!(
-                new.nf(&c("choose").app(c("None").app(c("Nat")))),
+                new.nf(&c("choose").app(c("Nothing").app(c("Nat")))),
                 Nat(9u8.into())
             );
             assert_eq!(
-                new.nf(&c("choose").app(call("Some", [c("Nat"), n.clone()]))),
+                new.nf(&c("choose").app(call("Just", [c("Nat"), n.clone()]))),
                 n
             );
             assert_eq!(new.nf(&call("count", [n.clone(), n])), Nat((2 * i).into()));
@@ -718,13 +718,13 @@ main = count (S (S Z))";
 
     #[test]
     fn ordered_nested_tests_preserve_bindings_and_block_on_neutrals() {
-        let src = r"Flags ::= { FlagsOf : Option Bool -> Bool -> Flags; }
+        let src = r"Flags ::= { FlagsOf : Maybe Bool -> Bool -> Flags; }
 pick : Flags -> Nat
-pick = \{ FlagsOf _ True => 1; FlagsOf (Some True) _ => 2; _ => 3; }
-keep : Flags -> Option Bool
-keep = \{ FlagsOf (Some False) _ => None; FlagsOf x _ => x; }
-identity : (x : Option Bool) -> x === x
-identity = \{ Some True => Refl; Some False => Refl; None => Refl; }";
+pick = \{ FlagsOf _ True => 1; FlagsOf (Just True) _ => 2; _ => 3; }
+keep : Flags -> Maybe Bool
+keep = \{ FlagsOf (Just False) _ => Nothing; FlagsOf x _ => x; }
+identity : (x : Maybe Bool) -> x === x
+identity = \{ Just True => Refl; Just False => Refl; Nothing => Refl; }";
         let mut base = Checker::default();
         base.prelude();
         let env = base.checked_library(&bundled(src).unwrap()).unwrap();
@@ -733,8 +733,8 @@ identity = \{ Some True => Refl; Some False => Refl; None => Refl; }";
         }
         assert!(env.defs["identity"].references_global("inductBool"));
         let n = |x: u8| Nat(x.into());
-        let some = |v| call("Some", [c("Bool"), v]);
-        let pick = |x, y| env.nf(&c("pick").app(call("FlagsOf", [some(x), y])));
+        let just = |v| call("Just", [c("Bool"), v]);
+        let pick = |x, y| env.nf(&c("pick").app(call("FlagsOf", [just(x), y])));
         let neutral = env.var();
         assert_eq!(pick(neutral.clone(), c("True")), n(1));
         assert_eq!(pick(c("True"), c("False")), n(2));
@@ -743,12 +743,12 @@ identity = \{ Some True => Refl; Some False => Refl; None => Refl; }";
         // get stuck above; skipping the neutral second column would give 3.
         assert!(!matches!(pick(c("False"), neutral), Nat(_)));
         assert_eq!(
-            env.nf(&c("keep").app(call("FlagsOf", [some(c("True")), c("False")]))),
-            some(c("True"))
+            env.nf(&c("keep").app(call("FlagsOf", [just(c("True")), c("False")]))),
+            just(c("True"))
         );
         assert_eq!(
-            env.nf(&c("keep").app(call("FlagsOf", [some(c("False")), c("True")]))),
-            c("None").app(c("Bool"))
+            env.nf(&c("keep").app(call("FlagsOf", [just(c("False")), c("True")]))),
+            c("Nothing").app(c("Bool"))
         );
     }
 

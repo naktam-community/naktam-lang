@@ -63,7 +63,7 @@ slot inventory in TRUST.md and the frozen types in assumptions.txt.
 The two additional file operations (`readBytes`, `persistBytes`) describe
 raw octets as `List Nat`. Execution must reject non-octets on write. The two
 plain conversions (`utf8Bytes`, `decodeUtf8`) have no conversion rule. They
-must reject contextual input and return `None` on invalid octets or UTF-8,
+must reject contextual input and return `Nothing` on invalid octets or UTF-8,
 respectively. The framing, codecs, typed references and readers are checked
 definitions, not new host authorities. No assumed operation decodes a `Store`
 or a `Drv` from plain data. The native continuation compiler, Rust toolchain,

@@ -1,0 +1,23 @@
+State : Type -> Type -> Type
+State = s => a => s -> { value : a, state : s }
+
+stateMonad : {s : Type} -> Monad (State s)
+stateMonad = a => b => {
+  pure = x => st => { value = x, state = st },
+  bind = action => k => st => { r = action st; k r.value r.state },
+}
+
+get : {s : Type} -> State s s
+get = st => { value = st, state = st }
+
+-- Like the original State example, return the previous state.
+put : {s : Type} -> s -> State s s
+put = next => st => { value = st, state = next }
+
+modify : {s : Type} -> (s -> s) -> State s s
+modify = f => st => { value = st, state = f st }
+
+run : {s : Type} -> {a : Type} -> State s a -> s -> { value : a, state : s }
+run = action => st => action st
+
+{ State = State, stateMonad = stateMonad, get = get, put = put, modify = modify, run = run }

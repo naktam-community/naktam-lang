@@ -1,0 +1,56 @@
+!{ M = "Std/Maybe.nk", L = "Std/List.nk", R = "Std/Reasoning.nk", A = "Std/Alternative.nk",
+   F = "Std/FunctionalLaws.nk", P = "Std/Laws.nk", T = "Std/TraversalLaws.nk" }
+
+roundTrip : {a : Type} -> (x : Maybe a) -> M.listToMaybe (M.maybeToList x) === x
+roundTrip = \{ Nothing => Refl; Just x => Refl; }
+
+-- Eliminating after a map is the same as composing the successful branch.
+maybeMap : {a : Type} -> {b : Type} -> {c : Type} -> (z : c) -> (g : b -> c) -> (f : a -> b)
+        -> (x : Maybe a) -> M.maybe z g (M.map f x) === M.maybe z (y => g (f y)) x
+maybeMap = z => g => f => \{ Nothing => Refl; Just x => Refl; }
+
+mapMaybeJust : {a : Type} -> (xs : List a) -> M.mapMaybe Just xs === xs
+mapMaybeJust = \{
+  ListNil => Refl;
+  ListCons x xs => R.under (listCons x) (M.mapMaybe Just xs) xs (mapMaybeJust xs);
+}
+
+catMap : {a : Type} -> {b : Type} -> (f : a -> Maybe b) -> (xs : List a)
+      -> M.catMaybes (L.map f xs) === M.mapMaybe f xs
+catMap = f => \{
+  ListNil => Refl;
+  ListCons x xs => R.under (M.prepend (f x)) (M.catMaybes (L.map f xs)) (M.mapMaybe f xs) (catMap f xs);
+}
+
+fuseStep : {a : Type} -> {b : Type} -> (g : a -> Maybe b) -> (v : Maybe a)
+        -> (xs : List a) -> (ys : List b) -> (M.mapMaybe g xs === ys)
+        -> M.mapMaybe g (M.prepend v xs) === M.prepend (M.andThen g v) ys
+fuseStep = g => \{
+  Nothing => xs => ys => eq => eq;
+  Just x => xs => ys => eq => R.under (M.prepend (g x)) (M.mapMaybe g xs) ys eq;
+}
+
+mapMaybeFusion : {a : Type} -> {b : Type} -> {c : Type} -> (f : a -> Maybe b)
+              -> (g : b -> Maybe c) -> (xs : List a)
+              -> M.mapMaybe g (M.mapMaybe f xs) === M.mapMaybe (x => M.andThen g (f x)) xs
+mapMaybeFusion = f => g => \{
+  ListNil => Refl;
+  ListCons x xs => fuseStep g (f x) (M.mapMaybe f xs) (M.mapMaybe (y => M.andThen g (f y)) xs)
+    (mapMaybeFusion f g xs);
+}
+
+choiceLeft : {a : Type} -> (x : Maybe a) -> A.orElse Nothing x === x
+choiceLeft = x => Refl
+
+choiceRight : {a : Type} -> (x : Maybe a) -> A.orElse x Nothing === x
+choiceRight = \{ Nothing => Refl; Just x => Refl; }
+
+choiceAssociative : {a : Type} -> (x : Maybe a) -> (y : Maybe a) -> (z : Maybe a)
+                 -> A.orElse (A.orElse x y) z === A.orElse x (A.orElse y z)
+choiceAssociative = \{ Nothing => y => z => Refl; Just x => y => z => Refl; }
+
+{ roundTrip = roundTrip, maybeMap = maybeMap, mapMaybeJust = mapMaybeJust, catMap = catMap,
+  mapMaybeFusion = mapMaybeFusion, choiceLeft = choiceLeft, choiceRight = choiceRight,
+  choiceAssociative = choiceAssociative, functor = F.maybeFunctor, applicative = F.maybeApplicative,
+  monad = F.maybeMonadLaws, foldMapList = P.maybeFoldMapList, traversal = T.maybeTraversal,
+  naturality = T.maybeNaturality }

@@ -8,7 +8,7 @@
 Nat ::= { NatZero : Nat; NatSucc : Nat -> Nat; }
 List ::= a => { ListNil : List a; ListCons : a -> List a -> List a; }
 Bool ::= { True : Bool; False : Bool; }
-Option ::= a => { None : Option a; Some : a -> Option a; }
+Maybe ::= a => { Nothing : Maybe a; Just : a -> Maybe a; }
 
 foldNat : {a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
 foldNat = base => step => recNat (n => a) base step
@@ -26,7 +26,7 @@ divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
 divide = x => n => quotient x n (nonzero n evidence) (n - 1)
 ```
 
-These declarations go through the same elaboration and core recheck as user code. `Bool` and `Option` get ordinary generated eliminators: `foldBool yes no b` and `foldOption fallback f value` take handlers in constructor order. `Packages` is a type alias. Its [map interface](../crates/verify/src/maps.nk) exposes one read operation and a checked replacement contract. [Naktam adapters](../crates/verify/src/map-reads.nk) require membership evidence for static projection and return `Option` for dynamic lookup. `/` calls `divide`. Its two private imports are a [proof that a positive natural cannot be zero](../crates/verify/src/order.nk) and a [checked recursive worker](../crates/verify/src/arithmetic.nk) that requires that proof. The worker counts complete groups of `n`, starting its countdown at `n - 1`.
+These declarations go through the same elaboration and core recheck as user code. `Bool` and `Maybe` get ordinary generated eliminators: `foldBool yes no b` and `foldMaybe fallback f value` take handlers in constructor order. `Packages` is a type alias. Its [map interface](../crates/verify/src/maps.nk) exposes one read operation and a checked replacement contract. [Naktam adapters](../crates/verify/src/map-reads.nk) require membership evidence for static projection and return `Maybe` for dynamic lookup. `/` calls `divide`. Its two private imports are a [proof that a positive natural cannot be zero](../crates/verify/src/order.nk) and a [checked recursive worker](../crates/verify/src/arithmetic.nk) that requires that proof. The worker counts complete groups of `n`, starting its countdown at `n - 1`.
 
 The [definitions of `+`, `-` and `*`](../crates/verify/src/naturals.nk) recurse on `Nat`. Before enabling fast integer operations, the checker replays their [constructor equations](../crates/verify/src/natural-steps.nk). Those equations drive computation on open terms: `x + 0` reduces to `x`. The reverse order, `0 + x`, needs a [checked theorem](../crates/verify/src/natural-laws.nk) when `x` is unknown. Large literal operands still use compact integers, not chains of successors.
 
@@ -39,7 +39,7 @@ The [Rust reduction roadmap](ROADMAP.md) separates the **logical core** from the
 | Layer | Responsibility |
 | --- | --- |
 | Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality and conversion. Source recursion lowers to checked eliminators, local bindings to lambda applications and dependent pairs to library data. |
-| Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Some` or `None`. |
+| Other compiler-supported operations | Compact literal storage, arithmetic, text, records and schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Just` or `Nothing`. |
 | Host interface | Supply a typed record or `KnownMap Drv keys`, preserve artifact and output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
 The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](../crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Projections and special forms also have [typing rules in Rust](../crates/kernel/src/lib.rs). The [private build interface](../crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.

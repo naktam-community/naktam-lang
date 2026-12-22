@@ -1,0 +1,64 @@
+Ordering ::= { Less : Ordering; Equal : Ordering; Greater : Ordering; }
+
+Eq : Type -> Type
+Eq = a => { equal : a -> a -> Bool }
+
+Ord : Type -> Type
+Ord = a => { compare : a -> a -> Ordering }
+
+same : {a : Type} -> ?{d : Eq a} -> a -> a -> Bool
+same = x => y => d.equal x y
+
+compare : {a : Type} -> ?{d : Ord a} -> a -> a -> Ordering
+compare = x => y => d.compare x y
+
+isEqual : Ordering -> Bool
+isEqual = \{ Equal => True; _ => False; }
+
+fromOrd : {a : Type} -> ?{Ord a} -> Eq a
+fromOrd = { equal = x => y => isEqual (compare x y) }
+
+textEq : Eq Text
+textEq = { equal = x => y => x == y }
+
+-- Inspect each truncated difference at most once, including large literals.
+natOrd : Ord Nat
+natOrd = { compare = x => y => (\{
+  NatSucc _ => Greater;
+  NatZero => (\{ NatSucc _ => Less; NatZero => Equal; }) (y - x);
+}) (x - y) }
+
+boolOrd : Ord Bool
+boolOrd = { compare = \{
+  False => \{ False => Equal; True => Less; };
+  True => \{ False => Greater; True => Equal; };
+} }
+
+maybeOrd : {a : Type} -> ?{Ord a} -> Ord (Maybe a)
+maybeOrd = { compare = \{
+  Nothing => \{ Nothing => Equal; Just _ => Less; };
+  Just x => \{ Nothing => Greater; Just y => compare x y; };
+} }
+
+listOrd : {a : Type} -> ?{Ord a} -> Ord (List a)
+listOrd = {
+  compare = xs => ys => {
+    step : a -> (List a -> Ordering) -> List a -> Ordering = x => next => \{
+      ListNil => Greater;
+      ListCons y rest => (\{ Equal => next rest; Less => Less; Greater => Greater; }) (compare x y);
+    };
+    end : List a -> Ordering = \{ ListNil => Equal; ListCons _ _ => Less; };
+    foldList step end xs ys
+  },
+}
+
+min : {a : Type} -> ?{Ord a} -> a -> a -> a
+min = x => y => (\{ Greater => y; _ => x; }) (compare x y)
+
+max : {a : Type} -> ?{Ord a} -> a -> a -> a
+max = x => y => (\{ Less => y; _ => x; }) (compare x y)
+
+{ Ordering = Ordering, Less = Less, Equal = Equal, Greater = Greater,
+  Eq = Eq, Ord = Ord, same = same, compare = compare, fromOrd = fromOrd,
+  textEq = textEq, natOrd = natOrd, boolOrd = boolOrd, maybeOrd = maybeOrd,
+  listOrd = listOrd, min = min, max = max }

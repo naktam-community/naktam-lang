@@ -1,0 +1,106 @@
+!{ Fn = "Std/Function.nk", F = "Std/Functor.nk", A = "Std/Applicative.nk",
+   D = "Std/Foldable.nk", T = "Std/Traversable.nk", I = "Std/Identity.nk", LL = "Std/ListLaws.nk" }
+
+-- Pointwise statements: no assumption of function extensionality.
+MapIdentity : (f : Type -> Type) -> ?{F.Functor f} -> Prop
+MapIdentity = f => {a : Type} -> (x : f a) -> F.map Fn.id x === x
+
+MapComposition : (f : Type -> Type) -> ?{F.Functor f} -> Prop
+MapComposition = f => {a : Type} -> {b : Type} -> {c : Type}
+  -> (g : b -> c) -> (h : a -> b) -> (x : f a)
+  -> F.map (Fn.compose g h) x === F.map g (F.map h x)
+
+ApplyIdentity : (f : Type -> Type) -> ?{A.Applicative f} -> Prop
+ApplyIdentity = f => {a : Type} -> (x : f a) -> A.apply (A.pure Fn.id) x === x
+
+FoldMapList : (t : Type -> Type) -> ?{D.Foldable t} -> Prop
+FoldMapList = t => {a : Type} -> (xs : t a) -> D.foldMap (x => [x]) xs === D.toList xs
+
+TraverseIdentity : (t : Type -> Type) -> ?{T.Traversable t I.Identity} -> Prop
+TraverseIdentity = t => {a : Type} -> (x : t a) -> T.traverse I.Id x === I.Id x
+
+maybeIdentity : {a : Type} -> (x : Maybe a) -> F.map Fn.id x === x
+maybeIdentity = \{ Nothing => Refl; Just x => Refl; }
+
+maybeComposition : {a : Type} -> {b : Type} -> {c : Type}
+                 -> (g : b -> c) -> (h : a -> b) -> (x : Maybe a)
+                 -> F.map (Fn.compose g h) x === F.map g (F.map h x)
+maybeComposition = g => h => \{ Nothing => Refl; Just x => Refl; }
+
+maybeHomomorphism : {a : Type} -> {b : Type} -> (g : a -> b) -> (x : a)
+                  -> A.apply (Just g) (Just x) === Just (g x)
+maybeHomomorphism = g => x => Refl
+
+maybeInterchange : {a : Type} -> {b : Type} -> (g : Maybe (a -> b)) -> (x : a)
+                 -> A.apply g (Just x) === A.apply (Just ((f : a -> b) => f x)) g
+maybeInterchange = \{ Nothing => x => Refl; Just f => x => Refl; }
+
+maybeApplyComposition : {a : Type} -> {b : Type} -> {c : Type}
+                      -> (u : Maybe (b -> c)) -> (v : Maybe (a -> b)) -> (w : Maybe a)
+                      -> A.apply (A.lift2 Fn.compose u v) w === A.apply u (A.apply v w)
+maybeApplyComposition = \{
+  Nothing => v => w => Refl;
+  Just f => \{
+    Nothing => w => Refl;
+    Just g => \{ Nothing => Refl; Just x => Refl; };
+  };
+}
+
+maybeFold : {a : Type} -> (xs : Maybe a) -> D.foldMap (x => [x]) xs === D.toList xs
+maybeFold = \{ Nothing => Refl; Just x => Refl; }
+
+listFold : {a : Type} -> (xs : List a) -> D.foldMap (x => [x]) xs === D.toList xs
+listFold = xs => Refl
+
+maybeTraverse : {a : Type} -> (x : Maybe a) -> T.traverse I.Id x === I.Id x
+maybeTraverse = \{ Nothing => Refl; Just x => Refl; }
+
+-- A traversal with Identity has the same shape as its input.
+walk : {a : Type} -> List a -> I.Identity (List a)
+walk = xs => T.traverse I.Id xs
+
+step : {a : Type} -> a -> I.Identity (List a) -> I.Identity (List a)
+step = x => xs => I.Id (listCons x (I.run xs))
+
+stepEq : {a : Type} -> (x : a) -> (xs : List a) -> (walk xs === I.Id xs)
+      -> walk (listCons x xs) === I.Id (listCons x xs)
+stepEq = x => xs => eq => cong (step x) eq
+
+listTraverse : {a : Type} -> (xs : List a) -> walk xs === I.Id xs
+listTraverse = \{
+  ListNil => Refl;
+  ListCons x xs => stepEq x xs (listTraverse xs);
+}
+
+maybeMapIdentity : MapIdentity Maybe
+maybeMapIdentity = maybeIdentity
+maybeMapComposition : MapComposition Maybe
+maybeMapComposition = maybeComposition
+maybeApplyIdentity : ApplyIdentity Maybe
+maybeApplyIdentity = maybeIdentity
+maybeFoldMapList : FoldMapList Maybe
+maybeFoldMapList = maybeFold
+maybeTraverseIdentity : TraverseIdentity Maybe
+maybeTraverseIdentity = maybeTraverse
+
+listMapIdentity : MapIdentity List
+listMapIdentity = LL.mapId
+listMapComposition : MapComposition List
+listMapComposition = LL.mapCompose
+listApplyIdentity : ApplyIdentity List
+listApplyIdentity = LL.mapId
+listFoldMapList : FoldMapList List
+listFoldMapList = listFold
+listTraverseIdentity : TraverseIdentity List
+listTraverseIdentity = listTraverse
+
+{ MapIdentity = MapIdentity, MapComposition = MapComposition,
+  ApplyIdentity = ApplyIdentity, FoldMapList = FoldMapList, TraverseIdentity = TraverseIdentity,
+  maybeMapIdentity = maybeMapIdentity, maybeMapComposition = maybeMapComposition,
+  maybeApplyIdentity = maybeApplyIdentity, maybeTraverseIdentity = maybeTraverseIdentity,
+  maybeHomomorphism = maybeHomomorphism, maybeInterchange = maybeInterchange,
+  maybeApplyComposition = maybeApplyComposition,
+  maybeFoldMapList = maybeFoldMapList, listFoldMapList = listFoldMapList,
+  listMapIdentity = listMapIdentity, listMapComposition = listMapComposition,
+  listApplyIdentity = listApplyIdentity, listTraverseIdentity = listTraverseIdentity,
+  appendLeft = LL.appendLeft, appendRight = LL.appendRight, appendAssociative = LL.appendAssociative }

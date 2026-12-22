@@ -814,8 +814,8 @@ mod tests {
         assert_eq!(show(&names["p"]), "x === x");
         assert_eq!(show(&names["eq"]), "Equal a");
         assert!(show(&program.types["f"]).contains("?{eq : Equal a}"));
-        let src = "main = { _ <- Some 0; x : Nat <- Some 1; y <- Some x; ";
-        let (names, _) = scope(src, src.find("Some 1").unwrap(), None);
+        let src = "main = { _ <- Just 0; x : Nat <- Just 1; y <- Just x; ";
+        let (names, _) = scope(src, src.find("Just 1").unwrap(), None);
         assert!(!names.contains_key("x"));
         let (names, _) = scope(src, src.len(), None);
         assert_eq!(show(&names["x"]), "Nat");

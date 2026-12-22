@@ -38,9 +38,9 @@ main = {
 fn local_types_check_functions_pairs_and_patterns() {
     let src = r#"main = {
   id : {a : Type} -> a -> a = x => x;
-  get : Option Nat -> Nat = \{ None => 0; Some x => x; };
+  get : Maybe Nat -> Nat = \{ Nothing => 0; Just x => x; };
   pos : Sigma Nat (n => n > 0) = certify 4;
-  { flag = id True, num = id (get (Some (fst pos))) }
+  { flag = id True, num = id (get (Just (fst pos))) }
 }"#;
     assert_eq!(eval(src), "{ flag = True, num = 4 }");
     reject(
@@ -80,7 +80,7 @@ fn inferred_locals_share_constraints_but_never_guess() {
     );
     reject("main = { xs = []; 1 }", "ambiguous");
     reject("main = { xs = []; xs }", "ambiguous");
-    reject("main = None", "ambiguous");
+    reject("main = Nothing", "ambiguous");
     reject("main = []", "ambiguous");
     reject("f = x => []\nmain = 1", "ambiguous");
     reject(
@@ -95,7 +95,7 @@ fn data_guides_callbacks_and_partial_applications() {
 main = {
   names = L.map (x => x.name) [{ name = "Naktam" }];
   getNames : List ({ name : Text }) -> List Text = L.map (x => x.name);
-  values = L.map (\{ Some x => x; None => 0; }) [Some 1, None];
+  values = L.map (\{ Just x => x; Nothing => 0; }) [Just 1, Nothing];
   plusOne : List Nat -> List Nat = L.map (x => x + 1);
   { names = names, more = getNames [{ name = "ok" }], values = plusOne values }
 }"#;
@@ -144,10 +144,10 @@ main = { number = identity 42, text = identity "hello", flag = first (identity T
 #[test]
 fn partial_override_supplies_field_types_without_changing_the_schema() {
     let src = r#"main = {
-  base = { names = ["a"], count = 3, first = Some 0 };
-  override base { names = [], first = None }
+  base = { names = ["a"], count = 3, first = Just 0 };
+  override base { names = [], first = Nothing }
 }"#;
-    assert_eq!(eval(src), "{ count = 3, first = None, names = [] }");
+    assert_eq!(eval(src), "{ count = 3, first = Nothing, names = [] }");
     let callback = r#"main = {
   base = { name = "test", f = (x : Nat) => x };
   updated = override base { f = x => x + 1 };

@@ -48,11 +48,11 @@ main = 1"#;
 
 #[test]
 fn a_stuck_nested_pattern_cannot_fall_through() {
-    let src = r#"choose : Option Bool -> Nat
-choose = \{ Some True => 1; _ => 0; }
-p : choose (Some ([1] == [1])) === 0
+    let src = r#"choose : Maybe Bool -> Nat
+choose = \{ Just True => 1; _ => 0; }
+p : choose (Just ([1] == [1])) === 0
 p = Refl
-main = choose (Some ([1] == [1]))"#;
+main = choose (Just ([1] == [1]))"#;
     reject(src, "cannot establish evidence");
     assert_eq!(eval(&src.replace("=== 0", "=== 1")), "1");
 }
@@ -140,8 +140,8 @@ decode = \{ Pack a => a; }";
     );
     reject_large(
         r"Box ::= { Pack : Type -> Box; }
-decode : Option Box -> Type
-decode = \{ Some (Pack a) => a; None => Nat; }",
+decode : Maybe Box -> Type
+decode = \{ Just (Pack a) => a; Nothing => Nat; }",
     );
 
     // An already determined type index is not an existential field.
@@ -183,12 +183,12 @@ main = [walk value, byFold value]"#;
 #[test]
 fn computational_equality_agrees_with_evaluation_on_nested_values() {
     for (expr, want) in [
-        ("[Some 1, None] == [Some 1, None]", "True"),
-        ("[Some 1] == [None]", "False"),
-        ("Some [1] != Some [1, 2]", "True"),
-        (r#"Some ["hi"] != Some ["hi"]"#, "False"),
-        ("Some [True, False] != Some [False, True]", "True"),
-        ("[Some True, None] == [Some True, None]", "True"),
+        ("[Just 1, Nothing] == [Just 1, Nothing]", "True"),
+        ("[Just 1] == [Nothing]", "False"),
+        ("Just [1] != Just [1, 2]", "True"),
+        (r#"Just ["hi"] != Just ["hi"]"#, "False"),
+        ("Just [True, False] != Just [False, True]", "True"),
+        ("[Just True, Nothing] == [Just True, Nothing]", "True"),
     ] {
         let src = format!("p : ({expr}) === {want}\np = Refl\nmain = {expr}");
         assert_eq!(eval(&src), want);
@@ -411,8 +411,8 @@ fn equality_chains_are_local_and_do_not_change_conversion() {
     let hole = src.replace("=> evidence", "=> ?");
     let report = naktam_verify::analyze(&naktam_db::compile(hole, vec![]).unwrap());
     assert!(report.info.iter().any(|i| i.suggestions == ["evidence"]));
-    let branches = r#"f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (y === z) -> Option (Sigma Nat (n => x === y)) -> x === z
-f = x => y => z => yz => \{ Some xy => { p = snd xy; evidence }; None => evidence; }"#;
+    let branches = r#"f : (x : Nat) -> (y : Nat) -> (z : Nat) -> (y === z) -> Maybe (Sigma Nat (n => x === y)) -> x === z
+f = x => y => z => yz => \{ Just xy => { p = snd xy; evidence }; Nothing => evidence; }"#;
     let errors =
         diagnostics(verify(naktam_db::compile(branches.into(), vec![]).unwrap()).unwrap_err());
     assert_eq!(errors.len(), 1);
@@ -508,11 +508,11 @@ fn insert_enforces_the_same_universe_as_record_literals() {
 fn function_valued_folds_reduce_before_trailing_arguments() {
     let src = r#"Bit ::= { On : Bit; Off : Bit; }
 id = (x : Bool) => x
-choose : Option Bool -> Nat
-choose = \{ Some True => 1; _ => 0; }
-a = choose (Some (foldNat id (n => f => f) 2 True))
-b = choose (Some (foldList (x => f => f) id [0] True))
-c = choose (Some (foldBit id id Off True))
+choose : Maybe Bool -> Nat
+choose = \{ Just True => 1; _ => 0; }
+a = choose (Just (foldNat id (n => f => f) 2 True))
+b = choose (Just (foldList (x => f => f) id [0] True))
+c = choose (Just (foldBit id id Off True))
 proof : [a, b, c] === [1, 1, 1]
 proof = Refl
 main = [a, b, c]"#;
@@ -578,7 +578,7 @@ main = 1";
 fn coverage_uses_the_executable_positions_of_nested_patterns() {
     let src = include_str!("../../../tests/coverage.nk");
     assert_eq!(eval(src), "[0, 1, 2, 3]");
-    for arm in ["Pack False", "None => 1", "Some False", "Some True"] {
+    for arm in ["Pack False", "Nothing => 1", "Just False", "Just True"] {
         let incomplete = src
             .lines()
             .filter(|line| !(line.contains(arm) && line.contains("=>")))
@@ -841,13 +841,13 @@ use = f => f 0
 p : 0 === 0
 p = use (\{ NatZero => Refl; NatSucc k => Refl; })
 main = {
-  x = apply (\{ Some a => a; None => 0; }) (Some 8);
+  x = apply (\{ Just a => a; Nothing => 0; }) (Just 8);
   [choose x apply, apply (\{ True => 9; False => x; }) False]
 }";
     let v = verify(naktam_db::compile(src.into(), vec![]).unwrap()).unwrap();
     assert!(v.definitions()["p"].references_global("inductNat"));
     assert!(v.definitions()["choose"].references_global("recBool"));
-    assert!(v.definitions()["main"].references_global("recOption"));
+    assert!(v.definitions()["main"].references_global("recMaybe"));
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "[8, 8]");
 }
 

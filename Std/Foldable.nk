@@ -1,0 +1,38 @@
+!{ A = "Std/Algebra.nk", Fn = "Std/Function.nk" }
+
+Foldable : (Type -> Type) -> Type -> Type -> Type
+Foldable = t => a => b => { foldRight : (a -> b -> b) -> b -> t a -> b }
+
+listFoldable : Foldable List
+listFoldable = a => b => { foldRight = foldList }
+
+maybeFoldable : Foldable Maybe
+maybeFoldable = a => b => {
+  foldRight = step => initial => \{ Nothing => initial; Just x => step x initial; },
+}
+
+foldRight : {t : Type -> Type} -> ?{d : Foldable t} -> {a : Type} -> {b : Type}
+         -> (a -> b -> b) -> b -> t a -> b
+foldRight = step => initial => xs => d.foldRight step initial xs
+
+foldLeft : {t : Type -> Type} -> ?{Foldable t} -> {a : Type} -> {b : Type}
+        -> (b -> a -> b) -> b -> t a -> b
+foldLeft = step => initial => xs =>
+  foldRight (x => (k : b -> b) => acc => k (step acc x)) Fn.id xs initial
+
+foldMap : {b : Type} -> ?{d : A.Monoid b} -> {t : Type -> Type} -> ?{Foldable t} -> {a : Type}
+       -> (a -> b) -> t a -> b
+foldMap = g => xs => foldRight (x => d.combine (g x)) d.empty xs
+
+fold : {a : Type} -> ?{A.Monoid a} -> {t : Type -> Type} -> ?{Foldable t} -> t a -> a
+fold = xs => foldMap Fn.id xs
+
+toList : {t : Type -> Type} -> ?{Foldable t} -> {a : Type} -> t a -> List a
+toList = xs => foldRight listCons [] xs
+
+length : {t : Type -> Type} -> ?{Foldable t} -> {a : Type} -> t a -> Nat
+length = xs => foldRight (x => NatSucc) 0 xs
+
+{ Foldable = Foldable, foldRight = foldRight, foldLeft = foldLeft,
+  foldMap = foldMap, fold = fold, toList = toList, length = length,
+  listFoldable = listFoldable, maybeFoldable = maybeFoldable, listMonoid = A.listMonoid }

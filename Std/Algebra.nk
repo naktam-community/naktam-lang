@@ -1,0 +1,47 @@
+!{ L = "Std/List.nk" }
+
+Semigroup : Type -> Type
+Semigroup = a => { combine : a -> a -> a }
+
+Monoid : Type -> Type
+Monoid = a => { empty : a, combine : a -> a -> a }
+
+fromMonoid : {a : Type} -> ?{d : Monoid a} -> Semigroup a
+fromMonoid = { combine = d.combine }
+
+combine : {a : Type} -> ?{d : Semigroup a} -> a -> a -> a
+combine = x => y => d.combine x y
+
+empty : {a : Type} -> ?{d : Monoid a} -> a
+empty = d.empty
+
+listMonoid : {a : Type} -> Monoid (List a)
+listMonoid = { empty = [], combine = L.append }
+
+-- Neither operation is a default for Nat. Select one explicitly or locally.
+sum : Monoid Nat
+sum = { empty = 0, combine = x => y => x + y }
+
+product : Monoid Nat
+product = { empty = 1, combine = x => y => x * y }
+
+LeftIdentity : {a : Type} -> (a -> a -> a) -> a -> Prop
+LeftIdentity = op => e => (x : a) -> op e x === x
+
+RightIdentity : {a : Type} -> (a -> a -> a) -> a -> Prop
+RightIdentity = op => e => (x : a) -> op x e === x
+
+Associative : {a : Type} -> (a -> a -> a) -> Prop
+Associative = op => (x : a) -> (y : a) -> (z : a) -> op (op x y) z === op x (op y z)
+
+Commutative : {a : Type} -> (a -> a -> a) -> Prop
+Commutative = op => (x : a) -> (y : a) -> op x y === op y x
+
+rightFromLeft : {a : Type} -> (op : a -> a -> a) -> (e : a)
+             -> Commutative op -> LeftIdentity op e -> RightIdentity op e
+rightFromLeft = op => e => comm => left => x => trans (comm x e) (left x)
+
+{ Semigroup = Semigroup, Monoid = Monoid, fromMonoid = fromMonoid,
+  combine = combine, empty = empty, listMonoid = listMonoid, sum = sum, product = product,
+  LeftIdentity = LeftIdentity, RightIdentity = RightIdentity, Associative = Associative,
+  Commutative = Commutative, rightFromLeft = rightFromLeft }

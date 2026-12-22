@@ -18,7 +18,7 @@ main = inputs => {
 `Objects` names artifacts (`Store`) and their producers (`Drv`). `Build`
 describes a computation, not an instruction to execute it immediately.
 Passing a reference to another construction preserves its identity, including
-which output of a producer was selected. The same [block syntax](docs/language.md#monadic-bindings) works with `Option` and user-defined computations.
+which output of a producer was selected. The same [block syntax](docs/language.md#monadic-bindings) works with `Maybe` and user-defined computations.
 
 ## Get started
 

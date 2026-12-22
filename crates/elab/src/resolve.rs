@@ -25,7 +25,7 @@ pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
                     | "monadPure"
                     | "monadBind"
                     | "buildMonad"
-                    | "optionMonad"
+                    | "maybeMonad"
                     | "pure"
                     | "bind"
                     | "failBuild"

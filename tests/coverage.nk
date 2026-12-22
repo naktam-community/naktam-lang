@@ -1,20 +1,20 @@
 -- The type of the payload is hidden, but the length is forced by Packet 1.
--- Both occupy a slot before the nested matches on D and Option.
+-- Both occupy a slot before the nested matches on D and Maybe.
 D : Nat -> Type
 D ::= { Z : D 0; S : {n : Nat} -> D n -> D (n + 1); }
 Packet : Nat -> Type
-Packet ::= { Pack : Bool -> {a : Type} -> a -> {n : Nat} -> D n -> Option Bool -> Packet n; }
+Packet ::= { Pack : Bool -> {a : Type} -> a -> {n : Nat} -> D n -> Maybe Bool -> Packet n; }
 
 pick : Packet 1 -> Nat
 pick = \{
   Pack False _ _ _ => 0;
-  Pack True _ (S Z) None => 1;
-  Pack True _ (S Z) (Some False) => 2;
-  Pack True _ (S Z) (Some True) => 3;
+  Pack True _ (S Z) Nothing => 1;
+  Pack True _ (S Z) (Just False) => 2;
+  Pack True _ (S Z) (Just True) => 3;
 }
 
-values = [pick (Pack False 9 (S Z) None), pick (Pack True "hi" (S Z) None),
-          pick (Pack True 7 (S Z) (Some False)), pick (Pack True True (S Z) (Some True))]
+values = [pick (Pack False 9 (S Z) Nothing), pick (Pack True "hi" (S Z) Nothing),
+          pick (Pack True 7 (S Z) (Just False)), pick (Pack True True (S Z) (Just True))]
 computed : values === [0, 1, 2, 3]
 computed = Refl
 main = values

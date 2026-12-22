@@ -1,3 +1,5 @@
+!{ F = "Std/Fin.nk" }
+
 Vec : Type -> Nat -> Type
 Vec ::= a => {
   Nil : Vec a 0;
@@ -20,6 +22,36 @@ tail = \{ Cons x xs => xs; }
 map : {a : Type} -> {b : Type} -> {n : Nat} -> (a -> b) -> Vec a n -> Vec b n
 map = f => \{ Nil => Nil; Cons x xs => Cons (f x) (map f xs); }
 
+index : {a : Type} -> {n : Nat} -> F.Fin n -> Vec a n -> a
+index = \{
+  F.FZ => xs => head xs;
+  F.FS i => xs => index i (tail xs);
+}
+
+replace : {a : Type} -> {n : Nat} -> F.Fin n -> a -> Vec a n -> Vec a n
+replace = \{
+  F.FZ => y => xs => Cons y (tail xs);
+  F.FS i => y => xs => Cons (head xs) (replace i y (tail xs));
+}
+
+indexReplace : {a : Type} -> {n : Nat} -> (i : F.Fin n) -> (x : a) -> (xs : Vec a n)
+            -> index i (replace i x xs) === x
+indexReplace = \{
+  F.FZ => x => xs => Refl;
+  F.FS i => x => xs => indexReplace i x (tail xs);
+}
+
+zipWith : {a : Type} -> {b : Type} -> {c : Type} -> {n : Nat}
+       -> (a -> b -> c) -> Vec a n -> Vec b n -> Vec c n
+zipWith = f => \{
+  Nil => ys => Nil;
+  Cons x xs => ys => Cons (f x (head ys)) (zipWith f xs (tail ys));
+}
+
+-- Addition computes on its right argument, the length we recurse over.
+append : {a : Type} -> {n : Nat} -> {m : Nat} -> Vec a n -> Vec a m -> Vec a (m + n)
+append = \{ Nil => ys => ys; Cons x xs => ys => Cons x (append xs ys); }
+
 toList : {a : Type} -> {n : Nat} -> Vec a n -> List a
 toList = xs => foldVec [] (x => rest => listCons x rest) xs
 
@@ -31,5 +63,6 @@ reindex = eq => xs => transport (Vec a) eq xs
   foldVec = foldVec, recVec = recVec, inductVec = inductVec,
   singleton = singleton, length = length, head = head,
   tail = tail, map = map, toList = toList,
-  reindex = reindex,
+  index = index, replace = replace, indexReplace = indexReplace,
+  zipWith = zipWith, append = append, reindex = reindex,
 }

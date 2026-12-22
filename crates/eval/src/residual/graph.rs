@@ -294,7 +294,7 @@ fn node(a: &[V]) -> V {
         .iter()
         .map(|(k, x)| (k.clone(), inputs.string(x)))
         .collect();
-    let hash = if let Tag("Some", fs) = &a[5] {
+    let hash = if let Tag("Just", fs) = &a[5] {
         Some(plain(&fs[1]))
     } else {
         None

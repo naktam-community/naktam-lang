@@ -1,0 +1,78 @@
+!{ L = "Std/Logic.nk" }
+
+Reflexive : {a : Type} -> (a -> a -> Prop) -> Prop
+Reflexive = r => (x : a) -> r x x
+
+Symmetric : {a : Type} -> (a -> a -> Prop) -> Prop
+Symmetric = r => (x : a) -> (y : a) -> r x y -> r y x
+
+Transitive : {a : Type} -> (a -> a -> Prop) -> Prop
+Transitive = r => (x : a) -> (y : a) -> (z : a) -> r x y -> r y z -> r x z
+
+Antisymmetric : {a : Type} -> (a -> a -> Prop) -> Prop
+Antisymmetric = r => (x : a) -> (y : a) -> r x y -> r y x -> x === y
+
+Preorder : {a : Type} -> (a -> a -> Prop) -> Prop
+Preorder = r => L.And (Reflexive r) (Transitive r)
+
+Equivalence : {a : Type} -> (a -> a -> Prop) -> Prop
+Equivalence = r => L.And (Preorder r) (Symmetric r)
+
+PartialOrder : {a : Type} -> (a -> a -> Prop) -> Prop
+PartialOrder = r => L.And (Preorder r) (Antisymmetric r)
+
+antisymmetric : {a : Type} -> (r : a -> a -> Prop) -> PartialOrder r -> Antisymmetric r
+antisymmetric = r => order => order (Antisymmetric r) (pre => anti => anti)
+
+-- Equality of observations need not imply equality of inputs.
+on : {a : Type} -> {b : Type} -> (a -> b) -> a -> a -> Prop
+on = f => x => y => f x === f y
+
+onEquivalence : {a : Type} -> {b : Type} -> (f : a -> b) -> Equivalence (on f)
+onEquivalence = f => result => k => k
+  (p => use => use (x => Refl) (x => y => z => xy => yz => trans xy yz))
+  (x => y => xy => sym xy)
+
+-- Use the exposed difference equation for induction. The surface order
+-- predicate accepts this evidence, but does not unfold in user proofs.
+natLe : Nat -> Nat -> Prop
+natLe = x => y => x - y === 0
+
+toLe : (x : Nat) -> (y : Nat) -> natLe x y -> x <= y
+toLe = x => y => h => evidence
+
+leRefl : (x : Nat) -> x - x === 0
+leRefl = x => evidence
+
+leAntisym : (x : Nat) -> (y : Nat) -> (x - y === 0) -> (y - x === 0) -> x === y
+leAntisym = \{
+  NatZero => \{
+    NatZero => xy => yx => Refl;
+    NatSucc y => xy => yx => sym yx;
+  };
+  NatSucc x => \{
+    NatZero => xy => yx => xy;
+    NatSucc y => xy => yx => cong NatSucc (leAntisym x y xy yx);
+  };
+}
+
+leTrans : (x : Nat) -> (y : Nat) -> (z : Nat) -> (x - y === 0) -> (y - z === 0) -> x - z === 0
+leTrans = \{
+  NatZero => y => z => xy => yz => Refl;
+  NatSucc x => \{
+    NatZero => z => xy => yz => rewrite (k => k - z === 0) (sym xy) yz;
+    NatSucc y => \{
+      NatZero => xy => yz => rewrite (k => NatSucc x - k === 0) yz xy;
+      NatSucc z => xy => yz => leTrans x y z xy yz;
+    };
+  };
+}
+
+natPartialOrder : PartialOrder natLe
+natPartialOrder = p => k => k (q => use => use leRefl leTrans) leAntisym
+
+{ Reflexive = Reflexive, Symmetric = Symmetric, Transitive = Transitive,
+  Antisymmetric = Antisymmetric, Preorder = Preorder, Equivalence = Equivalence,
+  PartialOrder = PartialOrder, antisymmetric = antisymmetric, on = on, onEquivalence = onEquivalence,
+  natLe = natLe, toLe = toLe, leRefl = leRefl, leTrans = leTrans, leAntisym = leAntisym,
+  natPartialOrder = natPartialOrder }
