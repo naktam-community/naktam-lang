@@ -1,23 +1,29 @@
-!{ X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
+!{ M = "Std/Monad.nk", X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Composition is independent of recipe shape and of when values become known.
+pure : {a : Type} -> a -> Build a
+pure = M.pure ?{buildMonad}
+
+bind : {a : Type} -> {b : Type} -> Build a -> (a -> Build b) -> Build b
+bind = M.bind ?{buildMonad}
+
 map : {a : Type} -> {b : Type} -> (a -> b) -> Build a -> Build b
-map = f => m => bind m (x => pure (f x))
+map = M.map
 
 apply : {a : Type} -> {b : Type} -> Build (a -> b) -> Build a -> Build b
-apply = f => m => bind f (g => map g m)
+apply = M.apply
 
 then : {a : Type} -> {b : Type} -> Build a -> Build b -> Build b
-then = m => n => bind m (x => n)
+then = M.then
 
 both : {a : Type} -> {b : Type} -> Build a -> Build b -> Build { first : a, second : b }
 both = independent
 
 traverse : {a : Type} -> {b : Type} -> (a -> Build b) -> List a -> Build (List b)
-traverse = f => xs => foldList (x => rest => bind (f x) (y => map (listCons y) rest)) (pure []) xs
+traverse = M.traverse
 
 sequence : {a : Type} -> List (Build a) -> Build (List a)
-sequence = xs => traverse (x => x) xs
+sequence = M.sequence
 
 -- Raw files have explicit interfaces. Typed data additionally validates
 -- its version, schema, framing and payload on every load, including imports.
@@ -80,7 +86,7 @@ exportRef = name => r => (\{
 }) r
 
 forEach : {a : Type} -> {b : Type} -> (a -> Build b) -> List a -> Build S.Unit
-forEach = f => xs => foldList (x => next => then (f x) next) (pure S.done) xs
+forEach = M.forEach
 
 withBindings : {caps : Perm.Effects} -> S.Environment caps -> List Process.Binding -> S.Environment caps
 withBindings = env => vars => S.withBindings env (Process.bindings vars)

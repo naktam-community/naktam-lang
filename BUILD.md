@@ -65,7 +65,10 @@ contextual text. A `Store` is different from the text *in* a file. Given a
 store input `p.source`, `readText p.source` describes a `Build Text`.
 `bind (readText p.source) (s => pure (decorate s))` maps the function over
 that computation. `B.map decorate (readText p.source)` is the short form.
-A function that itself returns `Build` goes directly after `bind`.
+The equivalent block is `{ s <- readText p.source; pure (decorate s) }`.
+A function that itself returns `Build` goes directly after `bind`, or at the
+end of the block without another `pure`. See [scoped dictionaries](docs/language.md#scoped-computational-dictionaries)
+for how the checker selects `bind`.
 
 ### Bytes, local files and commands
 
@@ -91,12 +94,12 @@ main = p => {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   file = P.file P.work "input with spaces";
   check = Cmd.command (P.bin (P.artifact p.tools) "test") ["-s", P.render file];
-  job = B.workspace env "checked" P.Directory (w => B.sequence [
-    F.importFile w (P.artifact p.source) file,
-    Cmd.execute w check [],
-    F.install w file (P.file P.output "payload"),
-  ]);
-  bind job (r => pure { default = refStore r })
+  r <- B.workspace env "checked" P.Directory (w => {
+    _ <- F.importFile w (P.artifact p.source) file;
+    _ <- Cmd.execute w check [];
+    F.install w file (P.file P.output "payload")
+  });
+  pure { default = refStore r }
 }
 ```
 

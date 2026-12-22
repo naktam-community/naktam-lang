@@ -1,0 +1,30 @@
+Equal : Type -> Type
+Equal = a => { equal : a -> a -> Bool }
+
+same : {a : Type} -> ?{eq : Equal a} -> a -> a -> Bool
+same = x => y => eq.equal x y
+
+natEqual : Equal Nat
+natEqual = { equal = x => y => x == y }
+
+textEqual : Equal Text
+textEqual = { equal = x => y => x == y }
+
+listEqual : {a : Type} -> ?{Equal a} -> Equal (List a)
+listEqual = {
+  equal = xs => ys => {
+    step : a -> (List a -> Bool) -> List a -> Bool = x => next => \{
+      ListNil => False;
+      ListCons y rest => (\{ True => next rest; False => False; }) (same x y);
+    };
+    end : List a -> Bool = \{ ListNil => True; ListCons _ _ => False; };
+    foldList step end xs ys
+  },
+}
+
+main = {
+  exact = same "left" "right";
+  alternative : Equal Text = { equal = x => y => True };
+  [exact, same "left" "right", same ?{textEqual} "left" "right",
+   same [[1, 2]] [[1, 2]], same [1] [2]]
+}

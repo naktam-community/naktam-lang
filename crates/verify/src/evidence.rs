@@ -39,6 +39,7 @@ impl Checker {
             self.report.info.push(Info {
                 span: span.clone(),
                 ty: ty.to_string(),
+                resolution: false,
                 definition: None,
                 suggestions,
                 fields: vec![],
@@ -46,15 +47,32 @@ impl Checker {
         }
         Ok((c("#hole"), ty))
     }
-    pub(super) fn discharge(&mut self, goals: &[(Id, Term)], e: &Expr) -> Result<()> {
-        for (id, goal) in goals {
+    pub(super) fn is_evidence(&self, e: &Expr) -> bool {
+        matches!(&e.kind, E::Var(n) if n == "evidence" && self.find(n).is_none())
+    }
+    // Inserting an omitted ?{T} and checking `evidence` against T are the
+    // same request. The checked goal determines how to solve it.
+    pub(super) fn evidence_argument(
+        &mut self,
+        goal: &Term,
+        call: &mut infer::Arguments<'_>,
+    ) -> Term {
+        if let Some(key) = self.interface_key(goal) {
+            return self.dictionary_slot(key, call.span.clone(), call.origin);
+        }
+        let id = self.id();
+        call.proofs.push((id, goal.clone()));
+        Certificate(id)
+    }
+    pub(super) fn discharge(&mut self, goals: &infer::Arguments<'_>, e: &Expr) -> Result<()> {
+        for (id, goal) in &goals.proofs {
             self.resolve(*id, goal, false, e)?;
         }
         Ok(())
     }
-    pub(super) fn require(&mut self, goal: &Term, refl: bool, e: &Expr) -> Result<Id> {
+    pub(super) fn require_refl(&mut self, goal: &Term, e: &Expr) -> Result<Id> {
         let id = self.id();
-        self.resolve(id, goal, refl, e)?;
+        self.resolve(id, goal, true, e)?;
         Ok(id)
     }
     fn resolve(&mut self, id: Id, goal: &Term, refl: bool, e: &Expr) -> Result<()> {

@@ -9,15 +9,16 @@ For example, this construction exports a text file as `default`:
 
 ```haskell
 main : Objects -> Build Objects
-main = inputs =>
-  bind (store (pure "Hello, Naktam!\n")) (message =>
-    pure (Exports [ExportStore "default" (refStore message)]))
+main = inputs => {
+  message <- store (pure "Hello, Naktam!\n");
+  pure (Exports [ExportStore "default" (refStore message)])
+}
 ```
 
 `Objects` names artifacts (`Store`) and their producers (`Drv`). `Build`
 describes a computation, not an instruction to execute it immediately.
 Passing a reference to another construction preserves its identity, including
-which output of a producer was selected.
+which output of a producer was selected. The same [block syntax](docs/language.md#monadic-bindings) works with `Option` and user-defined computations.
 
 ## Get started
 

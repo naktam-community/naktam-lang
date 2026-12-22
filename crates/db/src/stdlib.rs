@@ -37,6 +37,7 @@ modules!(
     "List",
     "Machine",
     "Memory",
+    "Monad",
     "Nat",
     "Object",
     "Operation",

@@ -100,33 +100,34 @@ libogg = Ogg.plan
 
 -- All branches share the completed seed environment. Dependencies retain
 -- artifact, header and linkage indices until the final projection.
-construct = (tools : S.NativeTools) => bind (Seed.build tools) (seed => {
+construct = (tools : S.NativeTools) => {
+  seed <- Seed.build tools;
   runtime = seed.stage;
   toolsForEd = B.both (S.program runtime lzip) (S.program runtime gnused);
   libraries = B.both (S.library runtime zlib) (S.library runtime libogg);
-  bind (B.both toolsForEd libraries) (deps => {
-    zip = deps.first.first;
-    sed = deps.first.second;
-    z = deps.second.first;
-    ogg = deps.second.second;
-    editors = B.both (S.program runtime (ed zip sed)) (S.program runtime (gnum4 tools.bash));
-    helloPkg = S.program runtime hello;
-    compression = B.both (S.library runtime (Deflate.plan z)) (S.library runtime (Png.plan z));
-    audio = S.library runtime (Vorbis.plan ogg);
-    programs = B.both (S.program runtime tree) (S.program runtime which);
-    hash = S.library runtime xxhash;
-    bind (B.both editors helloPkg) (apps =>
-      bind (B.both compression audio) (libs =>
-        B.map (rest => {
-          bzip2 = S.output seed.bzip2, patchelf = S.output seed.patchelf,
-          hello = S.output apps.second, tree = S.output rest.first.first, which = S.output rest.first.second,
-          gnused = S.output sed, gnum4 = S.output apps.first.second, lzip = S.output zip, ed = S.output apps.first.first,
-          zlib = S.output (S.artifact z), libpng = S.output (S.artifact libs.first.second),
-          libogg = S.output (S.artifact ogg), libvorbis = S.output (S.artifact libs.second),
-          libdeflate = S.output (S.artifact libs.first.first), xxhash = S.output (S.artifact rest.second),
-        }) (B.both programs hash)))
-  })
-})
+  deps <- B.both toolsForEd libraries;
+  zip = deps.first.first;
+  sed = deps.first.second;
+  z = deps.second.first;
+  ogg = deps.second.second;
+  editors = B.both (S.program runtime (ed zip sed)) (S.program runtime (gnum4 tools.bash));
+  helloPkg = S.program runtime hello;
+  compression = B.both (S.library runtime (Deflate.plan z)) (S.library runtime (Png.plan z));
+  audio = S.library runtime (Vorbis.plan ogg);
+  programs = B.both (S.program runtime tree) (S.program runtime which);
+  hash = S.library runtime xxhash;
+  apps <- B.both editors helloPkg;
+  libs <- B.both compression audio;
+  rest <- B.both programs hash;
+  pure {
+    bzip2 = S.output seed.bzip2, patchelf = S.output seed.patchelf,
+    hello = S.output apps.second, tree = S.output rest.first.first, which = S.output rest.first.second,
+    gnused = S.output sed, gnum4 = S.output apps.first.second, lzip = S.output zip, ed = S.output apps.first.first,
+    zlib = S.output (S.artifact z), libpng = S.output (S.artifact libs.first.second),
+    libogg = S.output (S.artifact ogg), libvorbis = S.output (S.artifact libs.second),
+    libdeflate = S.output (S.artifact libs.first.first), xxhash = S.output (S.artifact rest.second),
+  }
+}
 
 {
   hello = hello, tree = tree, which = which, gnused = gnused,

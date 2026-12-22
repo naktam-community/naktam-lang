@@ -171,6 +171,7 @@ mod tests {
         let program = naktam_verify::verify(naktam_core::Program {
             items: vec![],
             export_refs: vec![],
+            dictionary_imports: BTreeMap::new(),
             types: BTreeMap::new(),
             constructors: BTreeMap::new(),
             keys: vec![],

@@ -47,6 +47,26 @@ pub enum ItemKind {
 }
 pub type Fields = Vec<(String, Expr)>;
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BindingKind {
+    Value,
+    Monadic,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockBinding {
+    pub kind: BindingKind,
+    pub name: String,
+    pub annotation: Option<Expr>,
+    pub value: Expr,
+    pub name_span: Span,
+    pub operator_span: Span,
+    pub span: Span,
+}
+impl BlockBinding {
+    pub fn binds_name(&self) -> bool {
+        self.kind == BindingKind::Value || self.name != "_"
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mode {
     Explicit,
     Implicit,
@@ -71,9 +91,9 @@ pub enum ExprKind {
     Pi(Mode, String, Box<Expr>, Box<Expr>),
     App(Box<Expr>, Box<Expr>),
     Match(Vec<(Pattern, Expr)>),
-    Block(Fields, Box<Expr>),
-    /// A block binding's type and initializer, before the name enters scope.
-    Annotated(Box<Expr>, Box<Expr>),
+    Block(Vec<BlockBinding>, Box<Expr>),
+    /// Explicit `?{value}` in application position.
+    Selection(Box<Expr>),
     Record(bool, Fields),
     List(Vec<Expr>),
     Field(Box<Expr>, String),
@@ -160,7 +180,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
             }
             4
         } else if let Some(op) = [
-            "::=", "===", "==", "=>", "->", "?{", "\\{", ">=", "<=", "!=", "!{", "|{",
+            "::=", "===", "==", "=>", "->", "<-", "?{", "\\{", ">=", "<=", "!=", "!{", "|{",
         ]
         .into_iter()
         .find(|op| s.starts_with(op))
@@ -318,7 +338,7 @@ impl<'a> Parser<'a> {
         // A final record at column one is the module interface. Indented
         // record arguments and records inside delimiters remain expressions.
         (self.peek() == "{" && newline && self.delimiters == 0)
-            || (ident(self.peek()) && (newline || matches!(self.next(), "=" | ":" | "::=")))
+            || (ident(self.peek()) && (newline || matches!(self.next(), "=" | "<-" | ":" | "::=")))
     }
     fn expr(&mut self, min: u8) -> Result<Expr> {
         self.b.start_node(SyntaxKind(12));
@@ -343,7 +363,7 @@ impl<'a> Parser<'a> {
                     "==" | "===" | ">" | "<" | "<=" | ">=" | "!=" => 2,
                     "+" | "-" => 3,
                     "*" | "/" => 4,
-                    "(" | "[" | "{" | "\\{" | "?" => 5,
+                    "(" | "[" | "{" | "\\{" | "?" | "?{" => 5,
                     _ if ident(s) || matches!(self.ts[self.i].kind, 3 | 4) => 5,
                     _ => break,
                 };
@@ -351,7 +371,16 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 if prec == 5 {
-                    e = App(Box::new(e), Box::new(self.expr(6)?)).at(start..self.end)
+                    let arg = if s == "?{" {
+                        let start = self.at();
+                        self.bump();
+                        let value = self.expr(0)?;
+                        self.need("}")?;
+                        Selection(Box::new(value)).at(start..self.end)
+                    } else {
+                        self.expr(6)?
+                    };
+                    e = App(Box::new(e), Box::new(arg)).at(start..self.end)
                 } else {
                     self.bump();
                     let r = Box::new(self.expr(if prec == 1 { 1 } else { prec + 1 })?);
@@ -493,63 +522,105 @@ impl<'a> Parser<'a> {
     }
     fn braces(&mut self) -> Result<ExprKind> {
         let mut fields = vec![];
+        let mut bindings = vec![];
         if self.eat("}") {
             return Ok(Record(false, fields));
         }
-        ensure!(self.peek() != "?", "use ?{{...}} for evidence");
-        let ty = self.next() == ":";
-        let sep = if ty { ":" } else { "=" };
-        let mut block = false;
+        ensure!(
+            self.peek() != "?",
+            "use ?{{...}} for automatic requirements"
+        );
+        let schema = self.next() == ":";
         loop {
-            let is_field = if block {
-                matches!(self.next(), "=" | ":")
-            } else {
-                self.next() == sep
-            };
-            if !ident(self.peek()) || !is_field {
-                ensure!(block || fields.is_empty(), "expected record field");
+            if !ident(self.peek()) || !matches!(self.next(), "=" | "<-" | ":") {
+                ensure!(fields.is_empty(), "expected record field");
+                ensure!(self.peek() != "}", "missing final expression in block");
                 let end = self.expr(0)?;
                 self.eat(";");
                 self.need("}")?;
-                return Ok(Block(fields, Box::new(end)));
+                return Ok(Block(bindings, Box::new(end)));
             }
-            let field = self.token_span();
-            let n = self.name()?;
-            let colon = self.eat(":");
-            if !colon {
-                self.need("=")?;
-            }
-            // In `xs : List Nat = ...` the `Nat =` is not the start of
-            // another top-level declaration. Include nested arrows too.
-            let outer = self.in_field_type;
-            self.in_field_type |= colon;
-            let mut v = self.expr(0)?;
-            self.in_field_type = outer;
-            if colon && fields.is_empty() && self.peek() == "}" && self.next() == "->" {
+            let name_span = self.token_span();
+            let name = self.name()?;
+            let mut annotation = if self.eat(":") {
+                let outer = self.in_field_type;
+                self.in_field_type = true;
+                let t = self.expr(0)?;
+                self.in_field_type = outer;
+                Some(t)
+            } else {
+                None
+            };
+            let first = fields.is_empty() && bindings.is_empty();
+            if first
+                && self.peek() == "}"
+                && self.next() == "->"
+                && let Some(t) = annotation
+            {
                 self.bump();
                 self.bump();
-                return Ok(Pi(Mode::Implicit, n, Box::new(v), Box::new(self.expr(1)?)));
+                return Ok(Pi(
+                    Mode::Implicit,
+                    name,
+                    Box::new(t),
+                    Box::new(self.expr(1)?),
+                ));
             }
-            // `:` also starts a schema or implicit binder. Only `=` after
-            // the type commits the first field to a typed local binding.
-            if colon && (block || fields.is_empty() && self.peek() == "=") {
-                self.need("=")?;
-                let rhs = self.expr(0)?;
-                v = Annotated(Box::new(v), Box::new(rhs)).at(field.start..self.end);
-                block = true;
-            } else if fields.is_empty() && !ty && self.peek() == ";" {
-                block = true
-            }
+            let operator_span = self.token_span();
+            let monadic = self.eat("<-");
+            let mut value = if monadic || self.eat("=") {
+                ensure!(
+                    fields.is_empty() || (!schema && !monadic && annotation.is_none()),
+                    Diagnostic::new(
+                        operator_span.clone(),
+                        "bindings are not record fields; use a semicolon block"
+                    )
+                );
+                ensure!(
+                    !monadic || !matches!(self.peek(), ";" | "}" | "," | ""),
+                    "missing monadic initializer"
+                );
+                let value = self.expr(0)?;
+                if fields.is_empty()
+                    && (monadic
+                        || annotation.is_some()
+                        || !bindings.is_empty()
+                        || self.peek() == ";")
+                {
+                    ensure!(
+                        self.peek() != ",",
+                        "bindings are not record fields; use a semicolon block"
+                    );
+                    self.need(";")?;
+                    bindings.push(BlockBinding {
+                        span: name_span.start..self.end,
+                        name_span,
+                        operator_span,
+                        name,
+                        annotation,
+                        value,
+                        kind: if monadic {
+                            BindingKind::Monadic
+                        } else {
+                            BindingKind::Value
+                        },
+                    });
+                    continue;
+                }
+                value
+            } else {
+                ensure!(
+                    bindings.is_empty() && schema,
+                    "expected = or <- after annotation"
+                );
+                annotation.take().unwrap()
+            };
             ensure!(
-                block || !fields.iter().any(|(x, _)| x == &n),
-                Diagnostic::new(field, format!("duplicate field {n}"))
+                !fields.iter().any(|(x, _)| x == &name),
+                Diagnostic::new(name_span.clone(), format!("duplicate field {name}"))
             );
-            v.binding = Some(field);
-            fields.push((n, v));
-            if block {
-                self.need(";")?;
-                continue;
-            }
+            value.binding = Some(name_span);
+            fields.push((name, value));
             if self.eat("}") {
                 break;
             }
@@ -558,7 +629,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        Ok(Record(ty, fields))
+        Ok(Record(schema, fields))
     }
     fn item(&mut self) -> Result<ItemKind> {
         let n = self.name()?;
@@ -736,6 +807,57 @@ rec = export
         assert_eq!(file.exports.len(), 1);
     }
     #[test]
+    fn monadic_blocks_preserve_binding_kinds_and_annotations() {
+        let file = parse("main = { x : Nat <- pure 1; _ <- pure x; y = x + 1; pure y }").unwrap();
+        let ItemKind::Def(
+            _,
+            Expr {
+                kind: ExprKind::Block(bindings, _),
+                ..
+            },
+        ) = &file.items[0].kind
+        else {
+            panic!("expected block")
+        };
+        assert_eq!(bindings.len(), 3);
+        assert!(matches!(bindings[0].kind, BindingKind::Monadic));
+        assert_eq!(bindings[0].name, "x");
+        assert!(bindings[0].annotation.is_some());
+        assert_eq!(bindings[1].name, "_");
+        assert!(matches!(bindings[1].kind, BindingKind::Monadic));
+        assert!(matches!(bindings[2].kind, BindingKind::Value));
+    }
+    #[test]
+    fn dictionary_syntax_preserves_nested_braces_and_words() {
+        for src in [
+            "same : {a : Type} -> ?{eq : Equal a} -> a -> a -> Bool",
+            "f : ?{Monad (State Nat)} -> ?{P} -> Nat",
+            "main = same ?{Eq.nat} 1 2",
+            "main = f {{ x = 1 }} {{ y = 2; y }}",
+            "main = f ?{{ equal = x => y => True }} 1 2",
+            "main = f ?{g ?{impl} x} y",
+            r"main = { k = \{ True => { _ <- act; result; }; False => result; }; { field = { x <- k True; pure x } } }",
+            "main = { do = 1; return <- f do; class = return; instance <- f class; pure instance }",
+        ] {
+            assert_eq!(parse(src).unwrap().tree.to_string(), src);
+        }
+        let src = "main = { x : Nat <- action; pure x }";
+        let file = parse(src).unwrap();
+        let ItemKind::Def(
+            _,
+            Expr {
+                kind: Block(bs, _), ..
+            },
+        ) = &file.items[0].kind
+        else {
+            panic!()
+        };
+        assert_eq!(&src[bs[0].span.clone()], "x : Nat <- action;");
+        assert_eq!(&src[bs[0].operator_span.clone()], "<-");
+        assert_eq!(&src[bs[0].name_span.clone()], "x");
+        assert_eq!(tokens(src).iter().filter(|(_, s)| *s == "<-").count(), 1);
+    }
+    #[test]
     fn invalid() {
         for src in [
             "module Foo\nx = 1",
@@ -754,6 +876,18 @@ rec = export
             "x = { y = 2; }",
             "x = {a = 1, b = 2; b}",
             "x = ?{P}",
+            "x = f ?{}",
+            "x = f ?{d : D}",
+            "main <- f",
+            "!{ x <- f }",
+            "x = { a = f, b <- g; b }",
+            "x = { a <- f, b = g }",
+            "x : { a : Nat, b <- f }",
+            "x = { a <- ; f }",
+            "x = { a <- f; }",
+            "x = { a <- f y = 2; y }",
+            "x = { run a; run b }",
+            r"x = \{ None <- a; Some v => v; }",
         ] {
             assert!(parse(src).is_err(), "{src}")
         }

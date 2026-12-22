@@ -111,6 +111,7 @@ pub fn elaborate_objects(
     }
     Ok(Program {
         export_refs: vec![],
+        dictionary_imports: BTreeMap::new(),
         items: file.items.clone(),
         types,
         constructors,
@@ -130,7 +131,7 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
         Var(n) => n == name,
         Pi(_, n, a, b) => has(a) || n != name && has(b),
         Lambda(n, t, b) => t.as_deref().is_some_and(has) || n != name && in_body(b),
-        Annotated(t, x) => has(t) || references(x, name, Some(t)),
+        Selection(x) => has(x),
         App(x, y) | Binary(_, x, y) | Lookup(x, y) => has(x) || has(y),
         Field(x, _) => has(x),
         List(xs) | Concat(xs) => xs.iter().any(has),
@@ -140,11 +141,13 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
             !names.iter().any(|n| n == name) && in_body(rhs)
         }),
         Block(fs, b) => {
-            for (k, v) in fs {
-                if has(v) {
+            for binding in fs {
+                if binding.annotation.as_ref().is_some_and(has)
+                    || references(&binding.value, name, binding.annotation.as_ref())
+                {
                     return true;
                 }
-                if k == name {
+                if binding.binds_name() && binding.name == name {
                     return false;
                 }
             }

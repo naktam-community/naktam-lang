@@ -12,6 +12,7 @@ fn show(t: &Expr) -> String {
         Var(n) | Num(n) => n.clone(),
         Text(s) => format!("{s:?}"),
         App(f, x) => format!("{} {}", show(f), show(x)),
+        Selection(body) => format!("?{{{}}}", show(body)),
         Pi(m, n, a, b) => {
             let arg = if n.is_empty() {
                 show(a)
@@ -140,7 +141,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
             _ if next == Some(":") && matches!(prev, Some("{" | ";")) => {
                 *pending.last_mut().unwrap() = Some(Pending::Annotation(pos));
             }
-            "=" => {
+            "=" | "<-" => {
                 // Reuse the signature parser even if the block is incomplete.
                 let slot = pending.last_mut().unwrap();
                 if let Some(Pending::Annotation(start)) = slot
@@ -148,10 +149,13 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                     && let Some(ItemKind::Signature(name, t)) =
                         file.items.into_iter().next().map(|i| i.kind)
                 {
-                    *slot = Some(Pending::Binding(name, t));
+                    *slot = (name != "_" || x == "=").then_some(Pending::Binding(name, t));
                 }
             }
-            _ if next == Some("=") && matches!(prev, Some("{" | ";")) => {
+            _ if matches!(next, Some("=") | Some("<-")) && matches!(prev, Some("{" | ";")) => {
+                if x == "_" && next == Some("<-") {
+                    continue;
+                }
                 let rhs = ts.get(i + 2).map(|t| t.1).unwrap_or_default();
                 let t = if rhs.starts_with('"') {
                     Var("Text".into())
@@ -167,13 +171,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                 *pending.last_mut().unwrap() = Some(Pending::Binding(x.to_owned(), t.into()));
             }
             _ if next == Some("=>") => {
-                while let Some(Pi(mode, _, _, b)) = ty.map(|t| &t.kind) {
-                    if *mode == Mode::Explicit {
-                        break;
-                    }
-                    ty = Some(b)
-                }
-                let t = if let Some(Pi(_, _, a, b)) = ty.map(|t| &t.kind) {
+                let t = if let Some(Pi(Mode::Explicit, _, a, b)) = ty.map(|t| &t.kind) {
                     ty = Some(b);
                     a.as_ref().clone()
                 } else {
@@ -182,6 +180,18 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
                 scopes.last_mut().unwrap().insert(x.to_owned(), t);
             }
             _ => {}
+        }
+        // Hidden arguments can follow an explicit parameter as well as
+        // appear at the start of a signature.
+        while let Some(Pi(Mode::Implicit | Mode::Evidence, name, param, rest)) = ty.map(|t| &t.kind)
+        {
+            if !name.is_empty() {
+                scopes
+                    .last_mut()
+                    .unwrap()
+                    .insert(name.clone(), *param.clone());
+            }
+            ty = Some(rest);
         }
     }
     let mut visible = p.map(|p| p.types.clone()).unwrap_or_default();
@@ -340,7 +350,7 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             }
             _ if ty.contains(" -> ") => 2,
             _ if before == "." => 5,
-            _ if after == "=>" => 3,
+            _ if matches!(after, "=>" | "<-") => 3,
             _ => 4,
         };
         let pos = position(text, start);
@@ -506,11 +516,21 @@ impl Server {
                 }
                 if let Some(i) = info {
                     let name = &text[i.span.clone()];
-                    let value = if name.len() <= 60 && !name.contains('\n') {
+                    let mut value = if name.len() <= 60 && !name.contains('\n') {
                         format!("{name} : {}", i.ty)
                     } else {
                         i.ty.clone()
                     };
+                    // The source reference retains its ordinary definition;
+                    // inferred implementations add a trace at the same token.
+                    for selected in report
+                        .info
+                        .iter()
+                        .filter(|item| item.span == i.span && item.ty != i.ty && item.resolution)
+                    {
+                        value.push('\n');
+                        value.push_str(&selected.ty);
+                    }
                     return json!({"contents":{"kind":"plaintext","value":value},"range":location(bundle,&i.span)["range"]});
                 }
                 fallback()
@@ -760,6 +780,22 @@ mod tests {
         assert_eq!(show(&s["xs"]), "List Nat");
         assert_eq!(show(&s["f"]), "{a : Type} -> a -> a");
         assert!(!s.contains_key("Nat") && !s.contains_key("a"));
+    }
+    #[test]
+    fn dictionary_and_monadic_scope() {
+        let src = "f : {a : Type} -> (x : a) -> ?{p : x === x} -> ?{eq : Equal a} -> Bool\nf = x => eq.equal x x";
+        let program = naktam_db::compile(src.into(), vec![]).unwrap();
+        let (names, _) = scope(src, src.len(), Some(&program));
+        assert_eq!(show(&names["a"]), "Type");
+        assert_eq!(show(&names["p"]), "x === x");
+        assert_eq!(show(&names["eq"]), "Equal a");
+        assert!(show(&program.types["f"]).contains("?{eq : Equal a}"));
+        let src = "main = { _ <- Some 0; x : Nat <- Some 1; y <- Some x; ";
+        let (names, _) = scope(src, src.find("Some 1").unwrap(), None);
+        assert!(!names.contains_key("x"));
+        let (names, _) = scope(src, src.len(), None);
+        assert_eq!(show(&names["x"]), "Nat");
+        assert!(names.contains_key("y") && !names.contains_key("_"));
     }
     #[test]
     fn workspace_completions_follow_the_embedded_library() {

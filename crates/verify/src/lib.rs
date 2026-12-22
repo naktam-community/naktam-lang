@@ -5,6 +5,7 @@ mod arithmetic;
 mod audit;
 mod contracts;
 mod diagnostics;
+mod dictionary;
 mod evidence;
 mod host;
 mod indices;
@@ -127,6 +128,7 @@ pub struct Info {
     pub ty: String,
     pub definition: Option<Span>,
     pub suggestions: Vec<String>,
+    pub resolution: bool,
     pub fields: Vec<String>,
 }
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -237,6 +239,8 @@ struct Checker {
     collect_info: bool,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
+    dictionaries: dictionary::Scope,
+    constructors_inferred: BTreeSet<Id>,
     proof_terms: BTreeMap<Id, Term>,
     hints: Hints,
     scopes: BTreeMap<Id, Id>,
@@ -262,6 +266,9 @@ impl Checker {
     }
     fn implicit(&mut self, ty: &Term) -> Term {
         let id = self.id();
+        if dictionary::unary(ty) {
+            self.constructors_inferred.insert(id);
+        }
         if self.nf(ty) == c("Type") {
             self.small.insert(id);
         }
@@ -279,9 +286,10 @@ impl Checker {
     }
     fn install(&mut self, n: &str, ty: Term, span: Option<Span>, role: Role) {
         if !self.builtin && !n.starts_with("#family.") && !n.starts_with("#familyTable.") {
-            self.report
-                .types
-                .insert(naktam_core::surface_name(n).into(), ty.to_string());
+            self.report.types.insert(
+                naktam_core::surface_name(n).into(),
+                self.dictionaries.display(&ty),
+            );
             if let Some(s) = &span {
                 self.record(s.clone(), &ty, span.clone());
             }
@@ -352,7 +360,14 @@ impl Checker {
         let head = ty.named().0;
         let shape = (self.defs.contains_key(head) || matches!(head, "Record" | "KnownMap"))
             .then(|| self.nf(&ty));
-        let fields = match shape.as_ref().unwrap_or(&ty).named() {
+        let family;
+        let shape = if matches!(ty, Pi(..)) && dictionary::key(&ty).is_some() {
+            family = self.nf(&inductive::peel(ty.clone()).1);
+            &family
+        } else {
+            shape.as_ref().unwrap_or(&ty)
+        };
+        let fields = match shape.named() {
             ("Record", [Row(fs)]) => fs.keys().cloned().collect(),
             ("KnownMap", [_, List(xs)]) => xs
                 .iter()
@@ -370,7 +385,8 @@ impl Checker {
         };
         self.report.info.push(Info {
             span,
-            ty: ty.to_string(),
+            ty: self.dictionaries.display(&ty),
+            resolution: false,
             definition,
             suggestions: vec![],
             fields,
@@ -387,6 +403,7 @@ impl Checker {
             arithmetic_laws: self.arithmetic_laws.clone(),
             globals: self.globals.clone(),
             state: self.state.snapshot(),
+            dictionaries: self.dictionaries.prelude(),
             builtin: true,
             ..Self::default()
         }
@@ -447,6 +464,9 @@ impl Checker {
             .unwrap_or_else(|e| panic!("invalid map reads: {e:#}"));
         self.offset_lemmas()
             .unwrap_or_else(|e| panic!("invalid index lemma: {e:#}"));
+        *self = self
+            .checked_library(&bundled(include_str!("monad.nk")).expect("monad syntax"))
+            .unwrap_or_else(|e| panic!("invalid checked monad library: {e:#}"));
         self.builtin = false;
     }
     fn assume(&mut self, signatures: &naktam_syntax::File) -> anyhow::Result<()> {
@@ -529,6 +549,7 @@ impl Checker {
             hints: self.hints.clone(),
             arithmetic_laws: self.arithmetic_laws.clone(),
             state: checked.state,
+            dictionaries: lib.dictionaries.prelude(),
             builtin: true,
             ..Self::default()
         };
@@ -631,6 +652,7 @@ impl Checker {
             {
                 continue;
             }
+            self.dictionaries.enter(item, p);
             let before = self.report.errors.len();
             let result = self.item(item, &inputs);
             if result.is_ok() {
@@ -643,6 +665,8 @@ impl Checker {
             }
             // Evidence slots belong to this item's telescope. Only
             // the expanded terms can be used by later declarations.
+            self.dictionaries.reset();
+            self.constructors_inferred.clear();
             self.proof_terms.clear();
             self.locals.clear();
             self.let_values.clear();
@@ -664,7 +688,7 @@ impl Checker {
             }
         }
         for (index, ty) in std::mem::take(&mut self.deferred_info) {
-            self.report.info[index].ty = self.zonk(&ty).to_string();
+            self.report.info[index].ty = self.dictionaries.display(&self.zonk(&ty));
         }
         for item in &p.items {
             if let ItemKind::Signature(n, _) = &item.kind
@@ -685,6 +709,8 @@ impl Checker {
         match &item.kind {
             ItemKind::Signature(n, e) => {
                 let (ty, sort) = self.formation(e)?;
+                self.finish_dictionaries()?;
+                let ty = self.zonk(&ty);
                 if sort == c("Prop") {
                     self.proof_signatures.insert(n.clone());
                 }
@@ -715,6 +741,7 @@ impl Checker {
                 }
                 let info_start = self.deferred_info.len();
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
+                self.finish_dictionaries()?;
                 // Keep a declared signature intact for replay. Normalizing a
                 // dependent result may unfold a named function to a stuck
                 // case whose domain can no longer be synthesized in isolation.
@@ -744,8 +771,8 @@ impl Checker {
                     return Err(bad(format!("residual recursion in `{n}`")));
                 }
                 if n == "main" && matches!(self.nf(&ty), Pi(..)) {
-                    let mut obligations = vec![];
-                    let (entry, fun) = self.instantiate(c(n), ty.clone(), &mut obligations);
+                    let mut obligations = infer::Arguments::default();
+                    let (entry, fun) = self.instantiate(c(n), ty.clone(), &mut obligations)?;
                     let Pi(Mode::Explicit, i, _, a, b) = fun else {
                         return Err(bad("main must accept a package collection".into()));
                     };
@@ -761,8 +788,9 @@ impl Checker {
                         entry.app(argument.clone()),
                         self.subst(&b, i, &argument),
                         &mut obligations,
-                    );
+                    )?;
                     self.discharge(&obligations, e)?;
+                    self.finish_dictionaries()?;
                     if self.zonk(&result).metas() || self.zonk(&entry).metas() {
                         return Err(bad("ambiguous main input type".into()));
                     }
@@ -772,6 +800,14 @@ impl Checker {
                     self.global(n, ty, span);
                 }
                 self.defs.insert(n.clone(), v);
+                if let Some(ty) = self.state.signatures.get(n) {
+                    self.dictionaries.register(
+                        &self.globals[n],
+                        ty,
+                        &self.state.defs,
+                        self.builtin,
+                    );
+                }
             }
         }
         Ok(())

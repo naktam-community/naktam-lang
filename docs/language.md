@@ -18,6 +18,39 @@ main = {
 
 The block binds `x` and then `y` with inferred types, and returns its last expression. The condition uses `==` (a `Bool`), not `===` (a proposition).
 
+### Monadic bindings
+
+`=` names a value. `<-` names the result of a computation and puts the
+rest of the block in its continuation. For example, these two definitions
+are equivalent:
+
+```haskell
+linear = {
+  job = Some 20;
+  x : Nat <- job;
+  y = x + 1;
+  _ <- Some y;
+  pure (y * 2)
+}
+
+explicit = bind (Some 20) (x => bind (Some (x + 1)) (ignored => pure ((x + 1) * 2)))
+```
+
+An initializer and its annotation can see earlier bindings, never their own
+name or a later binding. `x : Nat <- job` checks the **result**, not the
+wrapper. `_ <- job;` sequences the computation without introducing a name.
+A bare intermediate expression is not a statement. The last expression may
+end with a semicolon and is returned directly: use `pure x` to lift a value.
+Commas still separate record fields; `<-` isn't a field or declaration.
+
+Each chain uses one computation constructor. `Some` establishes `Option`,
+`readText` establishes `Build`, and a nested block in an ordinary initializer
+can have its own constructor. Interpret failures explicitly when moving
+between them. The arrows do not create a workspace, producer or persistence
+boundary. See [module discovery](../examples/modules/Modules.nk),
+[workspace commands](../examples/workspace.nk) and the
+[Option laws](../examples/monads/Option.nk).
+
 ### Local annotations and inference
 
 Use `name : Type = value;` to check a local binding against a type. An annotation can refer to earlier bindings, just like the value. You can mix typed and inferred bindings:
@@ -55,7 +88,9 @@ main = {
 }
 ```
 
-- `{a : Type}` introduces an inferred argument. `(n : Nat)` names an explicit parameter that may appear in the result type. `?{P}` or `?{p : P}` requests a proof. These binders are inserted at use sites; they are not editor holes.
+- `(n : Nat)` names an explicit parameter. `{a : Type}` lets the checker infer an argument by unification.
+- `?{A}` or `?{x : A}` is an automatic parameter. Omitting it asks the checker for `evidence` of type `A`. For `n > 0` that means a proof; for `Equal Nat` or `Monad m` it means a [dictionary](#scoped-computational-dictionaries). Other requirements, such as `?{Nat}`, are rejected. A bare `?` is still an editor hole.
+- In a call, `?{value}` supplies the next automatic argument at that position. Arguments follow the signature in order. The checker never skips a parameter to find a type that fits. For example, `positiveHalf 4` and `positiveHalf 4 ?{evidence}` ask for the same proof.
 - `==` computes a `Bool`; `===` forms an equality proposition. The [comparison library](../crates/verify/src/comparators.nk) defines comparison of naturals, text, booleans, options and lists. `!=` uses [checked negation](../crates/verify/src/compare.nk). Two plain texts compare equal when each is a prefix of the other. Lists of different lengths compare unequal without comparing elements.
 - `Refl` checks definitional equality. The elaborator can also replace it with a checked arithmetic proof, for example for `n + (n - n) === n`. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record schemas. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](../crates/verify/src/pairs.nk) and [certification function](../crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](../tests/pairs.nk) for examples with data and proofs in either field.
@@ -73,6 +108,79 @@ join = x => y => z => xy => zy => evidence
 ```
 
 Replacing `evidence` with `Refl` here fails: the hypotheses do not make `x` and `z` definitionally equal. Search uses up to 64 same-type local equalities and does not rewrite unrelated terms. It chooses a direction for each step. Search compiles the [Naktam proofs of `sym` and `trans`](../crates/verify/src/lemmas.nk) into substitutions. Replay checks those steps without consulting the search templates. See [tests/equality.nk](../tests/equality.nk).
+
+### Scoped computational dictionaries
+
+A dictionary is a checked implementation of a named record interface.
+Unlike a proof, it supplies code that runs. For example, `?{eq : Equal a}`
+puts the selected implementation in scope as `eq` so `same` can call its
+`equal` method.
+
+```haskell
+Equal : Type -> Type
+Equal = a => { equal : a -> a -> Bool }
+
+natEqual : Equal Nat
+natEqual = { equal = x => y => x == y }
+
+same : {a : Type} -> ?{eq : Equal a} -> a -> a -> Bool
+same = x => y => eq.equal x y
+
+main = [same 2 2, same ?{natEqual} 2 3]
+```
+
+`same 2 2` and `same ?{evidence} 2 2` both infer `a = Nat` before looking
+for `Equal Nat`. The same search works in `eq : Equal Nat = evidence;`.
+`same ?{natEqual} 2 3` supplies the implementation directly instead.
+
+If a signature asks for `?{n > 0} -> ?{Equal Nat}` after `n`, then
+`f 2 ?{natEqual}` is a type error: the first argument must prove `2 > 0`.
+Use `f 2 ?{evidence} ?{natEqual}` to supply only the implementation, or
+`f 2` to request both automatically.
+
+During search, the nearest matching annotated local or dictionary
+parameter wins over signed definitions in
+this module, then signed exports of direct imports, then the prelude.
+Only definitions already in scope participate. A private or transitive
+import does not supply defaults. Two applicable implementations at the same
+level are ambiguous, regardless of source or import order. The declared
+interface name matters even when two records have the same fields.
+
+An anonymous requirement `?{Equal a}` makes the dictionary available to
+calls in the body without naming it. A definition with type
+`{a : Type} -> ?{Equal a} -> Equal (List a)` supplies list equality by
+recursively requesting element equality. Search is bounded and rejects
+cycles and unsolved requirements. See [nested lists and a local alternative](../examples/monads/Equal.nk).
+Dictionary resolution does not change the meaning of `==`.
+
+#### Computation constructors and families
+
+```haskell
+!{ M = "Std/Monad.nk" }
+
+collect : {m : Type -> Type} -> ?{Monad m} -> {a : Type}
+       -> List (m a) -> m (List a)
+collect = xs => M.traverse (x => x) xs
+
+main = collect [Some 1, Some 2]
+```
+
+`m a` can be matched against a known application like `Option Nat`,
+`Build Text` or `State Nat Text` (here `m = State Nat`). Inference does not
+invent arbitrary type-level functions. Give an expected type, use
+`pure ?{optionMonad} 1`, or use a concrete interface like `B.pure`.
+The prelude retains the old Build interpretation of otherwise unconstrained
+bare `pure` and `bind` calls for compatibility. Generic operations such as
+`M.pure` never choose a constructor by searching for a dictionary.
+
+[Monad](../crates/verify/src/monad.nk) is a checked record family. In a type
+position `Monad m` denotes `(a : Type) -> (b : Type) -> Monad m a b`.
+An implementation takes `a` and `b` and returns a small record of specialized
+methods. In a generic function with `?{d : Monad m}`, `d.bind` infers these
+type arguments; `(d a b).bind` spells out the specialization. The prelude
+supplies `buildMonad` and `optionMonad`. [State](../examples/monads/State.nk)
+implements the same interface entirely in Naktam. `Std.Option.bind` keeps
+its continuation-first argument order; generic `bind` takes the action first.
 
 ### Using equality proofs
 
@@ -177,6 +285,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Bool](../Std/Bool.nk) | `not`, `choose`, `and`, `or`, `xor`, `notNot` |
 | [Std.Nat](../Std/Nat.nk) | `succ`, `pred`, `even`, `odd`, `min`, `max`, `pow`, `factorial`, `succPositive` |
 | [Std.List](../Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Option` |
+| [Std.Monad](../Std/Monad.nk) | `Monad`, `buildMonad`, `optionMonad`, `pure`, `bind`, `map`, `apply`, `then`, `sequence`, `traverse`, `forEach` |
 | [Std.Option](../Std/Option.nk) | `getOr`, `isSome`, `map`, `bind`, `toList`, `mapIdentity` |
 | [Std.Vec](../Std/Vec.nk) | `Vec`, `Nil`, `Cons`, `singleton`, length-preserving `map`, `head`, `tail`, `toList`, `reindex` |
 | [Std.Equality](../Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
@@ -309,6 +418,12 @@ Use the exact input names from the lock or passed to `emit`: package membership 
 Commit the generated files alongside the flake. **Regenerate them after changing a source file, an imported module or the input names.** `nix build` uses the last generated version; `naktam build` always reads the sources. `make test` checks the example wrappers for drift.
 
 ## Diagnostics and editor
+
+Hover over `<-` to inspect the inferred `Monad` requirement, selected
+implementation and `bind` type. Hover over a call to see its inferred
+dictionaries and prerequisites. Go-to-definition on `<-` follows the selected
+dictionary when it has a source location. The result binder and its
+initializer have different types, e.g. `Text` and `Build Text`.
 
 Save this as `proof.nk`:
 

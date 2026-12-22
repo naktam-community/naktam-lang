@@ -21,6 +21,11 @@ pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
                 "Store"
                     | "output"
                     | "Build"
+                    | "Monad"
+                    | "monadPure"
+                    | "monadBind"
+                    | "buildMonad"
+                    | "optionMonad"
                     | "pure"
                     | "bind"
                     | "failBuild"
@@ -180,9 +185,17 @@ impl Resolver {
                 }
             }
             Block(fs, b) => {
-                for (k, v) in fs {
-                    self.expr(v)?;
-                    self.locals.push(k.clone())
+                for binding in fs {
+                    shift(&mut binding.name_span, self.base);
+                    shift(&mut binding.operator_span, self.base);
+                    shift(&mut binding.span, self.base);
+                    if let Some(annotation) = &mut binding.annotation {
+                        self.expr(annotation)?;
+                    }
+                    self.typed_expr(&mut binding.value, binding.annotation.as_ref())?;
+                    if binding.binds_name() {
+                        self.locals.push(binding.name.clone())
+                    }
                 }
                 self.typed_expr(b, result)?;
             }
@@ -197,10 +210,7 @@ impl Resolver {
                 }
             }
             Field(x, _) => self.expr(x)?,
-            Annotated(t, x) => {
-                self.expr(t)?;
-                self.typed_expr(x, Some(t))?;
-            }
+            Selection(x) => self.expr(x)?,
             App(x, y) | Lookup(x, y) | Binary(_, x, y) => {
                 self.expr(x)?;
                 self.expr(y)?;

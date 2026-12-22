@@ -9,6 +9,30 @@ fn eval(src: &str) -> String {
 }
 
 #[test]
+fn monadic_blocks_require_an_explicit_computation_result() {
+    let bad = naktam_db::compile("main = { x <- pure 1; x + 1 }".into(), vec![])
+        .and_then(|program| verify(program).map(|_| ()));
+    assert!(
+        bad.is_err(),
+        "an ordinary final value must not be implicitly lifted"
+    );
+}
+
+#[test]
+fn monadic_blocks_are_equivalent_to_explicit_build_bind() {
+    let block = r#"main = {
+      x : Nat <- pure 20;
+      _ <- pure x;
+      y = x + 1;
+      pure y
+    }"#;
+    assert_eq!(
+        eval(block),
+        eval("main = bind (pure 20) (x => bind (pure x) (ignored => pure (x + 1)))")
+    );
+}
+
+#[test]
 fn pure_laws_and_checked_combinators() {
     let defs = r#"!{ B = "Std/Build.nk" }
 f : Nat -> Build Nat
@@ -44,16 +68,23 @@ fn failure_does_not_enter_the_continuation() {
 m = failBuild "stop"
 main : Build Nat
 main = bind m (n => failBuild "wrong")"#;
-    assert_eq!(
-        evaluate(&checked(src)).unwrap_err().to_string(),
-        "build failed: stop"
+    let block = src.replace(
+        "bind m (n => failBuild \"wrong\")",
+        "{ _ <- m; failBuild \"wrong\" }",
     );
+    for program in [src, &block] {
+        assert_eq!(
+            evaluate(&checked(program)).unwrap_err().to_string(),
+            "build failed: stop"
+        );
+    }
 }
 
 #[test]
 fn symbolic_laws_preserve_selected_outputs_and_defer_unknown_keys() {
     for expr in [
         "bind m f",
+        "{ s <- m; f s }",
         "bind (bind m pure) f",
         "bind m (s => bind (pure s) f)",
     ] {
@@ -111,6 +142,19 @@ fn persistence_does_not_inline_or_duplicate_shared_producers() {
     let src = r#"main = p => bind (store (readText (output p.tool "dev"))) (r =>
       bind (store (load r)) (s => pure { first = refStore r, again = refStore r, second = refStore s }))"#;
     let g = naktam_nix::lower(&checked(src)).unwrap();
+    let block = r#"main = p => {
+        r <- store (readText (output p.tool "dev"));
+        s <- store (load r);
+        pure { first = refStore r, again = refStore r, second = refStore s }
+    }"#;
+    let linear = naktam_nix::lower(&checked(block)).unwrap();
+    assert_eq!(
+        serde_json::to_value(&linear).unwrap(),
+        serde_json::to_value(&g).unwrap()
+    );
+    for (left, right) in linear.nodes.iter().zip(&g.nodes) {
+        assert_eq!(left.image, right.image);
+    }
     assert_eq!(g.nodes.len(), 2);
     assert_eq!(g.outputs["first"], g.outputs["again"]);
     assert_eq!(
@@ -545,5 +589,64 @@ value = transform 2 [0, 1, 253]
             .unwrap()
             .success()
     );
+    assert_eq!(expected, format!("{:?}", fs::read(out).unwrap()));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_continuation_runs_scoped_methods_and_state_traversal() {
+    use std::{fs, process::Command};
+    let state = include_str!("../../../examples/monads/State.nk")
+        .split("main =")
+        .next()
+        .unwrap();
+    let src = format!(
+        r#"{state}
+Offset : Type -> Type
+Offset = a => {{ change : a -> a }}
+shift : ?{{impl : Offset Nat}} -> Nat -> Nat
+shift = x => impl.change x
+transform : List Nat -> List Nat
+transform = xs => {{
+  offset : Offset Nat = {{ change = x => x + 1 }};
+  steps = M.traverse (x => increment) xs (shift 6);
+  steps.value
+}}
+"#
+    );
+    let expected = eval(&format!("{src}main = transform [1, 2, 3]"));
+    let program = checked(&format!(
+        r#"{src}main = p => {{
+      job = {{ bytes <- readBytes (output p.tool "dev"); pure (transform bytes) }};
+      file <- persistBytes job;
+      pure {{ default = file }}
+    }}"#
+    ));
+    let graph = naktam_eval::graph(&program).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    let node = &graph.nodes[0];
+    assert_eq!(
+        node.args[0],
+        [Part::Named {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("builder");
+    let input = dir.path().join("data");
+    let out = dir.path().join("out");
+    fs::write(&input, [1, 2, 3]).unwrap();
+    install(&exe, node.native.as_ref().unwrap());
+    assert!(
+        Command::new(exe)
+            .arg(input)
+            .env_clear()
+            .env("out", &out)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(expected, "[7, 8, 9]");
     assert_eq!(expected, format!("{:?}", fs::read(out).unwrap()));
 }

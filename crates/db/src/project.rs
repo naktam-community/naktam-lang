@@ -191,6 +191,7 @@ pub(super) fn bundle(
         visiting: BTreeSet::new(),
         exports: BTreeMap::new(),
         items: vec![],
+        direct: BTreeMap::new(),
         aliases: BTreeMap::new(),
         unqualified: BTreeSet::new(),
         export_refs: vec![],
@@ -207,6 +208,7 @@ pub(super) fn bundle(
                 src.keys(db).clone(),
                 src.stores(db).clone(),
             )?;
+            program.dictionary_imports = linker.direct;
             program.export_refs = linker.export_refs;
             Ok(program)
         });
@@ -231,6 +233,7 @@ struct Linker<'a> {
     export_refs: Vec<(Span, String)>,
     aliases: BTreeMap<String, BTreeSet<String>>,
     items: Vec<naktam_core::Item>,
+    direct: BTreeMap<String, BTreeSet<String>>,
 }
 impl Linker<'_> {
     fn visit(
@@ -307,6 +310,10 @@ impl Linker<'_> {
                 )?;
             }
             let exports = &self.exports[&dep];
+            self.direct
+                .entry(namespace.unwrap_or_default().into())
+                .or_default()
+                .extend(exports.values().cloned());
             if imp.alias == "_" {
                 for (name, target) in exports {
                     if names.insert(name.clone(), target.clone()).is_some() {
@@ -422,6 +429,7 @@ answer = { f : {id : Type} -> id -> id = (x : id) => x; f 42 }
                 "Bytes.nk",
                 "Codec.nk",
                 "List.nk",
+                "Monad.nk",
                 "Nat.nk",
                 "Object.nk",
                 "Option.nk",

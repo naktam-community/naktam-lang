@@ -151,7 +151,29 @@ impl Checker {
             })
     }
     pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
-        let (v, t) = self.judge(r, None)?;
+        let (mut v, mut t) = self.judge(r, None)?;
+        // A family member is a small record. Infer the specialization from
+        // the selected method; reuse a live type for unused parameters (e.g.
+        // the result of bind when selecting pure). No runtime dispatch.
+        if matches!(t, Pi(..)) && dictionary::key(&t).is_some() {
+            let (params, result) = inductive::peel(t.clone());
+            if let ("Record", [Row(fields)]) = self.nf(&result).named()
+                && let Some(method) = fields.get(k)
+                && let Some((_, first, _, _)) = params.iter().find(|(_, i, _, _)| method.free(*i))
+            {
+                let shared = self.implicit(&c("Type"));
+                t = result;
+                for (_, i, _, _) in &params {
+                    let arg = if i == first || !method.free(*i) {
+                        shared.clone()
+                    } else {
+                        self.implicit(&c("Type"))
+                    };
+                    t = self.subst(&t, *i, &arg);
+                    v = v.app(arg);
+                }
+            }
+        }
         let ty = self.nf(&t);
         match ty.named() {
             ("Drv", []) if k == "out" => Ok((

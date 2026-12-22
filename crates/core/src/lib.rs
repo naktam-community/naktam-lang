@@ -12,6 +12,8 @@ pub struct Program {
     pub items: Vec<Item>,
     /// Source references in export records, resolved without wrapper definitions.
     pub export_refs: Vec<(Span, String)>,
+    /// Canonical exported names of direct imports only, by module namespace.
+    pub dictionary_imports: BTreeMap<String, std::collections::BTreeSet<String>>,
     pub types: BTreeMap<String, Expr>,
     pub constructors: BTreeMap<String, (String, usize)>,
     pub keys: Vec<String>,

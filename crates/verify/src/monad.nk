@@ -1,0 +1,22 @@
+-- The family is large, but each specialization is an ordinary small record.
+Monad : (Type -> Type) -> Type -> Type -> Type
+Monad = m => a => b => {
+  pure : a -> m a,
+  bind : m a -> (a -> m b) -> m b,
+}
+
+buildMonad : Monad Build
+buildMonad = a => b => { pure = pure, bind = bind }
+
+optionMonad : Monad Option
+optionMonad = a => b => {
+  pure = Some,
+  bind = value => k => (\{ None => None; Some x => k x; }) value,
+}
+
+monadPure : {m : Type -> Type} -> ?{d : Monad m} -> {a : Type} -> a -> m a
+monadPure = x => d.pure x
+
+monadBind : {m : Type -> Type} -> ?{d : Monad m} -> {a : Type} -> {b : Type}
+         -> m a -> (a -> m b) -> m b
+monadBind = x => k => d.bind x k

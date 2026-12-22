@@ -16,6 +16,18 @@ refer to ID zero. The Lean decoder checks the same opcode order by re-encoding
 every fixture. The correspondence does not cover unmodeled globals, records,
 patterns or certificates. Neither the model nor its results enter `Verified`.
 
+An omitted `?{d : D}` and `evidence` checked against `D` make the same
+[request](src/evidence.rs). An explicit `?{value}` checks against that
+parameter's domain in declaration order. Only propositions use evidence
+products in replay. Named record interfaces and families use ordinary inferred
+products; [dictionary search](src/dictionary.rs) supplies checked arguments,
+not certificates. Other automatic requirements are rejected.
+`<-` proposes applications of the
+[checked family operations](src/monad.nk) to continuations. Specialization
+returns small records, not records of polymorphic fields. Neither the search
+order nor the monad laws are kernel assumptions. There is no new primitive,
+erasure rule, trusted signature or runtime lookup.
+
 The practical boundary is what can make replay accept a judgment, not the
 size of the Rust crate. A new library predicate should need a checked
 definition and proofs, and possibly a way for elaboration to find them.

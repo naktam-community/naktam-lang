@@ -2,6 +2,16 @@ use super::*;
 
 mod unify;
 
+// Consume explicit and automatic arguments in the same source order. Proof
+// obligations wait for the remaining arguments to constrain their goals.
+#[derive(Default)]
+pub(super) struct Arguments<'a> {
+    rest: &'a [&'a Expr],
+    pub proofs: Vec<(Id, Term)>,
+    pub span: Option<Span>,
+    pub origin: dictionary::Origin,
+}
+
 // Independent arguments may be checked out of order, but the executable
 // application is always assembled in source order (including implicits).
 enum Argument<'a> {
@@ -78,7 +88,7 @@ impl Checker {
         self.formation(e).map(|(value, _)| value)
     }
     pub(super) fn formation(&mut self, e: &Expr) -> Result<Judgment> {
-        let (value, ty) = self.judge(e, None)?;
+        let (value, ty) = self.family_type(e)?;
         let sort = self.nf(&ty);
         if !matches!(sort.named(), ("Type" | "Prop" | "#Kind", [])) {
             return Err(self.error(e, format!("expected a type, found {ty}")));
@@ -106,7 +116,12 @@ impl Checker {
         // typed: it may later supply an implicit argument for an operation.
         let original = expected;
         let expected = expected.map(|t| {
-            if matches!(t, Pi(..)) {
+            if matches!(t, Pi(..))
+                || (self.is_evidence(e) && self.interface_key(t).is_some())
+                || self.constructor_application(t)
+                || (matches!(e.kind, E::Var(_) | E::App(..) | E::Block(..))
+                    && self.constructor_parts(t).is_some())
+            {
                 self.zonk(t)
             } else {
                 self.simplify(t)
@@ -168,11 +183,117 @@ impl Checker {
         };
         Ok((v, ty))
     }
+    // Keep let sharing. Every arrow suspends the entire suffix, including
+    // its ordinary lets. No computation result is a definitional let value.
+    fn block(
+        &mut self,
+        fields: &[naktam_syntax::BlockBinding],
+        last: &Expr,
+        expected: Option<&Term>,
+    ) -> Result<Judgment> {
+        use naktam_syntax::BindingKind;
+        let mut frames = Vec::new();
+        let computation = fields
+            .iter()
+            .any(|b| b.kind == BindingKind::Monadic)
+            .then(|| {
+                let m = self.implicit(&arrow(c("Type"), c("Type")));
+                let b = self.implicit(&c("Type"));
+                let target = m.clone().app(b.clone());
+                if let Some(want) = expected
+                    && self.constructor_parts(&self.zonk(want)).is_some()
+                {
+                    self.unify(&target, want);
+                }
+                (m, b, target)
+            });
+        for binding in fields {
+            let ann = binding
+                .annotation
+                .as_ref()
+                .map(|t| self.form(t))
+                .transpose()?;
+            let (v, ty, method) = if binding.kind == BindingKind::Value {
+                let (v, ty) = if let Some(t) = ann {
+                    (self.check(&binding.value, &t)?.annotated(t.clone()), t)
+                } else {
+                    self.judge(&binding.value, None)?
+                };
+                (v, ty, None)
+            } else {
+                let (m, _, _) = computation.as_ref().expect("monadic block");
+                let a = ann.unwrap_or_else(|| self.implicit(&c("Type")));
+                let want = m.clone().app(a.clone());
+                let value = self.check(&binding.value, &want).map_err(|mut d| {
+                    if d.message.starts_with("Type mismatch") {
+                        d.message = format!("`<-` expects a computation with the same constructor and result annotation: {}", d.message);
+                    }
+                    d
+                })?;
+                let dict = self.dictionary_slot(
+                    call("Monad", [m.clone()]),
+                    Some(binding.operator_span.clone()),
+                    dictionary::Origin::Arrow,
+                );
+                (value, self.zonk(&a), Some(dict))
+            };
+            let id = self.id();
+            let name = if binding.binds_name() {
+                binding.name.clone()
+            } else {
+                String::new()
+            };
+            if method.is_none() {
+                self.let_values.insert(id, v.clone());
+                if binding.annotation.is_some() {
+                    self.dictionaries.local(id);
+                }
+            }
+            if binding.binds_name() {
+                self.bind(
+                    &name,
+                    ty.clone(),
+                    Local(id, name.clone()),
+                    Some(binding.name_span.clone()),
+                    false,
+                );
+            }
+            frames.push((id, name, v, ty, method));
+        }
+        let target = computation.as_ref().map(|(_, _, target)| target);
+        let (mut body, mut ty) = self.judge(last, target.or(expected)).map_err(|mut d| {
+            if computation.is_some() && d.message.starts_with("Type mismatch") {
+                d.message += "; a monadic block must end in the same computation; use explicit `pure` for a value";
+            }
+            d
+        })?;
+        for (id, name, v, a, method) in frames.into_iter().rev() {
+            let lambda = Lam(id, name, Box::new(body));
+            if let (Some(dict), Some((m, b, result))) = (method, &computation) {
+                body = call("monadBind", [m.clone(), dict, a, b.clone(), v, lambda]);
+                ty = result.clone();
+            } else {
+                ty = self.subst(&ty, id, &v);
+                body = lambda.app(v);
+            }
+        }
+        Ok((body, ty))
+    }
     fn infer(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         if let Some(Pi(mode @ (Mode::Implicit | Mode::Evidence), i, n, a, b)) = expected {
             let id = self.id();
             let value = Local(id, n.clone());
-            self.bind(n, *a.clone(), value.clone(), None, *mode == Mode::Evidence);
+            let span = self.dictionaries.binders.get(i).cloned();
+            if span.is_some() {
+                self.dictionaries.local(id);
+            }
+            self.bind(
+                n,
+                *a.clone(),
+                value.clone(),
+                span.flatten(),
+                *mode == Mode::Evidence,
+            );
             let body = self.check(e, &self.subst(b, *i, &value))?;
             return Ok((
                 Lam(id, n.clone(), Box::new(body)),
@@ -199,39 +320,62 @@ impl Checker {
                 ),
                 c("Text"),
             ),
-            E::Var(n) if (n == "evidence" || n == "Refl") && self.find(n).is_none() => {
-                let goal = expected
-                    .ok_or_else(|| self.error(e, format!("{n} needs an expected proposition")))?;
+            E::Var(_) if self.is_evidence(e) => {
+                let goal =
+                    expected.ok_or_else(|| self.error(e, "evidence needs an expected type"))?;
+                let mut args = Arguments {
+                    span: e.span.clone(),
+                    ..Default::default()
+                };
+                let term = self.evidence_argument(goal, &mut args);
+                self.discharge(&args, e)?;
+                (term, goal.clone())
+            }
+            E::Var(n) if n == "Refl" && self.find(n).is_none() => {
+                let goal =
+                    expected.ok_or_else(|| self.error(e, "Refl needs an expected proposition"))?;
                 // Refl identifies its two endpoints. Link bare inference
                 // variables before checking later arguments (cast Refl x),
                 // but never invert a function or use a local equality here.
-                if n == "Refl"
-                    && let ("=", [_, x, y]) = goal.named()
+                if let ("=", [_, x, y]) = goal.named()
                     && (matches!(x, Meta(_)) || matches!(y, Meta(_)))
                 {
                     self.unify(x, y);
                 }
-                let id = self.require(goal, n == "Refl", e)?;
+                let id = self.require_refl(goal, e)?;
                 (Certificate(id), goal.clone())
             }
             E::Var(_) | E::App(..) => return self.application(e, expected),
             E::Pi(mode, name, a, b) => {
-                let (ty, sort) = self.judge(a, None)?;
+                let (ty, sort) = self.family_type(a)?;
                 let sort = self.nf(&sort);
-                if !matches!(sort.named(), ("Type" | "Prop" | "#Kind", []))
-                    || (*mode == Mode::Evidence && sort != c("Prop"))
-                {
-                    return Err(self.error(a, "expected a type, or a proposition for evidence"));
+                if !matches!(sort.named(), ("Type" | "Prop" | "#Kind", [])) {
+                    return Err(self.error(a, "expected a type"));
                 }
                 let id = self.id();
+                // Only propositions replay as evidence. A computational ?{...}
+                // is an ordinary inferred argument with a scoped search key.
+                let mode = if *mode == Mode::Evidence && sort != c("Prop") {
+                    if self.interface_key(&ty).is_none() {
+                        return Err(self.error(
+                            a,
+                            "automatic requirement must be a proposition or a named record interface",
+                        ));
+                    }
+                    self.dictionaries.binders.insert(id, binder(e, name));
+                    self.dictionaries.local(id);
+                    Mode::Implicit
+                } else {
+                    mode.clone()
+                };
                 self.bind(
                     name,
                     ty.clone(),
                     Local(id, name.clone()),
                     binder(e, name),
-                    *mode == Mode::Evidence,
+                    mode == Mode::Evidence,
                 );
-                let (rest, k) = self.judge(b, None)?;
+                let (rest, k) = self.family_type(b)?;
                 let k = self.nf(&k);
                 if !matches!(k.named(), ("Type" | "Prop" | "#Kind", [])) {
                     return Err(self.error(b, "expected a result type"));
@@ -242,7 +386,7 @@ impl Checker {
                     k
                 };
                 (
-                    Pi(mode.clone(), id, name.clone(), Box::new(ty), Box::new(rest)),
+                    Pi(mode, id, name.clone(), Box::new(ty), Box::new(rest)),
                     universe,
                 )
             }
@@ -281,31 +425,12 @@ impl Checker {
                 )
             }
             E::Match(arms) => return self.matching(e, arms, expected),
-            E::Annotated(annotation, rhs) => {
-                let ty = self.form(annotation)?;
-                let value = self.check(rhs, &ty)?;
-                // A let argument must synthesize a type in the kernel even
-                // for a match, a pair, an empty list, or an erased proof.
-                (value.annotated(ty.clone()), ty)
-            }
+            E::Selection(_) => return Err(self.error(e, "no automatic parameter at this position")),
             E::Block(fields, last) => {
-                let mut lets = vec![];
-                for (name, x) in fields {
-                    let (v, ty) = self.judge(x, None)?;
-                    let id = self.id();
-                    self.let_values.insert(id, v.clone());
-                    self.bind(name, ty, Local(id, name.clone()), x.binding.clone(), false);
-                    lets.push((id, name, v));
-                }
-                let (mut body, mut ty) = self.judge(last, expected)?;
-                // All uses share the same unknowns. Even the enclosing call
-                // can constrain them, so check ambiguity at definition end.
-                for (id, name, v) in lets.into_iter().rev() {
-                    // Retain sharing in the executable term; substitute only in its dependent type.
-                    ty = self.subst(&ty, id, &v);
-                    body = Lam(id, name.clone(), Box::new(body)).app(v);
-                }
-                (body, ty)
+                self.dictionaries.depth += 1;
+                let result = self.block(fields, last, expected);
+                self.dictionaries.depth -= 1;
+                return result;
             }
             E::List(xs) => {
                 let ty = match expected.map(Term::named) {
@@ -359,7 +484,16 @@ impl Checker {
                         .globals
                         .get(name)
                         .ok_or_else(|| self.error(e, "unknown operator"))?;
-                    self.apply_arguments(b, None, (f.value.clone(), f.ty.clone()), &[a, b], vec![])?
+                    self.apply_arguments(
+                        b,
+                        None,
+                        (f.value.clone(), f.ty.clone()),
+                        Arguments {
+                            rest: &[a, b],
+                            span: b.span.clone(),
+                            ..Default::default()
+                        },
+                    )?
                 }
             }
         })
@@ -399,11 +533,11 @@ impl Checker {
         &mut self,
         v: Term,
         ty: Term,
-        obligations: &mut Vec<(Id, Term)>,
-    ) -> Judgment {
+        call: &mut Arguments<'_>,
+    ) -> Result<Judgment> {
         let mut args = vec![];
-        let ty = self.insert_arguments(ty, obligations, |x| args.push(x));
-        (args.into_iter().fold(v, Term::app), ty)
+        let ty = self.insert_arguments(ty, call, |x| args.push(x))?;
+        Ok((args.into_iter().fold(v, Term::app), ty))
     }
     // Overloaded surface forms have already synthesized their operands to
     // select an interface. Consume them once, deriving all hidden arguments
@@ -414,9 +548,11 @@ impl Checker {
         name: &str,
         args: impl IntoIterator<Item = Judgment>,
     ) -> Result<Judgment> {
-        let mut obligations = vec![];
-        let mut operation =
-            self.instantiate(c(name), self.globals[name].ty.clone(), &mut obligations);
+        let mut call = Arguments {
+            span: e.span.clone(),
+            ..Default::default()
+        };
+        let mut operation = self.instantiate(c(name), self.globals[name].ty.clone(), &mut call)?;
         for (value, ty) in args {
             let (f, Pi(Mode::Explicit, id, _, domain, rest)) = operation else {
                 return Err(self.error(e, "invalid operation signature"));
@@ -429,30 +565,59 @@ impl Checker {
                 return Err(self.mismatch(e, &domain, &ty));
             }
             let result = self.subst(&rest, id, &value);
-            operation = self.instantiate(f.app(value), result, &mut obligations);
+            operation = self.instantiate(f.app(value), result, &mut call)?;
         }
-        self.discharge(&obligations, e)?;
+        self.discharge(&call, e)?;
         Ok(operation)
     }
     fn insert_arguments(
         &mut self,
         ty: Term,
-        obligations: &mut Vec<(Id, Term)>,
+        call: &mut Arguments<'_>,
         mut emit: impl FnMut(Term),
-    ) -> Term {
-        let mut ty = self.expose_function(ty);
+    ) -> Result<Term> {
+        // Reveal aliases only when they hide inferred arguments. In
+        // particular, a State result must retain its named constructor.
+        let expose_hidden = |env: &Self, ty: Term| {
+            if matches!(ty, Pi(..)) {
+                return ty;
+            }
+            let exposed = env.expose_alias(&ty);
+            if matches!(exposed, Pi(Mode::Implicit | Mode::Evidence, ..)) {
+                exposed
+            } else {
+                ty
+            }
+        };
+        let mut ty = expose_hidden(self, ty);
         while let Pi(mode @ (Mode::Implicit | Mode::Evidence), i, _, a, b) = ty {
-            let arg = if mode == Mode::Implicit {
+            let arg = if mode == Mode::Implicit && !self.dictionaries.binders.contains_key(&i) {
                 self.implicit(&a)
             } else {
-                let id = self.id();
-                obligations.push((id, *a));
-                Certificate(id)
+                // Omission and ?{evidence} share the enclosing call's inference
+                // context. Never try later parameters after a type mismatch.
+                let supplied = match call.rest {
+                    [
+                        Expr {
+                            kind: E::Selection(value),
+                            ..
+                        },
+                        rest @ ..,
+                    ] => {
+                        call.rest = rest;
+                        Some(value)
+                    }
+                    _ => None,
+                };
+                match supplied {
+                    Some(value) if !self.is_evidence(value) => self.check(value, &a)?,
+                    _ => self.evidence_argument(&a, call),
+                }
             };
-            ty = self.expose_function(self.subst(&b, i, &arg));
+            ty = expose_hidden(self, self.subst(&b, i, &arg));
             emit(arg);
         }
-        ty
+        Ok(ty)
     }
 
     // Retain the callback telescope until lowering. The head may be a
@@ -500,8 +665,11 @@ impl Checker {
     }
     fn application(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         let (f, args) = spine(e);
-        let mut obligations = vec![];
-        let mut skip = 0;
+        let mut call = Arguments {
+            rest: &args,
+            span: f.span.clone(),
+            ..Default::default()
+        };
         let function = match &f.kind {
             E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none() => {
                 let pair =
@@ -521,7 +689,7 @@ impl Checker {
                 if !self.unify(&domain, &ty) {
                     return Err(self.mismatch(e, &domain, &ty));
                 }
-                skip = 1;
+                call.rest = &args[1..];
                 let result = self.subst(&result, id, &value);
                 // Expose a family lambda without unfolding a neutral fst
                 // into a bare match whose type cannot be synthesized.
@@ -538,8 +706,19 @@ impl Checker {
                 if special(n) && self.find(n).is_none() {
                     return self.special(e, n, &args);
                 }
+                // The checked prelude itself uses the concrete Build primitives.
+                // Local bindings and qualified calls are never redirected.
+                let lookup = if !self.builtin && !self.locals.iter().any(|b| b.name == *n) {
+                    match n.as_str() {
+                        "pure" => "monadPure",
+                        "bind" => "monadBind",
+                        _ => n,
+                    }
+                } else {
+                    n
+                };
                 let binding = self
-                    .find(n)
+                    .find(lookup)
                     .cloned()
                     .ok_or_else(|| self.error(f, format!("Unknown identifier `{n}`")))?;
                 if !args.is_empty()
@@ -548,7 +727,10 @@ impl Checker {
                 {
                     self.record(span.clone(), &binding.ty, binding.span);
                 }
-                self.instantiate(binding.value, binding.ty, &mut obligations)
+                if lookup != n {
+                    call.origin = dictionary::Origin::Legacy;
+                }
+                self.instantiate(binding.value, binding.ty, &mut call)?
             }
             E::Match(_) | E::Lambda(_, None, _) if !args.is_empty() => {
                 let (v, domain) = self.judge(args[0], None)?;
@@ -559,12 +741,12 @@ impl Checker {
                 };
                 let ty = arrow(domain, range.clone());
                 let fun = self.check(f, &ty)?.annotated(ty);
-                skip = 1;
+                call.rest = &args[1..];
                 (fun.app(v), range)
             }
             _ => self.judge(f, None)?,
         };
-        self.apply_arguments(e, expected, function, &args[skip..], obligations)
+        self.apply_arguments(e, expected, function, call)
     }
 
     fn apply_arguments(
@@ -572,11 +754,14 @@ impl Checker {
         e: &Expr,
         expected: Option<&Term>,
         (mut head, mut ty): Judgment,
-        args: &[&Expr],
-        mut obligations: Vec<(Id, Term)>,
+        mut call: Arguments<'_>,
     ) -> Result<Judgment> {
         let mut plan = vec![];
-        for arg in args {
+        while let [arg, rest @ ..] = call.rest {
+            if matches!(arg.kind, E::Selection(_)) {
+                return Err(self.error(arg, "no automatic parameter at this position"));
+            }
+            call.rest = rest;
             let mut fun = self.expose_function(ty);
             if !matches!(fun, Pi(..)) && !plan.is_empty() {
                 // A previous argument may itself determine a function-valued
@@ -591,7 +776,7 @@ impl Checker {
                 if matches!(exposed, Pi(..))
                     && let Some(f) = self.transport_laws(&head, &fun, &exposed)
                 {
-                    (head, fun) = self.instantiate(f, exposed, &mut obligations);
+                    (head, fun) = self.instantiate(f, exposed, &mut call)?;
                 }
             }
             let Pi(Mode::Explicit, i, _, a, b) = fun else {
@@ -612,7 +797,7 @@ impl Checker {
                 plan.push(Argument::Ready(x));
                 rest
             };
-            ty = self.insert_arguments(rest, &mut obligations, |x| plan.push(Argument::Ready(x)));
+            ty = self.insert_arguments(rest, &mut call, |x| plan.push(Argument::Ready(x)))?;
         }
         // Direct parameters of a known data type can include predicates
         // (e.g. the second parameter of Sigma), not only small types.
@@ -630,11 +815,15 @@ impl Checker {
         {
             return Err(self.mismatch(e, want, &ty));
         }
-        self.discharge(&obligations, e)?;
+        self.discharge(&call, e)?;
         Ok((value, ty))
     }
 
     fn guide_result(&mut self, result: &Term, want: &Term) {
+        if self.constructor_application(result) && !matches!(want, Meta(_)) {
+            self.unify(result, want);
+            return;
+        }
         match (result, want) {
             (Meta(i), _) if !want.metas() && !self.solutions.contains_key(i) => {
                 self.solve(*i, want);

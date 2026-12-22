@@ -2,9 +2,90 @@
 use super::*;
 
 impl Checker {
+    // Invert only a single Type -> Type slot against a known head with a
+    // final Type parameter. Preserve a fixed prefix (e.g. State Nat) before
+    // conversion can unfold it to an unrelated arrow or record.
+    pub(super) fn constructor_application(&self, t: &Term) -> bool {
+        matches!(t.split(),(Meta(id),[_]) if self.constructors_inferred.contains(id))
+    }
+    pub(super) fn constructor_parts(&self, t: &Term) -> Option<(Term, Term)> {
+        let (head, args) = t.split();
+        let (last, prefix) = args.split_last()?;
+        let f = self.constructor_head(head, prefix)?;
+        Some((f, last.clone()))
+    }
+    fn constructor_head(&self, head: &Term, prefix: &[Term]) -> Option<Term> {
+        let mut ty = match head {
+            Const(n) => self.globals.get(n)?.ty.clone(),
+            Local(..) => self.locals.iter().find(|b| &b.value == head)?.ty.clone(),
+            Meta(i) if self.constructors_inferred.contains(i) && prefix.is_empty() => {
+                return Some(head.clone());
+            }
+            _ => return None,
+        };
+        for v in prefix {
+            let Pi(_, i, _, _, b) = ty else { return None };
+            ty = self.subst(&b, i, v);
+        }
+        dictionary::unary(&ty).then(|| prefix.iter().cloned().fold(head.clone(), Term::app))
+    }
+    fn unify_head(&mut self, f: &Term, g: &Term) -> bool {
+        if f == g {
+            return true;
+        }
+        match (f, g) {
+            (Meta(i), Meta(j)) if i < j => self.solve(*j, f),
+            (Meta(i), t) | (t, Meta(i)) => self.solve(*i, t),
+            _ => self.unify(f, g),
+        }
+    }
+
     pub(crate) fn unify(&mut self, a: &Term, b: &Term) -> bool {
         if a == b {
             return true;
+        }
+        // Walk the typed spine *before* normalizing. A named callback such
+        // as Nat -> State Nat Nat, or a family argument Monad (State Nat),
+        // otherwise loses the constructor under a product or record.
+        let higher = |t: &Term| {
+            !self.constructors_inferred.is_empty()
+                && t.any(&|v| matches!(v,Meta(i) if self.constructors_inferred.contains(i)))
+        };
+        if higher(a) || higher(b) {
+            let (x, y) = (self.zonk(a), self.zonk(b));
+            if x == y {
+                return true;
+            }
+            match (&x, &y) {
+                (Pi(m, i, _, a, b), Pi(n, j, _, u, v)) if m == n => {
+                    let (b, v) = self.open_both(*i, b, *j, v);
+                    return self.unify(a, u) && self.unify(&b, &v);
+                }
+                (Meta(i), head) | (head, Meta(i)) if self.constructors_inferred.contains(i) => {
+                    let (f, args) = head.split();
+                    if self.constructor_head(f, args).is_some() {
+                        return self.unify_head(&x, &y);
+                    }
+                    return false;
+                }
+                (App(f, xs), App(g, ys))
+                    if f == g
+                        && xs.len() == ys.len()
+                        && matches!(&**f,Const(n) if self.globals.contains_key(n)) =>
+                {
+                    return xs.iter().zip(ys).all(|(u, v)| self.unify(u, v));
+                }
+                _ => (),
+            }
+            if self.constructor_application(&x) || self.constructor_application(&y) {
+                let parts = |t: &Term| {
+                    self.constructor_parts(t)
+                        .or_else(|| self.constructor_parts(&self.expose_alias(t)))
+                };
+                if let (Some((f, u)), Some((g, v))) = (parts(&x), parts(&y)) {
+                    return self.unify_head(&f, &g) && self.unify(&u, &v);
+                }
+            }
         }
         // Infer equality endpoints from the typed expressions, not their
         // normal forms. Unfolding can erase certificates, annotations and named

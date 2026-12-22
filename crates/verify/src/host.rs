@@ -99,9 +99,9 @@ impl Checker {
             }
             self.error(x, "expected a derivation specification")
         })?;
-        let mut obligations = vec![];
+        let mut obligations = infer::Arguments::default();
         let (adapter, ty) =
-            self.instantiate(c(name), self.globals[name].ty.clone(), &mut obligations);
+            self.instantiate(c(name), self.globals[name].ty.clone(), &mut obligations)?;
         let Pi(Mode::Explicit, id, _, input, result) = ty else {
             return Err(self.error(x, "invalid build adapter"));
         };
@@ -115,6 +115,7 @@ impl Checker {
         };
         self.discharge(&obligations, x).map_err(|d| {
             let Some(key) = obligations
+                .proofs
                 .iter()
                 .find_map(|(_, goal)| self.failed_element(goal))
             else {

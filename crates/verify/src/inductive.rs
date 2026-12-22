@@ -85,6 +85,8 @@ impl Checker {
                 return Err(err(format!("reserved constructor `{ctor}`")));
             }
             let ty = self.form(expr)?;
+            self.finish_dictionaries()?;
+            let ty = self.zonk(&ty);
             if ty.metas() {
                 return Err(err(format!("ambiguous constructor {ctor}")));
             }
@@ -113,6 +115,11 @@ impl Checker {
                         .any(|x| matches!(x, Local(j, _) if i == j));
                 if !forced && self.large(a) {
                     family_elimination = false;
+                }
+                if self.dictionaries.binders.contains_key(i) {
+                    return Err(err(
+                        "constructor dictionaries must be explicit fields".into()
+                    ));
                 }
                 if *m == Mode::Evidence {
                     return Err(err("constructor evidence must be an explicit field".into()));

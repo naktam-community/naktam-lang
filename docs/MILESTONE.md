@@ -57,3 +57,25 @@ subsequent load never re-executes the workspace in a discovery prefix.
   independent split/direct/native provider suite is `python3 tests/libraries.py`.
 - A Nix package build from a source snapshot passed. Its wrapped CLI
   registered `examples/workspace.nk` with an initially empty `PATH`.
+
+## Follow-up: monadic blocks and scoped dictionaries
+
+The [block grammar](language.md#monadic-bindings) now distinguishes local
+values from continuation parameters. Both lower to ordinary applications.
+The [checked Monad family](../crates/verify/src/monad.nk) specializes methods
+before constructing small records. `?{Monad m}` uses the same notation as
+proof requirements, but resolves to a computational argument through scoped
+dictionary search. No kernel rule, primitive layout,
+native opcode or realization boundary changed.
+
+- [Std.Monad](../Std/Monad.nk) shares one traversal across Build, Option and
+  [user-defined State](../examples/monads/State.nk). [Equal](../examples/monads/Equal.nk)
+  exercises nested prerequisites and local selection independently of Monad.
+- `make verify` passed with 325 workspace tests and 8,083 Rust/Lean cases.
+  `make compiler-equivalence` passed 19 Build tests with caching disabled,
+  including native execution of a scoped method and State traversal after a
+  named-output read. `make native-independence` passed separately.
+- `make test-dynamic` passed with the Nix 2.36.1 client and a private store,
+  including ABC and AC module discovery and nested continuations. The catalog
+  retained its 31-node graph. Both `tests/unified.py` and `tests/libraries.py`
+  passed, including all 15 installed products and split/direct/native zlib.
