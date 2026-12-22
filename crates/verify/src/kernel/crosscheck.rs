@@ -878,7 +878,19 @@ fn equality_proofs(out: &mut String, base: &Checker) {
     }
 }
 
-fn rows(out: &mut String) {
+fn rows(out: &mut String, base: &Checker) {
+    // Interpret the four fixture values as distinct small field types. Check
+    // the installed schema operations, not just the shared label walk, against
+    // the same concrete results sent to Lean.
+    let mut kernel = base.kernel();
+    let schema = |fields: &BTreeMap<String, u32>| {
+        let types = ["Nat", "Bool", "Text", "Drv"];
+        Row(fields
+            .iter()
+            .map(|(k, &v)| (k.clone(), c(types[v as usize - 1])))
+            .collect())
+    };
+    let labels = |s: &str| List(s.chars().map(|k| Text(k.to_string())).collect());
     // Include missing fields, relabeling, and right-biased replacement.
     let row = |key: &str, value: u32| BTreeMap::from([(key.to_string(), value)]);
     let text = |r: &BTreeMap<String, u32>| {
@@ -910,6 +922,11 @@ fn rows(out: &mut String) {
                     keys(src).iter().map(String::as_str),
                     keys(dst).iter().map(String::as_str),
                 );
+                let write = call(
+                    "#row.write",
+                    [schema(left), schema(right), labels(src), labels(dst)],
+                );
+                assert_eq!(kernel.environment().nf(&write), schema(&result));
                 writeln!(
                     out,
                     "transfer\t{}\t{}\t{src}\t{dst}\t{}",
@@ -933,6 +950,11 @@ fn rows(out: &mut String) {
         for src in ["a", "b", "c"] {
             for dst in ["a", "b", "c"] {
                 let result = compact::transfer(&BTreeMap::new(), left, [src], [dst]);
+                let select = call(
+                    "#row.select",
+                    [schema(left), Text(src.into()), Text(dst.into())],
+                );
+                assert_eq!(kernel.environment().nf(&select), schema(&result));
                 writeln!(out, "copy\t{}\t{src}\t{dst}\t{}", text(left), text(&result)).unwrap();
             }
         }
@@ -1405,7 +1427,7 @@ fn emit_formal_cases() {
     numbers(&mut out, &base);
     terminal_tables(&mut out);
     lists(&mut out, &base);
-    rows(&mut out);
+    rows(&mut out, &base);
     coverage(&mut out, &base);
     std::fs::write(std::env::var_os("NAKTAM_FORMAL_CASES").unwrap(), out).unwrap();
 }

@@ -97,9 +97,6 @@ impl State {
                 (Run(HostOp::Concat), [parts]) => Text(plain_strings(parts)?.concat()),
                 (Keys, [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
                 (Write, [base, patch, src, dst]) => write(base, patch, src, dst)?,
-                (Run(HostOp::Transfer), [_, _, src, dst, Record(base), Record(patch)]) => Record(
-                    compact::transfer(base, patch, plain_strings(src)?, plain_strings(dst)?),
-                ),
                 _ => return None,
             });
         }

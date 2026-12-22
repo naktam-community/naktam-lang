@@ -594,6 +594,55 @@ value = transform 2 [0, 1, 253]
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
+fn native_map_probe_after_replacement_handles_both_branches() {
+    use std::{fs, process::Command};
+    // Probe follows the deleted transfer tag in the continuation ABI. Keep
+    // the key dynamic so dispatch happens in the generated builder.
+    let program = checked(
+        r#"check : Maybe Drv -> List Nat
+check = \{ Nothing => [0]; Just _ => [1]; }
+main = p => {
+  job = {
+    key <- readText (output p.tool "dev");
+    changed = override p { tool = p.tool };
+    pure (check changed[key])
+  };
+  file <- persistBytes job;
+  pure { default = file }
+}"#,
+    );
+    let graph = naktam_eval::graph(&program).unwrap();
+    let [node] = graph.nodes.as_slice() else {
+        panic!()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("builder");
+    let key = dir.path().join("key");
+    let out = dir.path().join("out");
+    install(&exe, node.native.as_ref().unwrap());
+    let mut run = Command::new(exe);
+    run.env_clear().env("out", &out);
+    for arg in &node.args {
+        match arg.as_slice() {
+            [Part::Producer(Ref::Input(k))] if k == "tool" => run.arg("unused-producer"),
+            [
+                Part::Named {
+                    drv: Ref::Input(k),
+                    name,
+                },
+            ] if k == "tool" && name == "dev" => run.arg(&key),
+            _ => panic!("unexpected capture: {arg:?}"),
+        };
+    }
+    for (text, expected) in [("tool", 1), ("missing", 0)] {
+        fs::write(&key, text).unwrap();
+        assert!(run.status().unwrap().success());
+        assert_eq!(fs::read(&out).unwrap(), [expected]);
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
 fn native_continuation_runs_scoped_methods_and_state_traversal() {
     use std::{fs, process::Command};
     let state = include_str!("../../../examples/monads/State.nk")

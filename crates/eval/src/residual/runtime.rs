@@ -388,16 +388,6 @@ fn host(op: Op, slots: &'static [u8], args: Vec<V>) -> V {
             Rc::make_mut(&mut r).extend((*fields(b)).clone());
             Fields(r)
         }
-        (Transfer, [src, dst, a, b]) => {
-            let mut r = fields(a);
-            let patch = fields(b);
-            for (k, v) in items(src).iter().zip(items(dst).iter()) {
-                if let Some(x) = patch.get(&plain(k)) {
-                    Rc::make_mut(&mut r).insert(plain(v), x.clone());
-                }
-            }
-            Fields(r)
-        }
         _ => panic!("unsupported native operation"),
     }
 }

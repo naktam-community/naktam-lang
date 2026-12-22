@@ -48,8 +48,9 @@ is a library invariant, not a theorem about every inhabitant of `Row`:
 workspace file cannot introduce those bindings. Replay checks the resulting
 applications, including the freshness evidence for `merge` and `insert`.
 
-**Migration boundary.** No assumed telescope, replay rule, library-specific
-kernel recognizer or compact operation was added or removed. The existing
+**Migration boundary.** The product migration added no assumptions, kernel
+recognizers or compact shortcuts. It made the [value transfer](#schema-evidence)
+assumption and its conversion step unnecessary; both have been removed. The
 `Schema` and `Record` carriers are private to the host interface and mixed
 input shapes. [Checked adapters](src/abi.nk) convert the host pair from
 `independent` to a product and marshal product routines and tokens through
@@ -377,8 +378,8 @@ implementation correct.
 
 ### Schema evidence
 
-`Schema`, `Record`, `#row.schemaKeys`, `#row.write` and `#row.transfer`
-remain assumed, but are not source bindings. The following rules concern
+`Schema`, `Record`, `#row.schemaKeys` and `#row.write` remain assumed,
+but are not source bindings. The following rules concern
 private host records, not the GADT products used by source programs.
 
 Replay forms each field type of a submitted row at `Type` or `Prop`, never
@@ -403,23 +404,28 @@ and stays neutral at unknown labels or schemas. A stuck selection does not
 imply absence. Concrete field checks use reflexivity, not a dedicated
 proof-search or replay rule. The kernel projects only from a concrete row.
 
-Kernel XXV replaced four assumed operations (`select`, `copy`, `union`,
-`overlay`) by two [transfer signatures](src/rows.nk), reducing 21 assumptions
-to 19 and 11 executable bindings to 10. No new typing rule or optional shortcut
-was added. `write` on schemas and `transfer` on values share a
-[paired-label walk](../core/src/compact.rs). It stops at the shorter list,
-reads every source from the original patch, skips absent sources, and writes
-into a copy of the base in order. Later successful writes win. This walk,
-literal label extraction, symbolic selection through writes and actual key
-enumeration remain trusted. The [Lean model](../../formal/Naktam/Rows.lean)
-proves preservation of field typing for arbitrary schedules and right-biased
-lookup for a complete identity schedule, not Rust's symbolic reduction.
+The [schema write](src/rows.nk) uses a [paired-label walk](../core/src/compact.rs).
+It stops at the shorter list, reads every source from the original patch,
+skips absent sources and writes into a copy of the base in order. Later
+successful writes win. This walk, literal label extraction, symbolic
+selection through writes and actual key enumeration remain trusted.
 
-Production elaboration no longer emits `#row.transfer`. Its replay and
-execution rules remain installed. The old [row policy](src/kernel/row-policy.nk)
-is a test fixture, not part of the prelude. [Mutation tests](src/kernel/tests.rs)
-check that replay rejects forged schedules, incorrect field selections and
-invalid equality evidence, including in definitions using `transport`.
+**Removal of value transfer.** Kernel XXV had introduced two operations:
+`#row.write` on schemas and `#row.transfer` on record values. Once all source
+operations used checked products, nothing needed the latter. Its assumed
+`IIEEEE` signature, kernel conversion step, evaluator branch and native
+continuation tag have been deleted. The boundary shrinks from 32 to 31
+assumptions, 22 to 21 executable bindings and five to four host reductions.
+There is no new logical rule, library recognizer, checked replacement for the
+old host call or change to the four integer and two list shortcuts.
+
+[Mutation tests](src/kernel/tests.rs) require a formerly valid saturated call
+to stay neutral and fail replay. They also check the actual schema keys,
+selection types and projection after transport along a local equation.
+The [Lean model](../../formal/Naktam/Rows.lean) still covers the paired walk
+and right-biased lookup for a complete identity schedule. [Crosschecks](src/kernel/crosscheck.rs)
+compare concrete schema writes and selections with those same fixtures.
+They do not prove symbolic reduction or runtime sharing.
 
 ## Inductive declarations
 
@@ -810,19 +816,18 @@ operations faithfully.
 
 At bootstrap replay derives a mask from every assumed telescope, including
 all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
-classifies eight carriers, two schema observations and twenty-two executable
+classifies eight carriers, two schema observations and twenty-one executable
 operations. Bootstrap rejects unknown names before publishing a batch,
 then checks completeness, uniqueness and explicit operand counts against
 the executable ABI. The [evaluator](../eval/src/host.rs) receives operation
 tags and checked masks, rather than choosing executable names. Conversion
 requires an installed, saturated telescope and uses the same classification
-for the five pure reductions (two schema, transfer, prefix and concatenation).
+for the four pure reductions (two schema, prefix and concatenation).
 A partial call borrows the remaining mask and
 collects explicit operands in order. It skips implicit indices and evidence
 before evaluation, so an inferred manifest mentioning a recipe does not
-register a derivation. Dispatch occurs only at saturation; `#map.replace`
-and `#row.transfer` share the paired-label walk. Only map replacement takes
-its labels directly from the runtime patch.
+register a derivation. Dispatch occurs only at saturation. `#map.replace`
+uses the keys of the runtime patch as both source and destination labels.
 This convention does not apply to ordinary functions, whose implicit
 parameters can be relevant, or to compact implementations of checked code.
 
@@ -956,7 +961,6 @@ calls. The signatures live in [primitives](src/primitives.nk),
 | `Record` | `E` | Type of a heterogeneous value indexed by its row. |
 | `#row.schemaKeys` | `E` | Enumerate actual labels so a client cannot omit a field from a proof obligation. |
 | `#row.write` | `EEEE` | Transfer paired labels from a heterogeneous patch to a base schema without resizing fields. |
-| `#row.transfer` | `IIEEEE` | Implement the same transfers on bindings, without forcing their values. |
 | `KnownMap` | `EE` | Carrier of host inputs with an element type and a possibly abstract manifest. |
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
 | `#map.replace` | `IIIPPEE` | Update opaque map bindings from a typed record while retaining the manifest. |
@@ -996,7 +1000,7 @@ literal representations and primitive reductions below.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
-| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema and record transfer, and symbolic selection. Private host schemas only; value transfer remains installed but is exercised by a replay fixture rather than ordinary records. |
+| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema writes and symbolic selection. Private host schemas only; no primitive record value transfer. |
 | Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use exact record schemas checked again at replay. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

@@ -423,7 +423,6 @@ impl<'p> Compiler<'_, 'p> {
                     HostOp::Output => HostTag::Output,
                     HostOp::Render => HostTag::Render,
                     HostOp::Replace => HostTag::Replace,
-                    HostOp::Transfer => HostTag::Transfer,
                     HostOp::Probe => HostTag::Probe,
                     HostOp::Compile | HostOp::Chunks | HostOp::PublishImage => {
                         bail!("cannot stage a machine image from runtime data")

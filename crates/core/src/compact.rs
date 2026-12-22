@@ -7,8 +7,8 @@ pub const QUOTIENT: &str = "#nat.quotient";
 use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
-// Schemas, record terms and runtime bindings must agree on field names,
-// absence and shadowing. Copy bindings, never force their payloads.
+// Schema writes pair arbitrary labels. Map replacement uses the patch keys
+// on both sides. Copy bindings without forcing their payloads.
 pub fn transfer<'a, T: Clone>(
     base: &BTreeMap<String, T>,
     patch: &BTreeMap<String, T>,

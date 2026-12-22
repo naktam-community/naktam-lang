@@ -49,10 +49,10 @@ execution-time recognizer does not necessarily reduce logical trust. See the
   and scrutinee positions from the same replayed layout. Rust tests distinguish
   partial, open and blocked calls. Lean compares the dispatcher and actual
   list equality executions with `Lists.scan` and `Lists.guarded`.
-- XXV: four row assumptions became [checked definitions](../crates/verify/src/kernel/row-policy.nk) (now a replay test fixture)
+- XXV: four row assumptions became checked row operations
   and [schema functions](../crates/verify/src/schema.nk). Two transfer assumptions
-  take their place: **21 → 19 signatures, 11 → 10 executable bindings**.
-  Replay checks overlay schedules against actual patch keys. Symbolic reads
+  took their place: **21 → 19 signatures, 11 → 10 executable bindings**.
+  Replay checked overlay schedules against actual patch keys. Symbolic reads
   through known writes remain trusted. `Rows.Fits.transfer` covers arbitrary
   paired labels and `Rows.transfer_overlay` covers complete identity schedules.
 - XXVI: [checked map reads](../crates/verify/src/map-reads.nk) now apply `probe`
@@ -86,8 +86,19 @@ execution-time recognizer does not necessarily reduce logical trust. See the
   and [dependency](../tests/kernel.sh) checks guard against expansion. Reduction
   steps and fuel are private. Negative tests cover new authority, malformed
   primitive calls, binder modes and transport operands. No assumption or
-  shortcut was removed by the freeze. The final boundary has **19 assumed
+  shortcut was removed by the freeze. The boundary then had **19 assumed
   signatures, 10 executable bindings, four integer and two list shortcuts**.
+
+### After the freeze: GADT records
+
+Source records now use [checked products](../crates/verify/src/product.nk).
+After the host extensions recorded in [the build milestones](MILESTONE.md),
+removing `#row.transfer` takes the interface from **32 to 31 assumptions**,
+**22 to 21 executable bindings** and **five to four host reductions**. It
+removes a rule, not just a frontend call. No new assumption, recognizer,
+logical rule or compact shortcut replaces it. Private schema writes and
+known-map replacement remain. See the [trust inventory](../crates/verify/TRUST.md#schema-evidence)
+for the remaining rules and Rust/Lean coverage.
 
 ## Verification history
 

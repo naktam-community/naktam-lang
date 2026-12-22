@@ -25,7 +25,6 @@ pub enum HostOp {
     HasPrefix,
     Concat,
     Probe,
-    Transfer,
     Replace,
 }
 
@@ -51,7 +50,6 @@ impl HostOp {
             | Self::HasPrefix
             | Self::Replace => 2,
             Self::PublishImage => 3,
-            Self::Transfer => 4,
             Self::Probe => 5,
             Self::Workspace => 6,
             Self::Node => 7,
@@ -88,7 +86,6 @@ const INTERFACE: &[(&str, Primitive)] = &[
     ("Record", Carrier),
     ("#row.schemaKeys", Keys),
     ("#row.write", Write),
-    ("#row.transfer", Run(HostOp::Transfer)),
     ("KnownMap", Carrier),
     ("#map.probe", Run(HostOp::Probe)),
     ("#map.replace", Run(HostOp::Replace)),

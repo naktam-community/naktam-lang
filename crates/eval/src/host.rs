@@ -137,22 +137,6 @@ impl<'p> Machine<'p> {
                     None => self.apply(miss.clone(), Erased),
                 }
             }
-            (HostOp::Transfer, [Seq(src), Seq(dst), Rec(base), Rec(patch)]) => {
-                let src = src
-                    .iter()
-                    .map(Value::plain_str)
-                    .collect::<Result<Vec<_>>>()?;
-                let dst = dst
-                    .iter()
-                    .map(Value::plain_str)
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Rec(Rc::new(compact::transfer(
-                    base,
-                    patch,
-                    src.iter().map(AsRef::as_ref),
-                    dst.iter().map(AsRef::as_ref),
-                ))))
-            }
             (HostOp::Replace, [Rec(a), Rec(b)]) => {
                 let keys = b.keys().map(String::as_str);
                 Ok(Rec(Rc::new(compact::transfer(a, b, keys.clone(), keys))))
@@ -180,7 +164,8 @@ mod tests {
         .unwrap();
         let mut m = Machine::default();
         m.install_hosts(&program);
-        assert_eq!(m.globals.len(), 22);
+        assert_eq!(m.globals.len(), 21);
+        assert!(!m.globals.contains_key("#row.transfer"));
         for (name, mask) in program.host_layouts() {
             if matches!(
                 name.as_str(),

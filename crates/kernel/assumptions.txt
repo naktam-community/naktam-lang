@@ -7,7 +7,6 @@
 #nix.render Run(Render) (E Store Text)
 #nix.workspace Run(Workspace) (E Text (E Text (E (List Text) (E Text (E Text (E (E (E Text (E (List Text) (E (List Text) (E (List Nat) (Build (List Nat)))))) (Build (List Nat))) (Build Drv)))))))
 #row.schemaKeys Keys (E Schema (List Text))
-#row.transfer Run(Transfer) (I Schema (I Schema (E (List Text) (E (List Text) (E (Record $3) (E (Record $3) (Record (#row.write $5 $4 $3 $2))))))))
 #row.write Write (E Schema (E Schema (E (List Text) (E (List Text) Schema))))
 Build Carrier (E Type Type)
 Drv Carrier Type

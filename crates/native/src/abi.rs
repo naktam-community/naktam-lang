@@ -16,6 +16,6 @@ macro_rules! host_tags {
     ($define:ident) => { $define!(
         Pure, Bind, FailBuild, ReadText, ReadBytes, PersistText, PersistBytes,
         Independent, Workspace, Utf8Bytes, DecodeUtf8, Concat, HasPrefix,
-        Node, Output, Render, Replace, Transfer, Probe
+        Node, Output, Render, Replace, Probe
     ); };
 }

@@ -163,7 +163,11 @@ types, interrupted lambda prefixes and the projected equality wrappers.
 It also compares open substitutions with colliding IDs, equality
 proofs (explicit terms in Rust, expanded evidence in Lean), symbolic pattern
 selection including overlapping and unmatched operands, arithmetic including
-multi-word integers, row lookups and flat `Nat` coverage. Transfer fixtures include swapped labels, collisions, absent keys and unequal schedule lengths. For open arithmetic
+multi-word integers, row lookups and flat `Nat` coverage. The paired-label fixtures
+include swapped labels, collisions, absent keys and unequal schedule lengths.
+Rust checks the same results through `#row.write` and one-field `#row.select`
+using distinct field types. These are schema operations; there is no longer
+a primitive for transferring record values. For open arithmetic
 it compares one replay step before further normalization, including stuck
 applications, with `NatSucc x` and `x + 1` encoded alike. For a binary tree with
 an intervening `Nat` payload, Lean reconstructs both private family signatures

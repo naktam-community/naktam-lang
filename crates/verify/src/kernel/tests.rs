@@ -515,105 +515,74 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
     );
 }
 
-// Replay the old transfer policy explicitly, without installing it in the
-// production prelude or routing surface operations through schema records.
-fn row_fixture(src: &str) -> Program {
+// Use the same private schema operations as the map and environment policies.
+fn schema_case(src: &str) -> Program {
     use naktam_elab::resolve::{Resolver, declarations};
-    let mut file = naktam_syntax::parse(include_str!("row-policy.nk")).unwrap();
-    let mut names = declarations(&file, Some("#row"));
+    let mut names = BTreeMap::new();
     for source in [include_str!("../rows.nk"), include_str!("../schema.nk")] {
         names.extend(declarations(
             &naktam_syntax::parse(source).unwrap(),
             Some("#row"),
         ));
     }
-    let mut case = naktam_syntax::parse(src).unwrap();
-    let mut resolver = Resolver::new(0, names, BTreeMap::new());
-    resolver.items(&mut file).unwrap();
-    resolver.items(&mut case).unwrap();
-    file.items.extend(case.items);
+    let mut file = naktam_syntax::parse(src).unwrap();
+    Resolver::new(0, names, BTreeMap::new())
+        .items(&mut file)
+        .unwrap();
     naktam_elab::elaborate(&file, vec![]).unwrap()
 }
 
 #[test]
-fn record_schedule_must_match_the_patch_even_when_the_result_schema_is_unchanged() {
-    for op in ["overlay", "override", "merge"] {
-        let left = if op == "merge" {
-            "{}"
-        } else {
-            "{ a = 1, b = 2 }"
-        };
-        let src = format!(r#"main = {op} {left} {{ a = 3, b = 4 }} ["a", "b"]"#);
-        for keys in [
-            vec!["a"],
-            vec!["b", "a"],
-            vec!["a", "b", "b"],
-            vec!["a", "c"],
-        ] {
-            reject_program(
-                row_fixture(&src),
-                |core| {
-                    let App(_, args) = core.defs.get_mut("main").unwrap() else {
-                        panic!()
-                    };
-                    let schedule = args.len() - 2;
-                    assert!(matches!(args[schedule], List(_)));
-                    args[schedule] = List(keys.iter().map(|k| Text((*k).into())).collect());
-                },
-                "cannot establish evidence",
-            );
-        }
-    }
-}
-
-#[test]
-fn record_policy_requires_actual_patch_evidence_before_overlay() {
-    for (src, policy, label, ty) in [
-        (
-            r#"main = merge { a = 1 } { b = 2 } ["b"]"#,
-            "#row.merge",
-            "a",
-            c("Nat"),
-        ),
-        (
-            r#"main = override { a = 1 } { a = 2 } ["a"]"#,
-            "#row.override",
-            "b",
-            c("Nat"),
-        ),
-        (
-            r#"main = override { a = 1 } { a = 2 } ["a"]"#,
-            "#row.override",
-            "a",
-            c("Text"),
-        ),
+fn schema_keys_must_match_the_entire_patch_in_order() {
+    let src = r#"observe : @{s : Schema} -> Record s -> (ks : List Text) -> ?{ks === schemaKeys s} -> List Text
+observe = patch => ks => ks
+main = observe { a = 3, b = 4 } ["a", "b"]"#;
+    for keys in [
+        vec!["a"],
+        vec!["b", "a"],
+        vec!["a", "b", "b"],
+        vec!["a", "c"],
     ] {
         reject_program(
-            row_fixture(src),
-            |core| {
-                let App(f, args) = core.defs.get_mut("main").unwrap() else {
-                    panic!()
-                };
-                assert_eq!(**f, c(policy));
-                args[1] = Row(Fields::from([(label.into(), ty)]));
-            },
-            if policy == "#row.override" {
-                "cannot establish evidence"
-            } else {
-                "expected All"
-            },
-        );
-        reject_program(
-            row_fixture(src),
+            schema_case(src),
             |core| {
                 let App(_, args) = core.defs.get_mut("main").unwrap() else {
                     panic!()
                 };
-                args[4] = Record(Fields::from([("other".into(), Nat(1u8.into()))]));
+                args[2] = List(keys.into_iter().map(|k| Text(k.into())).collect());
             },
-            "record fields differ",
+            "cannot establish evidence",
         );
     }
+}
+
+#[test]
+fn removed_record_operations_are_neither_admitted_nor_reduced() {
+    // Even a well-shaped call with the old IIEEEE telescope must stay
+    // neutral in conversion and fail replay, not copy the patch binding.
+    let transfer = call(
+        "#row.transfer",
+        [
+            Row(Fields::new()),
+            Row(Fields::from([("old".into(), c("Nat"))])),
+            List(vec![Text("old".into())]),
+            List(vec![Text("new".into())]),
+            Record(Fields::new()),
+            Record(Fields::from([("old".into(), Nat(7u8.into()))])),
+        ],
+    );
+    let mut env = Checker::default();
+    env.prelude();
+    assert!(!env.host_layouts.contains_key("#row.transfer"));
+    let mut kernel = env.kernel();
+    let err = kernel.host("#row.transfer", &c("Type")).unwrap_err();
+    assert!(err.to_string().contains("unclassified primitive"));
+    assert_eq!(kernel.environment().nf(&transfer), transfer);
+    replace(
+        "main = { new = 7 }",
+        transfer,
+        "unknown or malformed primitive",
+    );
     for op in ["merge", "overlay", "override"] {
         replace(
             "main = {}",
@@ -621,6 +590,14 @@ fn record_policy_requires_actual_patch_evidence_before_overlay() {
             "unknown or malformed primitive",
         );
     }
+    replace(
+        "main = {}",
+        call(
+            "insert",
+            [Text("x".into()), Nat(1u8.into()), Record(Fields::new())],
+        ),
+        "unknown or malformed primitive",
+    );
 }
 
 #[test]
@@ -1206,43 +1183,45 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 }
 
 #[test]
-fn field_copy_uses_the_source_type_and_the_destination_label() {
+fn schema_selection_uses_the_source_type_and_the_destination_label() {
     let mut prelude = Checker::default();
     prelude.prelude();
-    let mut kernel = prelude.checked_library(&row_fixture("")).unwrap().kernel();
-    let fields = |a, b| Fields::from([("old".into(), a), ("new".into(), b)]);
-    let copy = |source: &str, target: &str| {
+    let mut kernel = prelude.kernel();
+    let select = |source: &str, target: &str| {
         call(
-            "#row.copy",
+            "#row.select",
             [
-                Row(fields(c("Nat"), c("Bool"))),
+                Row(Fields::from([
+                    ("old".into(), c("Nat")),
+                    ("new".into(), c("Bool")),
+                ])),
                 Text(source.into()),
                 Text(target.into()),
-                Record(fields(Nat(7u8.into()), c("True"))),
             ],
         )
     };
-    for (source, ty, value) in [
-        ("old", Some(c("Nat")), Some(Nat(7u8.into()))),
-        ("new", Some(c("Bool")), Some(c("True"))),
-        ("absent", None, None),
+    for (source, ty) in [
+        ("old", Some(c("Nat"))),
+        ("new", Some(c("Bool"))),
+        ("absent", None),
     ] {
-        let output = |x: Option<Term>| x.into_iter().map(|v| ("new".into(), v)).collect();
-        let term = copy(source, "new");
-        let inferred = kernel.infer(&term).unwrap();
-        assert_eq!(
-            kernel.environment().nf(&inferred),
-            call("Record", [Row(output(ty))])
-        );
-        assert_eq!(kernel.environment().nf(&term), Record(output(value)));
+        let term = select(source, "new");
+        assert_eq!(kernel.infer(&term).unwrap(), c("Schema"));
+        let fields = ty.into_iter().map(|v| ("new".into(), v)).collect();
+        assert_eq!(kernel.environment().nf(&term), Row(fields));
     }
-    for (source, target) in [("new", "new"), ("absent", "new"), ("old", "other")] {
-        reject_program(
-            row_fixture("main = { new = 7 }"),
-            |core| {
-                core.defs.insert("main".into(), copy(source, target));
-            },
-            "expected",
+    let value = Record(Fields::from([("new".into(), Nat(7u8.into()))]));
+    for (source, target, valid) in [
+        ("old", "new", true),
+        ("new", "new", false),
+        ("absent", "new", false),
+        ("old", "other", false),
+    ] {
+        let ty = call("Record", [select(source, target)]);
+        assert_eq!(
+            kernel.check(&value, &ty).is_ok(),
+            valid,
+            "{source} -> {target}"
         );
     }
 }
@@ -1251,11 +1230,14 @@ fn field_copy_uses_the_source_type_and_the_destination_label() {
 fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
     let mut env = Checker::default();
     env.prelude();
-    let env = env.checked_library(&row_fixture("")).unwrap();
     let base = Local(env.id(), "s".into());
     let unknown = Local(env.id(), "key".into());
     let singleton = |key: &str| Row(Fields::from([(key.into(), c("Nat"))]));
-    let patch = call("#row.union", [base.clone(), singleton("old")]);
+    let keys = List(vec![Text("old".into())]);
+    let patch = call(
+        "#row.write",
+        [base.clone(), singleton("old"), keys.clone(), keys],
+    );
     let select = |row, source| call("#row.select", [row, source, Text("new".into())]);
     assert_eq!(
         env.nf(&select(patch.clone(), Text("old".into()))),
@@ -1275,54 +1257,13 @@ fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
 
 #[test]
 fn schema_replay_checks_the_observation_not_the_predicate_name() {
-    let src = r#"main = insert "new" { value = 2 } { old = 1 }"#;
-    for (slot, bad, error) in [
-        (2, Text("old".into()), "cannot establish evidence"),
-        (
-            1,
-            Row(Fields::from([("other".into(), c("Nat"))])),
-            "cannot establish evidence",
-        ),
-        (
-            1,
-            Row(Fields::from([
-                ("value".into(), c("Nat")),
-                ("extra".into(), c("Nat")),
-            ])),
-            "cannot establish evidence",
-        ),
-        (
-            5,
-            Record(Fields::from([("value".into(), c("True"))])),
-            "expected Nat",
-        ),
-    ] {
-        reject_program(
-            row_fixture(src),
-            |core| {
-                let App(f, args) = core.defs.get_mut("main").unwrap() else {
-                    panic!()
-                };
-                assert_eq!(**f, c("#row.insert"));
-                args[slot] = bad;
-            },
-            error,
-        );
-    }
-    replace(
-        "main = {}",
-        call(
-            "insert",
-            [Text("x".into()), Nat(1u8.into()), Record(Fields::new())],
-        ),
-        "unknown or malformed primitive",
-    );
-
-    // Use the wrong local equation while preserving the original goal.
+    // A selection describes a schema, not a way to extract a value. Give
+    // the function that value explicitly. Projection still needs transport
+    // along the correct local equation to expose a concrete singleton.
     reject_program(
-        row_fixture(
-            r#"get : @{s : Schema} -> ?{h : HasField s "x" Nat} -> Record s -> Nat
-get = r => (narrow "x" r h).x"#,
+        schema_case(
+            r#"get : @{s : Schema} -> ?{h : HasField s "x" Nat} -> Record (select s "x" "x") -> Nat
+get = r => (transport Record h r).x"#,
         ),
         |core| {
             let mut body = core.defs.get_mut("get").unwrap();
@@ -1331,18 +1272,18 @@ get = r => (narrow "x" r h).x"#,
             }
             let Proj(record, _) = body else { panic!() };
             let App(_, args) = &**record else { panic!() };
-            **record = args[3].clone();
+            **record = args[5].clone();
         },
         "invalid projection",
     );
 
     for (domain, key) in [("s", "x"), ("t", "y")] {
         let src = format!(
-            r#"read : @{{s : Schema}} -> @{{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{h : HasField t "x" Nat}} -> Record t -> Nat
-read = r => (narrow "x" r h).x"#
+            r#"read : @{{s : Schema}} -> @{{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{h : HasField t "x" Nat}} -> Record (select t "x" "x") -> Nat
+read = r => (transport Record h r).x"#
         );
         reject_program(
-            row_fixture(&src),
+            schema_case(&src),
             |core| {
                 assert!(core.proof_terms.is_empty());
                 let mut body = core.defs.get_mut("read").unwrap();
@@ -1355,7 +1296,7 @@ read = r => (narrow "x" r h).x"#
                 let App(head, args) = &mut **record else {
                     panic!()
                 };
-                assert_eq!(**head, c("#row.narrow"));
+                assert_eq!(**head, c("transport"));
                 assert_eq!(args[4], vars[3]);
                 args[4] = vars[2].clone();
             },
