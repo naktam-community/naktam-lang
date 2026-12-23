@@ -1,0 +1,62 @@
+# Mathlib baseline: 08b3471
+
+Linux x86-64, debug profile, locked dependencies, Rust toolchain from
+`.#formal`. Use an independent compiler build, not the binary from an
+uncommitted checkout. The probes create temporary sibling modules and need
+no external Mathlib. Adding `--library` also measures the sibling project.
+
+```sh
+nix develop .#formal -c cargo build --locked --workspace
+# On the baseline, or set NAKTAM to an absolute path to a baseline binary:
+nix develop .#formal -c python3 tests/mathlib.py --baseline --library ../naktam-mathlib
+# After M1, require R02 and R03 to succeed instead:
+nix develop .#formal -c python3 tests/mathlib.py --library ../naktam-mathlib
+NAKTAM="$PWD/target/debug/naktam" bash ../naktam-mathlib/check.sh
+```
+
+## Minimal cases
+
+See [the complete sources and assertions](../tests/mathlib.py). The three
+forms of double-negation elimination for decidable propositions share a
+signature. Only the position of the matching lambda changes.
+
+| ID | Observed on baseline | Classification |
+|---|---|---|
+| R01 | Direct matching lambda passes | Control |
+| R02 | Applied match fails: residual pattern in reduced replay | Lowering defect |
+| R03 | Annotated local match fails the same way | Lowering defect |
+| R04 | `Sigma` alias to expanded type passes | Broader alias complaint unconfirmed |
+| R05 | Local inverse helper equals projection by `Refl` | Control |
+| R06 | Same after sibling import | Broader transparency complaint unconfirmed |
+| R07 | Expected `List Nat` determines hidden argument to `empty` | Control, not a test of higher-order unification |
+| R08 | `o u` does not convert to `o (x => u x)` | No function eta here |
+| R09 | Earlier label `one` is unknown in law field | Record elaboration limitation |
+| R10 | `{ obj : Type }` rejected | Small-field restriction |
+| R11 | `Refl` does not equate arbitrary proofs | No definitional proof irrelevance here |
+| R12 | Two same-tier dictionaries rejected as ambiguous | Intended resolution policy |
+| R13 | 256-field mismatch rejected; 3,050 bytes of stderr | Diagnostic stress sample, not a reproduction of a 100 KiB error |
+
+## External corpus
+
+One fresh CLI process per module in `check.sh` order, including import
+checking. All 13 passed. Wall time in seconds, with other test workloads
+running; this is a reference observation, not a performance threshold.
+
+| Module | Seconds | Module | Seconds |
+|---|---:|---|---:|
+| Logic | 0.265 | NatTheory | 0.361 |
+| GroupTheory | 1.677 | GroupHom | 2.208 |
+| RingTheory | 31.248 | Apartness | 0.459 |
+| FieldTheory | 18.528 | OrderTheory | 0.354 |
+| LatticeTheory | 1.758 | SetTheory | 0.393 |
+| CategoryTheory | 4.810 | Topology | 0.332 |
+| Examples | 58.856 | **Total** | **121.248** |
+
+Peak child RSS: 291,676 KiB. The original sources have 236 `@{` markers,
+including an estimated 60 explicit hidden applications after excluding typed
+binders and hidden lambdas. There are 30 `fst` and 32 `snd` tokens, four
+`{ proof = ... }` branches and two `.proof` projections (in `Logic` and
+`Apartness`). These counts are lexical, excluding line comments; they are
+not a claim that every use is redundant.
+
+`make test`, `make kernel-boundary` and `make formal` passed at the baseline.

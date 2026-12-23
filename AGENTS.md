@@ -14,3 +14,14 @@ Keep policy in checked Naktam libraries. Verify against symbolic input shapes;
 never query Nix, import host files or run staged IO while evaluating programs.
 Keep store registration and realization explicit. Test interchange without
 Nix-language evaluation as well as compatibility with existing projects.
+
+# Constructive mathematics research
+
+Use docs/MATHLIB.md and its baseline to guide experiments. Reproduce a
+limitation, add a regression test, and measure the result. Prefer a library
+abstraction, then checked elaboration, before considering a foundational
+change. Keep the external Mathlib checkout unchanged as a compatibility
+corpus. Never bypass reduced replay. Before proposing a change to trusted
+rules, review the frozen interface in crates/verify/TRUST.md and the rule
+inventory in crates/kernel/AUDIT.md; include a separate design and formal
+review. Preserve existing construction programs as well as proofs.
