@@ -136,20 +136,17 @@ extern "C" fn Push(a: u64, b: u64, c: u64, d: u64) -> u64 {
 extern "C" fn List(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(list(vecs(a)))
 }
-extern "C" fn Record(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    give(V::Fields(Rc::default()))
+extern "C" fn EmptyMap(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    give(V::KnownMap(Rc::default()))
 }
-extern "C" fn Insert(a: u64, b: u64, c: u64, d: u64) -> u64 {
+extern "C" fn MapInsert(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give({
-        let V::Fields(mut r) = val(a) else {
+        let V::KnownMap(mut r) = val(a) else {
             unreachable!()
         };
         Rc::make_mut(&mut r).insert(string(b).to_owned(), val(c));
-        V::Fields(r)
+        V::KnownMap(r)
     })
-}
-extern "C" fn Field(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    give(field(val(a), string(b)))
 }
 extern "C" fn Hidden(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(V::Hidden(Rc::new(val(a))))

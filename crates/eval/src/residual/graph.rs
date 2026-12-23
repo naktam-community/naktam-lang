@@ -387,7 +387,7 @@ fn persist(m: V, binary: bool) -> V {
 }
 fn publish(v: V) {
     let exports = match v {
-        Fields(r) => (*r).clone(),
+        KnownMap(r) => (*r).clone(),
         row @ Tag("#product.Wrap", _) => row_fields(&row),
         Tag("Exports", xs) => {
             let mut r = BTreeMap::new();

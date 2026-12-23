@@ -60,8 +60,6 @@ impl HostOp {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Primitive {
     Carrier,
-    Keys,
-    Write,
     Run(HostOp),
 }
 
@@ -82,10 +80,6 @@ const INTERFACE: &[(&str, Primitive)] = &[
     ("Text", Carrier),
     ("#cmp.concat", Run(HostOp::Concat)),
     ("#cmp.hasPrefix", Run(HostOp::HasPrefix)),
-    ("Schema", Carrier),
-    ("Record", Carrier),
-    ("#row.schemaKeys", Keys),
-    ("#row.write", Write),
     ("KnownMap", Carrier),
     ("#map.probe", Run(HostOp::Probe)),
     ("#map.replace", Run(HostOp::Replace)),

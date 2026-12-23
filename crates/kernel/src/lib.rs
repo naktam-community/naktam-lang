@@ -11,7 +11,7 @@ use naktam_core::{
     Diagnostic, Mode, Pattern, Span, Stores,
     compact::ListOp,
     product,
-    term::{Code, Fields, Id, Term, arrow, c, call},
+    term::{Code, Id, Term, arrow, c, call},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -602,16 +602,6 @@ impl Kernel {
         Ok(())
     }
 
-    fn small(&mut self, t: &Term) -> Checked<()> {
-        // Stuck reduction (including a chain of aliases longer than the
-        // unfolding budget) is not evidence that a type is small.
-        ensure!(
-            self.form(t)? != c("#Kind"),
-            "expected a small type, found {t}"
-        );
-        Ok(())
-    }
-
     // Never index a let by a submitted binder: that number could also
     // occur inside a global or the expected type. No proof search roles
     // or inference data are attached to replay locals.
@@ -629,7 +619,6 @@ impl Kernel {
         let expose = match t {
             Lam(..) => !matches!(want, Pi(..)),
             List(_) => !matches!(want.named(), ("List", [_])),
-            Record(_) => !matches!(want.named(), ("Record", [Row(_)])),
             _ => false,
         };
         let want = if expose {
@@ -659,16 +648,6 @@ impl Kernel {
             (List(xs), _) if let ("List", [a]) = want.named() => {
                 for x in xs {
                     self.check(x, a)?;
-                }
-                Ok(())
-            }
-            (Record(fs), _) if let ("Record", [Row(types)]) = want.named() => {
-                ensure!(
-                    fs.keys().eq(types.keys()),
-                    "record fields differ from {want}"
-                );
-                for (k, x) in fs {
-                    self.check(x, &types[k])?;
                 }
                 Ok(())
             }
@@ -765,13 +744,6 @@ impl Kernel {
                     range
                 }
             }
-            Row(fs) => {
-                for ty in fs.values() {
-                    self.small(ty)?;
-                }
-                c("Schema")
-            }
-            Record(fs) => self.record_type(fs)?,
             List(xs) => {
                 let a = self.infer(xs.first().context("untyped empty list")?)?;
                 self.check(&a, &c("Type"))?;
@@ -779,13 +751,6 @@ impl Kernel {
                     self.check(x, &a)?;
                 }
                 call("List", [a])
-            }
-            Proj(v, k) => {
-                let ty = self.infer(v)?;
-                match self.env.nf(&ty).named() {
-                    ("Record", [Row(fs)]) => fs.get(k).context("missing field")?.clone(),
-                    _ => bail!("invalid projection {t}"),
-                }
             }
             App(f, xs) => {
                 let (ty, args) = match (&**f, xs.as_slice()) {
@@ -820,16 +785,6 @@ impl Kernel {
             };
         }
         Ok(ty)
-    }
-
-    fn record_type(&mut self, fs: &Fields) -> Checked<Term> {
-        let mut types = Fields::new();
-        for (key, x) in fs {
-            let ty = self.infer(x)?;
-            ensure!(!self.env.large(&ty), "large record field `{key}`");
-            types.insert(key.clone(), ty);
-        }
-        Ok(call("Record", [Row(types)]))
     }
 
     fn primitive(&mut self, n: &str, args: &[Term]) -> Checked<Term> {

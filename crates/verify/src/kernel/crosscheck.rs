@@ -878,35 +878,40 @@ fn equality_proofs(out: &mut String, base: &Checker) {
     }
 }
 
-fn rows(out: &mut String, base: &Checker) {
-    // Interpret the four fixture values as distinct small field types. Check
-    // the installed schema operations, not just the shared label walk, against
-    // the same concrete results sent to Lean.
-    let mut kernel = base.kernel();
-    let schema = |fields: &BTreeMap<String, u32>| {
-        let types = ["Nat", "Bool", "Text", "Drv"];
-        Row(fields
-            .iter()
-            .map(|(k, &v)| (k.clone(), c(types[v as usize - 1])))
-            .collect())
+// Exercise the surface operations and actual replayed GADT reductions. Lean
+// sees the original schedules and the final cells, not an intermediate map.
+fn products(out: &mut String, base: &Checker) {
+    let inputs = ["", "a:1", "b:2", "a:3,b:4"];
+    let mut src = String::new();
+    let mut cases = vec![];
+    for (i, row) in inputs.iter().enumerate() {
+        writeln!(src, "row{i} = {{ {} }}", row.replace(':', " = ")).unwrap();
+    }
+    let mut add = |case: String, expression: String| {
+        let name = format!("result{}", cases.len());
+        writeln!(src, "{name} = {expression}").unwrap();
+        cases.push((case, name));
     };
-    let labels = |s: &str| List(s.chars().map(|k| Text(k.to_string())).collect());
-    // Include missing fields, relabeling, and right-biased replacement.
-    let row = |key: &str, value: u32| BTreeMap::from([(key.to_string(), value)]);
-    let text = |r: &BTreeMap<String, u32>| {
-        r.iter()
-            .map(|(k, v)| format!("{k}:{v}"))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let inputs = [
-        BTreeMap::new(),
-        row("a", 1),
-        row("b", 2),
-        BTreeMap::from([("a".into(), 3), ("b".into(), 4)]),
-    ];
-    for left in &inputs {
-        for right in &inputs {
+    for (i, left) in inputs.iter().enumerate() {
+        // There is no dynamic missing-field projection. Generate a closed
+        // projection only when its label is present in the source fixture.
+        let copy = |from: char, to: char| {
+            if left.contains(from) {
+                format!("{{ {to} = row{i}.{from} }}")
+            } else {
+                "{}".into()
+            }
+        };
+        for from in 'a'..='c' {
+            for to in 'a'..='c' {
+                add(format!("copy\t{left}\t{from}\t{to}"), copy(from, to));
+            }
+        }
+        for (j, right) in inputs.iter().enumerate() {
+            add(
+                format!("overlay\t{left}\t{right}"),
+                format!("overlay row{i} row{j}"),
+            );
             for (src, dst) in [
                 ("ab", "ba"),
                 ("ab", "cc"),
@@ -915,49 +920,33 @@ fn rows(out: &mut String, base: &Checker) {
                 ("b", "ab"),
                 ("", "a"),
             ] {
-                let keys = |s: &str| s.chars().map(|c| c.to_string()).collect::<Vec<_>>();
-                let result = compact::transfer(
-                    left,
-                    right,
-                    keys(src).iter().map(String::as_str),
-                    keys(dst).iter().map(String::as_str),
-                );
-                let write = call(
-                    "#row.write",
-                    [schema(left), schema(right), labels(src), labels(dst)],
-                );
-                assert_eq!(kernel.environment().nf(&write), schema(&result));
-                writeln!(
-                    out,
-                    "transfer\t{}\t{}\t{src}\t{dst}\t{}",
-                    text(left),
-                    text(right),
-                    text(&result)
-                )
-                .unwrap();
-            }
-            let keys = right.keys().map(String::as_str);
-            let result = compact::transfer(left, right, keys.clone(), keys);
-            writeln!(
-                out,
-                "overlay\t{}\t{}\t{}",
-                text(left),
-                text(right),
-                text(&result)
-            )
-            .unwrap();
-        }
-        for src in ["a", "b", "c"] {
-            for dst in ["a", "b", "c"] {
-                let result = compact::transfer(&BTreeMap::new(), left, [src], [dst]);
-                let select = call(
-                    "#row.select",
-                    [schema(left), Text(src.into()), Text(dst.into())],
-                );
-                assert_eq!(kernel.environment().nf(&select), schema(&result));
-                writeln!(out, "copy\t{}\t{src}\t{dst}\t{}", text(left), text(&result)).unwrap();
+                let mut result = format!("row{j}");
+                for (from, to) in src.chars().zip(dst.chars()) {
+                    result = format!("overlay ({result}) {}", copy(from, to));
+                }
+                add(format!("transfer\t{right}\t{left}\t{src}\t{dst}"), result);
             }
         }
+    }
+    let checked = base.checked_library(&bundled(&src).unwrap()).unwrap();
+    let env = checked.kernel().into_environment();
+    for (case, name) in cases {
+        let value = env.nf(&c(&name));
+        let ("#product.Wrap", [List(keys), _, payload]) = value.named() else {
+            panic!("{case}: {value}")
+        };
+        let mut cells = payload;
+        let mut fields = vec![];
+        for key in keys {
+            let ("#product.Cons", [label @ Text(k), _, _, Nat(n), tail]) = cells.named() else {
+                panic!("{case}: {cells}")
+            };
+            assert_eq!(label, key);
+            fields.push(format!("{k}:{n}"));
+            cells = tail;
+        }
+        assert_eq!(*cells, c("#product.Nil"));
+        writeln!(out, "{case}\t{}", fields.join(",")).unwrap();
     }
 }
 
@@ -1427,7 +1416,7 @@ fn emit_formal_cases() {
     numbers(&mut out, &base);
     terminal_tables(&mut out);
     lists(&mut out, &base);
-    rows(&mut out, &base);
+    products(&mut out, &base);
     coverage(&mut out, &base);
     std::fs::write(std::env::var_os("NAKTAM_FORMAL_CASES").unwrap(), out).unwrap();
 }

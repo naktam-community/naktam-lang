@@ -3,10 +3,7 @@
 use super::*;
 
 fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
-    reject_program(bundled(src).unwrap(), change, message);
-}
-
-fn reject_program(p: Program, change: impl FnOnce(&mut Checker), message: &str) {
+    let p = bundled(src).unwrap();
     let mut base = Checker::default();
     base.prelude();
     let mut core = base.prelude_context();
@@ -110,12 +107,15 @@ fn independent_replay_keeps_the_product_fields_in_operand_order() {
     let pair = call("independent", [c("Nat"), c("Bool"), x, y]);
     let fields = |a, b| Fields::from([("first".into(), a), ("second".into(), b)]);
     let expected = fields(c("Nat"), c("Bool"));
-    let product = build(env.product_type(expected.clone()));
+    let product = build(env.product_type(expected));
     let swapped = build(env.product_type(fields(c("Bool"), c("Nat"))));
-    let legacy = build(call("Record", [Row(expected)]));
+    let wrong_labels = build(env.product_type(Fields::from([
+        ("left".into(), c("Nat")),
+        ("right".into(), c("Bool")),
+    ])));
     kernel.check(&pair, &product).unwrap();
     assert!(kernel.check(&pair, &swapped).is_err());
-    assert!(kernel.check(&pair, &legacy).is_err());
+    assert!(kernel.check(&pair, &wrong_labels).is_err());
     assert_eq!(kernel.environment().nf(&pair), pair);
 }
 
@@ -123,15 +123,14 @@ fn independent_replay_keeps_the_product_fields_in_operand_order() {
 fn machine_replay_requires_products_at_both_levels() {
     let mut env = Checker::default();
     env.prelude();
-    let layout = |product, fields| {
-        if product {
-            env.product_type(fields)
-        } else {
-            call("Record", [Row(fields)])
+    // Mutate each nested product independently, keeping both domains
+    // well formed. Matching only the outer argument list is insufficient.
+    let layout = |valid: bool, mut fields: Fields| {
+        if !valid {
+            fields.insert("name".into(), c("Nat"));
         }
+        env.product_type(fields)
     };
-    // Identical labels and field types do not make either former schema
-    // representation interchangeable with the product in the host domain.
     for (routine, token) in [(true, true), (true, false), (false, true), (false, false)] {
         let op = layout(
             token,
@@ -163,17 +162,21 @@ fn machine_replay_requires_products_at_both_levels() {
 }
 
 #[test]
-fn exhausted_unfolding_cannot_resize_a_declared_or_inferred_field() {
+fn exhausted_unfolding_cannot_resize_a_product_field() {
     let mut src = String::from("U0 = Type\n");
     for i in 1..=110 {
         src.push_str(&format!("U{i} = U{}\n", i - 1));
     }
     src.push_str("ignore : U110 -> Nat\nignore = t => 1\nmain = 1");
-    let field = |ty| Fields::from([("u".into(), ty)]);
+    // A stuck large alias cannot be used as the type of a Cell or
+    // smuggled into an unused binding by its value constructor.
     replace(
         &src,
-        call("Record", [Row(field(c("U110")))]),
-        "expected a small type",
+        call(
+            "#product.Cell",
+            [Text("u".into()), c("U110"), c("#product.End")],
+        ),
+        "expected Type, found #Kind",
     );
     reject(
         &src,
@@ -181,10 +184,10 @@ fn exhausted_unfolding_cannot_resize_a_declared_or_inferred_field() {
             let Lam(i, name, body) = core.defs.get_mut("ignore").unwrap() else {
                 panic!()
             };
-            let value = Record(field(Local(*i, name.clone())));
+            let value = forged_row("u", "u", c("U110"), Local(*i, name.clone()));
             **body = Lam(*i + 1, "unused".into(), body.clone()).app(value);
         },
-        "large record field",
+        "expected Type, found #Kind",
     );
 }
 
@@ -597,100 +600,54 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
             let Lam(i, name, body) = core.defs.get_mut("main").unwrap() else {
                 unreachable!()
             };
-            **body = Proj(Box::new(Local(*i, name.clone())), "absent".into());
+            **body = call(
+                "#product.first",
+                [
+                    Text("absent".into()),
+                    c("Nat"),
+                    c("#product.End"),
+                    Local(*i, name.clone()),
+                ],
+            );
         },
-        "invalid projection",
+        "expected Std.Record.Cell",
     );
     replace(
         "main = 1",
-        call("drv", [Record(Fields::new())]),
+        call("drv", [c("#product.Nil")]),
         "unknown or malformed primitive",
     );
-}
-
-// Use the same private schema operations as the map and environment policies.
-fn schema_case(src: &str) -> Program {
-    use naktam_elab::resolve::{Resolver, declarations};
-    let mut names = BTreeMap::new();
-    for source in [include_str!("../rows.nk"), include_str!("../schema.nk")] {
-        names.extend(declarations(
-            &naktam_syntax::parse(source).unwrap(),
-            Some("#row"),
-        ));
-    }
-    let mut file = naktam_syntax::parse(src).unwrap();
-    Resolver::new(0, names, BTreeMap::new())
-        .items(&mut file)
-        .unwrap();
-    naktam_elab::elaborate(&file, vec![]).unwrap()
-}
-
-#[test]
-fn schema_keys_must_match_the_entire_patch_in_order() {
-    let src = r#"observe : @{s : Schema} -> Record s -> (ks : List Text) -> ?{ks === schemaKeys s} -> List Text
-observe = patch => ks => ks
-main = observe { a = 3, b = 4 } ["a", "b"]"#;
-    for keys in [
-        vec!["a"],
-        vec!["b", "a"],
-        vec!["a", "b", "b"],
-        vec!["a", "c"],
-    ] {
-        reject_program(
-            schema_case(src),
-            |core| {
-                let App(_, args) = core.defs.get_mut("main").unwrap() else {
-                    panic!()
-                };
-                args[2] = List(keys.into_iter().map(|k| Text(k.into())).collect());
-            },
-            "cannot establish evidence",
-        );
-    }
 }
 
 #[test]
 fn removed_record_operations_are_neither_admitted_nor_reduced() {
-    // Even a well-shaped call with the old IIEEEE telescope must stay
-    // neutral in conversion and fail replay, not copy the patch binding.
-    let transfer = call(
-        "#row.transfer",
-        [
-            Row(Fields::new()),
-            Row(Fields::from([("old".into(), c("Nat"))])),
-            List(vec![Text("old".into())]),
-            List(vec![Text("new".into())]),
-            Record(Fields::new()),
-            Record(Fields::from([("old".into(), Nat(7u8.into()))])),
-        ],
-    );
     let mut env = Checker::default();
     env.prelude();
-    assert!(!env.host_layouts.contains_key("#row.transfer"));
     let mut kernel = env.kernel();
-    let err = kernel.host("#row.transfer", &c("Type")).unwrap_err();
-    assert!(err.to_string().contains("unclassified primitive"));
-    assert_eq!(kernel.environment().nf(&transfer), transfer);
-    replace(
-        "main = { new = 7 }",
-        transfer,
-        "unknown or malformed primitive",
-    );
-    for op in ["merge", "overlay", "override"] {
-        replace(
-            "main = {}",
-            call(op, [Record(Fields::new()), Record(Fields::new())]),
-            "unknown or malformed primitive",
+    for (op, arity) in [
+        ("Schema", 0),
+        ("Record", 1),
+        ("#row.schemaKeys", 1),
+        ("#row.write", 4),
+        ("#row.transfer", 6),
+        ("#row.select", 3),
+        ("#row.HasField", 3),
+        ("merge", 2),
+        ("overlay", 2),
+        ("override", 2),
+        ("insert", 3),
+    ] {
+        assert!(!env.host_layouts.contains_key(op));
+        assert!(!env.globals.contains_key(op));
+        let err = kernel.host(op, &c("Type")).unwrap_err();
+        assert!(
+            err.to_string().contains("unclassified primitive"),
+            "{op}: {err}"
         );
+        let term = call(op, vec![c("#product.Nil"); arity]);
+        assert_eq!(kernel.environment().nf(&term), term);
+        assert!(kernel.infer(&term).is_err(), "{op}");
     }
-    replace(
-        "main = {}",
-        call(
-            "insert",
-            [Text("x".into()), Nat(1u8.into()), Record(Fields::new())],
-        ),
-        "unknown or malformed primitive",
-    );
 }
 
 // A well-typed singleton with an independently chosen label index. The
@@ -770,7 +727,7 @@ f = p => override p { cc = p.cc }"#;
         (0, c("#product.Empty")),
         (1, c("Nat")),
         (2, List(vec![Text("ld".into())])),
-        (5, Record(Fields::from([("cc".into(), Nat(1u8.into()))]))),
+        (5, c("#product.Nil")),
     ] {
         reject(
             replace,
@@ -1313,125 +1270,28 @@ fn substitution_reconstructs_the_goal_before_it_can_reduce() {
 }
 
 #[test]
-fn schema_selection_uses_the_source_type_and_the_destination_label() {
-    let mut prelude = Checker::default();
-    prelude.prelude();
-    let mut kernel = prelude.kernel();
-    let select = |source: &str, target: &str| {
-        call(
-            "#row.select",
-            [
-                Row(Fields::from([
-                    ("old".into(), c("Nat")),
-                    ("new".into(), c("Bool")),
-                ])),
-                Text(source.into()),
-                Text(target.into()),
-            ],
-        )
-    };
-    for (source, ty) in [
-        ("old", Some(c("Nat"))),
-        ("new", Some(c("Bool"))),
-        ("absent", None),
+fn product_projections_require_the_actual_label_type_and_tail() {
+    let mut base = Checker::default();
+    base.prelude();
+    let mut kernel = base.kernel();
+    let key = Text("x".into());
+    let end = c("#product.End");
+    let cell = call("#product.Cell", [key.clone(), c("Nat"), end.clone()]);
+    let (_, xs) = kernel.bind("xs", &cell);
+    for (label, ty, tail, valid) in [
+        (key.clone(), c("Nat"), end.clone(), true),
+        (Text("y".into()), c("Nat"), end.clone(), false),
+        (key.clone(), c("Bool"), end.clone(), false),
+        (key, c("Nat"), cell, false),
     ] {
-        let term = select(source, "new");
-        assert_eq!(kernel.infer(&term).unwrap(), c("Schema"));
-        let fields = ty.into_iter().map(|v| ("new".into(), v)).collect();
-        assert_eq!(kernel.environment().nf(&term), Row(fields));
-    }
-    let value = Record(Fields::from([("new".into(), Nat(7u8.into()))]));
-    for (source, target, valid) in [
-        ("old", "new", true),
-        ("new", "new", false),
-        ("absent", "new", false),
-        ("old", "other", false),
-    ] {
-        let ty = call("Record", [select(source, target)]);
-        assert_eq!(
-            kernel.check(&value, &ty).is_ok(),
-            valid,
-            "{source} -> {target}"
-        );
-    }
-}
-
-#[test]
-fn selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence() {
-    let mut env = Checker::default();
-    env.prelude();
-    let base = Local(env.id(), "s".into());
-    let unknown = Local(env.id(), "key".into());
-    let singleton = |key: &str| Row(Fields::from([(key.into(), c("Nat"))]));
-    let keys = List(vec![Text("old".into())]);
-    let patch = call(
-        "#row.write",
-        [base.clone(), singleton("old"), keys.clone(), keys],
-    );
-    let select = |row, source| call("#row.select", [row, source, Text("new".into())]);
-    assert_eq!(
-        env.nf(&select(patch.clone(), Text("old".into()))),
-        singleton("new")
-    );
-    let other = Text("other".into());
-    assert_eq!(
-        env.nf(&select(patch.clone(), other.clone())),
-        env.nf(&select(base, other))
-    );
-    let stuck = env.nf(&select(patch, unknown.clone()));
-    assert_eq!(stuck.named().0, "#row.write");
-    assert!(stuck.any(&|t| t == &unknown));
-    let keys = call("#row.schemaKeys", [stuck]);
-    assert_eq!(env.nf(&keys), keys);
-}
-
-#[test]
-fn schema_replay_checks_the_observation_not_the_predicate_name() {
-    // A selection describes a schema, not a way to extract a value. Give
-    // the function that value explicitly. Projection still needs transport
-    // along the correct local equation to expose a concrete singleton.
-    reject_program(
-        schema_case(
-            r#"get : @{s : Schema} -> ?{h : HasField s "x" Nat} -> Record (select s "x" "x") -> Nat
-get = r => (transport Record h r).x"#,
-        ),
-        |core| {
-            let mut body = core.defs.get_mut("get").unwrap();
-            while let Lam(_, _, rest) = body {
-                body = rest;
-            }
-            let Proj(record, _) = body else { panic!() };
-            let App(_, args) = &**record else { panic!() };
-            **record = args[5].clone();
-        },
-        "invalid projection",
-    );
-
-    for (domain, key) in [("s", "x"), ("t", "y")] {
-        let src = format!(
-            r#"read : @{{s : Schema}} -> @{{t : Schema}} -> ?{{HasField {domain} "{key}" Nat}} -> ?{{h : HasField t "x" Nat}} -> Record (select t "x" "x") -> Nat
-read = r => (transport Record h r).x"#
-        );
-        reject_program(
-            schema_case(&src),
-            |core| {
-                assert!(core.proof_terms.is_empty());
-                let mut body = core.defs.get_mut("read").unwrap();
-                let mut vars = vec![];
-                while let Lam(id, name, rest) = body {
-                    vars.push(Local(*id, name.clone()));
-                    body = rest;
-                }
-                let Proj(record, _) = body else { panic!() };
-                let App(head, args) = &mut **record else {
-                    panic!()
-                };
-                assert_eq!(**head, c("transport"));
-                assert_eq!(args[4], vars[3]);
-                args[4] = vars[2].clone();
-            },
-            "expected #row.write",
-        );
+        for (name, result) in [("#product.first", &ty), ("#product.rest", &tail)] {
+            let projection = call(name, [label.clone(), ty.clone(), tail.clone(), xs.clone()]);
+            assert_eq!(
+                kernel.check(&projection, result).is_ok(),
+                valid,
+                "{projection}"
+            );
+        }
     }
 }
 
@@ -1517,12 +1377,12 @@ fn node_checks_the_environment_product_and_its_actual_keys() {
                 "expected",
             );
         }
-        // Keep the label index and its proof intact. Neither a legacy record
+        // Keep the label index and its proof intact. Neither a bare payload
         // nor a forged Wrap with a different cell key or type can pass.
         for bad in [
             forged_row("OK", "out", c("Text"), Text("ok".into())),
             forged_row("OK", "OK", c("Nat"), Nat(1u8.into())),
-            Record(Fields::from([("OK".into(), Text("ok".into()))])),
+            c("#product.Nil"),
         ] {
             reject(
                 src,
@@ -1649,7 +1509,7 @@ fn assert_product_history(body: &Term, constructor: &str) {
     assert!(body.references_global("#product.Wrap"));
     assert!(body.references_global(constructor));
     assert!(!body.references_global("Record"));
-    assert!(!body.any(&|t| matches!(t, Case(..) | Record(..) | Row(..) | Proj(..))));
+    assert!(!body.any(&|t| matches!(t, Case(..))));
 }
 
 #[test]
@@ -1930,7 +1790,7 @@ second = [True]";
     let checked = base.checked_library(&bundled(src).unwrap()).unwrap();
     let body = &checked.defs["Pick"];
     assert!(body.references_global("#familyTable.Tree"));
-    assert!(!body.any(&|x| matches!(x, Record(_) | Proj(..) | Case(..))));
+    assert!(!body.any(&|x| matches!(x, Case(..))));
     for (name, ty) in [("first", "Nat"), ("second", "Bool")] {
         assert_eq!(checked.nf(&checked.globals[name].ty), c("List").app(c(ty)));
     }
@@ -2103,7 +1963,9 @@ fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
     assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
     let env = base.kernel().recheck_library(&core.submission(&p)).unwrap();
     assert!(!env.globals.keys().any(|k| k.starts_with("#input:")));
-    assert!(!core.defs["main"].any(&|t| matches!(t, Row(_) | Record(_) | Proj(..))));
+    assert!(
+        matches!(&core.defs["main"], Lam(i, _, body) if matches!(body.as_ref(), Local(j, _) if i == j))
+    );
     let ("main", [arg]) = core.entry.as_ref().unwrap().named() else {
         panic!()
     };
@@ -2134,7 +1996,7 @@ fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
     *product_field(&mut swapped, "src") = c("#input:2");
     let mut absent = arg.clone();
     *product_field(&mut absent, "tool") = c("#input:3");
-    for wrong in [swapped, absent, c("#inputs"), Record(Fields::new())] {
+    for wrong in [swapped, absent, c("#inputs"), c("#product.Nil")] {
         core.entry = Some(call("main", [wrong]));
         let d = base.kernel().recheck(&core.submission(&p)).unwrap_err();
         assert!(d.message.contains("invalid mixed input argument"), "{d:?}");

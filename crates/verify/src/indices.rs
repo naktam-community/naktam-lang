@@ -58,7 +58,7 @@ impl Indices {
                     && xs.len() == ys.len()
                     && (env.families.contains_key(f)
                         || env.constructors.contains_key(f)
-                        || matches!(f, "Record" | "KnownMap")) =>
+                        || f == "KnownMap") =>
             {
                 xs.iter().zip(ys).all(|(x, y)| self.invert(env, x, y))
             }

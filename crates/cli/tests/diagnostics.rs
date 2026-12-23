@@ -55,8 +55,7 @@ fn old_schema_names_are_not_prelude_bindings_or_reserved_words() {
         let program = verify(naktam_db::compile(src, vec![]).unwrap()).unwrap();
         assert_eq!(naktam_eval::evaluate(&program).unwrap(), "42");
     }
-    // A user-defined family and its eliminators must not resolve to the
-    // host carriers, even in the root module.
+    // Former carrier names are ordinary declarations, including their eliminators.
     let src = r#"Schema ::= { Empty : Schema; }
 Record : Schema -> Type
 Record ::= s => { Mk : Nat -> Record s; }

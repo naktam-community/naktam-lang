@@ -226,27 +226,6 @@ trait Reduce: Normalize {
                     return value;
                 }
             }
-            Proj(v, k) => {
-                // Project known records before normalizing unrelated fields. In
-                // particular, a module can contain many large recipe plans.
-                let record = match &**v {
-                    Const(n) => self.defs.get(n),
-                    Local(i, _) => self.let_values.get(i),
-                    other => Some(other),
-                };
-                if let Some(Record(fields)) = record
-                    && let Some(field) = fields.get(k)
-                {
-                    return next(field);
-                }
-                let r = next(v);
-                if let Record(fs) = &r
-                    && let Some(x) = fs.get(k)
-                {
-                    return x.clone();
-                }
-                return Proj(Box::new(r), k.clone());
-            }
             App(f, args) => {
                 // A nullary branch is not a lambda. Select on the scrutinee
                 // before reducing the handlers, or a nested countdown forces
@@ -381,10 +360,6 @@ trait Reduce: Normalize {
             (List(xs), List(ys)) if xs.len() == ys.len() => {
                 xs.iter().zip(ys).all(|(x, y)| same(x, y))
             }
-            (Row(xs), Row(ys)) | (Record(xs), Record(ys)) if xs.len() == ys.len() => xs
-                .iter()
-                .all(|(k, v)| ys.get(k).is_some_and(|y| same(v, y))),
-            (Proj(x, k), Proj(y, l)) => k == l && same(x, y),
             _ => false,
         }
     }

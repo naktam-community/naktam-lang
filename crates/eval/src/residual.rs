@@ -252,77 +252,27 @@ impl<'p> Compiler<'_, 'p> {
                 }
                 call!(List, v)
             }
-            T::Record(fs) => {
-                let mut v = call!(Record);
-                for (k, x) in fs {
-                    v = call!(
-                        Insert,
-                        v,
-                        literal(k),
-                        call!(Delay, current(), self.function(x)?)
-                    );
-                }
-                v
-            }
-            T::Proj(x, k) => call!(Field, self.term(x)?, literal(k)),
-            T::Pi(..) | T::Row(_) => call!(Unit),
+            T::Pi(..) => call!(Unit),
         })
     }
     fn environment(&mut self, env: &Locals<'p>, term: &'p T) -> Result<Expr> {
-        // Project only the requested fields of a captured input record. A
-        // closure over p.tool must not require the rest of a project lock.
-        // None means that the record is used as a whole at least once.
-        type Uses = BTreeMap<Id, Option<BTreeSet<String>>>;
-        fn visit(t: &T, uses: &mut Uses) {
+        // Capture only executable local uses. Types and annotations are erased.
+        fn visit(t: &T, uses: &mut BTreeSet<Id>) {
             match t {
                 T::Local(id, _) => {
-                    uses.insert(*id, None);
+                    uses.insert(*id);
                 }
-                T::Proj(x, k) => match x.as_ref() {
-                    T::Local(id, _) => {
-                        if let Some(keys) = uses.entry(*id).or_insert_with(|| Some(BTreeSet::new()))
-                        {
-                            keys.insert(k.clone());
-                        }
-                    }
-                    other => visit(other, uses),
-                },
-                T::App(f, xs) => {
-                    visit(f, uses);
-                    for x in xs {
-                        visit(x, uses);
-                    }
-                }
-                T::List(xs) => {
-                    for x in xs {
-                        visit(x, uses);
-                    }
-                }
-                T::Record(xs) => {
-                    for x in xs.values() {
-                        visit(x, uses);
-                    }
-                }
-                T::Lam(_, _, b) | T::Ann(b, _) => visit(b, uses),
-                _ => (),
+                T::Lam(_, _, body) | T::Ann(body, _) => visit(body, uses),
+                T::Pi(..) => (),
+                _ => t.children(|x| visit(x, uses)),
             }
         }
-        let mut uses = Uses::default();
+        let mut uses = BTreeSet::new();
         visit(term, &mut uses);
         let mut s = call!(Environment);
-        for (id, keys) in uses {
+        for id in uses {
             let Some(v) = env.get(&id) else { continue };
-            let code = match (v.as_ref(), keys) {
-                (Rec(fs), Some(keys)) => {
-                    let fields = fs
-                        .iter()
-                        .filter(|(k, _)| keys.contains(*k))
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-                    self.value(&Rec(Rc::new(fields)))?
-                }
-                _ => self.value(v)?,
-            };
+            let code = self.value(v)?;
             s = call!(Extend, s, Word(id.into()), code);
         }
         Ok(s)
@@ -383,10 +333,10 @@ impl<'p> Compiler<'_, 'p> {
                 call!(Concat, s)
             }
             Seq(xs) => call!(List, self.values(xs.iter())?),
-            Rec(fs) => {
-                let mut r = call!(Record);
+            KnownMap(fs) => {
+                let mut r = call!(EmptyMap);
                 for (k, x) in fs.iter() {
-                    r = call!(Insert, r, literal(k), self.value(x)?);
+                    r = call!(MapInsert, r, literal(k), self.value(x)?);
                 }
                 r
             }

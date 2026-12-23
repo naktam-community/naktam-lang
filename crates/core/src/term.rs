@@ -8,7 +8,7 @@ use std::{
 };
 
 pub type Id = u32;
-pub type Fields<P = Draft> = BTreeMap<String, Term<P>>;
+pub type Fields = BTreeMap<String, Term>;
 
 /// The final phase has no inhabitants for any elaboration-only payload.
 /// Keep one definition of the recursive spine, binders and traversals.
@@ -65,9 +65,6 @@ pub enum Term<P: Phase = Draft> {
     Nat(BigUint),
     Text(String),
     List(Vec<Self>),
-    Row(Fields<P>),
-    Record(Fields<P>),
-    Proj(Box<Self>, String),
 }
 use Term::*;
 
@@ -141,11 +138,6 @@ impl Term {
                 .map(|x| x.export(used))
                 .collect::<Result<_, _>>()
         };
-        let fields = |fs: Fields, used: &mut BTreeSet<Id>| {
-            fs.into_iter()
-                .map(|(k, v)| Ok((k, v.export(used)?)))
-                .collect::<Result<_, &'static str>>()
-        };
         Ok(match self {
             Meta(_) | Certificate(_) | Case(..) => return Err("residual elaboration term"),
             Const(n) => Const(n),
@@ -188,9 +180,6 @@ impl Term {
             Nat(n) => Nat(n),
             Text(t) => Text(t),
             List(xs) => List(terms(xs, used)?),
-            Row(fs) => Row(fields(fs, used)?),
-            Record(fs) => Record(fields(fs, used)?),
-            Proj(x, k) => Proj(Box::new(x.export(used)?), k),
         })
     }
     /// A product binds only in its range, not in its domain.
@@ -224,9 +213,6 @@ impl Term {
             }
             Case(_, arms) => Case((), arms.iter().map(|(p, b)| (p.clone(), f(b))).collect()),
             List(xs) => List(xs.iter().map(f).collect()),
-            Record(fs) => Record(fs.iter().map(|(k, v)| (k.clone(), f(v))).collect()),
-            Row(fs) => Row(fs.iter().map(|(k, v)| (k.clone(), f(v))).collect()),
-            Proj(r, k) => Proj(Box::new(f(r)), k.clone()),
             x => x.clone(),
         }
     }
@@ -277,14 +263,13 @@ impl<P: Phase> Term<P> {
                 f(a);
                 f(b)
             }
-            Lam(_, _, b) | Proj(b, _) => f(b),
+            Lam(_, _, b) => f(b),
             App(g, xs) => {
                 f(g);
                 xs.iter().for_each(f)
             }
             Case(_, arms) => arms.iter().for_each(|(_, b)| f(b)),
             List(xs) => xs.iter().for_each(f),
-            Record(fs) | Row(fs) => fs.values().for_each(f),
             _ => (),
         }
     }
@@ -485,9 +470,6 @@ impl<P: Phase> fmt::Display for Term<P> {
                         return write!(f, "{{ {} }}", fields.join(", "));
                     }
                 }
-                if let ("Record", [row @ Row(_)]) = self.named() {
-                    return write!(f, "{row}");
-                }
                 // Surface pair operations infer the domain and family.
                 let xs = match (&**g, xs.as_slice()) {
                     (Const(n), [_, _, args @ ..])
@@ -517,18 +499,6 @@ impl<P: Phase> fmt::Display for Term<P> {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Row(fs) | Record(fs) => {
-                let sep = if matches!(self, Row(_)) { ":" } else { "=" };
-                write!(
-                    f,
-                    "{{ {} }}",
-                    fs.iter()
-                        .map(|(k, v)| format!("{k} {sep} {v}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-            Proj(r, k) => write!(f, "{r}.{k}"),
             Case(..) => write!(f, "<match>"),
         }
     }
@@ -576,7 +546,7 @@ mod canonical_tests {
     }
 
     #[test]
-    fn exported_usage_respects_scopes_and_extension_fields() {
+    fn exported_usage_respects_scopes_and_product_fields() {
         let lam = |b| Lam(1, "x".into(), Box::new(b));
         let pi = |a, b| Pi(Mode::Explicit, 1, "x".into(), Box::new(a), Box::new(b));
         let x = Local(1, "x".into());
@@ -586,11 +556,20 @@ mod canonical_tests {
             pi(x.clone(), c("Nat")),
             List(vec![x.clone(), lam(c("Nat"))]),
             List(vec![lam(x.clone()), lam(c("Nat"))]),
-            Proj(
-                Box::new(Record(Fields::from([("k".into(), x.clone())]))),
-                "k".into(),
+            call(
+                "#product.Cons",
+                [
+                    Text("k".into()),
+                    c("Nat"),
+                    c("#product.End"),
+                    x.clone(),
+                    c("#product.Nil"),
+                ],
             ),
-            c("Nat").annotated(Row(Fields::from([("k".into(), x)]))),
+            c("Nat").annotated(call(
+                "#product.Cell",
+                [Text("k".into()), x, c("#product.End")],
+            )),
         ] {
             let unused = !body.free(1);
             let Lam(binder, ..) = lam(body).into_code().unwrap() else {

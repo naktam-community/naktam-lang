@@ -233,13 +233,6 @@ fn signature(ty: &Term, scope: &mut Vec<Id>) -> String {
                 .collect::<Vec<_>>();
             format!("[{}]", items.join(","))
         }
-        Row(fields) => {
-            let items = fields
-                .iter()
-                .map(|(k, v)| format!("{k:?}:{}", signature(v, scope)))
-                .collect::<Vec<_>>();
-            format!("{{{}}}", items.join(","))
-        }
         _ => panic!("unreviewed assumed type syntax: {ty:?}"),
     }
 }

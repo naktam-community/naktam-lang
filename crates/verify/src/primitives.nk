@@ -3,8 +3,6 @@ Text : Type
 Drv : Type
 Store : Type
 output : Drv -> Text -> Store
-Schema : Type
-Record : Schema -> Type
 KnownMap : Type -> List Text -> Type
 NativeImage : Type
 imageChunks : NativeImage -> List Text

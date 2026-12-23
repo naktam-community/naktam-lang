@@ -6,14 +6,10 @@
 #nix.publishImage Run(PublishImage) (E Text (E NativeImage (E (List Text) (Build Drv))))
 #nix.render Run(Render) (E Store Text)
 #nix.workspace Run(Workspace) (E Text (E Text (E (List Text) (E Text (E Text (E (E (E Text (E (List Text) (E (List Text) (E (List Nat) (Build (List Nat)))))) (Build (List Nat))) (Build Drv)))))))
-#row.schemaKeys Keys (E Schema (List Text))
-#row.write Write (E Schema (E Schema (E (List Text) (E (List Text) Schema))))
 Build Carrier (E Type Type)
 Drv Carrier Type
 KnownMap Carrier (E Type (E (List Text) Type))
 NativeImage Carrier Type
-Record Carrier (E Schema Type)
-Schema Carrier Type
 Store Carrier Type
 Text Carrier Type
 bind Run(Bind) (I Type (I Type (E (Build $1) (E (E $2 (Build $2)) (Build $2)))))

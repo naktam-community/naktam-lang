@@ -134,11 +134,6 @@ impl Checker {
             (List(xs), List(ys)) if xs.len() == ys.len() => {
                 xs.iter().zip(ys).all(|(x, y)| self.unify(x, y))
             }
-            (Row(xs), Row(ys)) | (Record(xs), Record(ys)) if xs.len() == ys.len() => xs
-                .iter()
-                .all(|(k, v)| ys.get(k).is_some_and(|y| self.unify(v, y))),
-            // Equal projections do not imply equal record types or values.
-            (Proj(x, k), Proj(y, l)) => k == l && self.compatible(x, y),
             (Nat(n), t) | (t, Nat(n)) => match self.offset(t) {
                 Some((x, k)) if n >= k => self.unify(x, &Nat(n - k)),
                 _ => false,

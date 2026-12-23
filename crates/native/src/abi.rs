@@ -3,7 +3,7 @@
 macro_rules! helpers {
     ($define:ident) => { $define!(
         Unit, Number, Text, Apply, Lambda, Delay, Global, Lookup,
-        Environment, Extend, Vector, Push, List, Record, Insert, Field,
+        Environment, Extend, Vector, Push, List, EmptyMap, MapInsert,
         Hidden, Constructor, Layout, Branch, Eliminate, Transport,
         Host, Arithmetic, Comparison, Capture, Render, Concat,
         Pure, Failed, Read, Bind, Both, Local, Effect, Series

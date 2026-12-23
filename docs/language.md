@@ -917,8 +917,12 @@ sorted or balanced literal. Without a layout or an expected row type,
 #### Migrating from schema records
 
 `Schema`, `Record`, `HasField`, `Missing` and `extend` are no longer prelude
-names. For a fixed layout, use an ordinary record type. For an abstract
-record, replace `HasField` with `R.Has` on the whole row or `R.Path` on its
+names. You can use these names in your own declarations. The old record
+representation has been removed; literals, field selection and record
+patterns all use the same GADT products.
+
+For a fixed layout, use an ordinary record type. For an abstract record,
+replace `HasField` with `R.Has` on the whole row or `R.Path` on its
 payload. To add a field at an abstract key, use `R.Fresh` on the label list
 and describe the new first cell in the result type:
 

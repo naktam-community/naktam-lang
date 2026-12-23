@@ -2,7 +2,7 @@
 //! normalizer may spend reduction fuel, open binders or compare endpoints.
 //! This module sees declaration state, not the elaborator or kernel checker.
 use super::*;
-use naktam_core::{compact, term::Fields};
+use naktam_core::compact;
 use std::borrow::Cow;
 
 pub(super) enum Action<'a> {
@@ -95,8 +95,6 @@ impl State {
                     boolean(value.starts_with(prefix))
                 }
                 (Run(HostOp::Concat), [parts]) => Text(plain_strings(parts)?.concat()),
-                (Keys, [Row(fs)]) => List(fs.keys().cloned().map(Text).collect()),
-                (Write, [base, patch, src, dst]) => write(base, patch, src, dst)?,
                 _ => return None,
             });
         }
@@ -164,33 +162,4 @@ fn plain_strings(t: &Term) -> Option<Vec<&str>> {
             _ => None,
         })
         .collect()
-}
-
-fn write(base: &Term, patch: &Term, src: &Term, dst: &Term) -> Option<Term> {
-    let Row(fs) = base else { return None };
-    let (sources, targets) = (plain_strings(src)?, plain_strings(dst)?);
-    if let Row(fields) = patch {
-        return Some(Row(compact::transfer(fs, fields, sources, targets)));
-    }
-    // For a single read, skip known writes to unrelated labels. Unknown
-    // labels or schemas never justify absence. Stop at the latest binding.
-    let ([source], [target]) = (sources.as_slice(), targets.as_slice()) else {
-        return None;
-    };
-    let mut row = patch;
-    while let ("#row.write", [rest, Row(fields), from, to]) = row.named()
-        && let (Some(from), Some(to)) = (plain_strings(from), plain_strings(to))
-    {
-        let written = compact::transfer(&Fields::new(), fields, from, to);
-        if written.contains_key(*source) {
-            return Some(Row(compact::transfer(fs, &written, [*source], [*target])));
-        }
-        row = rest;
-    }
-    (row != patch).then(|| {
-        call(
-            "#row.write",
-            [base.clone(), row.clone(), src.clone(), dst.clone()],
-        )
-    })
 }

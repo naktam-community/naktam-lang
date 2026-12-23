@@ -50,10 +50,10 @@ execution-time recognizer does not necessarily reduce logical trust. See the
   partial, open and blocked calls. Lean compares the dispatcher and actual
   list equality executions with `Lists.scan` and `Lists.guarded`.
 - XXV: four row assumptions became checked row operations
-  and [schema functions](../crates/verify/src/schema.nk). Two transfer assumptions
+  and schema functions (since removed). Two transfer assumptions
   took their place: **21 → 19 signatures, 11 → 10 executable bindings**.
   Replay checked overlay schedules against actual patch keys. Symbolic reads
-  through known writes remain trusted. `Rows.Fits.transfer` covers arbitrary
+  through known writes were trusted at that point. `Rows.Fits.transfer` covers arbitrary
   paired labels and `Rows.transfer_overlay` covers complete identity schedules.
 - XXVI: [checked map reads](../crates/verify/src/map-reads.nk) now apply `probe`
   themselves. Elaboration specializes the manifest binder before replay.
@@ -93,17 +93,15 @@ execution-time recognizer does not necessarily reduce logical trust. See the
 
 Source records now use [checked products](../crates/verify/src/product.nk).
 After the host extensions recorded in [the build milestones](MILESTONE.md),
-removing `#row.transfer` takes the interface from **32 to 31 assumptions**,
+removing `#row.transfer` took the interface from **32 to 31 assumptions**,
 **22 to 21 executable bindings** and **five to four host reductions**. It
-removes a rule, not just a frontend call. No new assumption, recognizer,
-logical rule or compact shortcut replaces it. Private schema writes and
-known-map replacement remain. See the [trust inventory](../crates/verify/TRUST.md#schema-evidence)
-for the remaining rules and Rust/Lean coverage.
+removed a rule, not just a frontend call. No new assumption, recognizer,
+logical rule or compact shortcut replaced it.
 
 The [machine signature](../crates/verify/src/product-host.nk) now accepts GADT
 routines and tokens directly. Only the second domain of `linuxX86_64`
 changed. The intermediate `compile`, `map`, `routine` and `token` adapters
-were deleted. Counts remain **31 assumptions, 21 executable bindings and
+were deleted. Counts at this step were **31 assumptions, 21 executable bindings and
 four host reductions**. No logical rule, kernel recognizer or compact
 shortcut changed. [Replay tests](../crates/verify/src/kernel/tests.rs)
 check both nested types; the Lean host-mask comparison is unchanged.
@@ -135,8 +133,16 @@ instead of rewriting `main` around a primitive record. The [same builder](../cra
 assembles literals and symbolic inputs. Replay checks the complete argument,
 including slot identity, against the manifest. The [surface check](../crates/verify/tests/kernel_api.rs)
 now covers this shared builder. No assumptions, reduction rules or compact
-shortcuts changed. The remaining work is to retire the private schema
-library, carriers and rules.
+shortcuts changed in this step.
+
+**Primitive records removed.** The private schema library and its four
+remaining assumptions (`Schema`, `Record`, `#row.schemaKeys`, `#row.write`)
+are gone. No `Row`, `Record` or `Proj` variant remains in the core. The
+[registry](../crates/kernel/src/interface.rs) now has **27 assumptions,
+21 executable bindings and two host reductions**. Only plain text prefix
+and concatenation reduce at the host boundary. The four integer and two
+list shortcuts are unchanged. See the [trust inventory](../crates/verify/TRUST.md#removal-of-primitive-records)
+and [rule audit](../crates/kernel/AUDIT.md#removal-of-primitive-records).
 
 ## Verification history
 

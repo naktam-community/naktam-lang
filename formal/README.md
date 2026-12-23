@@ -167,9 +167,11 @@ proofs (explicit terms in Rust, expanded evidence in Lean), symbolic pattern
 selection including overlapping and unmatched operands, arithmetic including
 multi-word integers, row lookups and flat `Nat` coverage. The paired-label fixtures
 include swapped labels, collisions, absent keys and unequal schedule lengths.
-Rust checks the same results through `#row.write` and one-field `#row.select`
-using distinct field types. These are schema operations; there is no longer
-a primitive for transferring record values. For open arithmetic
+Rust elaborates the schedules as Naktam projections and overlays, replays the
+resulting definitions and reads the normalized `Wrap`/`Cons` cells. Absent
+source labels contribute empty patches; they do not authorize an invalid
+projection. Lean computes the reference results independently by lookup.
+No primitive record transfer or schema operation is involved. For open arithmetic
 it compares one replay step before further normalization, including stuck
 applications, with `NatSucc x` and `x + 1` encoded alike. For a binary tree with
 an intervening `Nat` payload, Lean reconstructs both private family signatures

@@ -12,7 +12,7 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | Source and decision | Required invariant | Regression / outstanding trust |
 | --- | --- | --- |
 | [Verifier](../verify/src/lib.rs) `prelude`, `run`; [kernel](src/lib.rs) `new` | Seed `Prop : Type`, `Type : #Kind` and previously admitted declarations. Copy types and computational state, never the final elaborator, its locals, solutions, entry, signatures or reduction caches. | [Snapshot test](src/tests.rs), `no_forward_definitions_or_elaborator_solutions`. Seed assembly and freshness are trusted. The low-level crate accepts caller-selected seeds; it cannot manufacture `Verified`. |
-| `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 31 names, validate twenty-one execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
+| `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 27 names, validate twenty-one execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
 | `recheck_sealed`, [sealing and indexing](../verify/src/lib.rs) | Replay the bodies transparently first. Require signatures, reject data, and form the exact signatures again with earlier batch bodies hidden. Export only propositions' proofs or predicates ending in `Prop`, atomically. | `sealed_signatures_cannot_be_detached_from_their_replayed_proofs` in the [audit tests](../verify/src/audit.rs). Lean [Batch](../../formal/Naktam/Batch.lean) covers ordered logical declarations, not Rust name resolution or publication. Templates are elaboration inputs only. |
 | [Arithmetic bootstrap](../verify/src/arithmetic.rs), [list bootstrap](../verify/src/contracts.rs) | Laws must be sealed before private renaming; `Law::read` admits only closed single-variable Nat equations with fixed atoms. Their witnesses must type-check again. Computational contracts instead require definitional equality with the optimization disabled. | `dependent_laws_do_not_authorize_reflexivity_in_replay`; contract tests cover corrupt equations and circular rewrites. Equation selection, arity and enabling order remain trusted. |
 | `declarations`, `highest`, `reserve`, [term walk](../core/src/term.rs) | No duplicate keys, orphan stores, missing or repeated declarations, reserved names, free/zero locals, repeated live IDs, metas or malformed spines. Reserve above every submitted ID. Scope is not a typing judgment: residual cases and evidence slots also fail typing or export. | `replay_checks_scope_before_opening_binders`, `replay_rejects_duplicate_inputs_and_orphan_entries`. Canonical encoding is tested against Lean, not proved to implement the Rust walk. |
@@ -23,13 +23,12 @@ applies only to the explicitly modeled fragment. Regression names are in the
 
 | Decision | Required invariant | Regression / model |
 | --- | --- | --- |
-| `form`, `classifier`, `small`, `infer(Pi)` | Form only at `Prop`, `Type` or internal `#Kind`. The classifier is not first class. Evidence domains are propositions. Large domains raise non-propositional products. Products bind only in their ranges. | `exhausted_unfolding_cannot_resize_a_declared_or_inferred_field`, `a_forged_role_or_certificate_cannot_erase_a_data_argument`; Lean `small_product`, `type_not_small`. |
+| `form`, `classifier`, `infer(Pi)` | Form only at `Prop`, `Type` or internal `#Kind`. The classifier is not first class. Evidence domains are propositions. Large domains raise non-propositional products. Products bind only in their ranges. | `exhausted_unfolding_cannot_resize_a_product_field`, `a_forged_role_or_certificate_cannot_erase_a_data_argument`; Lean `small_product`, `type_not_small`. |
 | `bind`, `infer(Local/Const/Ann)`, `check(Lam)` | Resolve only active locals or admitted globals. Check annotations before discarding them. Open function body and range at one fresh variable and restore scope on failure. | `local_definitions_cannot_rewrite_the_expected_types_binders`, `replay_locals_and_let_values_are_scoped_even_on_failure`; Lean `check_sound` on closed logical terms. |
 | `infer(App)`, `application`, `let_body` | Check each argument before dependent substitution. An immediate lambda checks even a discarded argument; its fresh definition is scoped. Only computed literal text lists are memoized as manifests. | `checks_inserted_arguments_before_computing_the_result`, `shared_manifest_tails_are_checked_before_use`; Lean `HasType.sub`. Rust let-bound conversion is stronger than ordinary lambda typing. |
 | `primitive(=)`, `check(#proof)` | Check endpoints at one classifier; require conversion, not an erased slot or proposition search. | `equality_replay_never_reorients_or_reorders_submitted_proofs`. The Rust internal `#Kind` carrier is outside Lean's equality fragment. |
 | `primitive(#subst)`, `substitution` | Check both endpoints, result sort, motive, directed witness and payload. Computational transport permits a small carrier or `Type`; proof transport accepts a well-formed carrier. No special typing rule for derived equality helpers. | `transport_checks_the_witness_and_payload_even_when_the_result_is_constant`, `large_carrier_substitutions_follow_the_supplied_direction`. Lean checks dependent transport; it does not prove Rust erasure. |
 | `infer(Nat/Text/List)`, `check(List)` | Literal carriers come from the fixed prefix. Empty lists need a contextual element type. Inferred lists require an element type at `Type`; check all elements. | `specializes_hidden_products_and_literal_domains_before_checking_arguments`, `literal_bridge_rejects_an_incompatible_checked_family`. Rust literal typing is trusted. |
-| `infer(Row/Record/Proj)`, `record_type`, `check(Record)` | Small field sorts, exact keys under checking, conservative size test for inferred fields, projection only from concrete row types. Abstract projection requires ordinary transport. | `schema_selection_uses_the_source_type_and_the_destination_label`, `schema_replay_checks_the_observation_not_the_predicate_name`. Lean `Rows.Fits.project` and `no_resize` concern finite rows. |
 
 ## Data and conversion
 
@@ -37,16 +36,35 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | --- | --- | --- |
 | [Data](src/data.rs) `declare`, `data`, `instance` | Form family and constructors, fix arity, explicit indices, uniform parameters and exact repeats. Recursive occurrences are strictly positive direct fields only. Rebuild hidden/plain/child slots. | `kernel_rejects_negative_and_nonuniform_constructor_types`, `recursor_metadata_must_match_constructor_fields`. No general Lean positivity theorem for these Rust declarations. |
 | `interface`, `take`, `consume`, [elimination](src/eliminate.rs) | Reconstruct the handler domains, child indices, motives and results of recursors, induction, folds, private family and family-table eliminators. Check large-field eligibility and the actual fold adapter. Compare proposals before normalizing them. | `generated_eliminators_must_realize_the_constructor_rules`, `indexed_handlers_must_use_the_actual_constructor_and_checked_index`, `type_elimination_rechecks_eligibility_and_fixed_result`. Lean `Data` covers specified layouts, not all dependent families. |
-| [Conversion](src/normalize.rs) `subst`, `reduce`, `logical_step`, `same_nf` | Capture avoidance, beta, local substitution, checked delta, annotation erasure, concrete projection, selected branch computation and reflexive transport. Preserve extra arguments. Compare modes, spines, fields and binders structurally. Fuel exhaustion cannot identify distinct residuals. Inert heads need no unfolding step; their children retain the shared budget. Consecutive beta steps reuse reduced arguments and charge each substitution. No elaborator hooks in `Environment`. | `replay_does_not_capture_an_endpoint_when_unfolding_a_global`, `substitution_reconstructs_the_goal_before_it_can_reduce`, `fused_beta_keeps_extra_arguments_and_does_not_capture`. Lean `Red.confluent` and `Converts.after_steps` require modeled reductions; no Rust termination claim. |
+| [Conversion](src/normalize.rs) `subst`, `reduce`, `logical_step`, `same_nf` | Capture avoidance, beta, local substitution, checked delta, annotation erasure, selected branch computation and reflexive transport. Preserve extra arguments. Compare modes, spines and binders structurally. Fuel exhaustion cannot identify distinct residuals. Inert heads need no unfolding step; their children retain the shared budget. Consecutive beta steps reuse reduced arguments and charge each substitution. No elaborator hooks in `Environment`. | `replay_does_not_capture_an_endpoint_when_unfolding_a_global`, `substitution_reconstructs_the_goal_before_it_can_reduce`, `fused_beta_keeps_extra_arguments_and_does_not_capture`. Lean `Red.confluent` and `Converts.after_steps` require modeled reductions; no Rust termination claim. |
 | [Representation](src/representation.rs) and `reduce_recursor` | Expose one literal constructor, including the checked successor offset. Delay branches until selection. For indexed children substitute through the checked telescope. Keep neutral computations stuck. | `successor_handlers_cannot_assume_the_refined_index`, `fold_adapter_reuses_formation_of_stuck_dependent_fields`. Compact evaluator loops are separate execution dependencies. |
 | [Integer steps](src/integer.rs), [compact workers](../core/src/compact.rs) | Flat linear patterns, exhaustive nonoverlapping cases, simultaneous substitution, saturation, literal projection and no zero divisor. List comparison walks in order with the four checked terminal results. A blocked callback cannot retry by unfolding. | [Integer tests](../verify/src/arithmetic.rs), [list tests](../verify/src/contracts.rs). Lean `Arithmetic.literal_correct`, `Lists.loop_of_contract`, `length_of_contract`. The four integer and two list shortcuts still influence replay. |
-| `primitive_step`, `write`, `unfold_global` | Only saturated admitted operations reduce. Plain prefix, literal joining, actual keys and schema writes. No record value transfer. Paired sources read the original patch. Do not infer absence from unknown labels. Cache only closed literal manifests in the current mode. | `removed_record_operations_are_neither_admitted_nor_reduced`, `selecting_through_a_patch_keeps_both_labels_and_never_guesses_absence`, [cache test](../verify/src/normalize.rs). Lean `Rows.Fits.transfer`, `Lists.textEq_correct`; symbolic row reduction and caches are Rust-only. |
+| `primitive_step`, `unfold_global` | Only saturated admitted host operations reduce: plain prefix and literal joining. Cache only closed literal manifests in the current mode. | `removed_record_operations_are_neither_admitted_nor_reduced`, [cache test](../verify/src/normalize.rs). Lean `Lists.textEq_correct` covers the plain comparator, not Rust caches. |
 
 [Export](../core/src/term.rs), closure usage, wrapper projection, host layout
 consumption, evaluator recursion, native output and Nix interchange affect
 **what runs**, not which equalities replay admits. They remain dependencies
 of execution. No theorem here establishes external IO safety, compiler
 correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
+
+### Removal of primitive records
+
+`Schema`, `Record`, `#row.schemaKeys` and `#row.write` have been removed
+from admission and the [assumption snapshot](assumptions.txt). This leaves
+six carriers and 21 executable bindings. The two schema reductions, including
+symbolic selection through writes, are gone. No rule replaces them. The
+[surface snapshot](surface.txt) drops `Keys` and `Write`, the `small` and
+`record_type` methods, and the core variants `Row`, `Record` and `Proj`.
+There is no dedicated field formation, typing or projection step left.
+`Normalize::large` is still used for elimination eligibility.
+
+[Products](../verify/src/product.nk) use ordinary constructors, including
+separate cells for data and proofs. `product_projections_require_the_actual_label_type_and_tail`
+mutates projection parameters. [Cross-checks](../verify/src/kernel/crosscheck.rs)
+compare normalized product cells against Lean's association lists. These
+fixtures do not certify the source transformation or executable decoder.
+The native continuation helper table no longer includes a field projection;
+its map helpers construct only opaque `KnownMap` bindings.
 
 ### Mixed input entry
 
@@ -111,7 +129,7 @@ slot inventory in TRUST.md and the frozen types in assumptions.txt.
 
 `independent` changed from `Build (Record s)` to `Build` of a checked GADT
 product. The `IIEE` mask is unchanged. `independent_replay_keeps_the_product_fields_in_operand_order`
-rejects both the old schema result and swapped result types. As with `Maybe`,
+rejects wrong labels and swapped result types. As with `Maybe`,
 execution must supply the correct constructor arguments. The [shared pair
 builder](../eval/src/residual/product.rs) retains both labels and erases the
 type indices. [Build tests](../cli/tests/build.rs) compare text and native
@@ -138,7 +156,7 @@ and command combinators are not individual kernel assumptions.
 argument changed from nested schema records to nested `#product.Row` types.
 The frozen signature records both label lists and cell types. Replay uses
 ordinary application checking; `machine_replay_requires_products_at_both_levels`
-rejects either legacy layout, even with identical fields. The `EE` mask and
+rejects wrong field types at either level. The `EE` mask and
 opaque `NativeImage` result are unchanged. The [decoder](../eval/src/native.rs)
 checks plain text and word bounds before native compilation. Lean covers the
 argument mask, not the record representation or generated machine code.

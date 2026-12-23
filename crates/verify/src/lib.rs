@@ -29,7 +29,6 @@ use naktam_core::{
     spine,
     term::{Code, Id, Term, arrow, c, call},
 };
-use naktam_elab::resolve::schema_carrier;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -85,7 +84,6 @@ fn library() -> anyhow::Result<Program> {
     Resolver::new(0, declarations(&history, Some("#history")), BTreeMap::new())
         .items(&mut history)?;
     prelude.items.extend(history.items);
-    prelude.items.extend(records::ROWS.library.items.clone());
     let pairs = naktam_syntax::parse(include_str!("pairs.nk"))?;
     let certify = naktam_syntax::parse(include_str!("certify.nk"))?;
     for domain in ["Type", "Prop"] {
@@ -248,9 +246,6 @@ struct Checker {
     proof_signatures: BTreeSet<String>,
     report: Analysis,
     builtin: bool,
-    // Legacy literals are confined to the private schema library and
-    // replay fixtures, never selected by source imports.
-    host_records: bool,
     arithmetic_laws: Vec<arithmetic::Law>,
 }
 impl std::ops::Deref for Checker {
@@ -279,13 +274,11 @@ impl Checker {
         Meta(id)
     }
     fn find(&self, n: &str) -> Option<&Binding> {
-        self.locals.iter().rev().find(|b| b.name == n).or_else(|| {
-            // Only checked bootstrap code can name the raw schema ABI.
-            if !self.builtin && schema_carrier(n) {
-                return None;
-            }
-            self.globals.get(n)
-        })
+        self.locals
+            .iter()
+            .rev()
+            .find(|b| b.name == n)
+            .or_else(|| self.globals.get(n))
     }
     fn global(&mut self, n: &str, ty: Term, span: Option<Span>) {
         self.install(n, ty, span, Role::Ordinary);
@@ -365,7 +358,7 @@ impl Checker {
         // Keep the alias on hover, but expose its fields for completion.
         let head = ty.named().0;
         let shape = (self.defs.contains_key(head)
-            || matches!(head, "Record" | "KnownMap" | records::GADT_ROW))
+            || matches!(head, "KnownMap" | records::GADT_ROW))
         .then(|| self.nf(&ty));
         let family;
         let shape = if matches!(ty, Pi(..)) && dictionary::key(&ty).is_some() {
@@ -383,7 +376,6 @@ impl Checker {
                 .collect()
         };
         let fields = match shape.named() {
-            ("Record", [Row(fs)]) => fs.keys().cloned().collect(),
             ("KnownMap", [_, List(xs)]) => labels(xs),
             (records::GADT_ROW, [List(xs), _]) => labels(xs),
             ("Drv", []) => vec!["out".into()],
@@ -412,7 +404,6 @@ impl Checker {
             state: self.state.snapshot(),
             dictionaries: self.dictionaries.prelude(),
             builtin: true,
-            host_records: true,
             ..Self::default()
         }
     }
@@ -436,8 +427,6 @@ impl Checker {
             &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
         )
         .expect("invalid primitive signatures");
-        self.assume(&records::ROWS.operations)
-            .expect("invalid row operations");
         self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"))
             .expect("invalid scalar operations");
         *self = self
@@ -472,13 +461,13 @@ impl Checker {
         self.build_adapters(&host::BUILD.adapters)
             .unwrap_or_else(|e| panic!("invalid build adapters: {e:#}"));
         *self = self
-            .checked_products(&records::ROWS.policy)
+            .checked_library(&records::MAPS.policy)
             .unwrap_or_else(|e| panic!("invalid map policy: {e:#}"));
-        self.assume(&records::ROWS.maps)
+        self.assume(&records::MAPS.operations)
             .expect("invalid map operations");
         interface::validate(&self.host_layouts).expect("invalid primitive interface");
         *self = self
-            .checked_library(&records::ROWS.reads)
+            .checked_library(&records::MAPS.reads)
             .unwrap_or_else(|e| panic!("invalid map reads: {e:#}"));
         self.offset_lemmas()
             .unwrap_or_else(|e| panic!("invalid index lemma: {e:#}"));
@@ -486,7 +475,7 @@ impl Checker {
         // though their declarations belong to the checked prelude.
         let monad = bundled(include_str!("monad.nk")).expect("monad syntax");
         *self = self
-            .checked_products(&monad)
+            .checked_library(&monad)
             .unwrap_or_else(|e| panic!("invalid checked monad library: {e:#}"));
         self.builtin = false;
     }
@@ -495,9 +484,6 @@ impl Checker {
         // Signatures may refer to previous declarations in this batch.
         // Stage them together: a late error must not leak any assumptions.
         let mut staged = self.prelude_context();
-        // Assumed signatures use product literals. Any remaining private
-        // schema argument must be written explicitly as Record s.
-        staged.host_records = false;
         let mut kernel = self.kernel();
         for item in &signatures.items {
             let ItemKind::Signature(n, t) = &item.kind else {
@@ -566,11 +552,6 @@ impl Checker {
             return Err(diagnostics::Errors(self.report.errors).into());
         }
         Ok(self)
-    }
-    fn checked_products(&self, p: &Program) -> anyhow::Result<Self> {
-        let mut lib = self.prelude_context();
-        lib.host_records = false;
-        self.replay_library(lib.elaborated(p)?, p)
     }
     fn checked_library(&self, p: &Program) -> anyhow::Result<Self> {
         self.replay_library(self.propose_library(p)?, p)
@@ -659,7 +640,6 @@ impl Checker {
     fn run(p: &Program, collect_info: bool) -> (Analysis, Option<naktam_kernel::Executable>) {
         let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
-        s.host_records = false;
         s.collect_info = collect_info;
         s.elaborate(p);
         if s.report.errors.is_empty() {
@@ -874,7 +854,7 @@ pub fn product_bindings() -> BTreeMap<String, String> {
 
 /// Only actual globals can be re-exported by reference, not special forms.
 pub fn is_prelude_global(name: &str) -> bool {
-    !schema_carrier(name) && PRELUDE.with(|p| p.globals.contains_key(name))
+    PRELUDE.with(|p| p.globals.contains_key(name))
 }
 
 /// Completion names come from the same checked prelude as verification.
@@ -882,7 +862,6 @@ pub fn prelude_names() -> Vec<String> {
     PRELUDE.with(|p| {
         p.globals
             .keys()
-            .filter(|n| !schema_carrier(n))
             .filter(|n| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             .cloned()
             .chain(SPECIAL.iter().map(|s| s.to_string()))

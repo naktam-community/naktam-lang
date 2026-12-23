@@ -5,23 +5,6 @@ pub const CONS: &str = "ListCons";
 pub const QUOTIENT: &str = "#nat.quotient";
 
 use num_bigint::BigUint;
-use std::collections::BTreeMap;
-
-// Schema writes pair arbitrary labels, reading from the original patch.
-pub fn transfer<'a, T: Clone>(
-    base: &BTreeMap<String, T>,
-    patch: &BTreeMap<String, T>,
-    sources: impl IntoIterator<Item = &'a str>,
-    targets: impl IntoIterator<Item = &'a str>,
-) -> BTreeMap<String, T> {
-    let mut fields = base.clone();
-    for (src, dst) in sources.into_iter().zip(targets) {
-        if let Some(value) = patch.get(src) {
-            fields.insert(dst.to_owned(), value.clone());
-        }
-    }
-    fields
-}
 
 /// Implementations available to bootstrap, not permission to reduce a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

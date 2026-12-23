@@ -48,15 +48,14 @@ is a library invariant, not a theorem about every inhabitant of `Row`:
 workspace file cannot introduce those bindings. Replay checks the resulting
 applications, including the freshness evidence for `merge` and `insert`.
 
-**Migration boundary.** The product migration added no assumptions, kernel
-recognizers or compact shortcuts. It made the [value transfer](#schema-evidence)
-assumption and its conversion step unnecessary; both have been removed. The
-`Schema` and `Record` carriers remain private to the legacy schema library
-and its tests. Neither the input interface nor any executable host operation
-requires a schema record. The [product host signatures](src/product-host.nk)
-are admitted only after replay checks the product declarations. `linuxX86_64` takes a list
-of routine products, each containing a list of token products. `independent`
-returns a product directly, with no implicit conversion or extra `bind`.
+**Record representation.** Since the [removal of primitive records](#removal-of-primitive-records),
+all records are GADT products, including those in bundled libraries, mixed
+inputs and host signatures. There is no record-specific conversion rule or
+compact shortcut. The [product host signatures](src/product-host.nk) are
+admitted only after replay checks the product declarations. `linuxX86_64`
+takes a list of routine products, each containing a list of token products.
+`independent` returns a product directly, with no implicit conversion or
+extra `bind`.
 
 The evaluator, text specializer and native continuation runtime use the
 [same constructor layout](../eval/src/residual/product.rs) for the two results.
@@ -127,7 +126,7 @@ IDs and checked domains. A checked let computing a literal text list may
 cache that result until the binder leaves scope. The temporary
 candidate probe used by elaboration never supplies this environment.
 
-[Logical reduction](../kernel/src/normalize.rs) owns beta, projection, recursor
+[Logical reduction](../kernel/src/normalize.rs) owns beta, recursor
 selection, reflexive substitution, unfolding depth and fuel. The separate
 [representation dispatcher](../kernel/src/representation.rs) sees declaration state,
 not the checker. It returns a value, a step to reduce, a neutral application,
@@ -213,8 +212,8 @@ or linking preserved the programmer's intent.
 Application checks each argument before using it to specialize the result.
 Replay consumes a visible product one binder at a time rather than repeatedly
 normalizing the whole remaining type. An anonymous binder (ID zero) cannot
-occur as a local, so its result needs no substitution. Hidden products, list
-types and concrete record types are exposed by bounded normalization when
+occur as a local, so its result needs no substitution. Hidden products and list
+types are exposed by bounded normalization when
 needed. Conversion and evidence checks still compare against the specialized
 goal, not just its outer form.
 
@@ -227,7 +226,7 @@ moving any binders. A local slot becomes the original variable, an equality
 path becomes theorem applications or explicit substitution, and list and
 order proofs become theorem applications. The kernel checks these terms against the actual goal, not a
 claim made by search. For example, a division requires positivity of the
-actual divisor, and a record projection requires the actual selection.
+actual divisor, and a static map read requires membership at the actual key.
 
 Reduced replay requires expansion in signatures, constructor types, inferred
 types, definition bodies and entry arguments. A bare `#proof` can establish
@@ -396,55 +395,34 @@ conversion nor execution performs integer division by zero. This optimization
 is still trusted; checking the recursive equations does not prove the Rust
 implementation correct.
 
-### Schema evidence
+### Removal of primitive records
 
-`Schema`, `Record`, `#row.schemaKeys` and `#row.write` remain assumed,
-but are not source bindings. The following rules concern
-legacy records, not the GADT products used for source programs or inputs.
+Kernel XXV originally used two paired-label operations: `#row.write` on
+schemas and `#row.transfer` on record values. Removing the latter reduced
+the host interface to 31 assumptions and 21 executable bindings. Once the
+last mixed input adapter was gone, the private schema library, its `Schema`
+and `Record` carriers and the `#row.schemaKeys` and `#row.write` operations
+could all be deleted. The [registry](../kernel/src/interface.rs) now admits
+**27 assumptions**, with **21 executable bindings** and **two host reductions**.
+The four integer and two list shortcuts are unchanged.
 
-Replay forms each field type of a submitted row at `Type` or `Prop`, never
-`#Kind`. For inferred records, replay has already typed the values. It cannot
-always re-infer their types' sorts from scratch: a reduced type family can
-have a bare matching lambda at its head. The shared size test relies on
-`#Kind` not being a legal function codomain. It inspects products recursively,
-checks the admitted sort of a constant even if an alias outlasts the unfolding
-budget, and treats residual lets as large. This test is conservative, including
-for propositions quantified over large types.
+Neither draft nor executable [core syntax](../core/src/term.rs) has `Row`,
+`Record` or `Proj` variants. [Record elaboration](src/records.rs) builds
+ordinary terms even during bootstrap. `#product.Row` is the name of a
+[checked inductive family](src/product.nk), not a kernel rule. A `Cell`
+requires its value type at `Type`; `Fact` takes a proposition instead.
+Projections instantiate checked functions at the actual label, element type
+and remaining payload. Their computation uses the ordinary recursor rules.
+No selection through schema writes or projection from a primitive value
+remains. `Schema` and `Record` are ordinary available source names.
 
-The [schema library](src/schema.nk) defines `#row.HasField` as an equality
-between the selection of a label and a singleton schema with the requested
-field type. Neither map replacement nor environment policy uses this
-library or the primitive schema observations. They remain in the trusted
-prefix and the conversion tests until the schema rules are retired.
-
-`select` writes one field into the empty schema, with an optional change
-of label. Selection skips a known distinct write, stops at a matching label
-and stays neutral at unknown labels or schemas. A stuck selection does not
-imply absence. Concrete field checks use reflexivity, not a dedicated
-proof-search or replay rule. The kernel projects only from a concrete row.
-
-The [schema write](src/rows.nk) uses a [paired-label walk](../core/src/compact.rs).
-It stops at the shorter list, reads every source from the original patch,
-skips absent sources and writes into a copy of the base in order. Later
-successful writes win. This walk, literal label extraction, symbolic
-selection through writes and actual key enumeration remain trusted.
-
-**Removal of value transfer.** Kernel XXV had introduced two operations:
-`#row.write` on schemas and `#row.transfer` on record values. Once all source
-operations used checked products, nothing needed the latter. Its assumed
-`IIEEEE` signature, kernel conversion step, evaluator branch and native
-continuation tag have been deleted. The boundary shrinks from 32 to 31
-assumptions, 22 to 21 executable bindings and five to four host reductions.
-There is no new logical rule, library recognizer, checked replacement for the
-old host call or change to the four integer and two list shortcuts.
-
-[Mutation tests](src/kernel/tests.rs) require a formerly valid saturated call
-to stay neutral and fail replay. They also check the actual schema keys,
-selection types and projection after transport along a local equation.
-The [Lean model](../../formal/Naktam/Rows.lean) still covers the paired walk
-and right-biased lookup for a complete identity schedule. [Crosschecks](src/kernel/crosscheck.rs)
-compare concrete schema writes and selections with those same fixtures.
-They do not prove symbolic reduction or runtime sharing.
+[Replay tests](src/kernel/tests.rs) check that the removed operations have
+no primitive authority or reduction, that projections require all three
+parameters, and that a long alias cannot hide a large type in a product.
+The [cross-check](src/kernel/crosscheck.rs) elaborates record literals,
+projections and overlays, replays the definitions and compares their
+normalized cells with the [Lean reference](../../formal/Naktam/Rows.lean).
+The reference models field lookup, not the Rust compiler or runtime sharing.
 
 ## Inductive declarations
 
@@ -793,8 +771,8 @@ concatenation and rejects comparison of contextual text, even when a literal
 part alone could decide the prefix test.
 These two observations remain assumptions: comparing plain text must not
 render store references, and joining text must not discard dependencies.
-Kernel XXVII adds no comparison primitive or reduction. The counts remain
-19 assumptions, 10 executable bindings and six compact shortcuts.
+Kernel XXVII added no comparison primitive or reduction. At that stage there
+were 19 assumptions, 10 executable bindings and six compact shortcuts.
 
 ## Known maps and host erasure
 
@@ -846,13 +824,13 @@ Rust decoder, input fulfillment or Naktam elaboration.
 
 At bootstrap replay derives a mask from every assumed telescope, including
 all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
-classifies eight carriers, two schema observations and twenty-one executable
-operations. Bootstrap rejects unknown names before publishing a batch,
-then checks completeness, uniqueness and explicit operand counts against
-the executable ABI. The [evaluator](../eval/src/host.rs) receives operation
-tags and checked masks, rather than choosing executable names. Conversion
-requires an installed, saturated telescope and uses the same classification
-for the four pure reductions (two schema, prefix and concatenation).
+classifies six carriers and twenty-one executable operations. Bootstrap
+rejects unknown names before publishing a batch, then checks completeness,
+uniqueness and explicit operand counts against the executable ABI.
+The [evaluator](../eval/src/host.rs) receives operation tags and checked
+masks, rather than choosing executable names. Conversion requires an
+installed, saturated telescope and uses the same classification for the
+two host reductions (prefix and concatenation).
 A partial call borrows the remaining mask and
 collects explicit operands in order. It skips implicit indices and evidence
 before evaluation, so an inferred manifest mentioning a recipe does not
@@ -973,7 +951,7 @@ modes with this table, checks the runtime erasure masks and accounts for
 all other prelude globals. `E` is explicit, `I` an implicit index, `P` a
 proof argument, and `-` means no arguments. Only `E` is evaluated in host
 calls. The signatures live in [primitives](src/primitives.nk),
-[scalars](src/scalars.nk), [rows](src/rows.nk), [maps](src/maps.nk),
+[scalars](src/scalars.nk), [maps](src/maps.nk),
 [product host operations](src/product-host.nk) and [host](src/host.nk); the
 table is a regression check, not an input to replay.
 
@@ -995,10 +973,6 @@ table is a regression check, not an input to replay.
 | `Text` | `-` | Carrier for literal strings and opaque store references. |
 | `#cmp.concat` | `E` | Join text without losing the identity of contextual parts. |
 | `#cmp.hasPrefix` | `EE` | Inspect plain strings; Naktam derives equality and reserved-prefix policy. |
-| `Schema` | `-` | Carrier for finite label-to-type rows with fields of either small sort. |
-| `Record` | `E` | Type of a heterogeneous value indexed by its row. |
-| `#row.schemaKeys` | `E` | Enumerate actual labels so a client cannot omit a field from a proof obligation. |
-| `#row.write` | `EEEE` | Transfer paired labels from a heterogeneous patch to a base schema without resizing fields. |
 | `KnownMap` | `EE` | Carrier of host inputs with an element type and a possibly abstract manifest. |
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
 | `#map.replace` | `IIIPEE` | Replace existing bindings with a homogeneous product while retaining the manifest. |
@@ -1033,12 +1007,11 @@ literal representations and primitive reductions below.
 | Area | What is trusted and why it remains |
 | --- | --- |
 | Sorts and functions | `Prop : Type`, `Type : #Kind`, the non-first-class status of `#Kind`, size checks, dependent products, binders, application, annotation, local scope and substitution establish the basic typing judgment. Let bindings use immediate lambda applications. |
-| [Conversion](../kernel/src/normalize.rs) | Bounded unfolding, beta reduction, projection, recursor computation, alpha equivalence and [representation reductions](../kernel/src/representation.rs) define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
+| [Conversion](../kernel/src/normalize.rs) | Bounded unfolding, beta reduction, recursor computation, alpha equivalence and [representation reductions](../kernel/src/representation.rs) define which types are interchangeable. Both passes use these routines. A fuel limit is not a termination proof. |
 | Inductives | The kernel's formation and elimination rules above are trusted, not the generator's output. [Index inversion and coverage](src/indices.rs) are elaboration only. |
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
-| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema writes and symbolic selection. Private legacy schemas only; no primitive record value transfer. |
 | Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use checked product terms with exact symbolic slot wiring. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |

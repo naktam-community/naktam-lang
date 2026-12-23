@@ -127,16 +127,19 @@ impl<'p> Machine<'p> {
                 }
                 Ok(Str(Rc::new(parts)))
             }
-            (HostOp::Probe, [r, k, _, hit, miss]) => {
-                match self.optional_field(r, &k.plain()?)? {
-                    Some(v) => self.apply(hit.clone(), v),
+            (HostOp::Probe, [KnownMap(r), k, _, hit, miss]) => {
+                match r.get(&k.plain()?) {
+                    Some(v) => {
+                        let value = self.force(v)?;
+                        self.apply(hit.clone(), value)
+                    }
                     // No valid membership witness exists on a miss.
                     // The refutation has no executable application;
                     // the empty eliminator rejects Erased as a value.
                     None => self.apply(miss.clone(), Erased),
                 }
             }
-            (HostOp::Replace, [Rec(base), patch]) => {
+            (HostOp::Replace, [KnownMap(base), patch]) => {
                 let fields = patch.row_fields().context("expected a map patch product")?;
                 let mut result = base.clone();
                 for (key, value) in fields {
@@ -144,7 +147,7 @@ impl<'p> Machine<'p> {
                         .get_mut(&key)
                         .context("missing map binding")? = value;
                 }
-                Ok(Rec(result))
+                Ok(KnownMap(result))
             }
             _ => bail!("invalid operands for {op:?}"),
         }
@@ -174,16 +177,7 @@ mod tests {
         for (name, mask) in program.host_layouts() {
             if matches!(
                 name.as_str(),
-                "Build"
-                    | "Text"
-                    | "Schema"
-                    | "Record"
-                    | "KnownMap"
-                    | "Drv"
-                    | "Store"
-                    | "NativeImage"
-                    | "#row.schemaKeys"
-                    | "#row.write"
+                "Build" | "Text" | "KnownMap" | "Drv" | "Store" | "NativeImage"
             ) {
                 assert!(!m.globals.contains_key(name));
                 continue;

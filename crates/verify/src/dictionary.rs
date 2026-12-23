@@ -18,7 +18,7 @@ pub(super) fn key(mut ty: &Term) -> Option<Term> {
         ty = b;
     }
     let (name, args) = ty.named();
-    if name.is_empty() || matches!(name, "Record" | records::GADT_ROW) {
+    if name.is_empty() || name == records::GADT_ROW {
         return None;
     }
     let (fixed, trailing) = args.split_at(args.len().checked_sub(params.len())?);

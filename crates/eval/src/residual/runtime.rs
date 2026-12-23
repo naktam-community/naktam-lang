@@ -18,7 +18,7 @@ enum V {
     Function(u8, Rc<dyn Fn(V) -> V>),
     Hidden(Rc<V>),
     Tag(&'static str, Vec<V>),
-    Fields(Rc<BTreeMap<String, V>>),
+    KnownMap(Rc<BTreeMap<String, V>>),
     Number(Natural),
     Sequence(Rc<VecDeque<V>>),
     Text(String, Vec<Artifact>),
@@ -64,9 +64,9 @@ fn unused(v: &V, n: u8) -> bool {
 fn transport(n: usize) -> V {
     function(move |x| if n == 0 { force(&x) } else { transport(n - 1) })
 }
-fn fields(v: &V) -> Rc<BTreeMap<String, V>> {
-    let Fields(r) = force(v) else {
-        panic!("expected record")
+fn map_bindings(v: &V) -> Rc<BTreeMap<String, V>> {
+    let KnownMap(r) = force(v) else {
+        panic!("expected known map")
     };
     r
 }
@@ -92,9 +92,6 @@ fn row_fields(row: &V) -> BTreeMap<String, V> {
         }
     }
     fields
-}
-fn field(v: V, k: &str) -> V {
-    force(&fields(&v)[k])
 }
 fn list(xs: Vec<V>) -> V {
     Sequence(Rc::new(xs.into()))
@@ -405,18 +402,18 @@ fn host(op: Op, slots: &'static [u8], args: Vec<V>) -> V {
         (Output, [d, k]) => Object(artifact(d).select(plain(k))),
         (Node, _) => node(&args),
         (Workspace, _) => dynamic_workspace(args),
-        (Probe, [r, k, _, yes, no]) => match fields(r).get(&plain(k)) {
+        (Probe, [r, k, _, yes, no]) => match map_bindings(r).get(&plain(k)) {
             Some(x) => apply(yes.clone(), x.clone()),
             None => apply(no.clone(), Unit),
         },
         (Replace, [a, b]) => {
-            let mut r = fields(a);
+            let mut r = map_bindings(a);
             for (key, value) in row_fields(b) {
                 *Rc::make_mut(&mut r)
                     .get_mut(&key)
                     .expect("missing map binding") = value;
             }
-            Fields(r)
+            KnownMap(r)
         }
         _ => panic!("unsupported native operation"),
     }

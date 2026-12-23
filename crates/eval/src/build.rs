@@ -106,7 +106,7 @@ impl<'p> Machine<'p> {
 }
 
 pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
-    if let Rec(fields) = result {
+    if let KnownMap(fields) = result {
         return Ok(fields);
     }
     if let Some(fields) = result.row_fields() {

@@ -52,13 +52,13 @@ struct Step { inputs : [Input ; 2] , result : Term , }
 
 [interface.rs]
 # [derive (Clone , Copy , Debug , Eq , PartialEq , Ord , PartialOrd)] pub enum HostOp { Pure , Bind , ReadText , ReadBytes , PersistBytes , Utf8Bytes , DecodeUtf8 , PersistText , FailBuild , Independent , Workspace , PublishImage , Compile , Chunks , Output , Render , Node , HasPrefix , Concat , Probe , Replace , }
-# [derive (Clone , Copy , Debug , Eq , PartialEq)] pub enum Primitive { Carrier , Keys , Write , Run (HostOp) , }
-const INTERFACE : & [(& str , Primitive)] = & [("Build" , Carrier) , ("pure" , Run (HostOp :: Pure)) , ("bind" , Run (HostOp :: Bind)) , ("persistText" , Run (HostOp :: PersistText)) , ("readBytes" , Run (HostOp :: ReadBytes)) , ("persistBytes" , Run (HostOp :: PersistBytes)) , ("utf8Bytes" , Run (HostOp :: Utf8Bytes)) , ("decodeUtf8" , Run (HostOp :: DecodeUtf8)) , ("readText" , Run (HostOp :: ReadText)) , ("failBuild" , Run (HostOp :: FailBuild)) , ("independent" , Run (HostOp :: Independent)) , ("#nix.workspace" , Run (HostOp :: Workspace)) , ("Text" , Carrier) , ("#cmp.concat" , Run (HostOp :: Concat)) , ("#cmp.hasPrefix" , Run (HostOp :: HasPrefix)) , ("Schema" , Carrier) , ("Record" , Carrier) , ("#row.schemaKeys" , Keys) , ("#row.write" , Write) , ("KnownMap" , Carrier) , ("#map.probe" , Run (HostOp :: Probe)) , ("#map.replace" , Run (HostOp :: Replace)) , ("Drv" , Carrier) , ("#nix.node" , Run (HostOp :: Node)) , ("Store" , Carrier) , ("output" , Run (HostOp :: Output)) , ("#nix.render" , Run (HostOp :: Render)) , ("#nix.publishImage" , Run (HostOp :: PublishImage)) , ("NativeImage" , Carrier) , ("linuxX86_64" , Run (HostOp :: Compile)) , ("imageChunks" , Run (HostOp :: Chunks)) ,] ;
+# [derive (Clone , Copy , Debug , Eq , PartialEq)] pub enum Primitive { Carrier , Run (HostOp) , }
+const INTERFACE : & [(& str , Primitive)] = & [("Build" , Carrier) , ("pure" , Run (HostOp :: Pure)) , ("bind" , Run (HostOp :: Bind)) , ("persistText" , Run (HostOp :: PersistText)) , ("readBytes" , Run (HostOp :: ReadBytes)) , ("persistBytes" , Run (HostOp :: PersistBytes)) , ("utf8Bytes" , Run (HostOp :: Utf8Bytes)) , ("decodeUtf8" , Run (HostOp :: DecodeUtf8)) , ("readText" , Run (HostOp :: ReadText)) , ("failBuild" , Run (HostOp :: FailBuild)) , ("independent" , Run (HostOp :: Independent)) , ("#nix.workspace" , Run (HostOp :: Workspace)) , ("Text" , Carrier) , ("#cmp.concat" , Run (HostOp :: Concat)) , ("#cmp.hasPrefix" , Run (HostOp :: HasPrefix)) , ("KnownMap" , Carrier) , ("#map.probe" , Run (HostOp :: Probe)) , ("#map.replace" , Run (HostOp :: Replace)) , ("Drv" , Carrier) , ("#nix.node" , Run (HostOp :: Node)) , ("Store" , Carrier) , ("output" , Run (HostOp :: Output)) , ("#nix.render" , Run (HostOp :: Render)) , ("#nix.publishImage" , Run (HostOp :: PublishImage)) , ("NativeImage" , Carrier) , ("linuxX86_64" , Run (HostOp :: Compile)) , ("imageChunks" , Run (HostOp :: Chunks)) ,] ;
 impl Executable { }
     pub fn host_bindings (& self) -> impl Iterator < Item = (& 'static str , HostOp , & [bool]) > { }
 impl HostOp { }
     pub fn operands (self) -> usize { }
-literals {"#cmp.concat", "#cmp.hasPrefix", "#map.probe", "#map.replace", "#nix.node", "#nix.publishImage", "#nix.render", "#nix.workspace", "#row.schemaKeys", "#row.write", "Build", "Drv", "KnownMap", "NativeImage", "Record", "Schema", "Store", "Text", "bind", "decodeUtf8", "failBuild", "imageChunks", "independent", "linuxX86_64", "output", "persistBytes", "persistText", "pure", "readBytes", "readText", "utf8Bytes"}
+literals {"#cmp.concat", "#cmp.hasPrefix", "#map.probe", "#map.replace", "#nix.node", "#nix.publishImage", "#nix.render", "#nix.workspace", "Build", "Drv", "KnownMap", "NativeImage", "Store", "Text", "bind", "decodeUtf8", "failBuild", "imageChunks", "independent", "linuxX86_64", "output", "persistBytes", "persistText", "pure", "readBytes", "readText", "utf8Bytes"}
 pub fn primitive (name : & str) -> Option < Primitive > { }
 pub fn validate (layouts : & BTreeMap < String , Vec < bool > >) -> anyhow :: Result < () > { }
 
@@ -82,13 +82,11 @@ impl Kernel { }
     fn convert (& self , got : & Term , want : & Term) -> Checked < () > { }
     fn form (& mut self , t : & Term) -> Checked < Term > { }
     fn classifier (& mut self , ty : & Term) -> Checked < () > { }
-    fn small (& mut self , t : & Term) -> Checked < () > { }
     fn bind (& mut self , name : & str , domain : & Term) -> (Id , Term) { }
     fn check (& mut self , t : & Term , want : & Term) -> Checked < () > { }
     fn let_body (& mut self , id : Id , name : & str , body : & Term , v : & Term , want : Option < & Term > ,) -> Checked < Term > { }
     fn infer (& mut self , t : & Term) -> Checked < Term > { }
     fn application (& mut self , mut ty : Term , args : & [Term]) -> Checked < Term > { }
-    fn record_type (& mut self , fs : & Fields) -> Checked < Term > { }
     fn primitive (& mut self , n : & str , args : & [Term]) -> Checked < Term > { }
 impl Normalize for Environment { }
     fn global_type (& self , name : & str) -> Option < & Term > { }
@@ -100,7 +98,7 @@ impl std :: ops :: Deref for Environment { }
     fn deref (& self) -> & State { }
 impl std :: ops :: DerefMut for Environment { }
     fn deref_mut (& mut self) -> & mut State { }
-literals {"#Kind", "#objects", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Objects", "Pair", "Prop", "Record", "Refl", "Schema", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
+literals {"#Kind", "#objects", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Objects", "Pair", "Prop", "Refl", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
 pub const ORDER : [(& str , & str) ; 4] = [("Greater" , ">") , ("Less" , "<") , ("AtLeast" , ">=") , ("AtMost" , "<=") ,] ;
 pub const SPECIAL : & [& str] = & ["Refl" , "evidence" , "drv" , "package" , "override" , "insert" , "merge" , "overlay" , "Sigma" , "Pair" , "certify" , "fst" , "snd" ,] ;
 pub enum Declaration < 'a > { Signature (& 'a String) , Def (& 'a String) , Data (& 'a String , usize , Vec < & 'a String >) , }
@@ -148,13 +146,13 @@ trait Reduce : Normalize { }
 [representation.rs]
 impl State { }
     pub fn constructor < 'a > (& self , v : & 'a Term , element : Option < & Term > ,) -> Option < (& 'a str , Cow < 'a , [Term] >) > { }
-literals {"#row.write", "+", "False", "True"}
+literals {"+", "False", "True"}
 pub (super) enum Action < 'a > { Value (Term) , Step (Term) , Neutral , Unfold (& 'a Term) , }
 
 [core/term.rs]
 # [derive (Clone , Debug , PartialEq , Eq)] pub enum Draft { }
 # [derive (Clone , Debug , PartialEq , Eq)] pub enum Final { }
-# [derive (Clone , Debug , PartialEq , Eq)] pub enum Term < P : Phase = Draft > { Const (String) , Local (Id , String) , Meta (P :: Hole) , Pi (Mode , Id , String , Box < Self > , Box < Self >) , Lam (P :: Binder , String , Box < Self >) , App (Box < Self > , Vec < Self >) , Ann (Box < Self > , Box < Self >) , Certificate (P :: Hole) , Case (P :: Match , Vec < (Pattern , Self) >) , Nat (BigUint) , Text (String) , List (Vec < Self >) , Row (Fields < P >) , Record (Fields < P >) , Proj (Box < Self > , String) , }
+# [derive (Clone , Debug , PartialEq , Eq)] pub enum Term < P : Phase = Draft > { Const (String) , Local (Id , String) , Meta (P :: Hole) , Pi (Mode , Id , String , Box < Self > , Box < Self >) , Lam (P :: Binder , String , Box < Self >) , App (Box < Self > , Vec < Self >) , Ann (Box < Self > , Box < Self >) , Certificate (P :: Hole) , Case (P :: Match , Vec < (Pattern , Self) >) , Nat (BigUint) , Text (String) , List (Vec < Self >) , }
 # [derive (Debug , PartialEq , Eq)] pub enum Op < 'a > { Global (& 'a str) , Bound (usize) , Literal (& 'a BigUint) , Lam , Pi (& 'a Mode) , App , Ann , Equality , Transport , Extension , }
 
 [core/compact.rs]

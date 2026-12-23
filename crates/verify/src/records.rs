@@ -5,29 +5,18 @@ use naktam_syntax::File;
 pub(super) use naktam_core::product::GADT_ROW;
 pub(super) const GADT_VIEW: &str = "Std.RecordGadt.view";
 
-pub(super) struct Rows {
+pub(super) struct Maps {
     pub operations: File,
-    pub library: File,
     pub policy: Program,
-    pub maps: File,
     pub reads: Program,
 }
 
-// Keep the remaining schema operations separate from the product-based
-// map policy. The latter is checked only after product declarations exist.
-fn row_files() -> anyhow::Result<Rows> {
+// The map interface depends on the checked product declarations.
+fn map_files() -> anyhow::Result<Maps> {
     use naktam_elab::resolve::{Resolver, declarations};
-    let mut operations = naktam_syntax::parse(include_str!("rows.nk"))?;
-    let mut library = naktam_syntax::parse(include_str!("schema.nk"))?;
     let mut maps = naktam_syntax::parse(include_str!("maps.nk"))?;
     let mut policy = naktam_syntax::parse(include_str!("map-policy.nk"))?;
     let mut reads = naktam_syntax::parse(include_str!("map-reads.nk"))?;
-    let mut names = declarations(&operations, Some("#row"));
-    names.extend(declarations(&library, Some("#row")));
-    let mut resolver = Resolver::new(0, names, BTreeMap::new());
-    resolver.items(&mut operations)?;
-    resolver.items(&mut library)?;
-
     let mut names = product_host_bindings();
     names.extend(declarations(&maps, Some("#map")));
     names.extend(declarations(&policy, Some("#map")));
@@ -36,15 +25,13 @@ fn row_files() -> anyhow::Result<Rows> {
     for file in [&mut maps, &mut policy, &mut reads] {
         resolver.items(file)?;
     }
-    Ok(Rows {
-        operations,
-        library,
+    Ok(Maps {
+        operations: maps,
         policy: naktam_elab::elaborate(&policy, vec![])?,
-        maps,
         reads: naktam_elab::elaborate(&reads, vec![])?,
     })
 }
-pub(super) static ROWS: LazyLock<Rows> = LazyLock::new(|| row_files().expect("record interfaces"));
+pub(super) static MAPS: LazyLock<Maps> = LazyLock::new(|| map_files().expect("map interfaces"));
 
 impl Checker {
     pub(super) fn map_read(
@@ -138,11 +125,8 @@ impl Checker {
             let ty = if is_type {
                 self.form(x)?
             } else {
-                let want = expected.and_then(|row| match row.named() {
-                    ("Record", [Row(schema)]) => schema.get(k).cloned(),
-                    _ => Self::gadt_field_type(row, k).cloned(),
-                });
-                let (v, ty) = self.judge(x, want.as_ref())?;
+                let want = expected.and_then(|row| Self::gadt_field_type(row, k));
+                let (v, ty) = self.judge(x, want)?;
                 values.insert(k.clone(), Self::callback(v, &ty));
                 ty
             };
@@ -150,17 +134,6 @@ impl Checker {
                 return Err(self.error(x, "record fields must have small types"));
             }
             types.insert(k.clone(), ty);
-        }
-        // Only the private schema library and its replay fixtures still
-        // construct legacy records. Source syntax always uses products.
-        let head = expected.map(|t| t.named().0);
-        if self.builtin && (head == Some("Record") || (self.host_records && head.is_none())) {
-            let ty = call("Record", [Row(types)]);
-            return Ok(if is_type {
-                (ty, c("Type"))
-            } else {
-                (Record(values), ty)
-            });
         }
         let ty = self.product_type(types);
         if is_type {
@@ -460,13 +433,6 @@ impl Checker {
                 ),
             )),
             ("Store", []) if k == "path" && !pattern => Ok((call("#nix.render", [v]), c("Text"))),
-            // Checked ABI adapters only inspect fixed, concrete layouts.
-            ("Record", [Row(fields)]) if self.builtin => {
-                let ty = fields
-                    .get(k)
-                    .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))?;
-                Ok((Proj(Box::new(v), k.into()), ty.clone()))
-            }
             _ if pattern => Err(self.error(
                 e,
                 format!("record pattern requires a record with field `{k}`, found {ty}"),

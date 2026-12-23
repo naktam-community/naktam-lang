@@ -63,7 +63,7 @@ impl Checker {
     // The checked input types are the registry. Only this private library
     // can supply adapters, never a user definition with a similar signature.
     pub(super) fn build_adapters(&mut self, p: &Program) -> anyhow::Result<()> {
-        let mut checked = self.checked_products(p)?;
+        let mut checked = self.checked_library(p)?;
         for item in &p.items {
             let ItemKind::Def(name, _) = &item.kind else {
                 continue;

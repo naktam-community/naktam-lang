@@ -114,7 +114,7 @@ enum Value<'p> {
     RuntimeText(Rc<Vec<persist::Chunk>>),
     Image(std::sync::Arc<Vec<u8>>, u32),
     Seq(Rc<VecDeque<Value<'p>>>),
-    Rec(Rc<Env<'p>>),
+    KnownMap(Rc<Env<'p>>),
     // Borrow immutable code from Verified; applying a closure must not copy its body.
     Closure(Rc<Locals<'p>>, Binder, &'p T),
     Implicit(Box<Value<'p>>),
@@ -196,8 +196,18 @@ impl<'p> Value<'p> {
         Some(fields)
     }
     fn show(&self) -> String {
+        fn show_fields(fields: &Env<'_>) -> String {
+            format!(
+                "{{ {} }}",
+                fields
+                    .iter()
+                    .map(|(k, v)| format!("{k} = {}", v.show()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
         if let Some(fields) = self.row_fields() {
-            return Rec(Rc::new(fields)).show();
+            return show_fields(&fields);
         }
         match self {
             Nat(n) => n.to_string(),
@@ -209,13 +219,7 @@ impl<'p> Value<'p> {
                 "[{}]",
                 xs.iter().map(Value::show).collect::<Vec<_>>().join(", ")
             ),
-            Rec(r) => format!(
-                "{{ {} }}",
-                r.iter()
-                    .map(|(k, v)| format!("{k} = {}", v.show()))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            KnownMap(r) => show_fields(r),
             Ctor(n, _, xs) => xs
                 .iter()
                 .filter(|x| !matches!(x, Implicit(_)))
@@ -284,20 +288,15 @@ impl<'p> Machine<'p> {
             }
         }
     }
-    fn optional_field(&mut self, v: &Value<'p>, k: &str) -> Result<Option<Value<'p>>> {
-        match v {
-            Rec(r) => r.get(k).map(|field| self.force(field)).transpose(),
-            _ => v
-                .row_fields()
-                .with_context(|| format!("cannot project {k}"))?
-                .get(k)
-                .map(|field| self.force(field))
-                .transpose(),
-        }
-    }
     fn field(&mut self, v: &Value<'p>, k: &str) -> Result<Value<'p>> {
-        self.optional_field(v, k)?
-            .with_context(|| format!("missing field {k}"))
+        let fields = v
+            .row_fields()
+            .with_context(|| format!("cannot project {k}"))?;
+        self.force(
+            fields
+                .get(k)
+                .with_context(|| format!("missing field {k}"))?,
+        )
     }
     fn apply(&mut self, f: Value<'p>, x: Value<'p>) -> Result<Value<'p>> {
         match f {
@@ -461,16 +460,7 @@ impl<'p> Machine<'p> {
                     .map(|x| self.eval(env, x))
                     .collect::<Result<_>>()?,
             )),
-            T::Record(fs) => Rec(Rc::new(
-                fs.iter()
-                    .map(|(k, v)| Ok((k.clone(), Rc::new(self.bind(env, v)?))))
-                    .collect::<Result<_>>()?,
-            )),
-            T::Proj(v, k) => {
-                let r = self.eval(env, v)?;
-                self.field(&r, k)?
-            }
-            T::Pi(..) | T::Row(_) => Erased,
+            T::Pi(..) => Erased,
         })
     }
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
@@ -537,7 +527,7 @@ impl<'p> Machine<'p> {
                     .map(|(k, input)| (k, Rc::new(Object(input))))
                     .collect();
                 self.globals
-                    .insert("#inputs".into(), Rc::new(Rec(Rc::new(fields))));
+                    .insert("#inputs".into(), Rc::new(KnownMap(Rc::new(fields))));
             }
             self.eval(&env, entry)
         } else {

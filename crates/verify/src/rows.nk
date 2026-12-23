@@ -1,6 +1,0 @@
--- Actual labels, never an executable enumeration of a type.
-schemaKeys : Schema -> List Text
-
--- Read every source from the original patch. For each paired label, copy
--- an existing binding into the base. Later writes to a target win.
-write : Schema -> Schema -> List Text -> List Text -> Schema

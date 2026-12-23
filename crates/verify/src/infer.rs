@@ -907,15 +907,10 @@ impl Checker {
             (App(f, xs), App(g, ys))
                 if f == g
                     && xs.len() == ys.len()
-                    && matches!(&**f, Const(n) if matches!(n.as_str(), "Record" | "KnownMap") || self.families.contains_key(n)) =>
+                    && matches!(&**f, Const(n) if n == "KnownMap" || self.families.contains_key(n)) =>
             {
                 for (x, y) in xs.iter().zip(ys) {
                     self.guide_result(x, y);
-                }
-            }
-            (Row(xs), Row(ys)) if xs.keys().eq(ys.keys()) => {
-                for (k, x) in xs {
-                    self.guide_result(x, &ys[k]);
                 }
             }
             (Pi(m, i, _, a, b), Pi(n, j, _, x, y)) if m == n => {

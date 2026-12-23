@@ -602,22 +602,12 @@ main = result"#;
         assert!(v.definitions()[name].references_global("#product.Wrap"));
     }
     assert!(v.definitions()["more"].references_global("#product.disjoint"));
-    for op in [
-        "#row.merge",
-        "#row.override",
-        "#row.overlay",
-        "#row.insert",
-        "#row.copy",
-        "#row.narrow",
-        "#row.union",
-        "#row.Missing",
-    ] {
-        assert!(!v.definitions().contains_key(op));
-    }
-    for (name, body) in v.definitions() {
-        assert!(!body.references_global("#row.transfer"), "{name}");
-    }
-    assert!(v.definitions()["#row.select"].references_global("#row.write"));
+    assert!(!v.definitions().keys().any(|name| name.starts_with("#row.")));
+    assert!(
+        !v.host_layouts()
+            .keys()
+            .any(|name| name.starts_with("#row.") || matches!(name.as_str(), "Schema" | "Record"))
+    );
     assert_eq!(
         naktam_eval::evaluate(&v).unwrap(),
         "{ a = 4, b = True, c = 2 }"
