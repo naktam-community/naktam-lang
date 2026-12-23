@@ -814,3 +814,62 @@ transform = xs => {{
     assert_eq!(expected, "[7, 8, 9]");
     assert_eq!(expected, format!("{:?}", fs::read(out).unwrap()));
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_recipe_decodes_an_environment_after_a_deferred_read() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let program = checked(
+        r#"main = p => {
+  body <- readText (output p.tool "dev");
+  vars = { FROM = p.tool.out, DATA = body };
+  pure { default = drv { name = "generated", system = "os", builder = "cmd", args = [], env = vars } }
+}"#,
+    );
+    let graph = naktam_eval::graph(&program).unwrap();
+    let generator = graph.generator.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |s: &str| dir.path().join(s);
+    install(&file("builder"), generator.native.as_ref().unwrap());
+    fs::write(file("input"), "after read").unwrap();
+    // Record the emitted JSON using a local stand-in. No store access.
+    fs::write(file("client"), r#"#!/bin/sh
+IFS= read -r data || :
+case "$3" in
+  derivation) printf '%s\n' "$data" >> recipes; echo /nix/store/00000000000000000000000000000000-generated.drv ;;
+  hash) echo placeholder ;;
+  store) : ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(file("client"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut run = Command::new(file("builder"));
+    run.current_dir(dir.path())
+        .env_clear()
+        .env("naktamClient", file("client"))
+        .env("naktamSelect", "default")
+        .env("builder", "/nix/store/builder");
+    for (i, arg) in generator.args.iter().enumerate() {
+        match arg.as_slice() {
+            [Part::Producer(Ref::Input(_))] => {
+                run.arg("/nix/store/tool.drv").env(
+                    format!("naktamRef{i}"),
+                    "/nix/store/tool.drv  out /nix/store/tool",
+                );
+            }
+            [Part::Named { name, .. }] if name == "dev" => {
+                run.arg(file("input"));
+            }
+            _ => panic!("unexpected capture: {arg:?}"),
+        }
+    }
+    assert!(run.status().unwrap().success());
+    let specs = fs::read_to_string(file("recipes")).unwrap();
+    let spec: serde_json::Value = serde_json::from_str(specs.lines().next().unwrap()).unwrap();
+    assert_eq!(spec["env"]["DATA"], "after read");
+    assert_eq!(spec["env"]["FROM"], "/nix/store/tool");
+    assert_eq!(
+        spec["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["out"])
+    );
+}

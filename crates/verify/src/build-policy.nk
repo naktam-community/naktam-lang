@@ -10,8 +10,5 @@ allowed = key => {
   banned === False
 }
 
-TextFields : Schema -> Prop
-TextFields = s => All (k => HasField s k Text) (schemaKeys s)
-
-AllowedKeys : Schema -> Prop
-AllowedKeys = s => All allowed (schemaKeys s)
+AllowedKeys : List Text -> Prop
+AllowedKeys = keys => All allowed keys

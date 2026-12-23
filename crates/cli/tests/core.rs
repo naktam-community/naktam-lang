@@ -359,7 +359,7 @@ fn wide_map_patches_follow_both_branches_of_the_product() {
         .join(", ");
     let src = format!("main = p => override p {{ {fields} }}");
     let v = verify(naktam_db::compile(src, keys.clone()).unwrap()).unwrap();
-    assert!(v.definitions()["main"].references_global("#map.Branch"));
+    assert!(v.definitions()["main"].references_global("#product.Branch"));
     let graph = naktam_eval::graph(&v).unwrap();
     for (k, v) in keys.iter().zip(keys.iter().rev()) {
         assert_eq!(graph.outputs[k], graph.inputs[v]);
@@ -969,6 +969,85 @@ fn dependent_pairs_are_checked_library_data_at_each_sort() {
     ] {
         assert!(checked(&bad).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn computed_environments_pass_through_with_named_outputs_and_sharing() {
+    use naktam_eval::{Part, Ref};
+    let src = r#"!{ R = "Std/Record.nk" }
+dep = drv { name = "source", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
+headers = output dep "dev"
+vars = R.insert "Z" "-I${headers}/include" { A = dep.out }
+spec = { name = "app", system = "os", builder = "cmd", args = ["run"], env = vars }
+app = drv spec
+main = { default = app, dep = dep }"#;
+    let v = checked(src).unwrap();
+    // A noncanonical environment needs neither conversion nor repacking.
+    let ("#nix.environment", [layout, _, spec]) = v.definitions()["app"].named() else {
+        panic!()
+    };
+    assert_eq!(spec.named().0, "spec");
+    assert_eq!(layout.named().0, "#product.Field");
+    let graph = naktam_eval::selected_graph(&v, "default").unwrap();
+    let [dep, app] = graph.nodes.as_slice() else {
+        panic!()
+    };
+    assert_eq!(dep.outputs, ["out", "dev"]);
+    assert_eq!(app.env["A"], [Part::Output(Ref::Node(0))]);
+    assert_eq!(
+        app.env["Z"],
+        [
+            Part::Literal("-I".into()),
+            Part::Named {
+                drv: Ref::Node(0),
+                name: "dev".into()
+            },
+            Part::Literal("/include".into())
+        ]
+    );
+    for key in ["__private", "outputHash", "out"] {
+        let err = checked(&src.replace("\"Z\"", &format!("{key:?}")))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&format!("reserved environment variable `{key}`")),
+            "{err}"
+        );
+    }
+    assert!(checked(&src.replace("\"-I${headers}/include\"", "7")).is_err());
+}
+
+#[test]
+fn environment_policy_covers_both_branches_and_empty_products() {
+    let run = |vars: &str| {
+        checked(&format!(
+            r#"main = {{ default = drv {{ name = "x", system = "os", builder = "cmd", args = [], env = {{ {vars} }} }} }}"#
+        ))
+    };
+    let empty = run("").unwrap();
+    assert!(naktam_eval::graph(&empty).unwrap().nodes[0].env.is_empty());
+    let vars = (0..32)
+        .map(|i| format!("K{i:02} = \"{i}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let v = run(&vars).unwrap();
+    assert!(v.definitions()["main"].references_global("#product.Branch"));
+    let graph = naktam_eval::graph(&v).unwrap();
+    let env = &graph.nodes[0].env;
+    assert_eq!(env.len(), 32);
+    for i in 0..32 {
+        assert_eq!(
+            env[&format!("K{i:02}")],
+            [naktam_eval::Part::Literal(i.to_string())]
+        );
+    }
+    let err = run(&vars.replace("K31", "structuredAttrs"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("reserved environment variable `structuredAttrs`"),
+        "{err}"
+    );
 }
 
 #[test]

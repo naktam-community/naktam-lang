@@ -1,24 +1,24 @@
--- Specifications are checked products. Only the environment crosses the
--- host boundary as a schema record. Bind each specification just once.
+-- Pass the environment product through unchanged. Bind the spec once.
 plain : { name : Text, system : Text, builder : Text, args : List Text } -> Drv
-plain = r => node r.name r.system r.builder r.args {} Nothing ["out"]
+plain = r => node @{Empty} r.name r.system r.builder r.args {} Nothing ["out"]
 
 fixed : { name : Text, system : Text, builder : Text, args : List Text, sha256 : Text } -> Drv
-fixed = r => node r.name r.system r.builder r.args {} (Just r.sha256) ["out"]
+fixed = r => node @{Empty} r.name r.system r.builder r.args {} (Just r.sha256) ["out"]
 
-environment : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
-           -> { name : Text, system : Text, builder : Text, args : List Text, env : Record s } -> Drv
-environment = r => node r.name r.system r.builder r.args r.env Nothing ["out"]
+environment : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
+           -> { name : Text, system : Text, builder : Text, args : List Text,
+                env : Row (labels layout) (Payload Text layout) } -> Drv
+environment = r => node @{layout} r.name r.system r.builder r.args r.env Nothing ["out"]
 
-fixedEnvironment : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+fixedEnvironment : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
                 -> { name : Text, system : Text, builder : Text, args : List Text,
-                     env : Record s, sha256 : Text } -> Drv
-fixedEnvironment = r => node r.name r.system r.builder r.args r.env (Just r.sha256) ["out"]
+                     env : Row (labels layout) (Payload Text layout), sha256 : Text } -> Drv
+fixedEnvironment = r => node @{layout} r.name r.system r.builder r.args r.env (Just r.sha256) ["out"]
 
 multiple : { name : Text, system : Text, builder : Text, args : List Text, outputs : List Text } -> Drv
-multiple = r => node r.name r.system r.builder r.args {} Nothing r.outputs
+multiple = r => node @{Empty} r.name r.system r.builder r.args {} Nothing r.outputs
 
-multipleEnvironment : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+multipleEnvironment : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
                    -> { name : Text, system : Text, builder : Text, args : List Text,
-                        env : Record s, outputs : List Text } -> Drv
-multipleEnvironment = r => node r.name r.system r.builder r.args r.env Nothing r.outputs
+                        env : Row (labels layout) (Payload Text layout), outputs : List Text } -> Drv
+multipleEnvironment = r => node @{layout} r.name r.system r.builder r.args r.env Nothing r.outputs

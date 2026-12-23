@@ -46,7 +46,7 @@ The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every 
 
 Source records are always GADT products. The evaluator, text specializer and native continuations use the [same constructor layout](../crates/eval/src/residual/product.rs) to return an ordinary `{ first, second }` product from `independent`. Both requests remain dependencies, but projecting one field need not force the other pure payload.
 
-`KnownMap` replacement accepts a product directly. The [checked patch policy](../crates/verify/src/map-policy.nk) derives the keys and the required type of every field from one layout. The layout and the proof that the keys already exist are erased. Both runtimes read the actual cell labels and copy bindings without forcing their values.
+`KnownMap` replacement accepts a product directly. The [shared layout](../crates/verify/src/layout.nk) derives the keys and the required type of every field from one layout. The layout and the proof that the keys already exist are erased. Both runtimes read the actual cell labels and copy bindings without forcing their values.
 
 ## Low-level machine code
 
@@ -84,7 +84,7 @@ The [history library](../crates/verify/src/history.nk) builds type selectors and
 
 The [inductive rechecker](../crates/kernel/src/data.rs) checks constructor positivity and uniform parameters, then checks the generated eliminator signatures against those constructors. For example, the second recursive hypothesis for `Node l r` must concern `r`. Using `l` twice would give a well-formed type but the wrong induction rule.
 
-`drv` and `package` select a [checked Naktam adapter](../crates/verify/src/build.nk) by its input field names. The adapter projects the specification as a GADT product and supplies an empty environment or absent hash when omitted. Only the environment crosses this boundary as a schema record. The call to the host requires evidence that every environment field contains text and that every key passes the [Naktam policy](../crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
+`drv` and `package` select a [checked Naktam adapter](../crates/verify/src/build.nk) by its input field names. The adapter projects the specification as a GADT product and supplies an empty environment or absent hash when omitted. The environment crosses the boundary as an ordinary product, including when built with `Std.Record.insert`. The [same layout](../crates/verify/src/layout.nk) that requires `Text` at every cell supplies the labels for the [Naktam key policy](../crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
 
 This is a separate typing pass, **not an independently audited proof kernel**. The primitive and host interfaces, conversion, inductive formation and elimination rules remain trusted. Index inversion, coverage and structural descent guide elaboration, not replay. The checker and evaluator have not been formally proved equivalent.
 

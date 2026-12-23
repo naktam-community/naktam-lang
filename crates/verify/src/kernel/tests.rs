@@ -44,6 +44,27 @@ fn checks_inserted_arguments_before_computing_the_result() {
     replace(src, call("ignore", [c("Nat")]), "expected Nat");
 }
 
+// Small literal products are chains of cells. Mutate the actual field
+// value without changing the type or the indices under test.
+fn product_field<'a>(spec: &'a mut Term, key: &str) -> &'a mut Term {
+    let App(wrap, args) = spec else { panic!() };
+    assert_eq!(**wrap, c("#product.Wrap"));
+    let mut cells = &mut args[2];
+    loop {
+        let App(cons, args) = cells else {
+            panic!("missing {key}")
+        };
+        assert_eq!(**cons, c("#product.Cons"));
+        let [Text(k), _, _, value, rest] = args.as_mut_slice() else {
+            panic!()
+        };
+        if k == key {
+            return value;
+        }
+        cells = rest;
+    }
+}
+
 #[test]
 fn specializes_hidden_products_and_literal_domains_before_checking_arguments() {
     let src = r#"
@@ -63,11 +84,19 @@ main = choose True (take True { values = [], f = choose True })
         call("choose", [c("False"), Nat(0u8.into())]),
         "not a function",
     );
-    let bad = Record(Fields::from([
-        ("values".into(), List(vec![c("True")])),
-        ("f".into(), call("choose", [c("True")])),
-    ]));
-    replace(src, call("take", [c("True"), bad]), "expected Nat");
+    reject(
+        src,
+        |core| {
+            let App(_, choose) = core.defs.get_mut("main").unwrap() else {
+                panic!()
+            };
+            let App(_, take) = &mut choose[1] else {
+                panic!()
+            };
+            *product_field(&mut take[1], "values") = List(vec![c("True")]);
+        },
+        "expected Nat",
+    );
 }
 
 #[test]
@@ -663,6 +692,21 @@ fn removed_record_operations_are_neither_admitted_nor_reduced() {
     );
 }
 
+// A well-typed singleton with an independently chosen label index. The
+// trusted host signature must check the payload, not just that index.
+fn forged_row(index: &str, key: &str, ty: Term, value: Term) -> Term {
+    let fields = [Text(key.into()), ty, c("#product.End")];
+    let payload = call("#product.Cell", fields.clone());
+    let cell = call(
+        "#product.Cons",
+        fields.into_iter().chain([value, c("#product.Nil")]),
+    );
+    call(
+        "#product.Wrap",
+        [List(vec![Text(index.into())]), payload, cell],
+    )
+}
+
 #[test]
 fn map_replay_checks_keys_element_types_and_the_entire_patch() {
     fn read(core: &mut Checker) -> (&mut Term, &mut Vec<Term>) {
@@ -719,10 +763,10 @@ f = p => p["cc"]"#,
     );
     let replace = r#"f : Packages ["cc"] -> Packages ["cc"]
 f = p => override p { cc = p.cc }"#;
-    let field = |k: &str| call("#map.Field", [Text(k.into()), c("#map.Empty")]);
+    let field = |k: &str| call("#product.Field", [Text(k.into()), c("#product.Empty")]);
     for (slot, bad) in [
         (0, field("ld")), // keep the original membership proof
-        (0, c("#map.Empty")),
+        (0, c("#product.Empty")),
         (1, c("Nat")),
         (2, List(vec![Text("ld".into())])),
         (5, Record(Fields::from([("cc".into(), Nat(1u8.into()))]))),
@@ -746,14 +790,14 @@ f = p => override p { cc = p.cc }"#;
             replace,
             |core| {
                 let args = read(core).1;
-                let App(_, wrap) = &mut args[5] else { panic!() };
-                let App(_, cons) = &mut wrap[2] else { panic!() };
-                cons[0] = Text(key.into());
-                cons[1] = ty.clone();
-                if ty == c("Nat") {
-                    cons[3] = Nat(1u8.into());
-                }
-                wrap[1] = call("#product.Cell", cons[..3].iter().cloned());
+                let App(_, wrap) = &args[5] else { panic!() };
+                let App(_, cons) = &wrap[2] else { panic!() };
+                let value = if ty == c("Nat") {
+                    Nat(1u8.into())
+                } else {
+                    cons[3].clone()
+                };
+                args[5] = forged_row("cc", key, ty, value);
             },
             "expected",
         );
@@ -1422,46 +1466,31 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
 }
 
 #[test]
-fn node_demands_policy_evidence_for_its_actual_schema() {
+fn node_checks_the_environment_product_and_its_actual_keys() {
     let src = r#"main = drv { name = "base", system = "os", builder = "cmd", args = [], env = { OK = "ok" } }"#;
-    fn field<'a>(spec: &'a mut Term, key: &str) -> &'a mut Term {
-        let App(wrap, args) = spec else { panic!() };
-        assert_eq!(**wrap, c("#product.Wrap"));
-        let mut cells = &mut args[2];
-        loop {
-            let App(cons, args) = cells else {
-                panic!("missing {key}")
-            };
-            assert_eq!(**cons, c("#product.Cons"));
-            let [Text(k), _, _, value, rest] = args.as_mut_slice() else {
-                panic!()
-            };
-            if k == key {
-                return value;
-            }
-            cells = rest;
-        }
-    }
     // Try both the checked adapter and a direct host application with the
     // same certificates. Bypassing the adapter must not bypass the policy.
     let inputs = |core: &mut Checker, raw: bool| {
         let main = core.defs.get_mut("main").unwrap();
-        let ("#nix.environment", [s, text, keys, spec]) = main.named() else {
+        let ("#nix.environment", [layout, keys, spec]) = main.named() else {
             panic!()
         };
+        assert_eq!(
+            *layout,
+            call("#product.Field", [Text("OK".into()), c("#product.Empty")])
+        );
         if raw {
             let mut spec = spec.clone();
             *main = call(
                 "#nix.node",
                 [
-                    s.clone(),
-                    text.clone(),
+                    layout.clone(),
                     keys.clone(),
-                    field(&mut spec, "name").clone(),
-                    field(&mut spec, "system").clone(),
-                    field(&mut spec, "builder").clone(),
-                    field(&mut spec, "args").clone(),
-                    field(&mut spec, "env").clone(),
+                    product_field(&mut spec, "name").clone(),
+                    product_field(&mut spec, "system").clone(),
+                    product_field(&mut spec, "builder").clone(),
+                    product_field(&mut spec, "args").clone(),
+                    product_field(&mut spec, "env").clone(),
                     c("Nothing").app(c("Text")),
                     List(vec![Text("out".into())]),
                 ],
@@ -1469,10 +1498,30 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
         }
     };
     for raw in [false, true] {
-        for (key, ty) in [
-            ("out", c("Text")),
-            ("__private", c("Text")),
-            ("OK", c("Nat")),
+        for key in ["out", "__private"] {
+            reject(
+                src,
+                |core| {
+                    inputs(core, raw);
+                    let App(_, xs) = core.defs.get_mut("main").unwrap() else {
+                        panic!()
+                    };
+                    xs[0] = call("#product.Field", [Text(key.into()), c("#product.Empty")]);
+                    if raw {
+                        // Even if the product agrees with the new layout,
+                        // the old proof must not authorize this key.
+                        xs[6] = forged_row(key, key, c("Text"), Text("ok".into()));
+                    }
+                },
+                "expected",
+            );
+        }
+        // Keep the label index and its proof intact. Neither a legacy record
+        // nor a forged Wrap with a different cell key or type can pass.
+        for bad in [
+            forged_row("OK", "out", c("Text"), Text("ok".into())),
+            forged_row("OK", "OK", c("Nat"), Nat(1u8.into())),
+            Record(Fields::from([("OK".into(), Text("ok".into()))])),
         ] {
             reject(
                 src,
@@ -1481,27 +1530,16 @@ fn node_demands_policy_evidence_for_its_actual_schema() {
                     let App(_, xs) = core.defs.get_mut("main").unwrap() else {
                         panic!()
                     };
-                    xs[0] = Row(Fields::from([(key.into(), ty)]));
+                    let env = if raw {
+                        &mut xs[6]
+                    } else {
+                        product_field(&mut xs[2], "env")
+                    };
+                    *env = bad;
                 },
                 "expected",
             );
         }
-        reject(
-            src,
-            |core| {
-                inputs(core, raw);
-                let App(_, xs) = core.defs.get_mut("main").unwrap() else {
-                    panic!()
-                };
-                let wrong = Record(Fields::from([("out".into(), Text("wrong".into()))]));
-                if raw {
-                    xs[7] = wrong;
-                } else {
-                    *field(&mut xs[3], "env") = wrong;
-                }
-            },
-            "record fields differ",
-        );
     }
 }
 

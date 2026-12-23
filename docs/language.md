@@ -1127,6 +1127,22 @@ Naktam as `override m (R.insert key value R.empty)` using `Std.Record`.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept `Objects` or a record of `Drv` or `Store` exports, optionally wrapped in `Build`. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 
+`env` is an ordinary GADT record. You can extend it with `R.insert` or
+pass a computed record directly, without sorting its fields. The checker
+requires a known layout, `Text` values and permitted keys. A selected
+output keeps its dependency even if it appears only in the environment:
+
+```haskell
+!{ R = "Std/Record.nk" }
+
+main = p => {
+  headers = output p.lib "dev";
+  vars = R.insert "INCLUDE" "${headers}/include" { FLAGS = "-O2" };
+  { default = drv { name = "app", system = "x86_64-linux",
+                    builder = p.tool.out, args = [], env = vars } }
+}
+```
+
 For a fixed-output file, add `sha256 : Text` to the specification (not `env`). `graph`, `emit`, `add` and `build` require a context-free, canonical SHA-256 SRI string. Nix checks the actual file contents. `Build.fetchurl name url sha256` uses `builtin:fetchurl` without any locked inputs; it hashes the downloaded bytes, not an unpacked directory. For example, a standalone `main.nk` with no lock:
 
 ```haskell

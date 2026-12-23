@@ -70,7 +70,7 @@ fn fields(v: &V) -> Rc<BTreeMap<String, V>> {
     };
     r
 }
-// Export and map replacement use the same labels and keep values suspended.
+// Decode cell labels without forcing values. Each consumer decides what to demand.
 fn row_fields(row: &V) -> BTreeMap<String, V> {
     let Tag("#product.Wrap", xs) = row else {
         panic!("expected a row product")

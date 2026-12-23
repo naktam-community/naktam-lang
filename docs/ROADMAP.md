@@ -118,11 +118,18 @@ is an execution obligation, tested in both the evaluator and native runtime.
 
 `#map.replace` now takes the patch product itself. Its mask changed from
 `IIIPPEE` to `IIIPEE` without changing the two runtime operands. A [checked
-layout](../crates/verify/src/map-policy.nk) computes the keys and homogeneous
+layout](../crates/verify/src/layout.nk) computes the keys and homogeneous
 payload, replacing `Existing` and `Uniform`. No new assumption, kernel rule,
 recognizer or shortcut was added. [Lean](../formal/Naktam/Rows.lean) models
 layout order, element typing and manifest preservation. The [audit](../crates/kernel/AUDIT.md)
 records the runtime obligations.
+
+`#nix.node` now shares the [homogeneous layout](../crates/verify/src/layout.nk)
+with `#map.replace`. Environment values are `Text` by construction, leaving
+only the checked [key policy](../crates/verify/src/build-policy.nk) as an
+obligation (`IPPEEEEEEE` → `IPEEEEEEE`). No executable host signature uses
+schema records. The remaining migration concerns mixed input shapes and the
+private schema library, carriers and rules. Counts and shortcuts are unchanged.
 
 ## Verification history
 

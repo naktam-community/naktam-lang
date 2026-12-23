@@ -226,7 +226,7 @@ struct Binding {
 struct Hints {
     equality_bodies: BTreeMap<String, Term>,
     introductions: BTreeMap<String, Vec<proof::Rule>>,
-    adapters: BTreeMap<BTreeSet<String>, String>,
+    adapters: BTreeMap<BTreeSet<String>, host::Adapter>,
     comparators: BTreeMap<(String, usize), String>,
 }
 #[derive(Default)]
@@ -860,13 +860,22 @@ impl Checker {
         Ok(())
     }
 }
-const PRODUCTS: &str = include_str!("product.nk");
+const PRODUCTS: &str = concat!(include_str!("product.nk"), "\n", include_str!("layout.nk"));
+
+// Only the private host interfaces see the layout language. In particular
+// its Field constructor must not shadow Std.RecordGadt.Field.
+fn product_host_bindings() -> BTreeMap<String, String> {
+    naktam_elab::resolve::declarations(
+        &naktam_syntax::parse(PRODUCTS).expect("product syntax"),
+        Some("#product"),
+    )
+}
 
 /// The bundled row library shares the private product constructors used
 /// by literal elaboration. These names are not user prelude bindings.
 pub fn product_bindings() -> BTreeMap<String, String> {
     naktam_elab::resolve::declarations(
-        &naktam_syntax::parse(PRODUCTS).expect("product syntax"),
+        &naktam_syntax::parse(include_str!("product.nk")).expect("product syntax"),
         Some("#product"),
     )
 }

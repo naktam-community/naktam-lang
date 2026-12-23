@@ -111,7 +111,7 @@ theorem Manifest.replace (h : Manifest keys r)
   | none => exact h k
   | some v => exact ⟨fun _ => allowed k (by simp [e]), fun _ => by simp⟩
 
-/-- Model the checked patch layout independently of its executable values. -/
+/-- The shared layout for map patches and build environments. -/
 inductive Layout where
   | empty
   | field (key : String) (tail : Layout)
@@ -152,6 +152,24 @@ theorem Payload.read (p : Payload Γ a layout patch) (hit : lookup k patch = som
     rcases hit with hit | ⟨_, hit⟩
     · exact ⟨.inl (l hit).1, (l hit).2⟩
     · exact ⟨.inr (r hit).1, (r hit).2⟩
+
+/-- A policy checked over the layout covers every actual field, including
+    cells that a first-hit lookup might not observe. -/
+theorem Payload.authorized (p : Payload Γ a layout fields) (allowed : String → Prop)
+    (policy : ∀ k, k ∈ layout.prepend [] → allowed k) (entry : (k, x) ∈ fields) :
+    allowed k ∧ HasType Γ x a := by
+  constructor
+  · apply policy
+    rw [p.labels, List.append_nil]
+    exact List.mem_map.mpr ⟨(k, x), entry, rfl⟩
+  · clear policy
+    induction p with
+    | empty => contradiction
+    | field _ typed _ ih =>
+      rcases List.mem_cons.mp entry with eq | tail
+      · cases eq; exact typed
+      · exact ih tail
+    | branch _ _ l r => exact (List.mem_append.mp entry).elim l r
 
 theorem Manifest.replaceProduct (h : Manifest keys r) (p : Payload Γ a layout patch)
     (allowed : ∀ k, k ∈ layout.prepend [] → k ∈ keys) :

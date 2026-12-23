@@ -1,8 +1,9 @@
--- External recipe registration. Both obligations refer to the
--- actual environment schema, not to a list of keys supplied by the caller.
-node : @{s : Schema} -> ?{TextFields s} -> ?{AllowedKeys s}
+-- The same layout determines the keys checked by policy and the text
+-- cells required at the boundary. No separate field-type proof.
+node : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
      -> (name : Text) -> (system : Text) -> (builder : Text)
-     -> List Text -> Record s -> Maybe Text -> List Text -> Drv
+     -> List Text -> Row (labels layout) (Payload Text layout)
+     -> Maybe Text -> List Text -> Drv
 render : Store -> Text
 -- One private handler for checked workspace callbacks.
 workspace : Text -> Text -> List Text -> Text -> Text

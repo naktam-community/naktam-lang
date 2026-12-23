@@ -52,13 +52,29 @@ correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
 
 `#map.replace` now takes a GADT product instead of a schema record. The
 `IIIPEE` mask erases the layout, element type, manifest and key inclusion
-proof. The [checked policy](../verify/src/map-policy.nk) derives the label
+proof. The [checked policy](../verify/src/layout.nk) derives the label
 list and payload from that layout. No kernel recognizer interprets it.
 `map_replay_checks_keys_element_types_and_the_entire_patch` corrupts the
 layout, manifest and actual cells. Lean `Rows.Payload.read` and
 `Rows.Manifest.replaceProduct` cover the modeled type and key invariants,
 not the decoder. Execution must obtain labels from actual cells and replace
 only those bindings, preserving identities and suspended values.
+
+### Derivation environments
+
+`#nix.node` accepts a product of `Text` cells with one policy proof instead
+of a schema record with separate type and key proofs. The `IPEEEEEEE` mask
+retains the same seven runtime operands. `#map.replace` now references the
+same private [layout](../verify/src/layout.nk) names under `#product`; its
+mask and contract are unchanged. These are the only two changed assumed
+signatures. No kernel rules, recognizers or shortcuts changed.
+
+`node_checks_the_environment_product_and_its_actual_keys` mutates both
+adapter and direct host calls. `Rows.Payload.authorized` proves that an
+abstract policy on the layout covers every modeled field at the prescribed
+type. It does not verify the reserved list or either decoder. The [native
+continuation test](../cli/tests/build.rs) checks emitted text and dependency
+edges after a deferred read, using a stand-in client and no store.
 
 ### Build execution boundary
 

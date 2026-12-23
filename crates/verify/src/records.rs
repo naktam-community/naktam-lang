@@ -28,7 +28,7 @@ fn row_files() -> anyhow::Result<Rows> {
     resolver.items(&mut operations)?;
     resolver.items(&mut library)?;
 
-    let mut names = product_bindings();
+    let mut names = product_host_bindings();
     names.extend(declarations(&maps, Some("#map")));
     names.extend(declarations(&policy, Some("#map")));
     names.extend(declarations(&reads, Some("#map")));
@@ -75,19 +75,34 @@ impl Checker {
         Ok((args.fold(specialized, Term::app), ty))
     }
 
-    fn map_replace(&mut self, map: Judgment, element: &Term, patch: &Expr) -> Result<Judgment> {
-        // Read the payload, not just the separate label list. Replay checks
-        // the proposed layout against both indices of the original product.
+    // Specialize the layout binder shared by map patches and environments.
+    // Only propose the shape: the checked signature determines the element
+    // type and replay verifies both indices of the actual product.
+    pub(super) fn layout_operation(&self, name: &str, row: &Term) -> Option<Judgment> {
         fn layout(t: &Term) -> Option<Term> {
             match t.named() {
-                ("#product.End", []) => Some(c("#map.Empty")),
+                ("#product.End", []) => Some(c("#product.Empty")),
                 ("#product.Cell", [k, _, rest]) => {
-                    Some(call("#map.Field", [k.clone(), layout(rest)?]))
+                    Some(call("#product.Field", [k.clone(), layout(rest)?]))
                 }
-                ("#product.Fork", [l, r]) => Some(call("#map.Branch", [layout(l)?, layout(r)?])),
+                ("#product.Fork", [l, r]) => {
+                    Some(call("#product.Branch", [layout(l)?, layout(r)?]))
+                }
                 _ => None,
             }
         }
+        let (GADT_ROW, [_, payload]) = row.named() else {
+            return None;
+        };
+        let shape = layout(payload)?;
+        let Pi(Mode::Implicit, id, _, _, rest) = &self.globals[name].ty else {
+            return None;
+        };
+        let signature = self.subst(rest, *id, &shape);
+        Some((call(name, [shape]), signature))
+    }
+
+    fn map_replace(&mut self, map: Judgment, element: &Term, patch: &Expr) -> Result<Judgment> {
         // Guide empty lists, callbacks and indexed constructors in a literal.
         let expected = match &patch.kind {
             E::Record(false, fields) => Some(
@@ -101,19 +116,11 @@ impl Checker {
             _ => None,
         };
         let (value, ty) = self.judge(patch, expected.as_ref())?;
-        let row = self.nf(&ty);
-        let shape = match row.named() {
-            (GADT_ROW, [_, payload]) => layout(payload),
-            _ => None,
-        }
-        .ok_or_else(|| self.error(patch, "expected a record of map values with a known layout"))?;
-        let Pi(Mode::Implicit, id, _, _, rest) = &self.globals["#map.replace"].ty else {
-            return Err(self.error(patch, "invalid map replacement signature"));
-        };
-        let op = (
-            call("#map.replace", [shape.clone()]),
-            self.subst(rest, *id, &shape),
-        );
+        let op = self
+            .layout_operation("#map.replace", &self.nf(&ty))
+            .ok_or_else(|| {
+                self.error(patch, "expected a record of map values with a known layout")
+            })?;
         let (v, t) = self.apply_operation(patch, op, [map, (value, ty)])?;
         Ok((v, self.nf(&t)))
     }
@@ -147,8 +154,7 @@ impl Checker {
         // Only the original host interfaces still take schema-indexed
         // records. Ordinary source syntax is independent of imports.
         let head = expected.map(|t| t.named().0);
-        if self.builtin && (head == Some("Record") || (self.host_records && head != Some(GADT_ROW)))
-        {
+        if self.builtin && (head == Some("Record") || (self.host_records && head.is_none())) {
             let ty = call("Record", [Row(types)]);
             return Ok(if is_type {
                 (ty, c("Type"))
@@ -287,30 +293,14 @@ impl Checker {
         Some((id, fields))
     }
 
-    // A canonical specification passes through unchanged. An explicit
-    // builder may have a different field order. Repack it once, converting
-    // only fields whose checked domain requires a host record (the env).
-    pub(super) fn adapter_product(
-        &self,
-        value: Term,
-        ty: Term,
-        expected: &Term,
-    ) -> Option<Judgment> {
-        if ty == *expected {
-            return Some((value, ty));
-        }
+    // A builder may construct the outer specification in a different
+    // order. Repack only that product, never the environment inside it.
+    pub(super) fn adapter_product(&self, value: Term, ty: Term) -> Option<Judgment> {
         let (id, fields) = self.product_fields(&ty)?;
-        let mut types = Fields::new();
-        let mut values = Fields::new();
-        for (key, (v, t)) in fields {
-            let (v, t) = if Self::gadt_field_type(expected, &key)?.named().0 == "Record" {
-                self.host_record(v, t)
-            } else {
-                (v, t)
-            };
-            types.insert(key.clone(), t);
-            values.insert(key, v);
-        }
+        let (values, types): (Fields, Fields) = fields
+            .into_iter()
+            .map(|(k, (v, t))| ((k.clone(), v), (k, t)))
+            .unzip();
         let (body, result) = Self::pack_product(self.product_type(types), values)?;
         Some((Lam(id, String::new(), Box::new(body)).app(value), result))
     }
@@ -348,21 +338,6 @@ impl Checker {
                 Box::new(range),
             ),
         ))
-    }
-
-    pub(super) fn host_record(&self, value: Term, ty: Term) -> Judgment {
-        let Some((id, fields)) = self.product_fields(&ty) else {
-            return (value, ty);
-        };
-        let mut types = Fields::new();
-        let mut values = Fields::new();
-        for (k, (v, t)) in fields {
-            types.insert(k.clone(), t);
-            values.insert(k, v);
-        }
-        let result = call("Record", [Row(types)]);
-        let body = Record(values).annotated(result.clone());
-        (Lam(id, String::new(), Box::new(body)).app(value), result)
     }
 
     fn product_patch(
@@ -439,7 +414,7 @@ impl Checker {
         Ok((Lam(id, String::new(), Box::new(v)).app(input), t))
     }
 
-    fn gadt_field_type<'a>(row: &'a Term, key: &str) -> Option<&'a Term> {
+    pub(super) fn gadt_field_type<'a>(row: &'a Term, key: &str) -> Option<&'a Term> {
         let (GADT_ROW, [_, payload]) = row.named() else {
             return None;
         };

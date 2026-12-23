@@ -54,6 +54,7 @@ open Naktam
 #print axioms Rows.transfer_overlay
 #print axioms Rows.Manifest.replace
 #print axioms Rows.Payload.read
+#print axioms Rows.Payload.authorized
 #print axioms Rows.Manifest.replaceProduct
 #print axioms Rows.probe_get
 #print axioms Rows.probe_lookup

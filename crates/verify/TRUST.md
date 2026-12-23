@@ -51,8 +51,9 @@ applications, including the freshness evidence for `merge` and `insert`.
 **Migration boundary.** The product migration added no assumptions, kernel
 recognizers or compact shortcuts. It made the [value transfer](#schema-evidence)
 assumption and its conversion step unnecessary; both have been removed. The
-`Schema` and `Record` carriers are private to the host interface and mixed
-input shapes. The [product host signatures](src/product-host.nk) are admitted
+`Schema` and `Record` carriers remain private to the legacy schema library
+and mixed input shapes. No executable host operation takes or returns a
+schema record. The [product host signatures](src/product-host.nk) are admitted
 only after replay checks the product declarations. `linuxX86_64` takes a list
 of routine products, each containing a list of token products. `independent`
 returns a product directly, with no implicit conversion or extra `bind`.
@@ -396,9 +397,9 @@ for propositions quantified over large types.
 
 The [schema library](src/schema.nk) defines `#row.HasField` as an equality
 between the selection of a label and a singleton schema with the requested
-field type. The [environment policy](src/build-policy.nk) checks every
-label enumerated by `#row.schemaKeys` this way. Map patches no longer use
-schema operations.
+field type. Neither map replacement nor environment policy uses this
+library or the primitive schema observations. They remain in the trusted
+prefix and the conversion tests until the schema rules are retired.
 
 `select` writes one field into the empty schema, with an optional change
 of label. Selection skips a known distinct write, stops at a matching label
@@ -804,8 +805,8 @@ at its proposed annotation. This costs a copy of the adapter per use but
 keeps the manifest in erased positions even under eager execution. A key
 that computes a graph node is still evaluated exactly once.
 
-The [checked patch policy](src/map-policy.nk) uses one layout to compute
-both the label list and the payload type. `Field k rest` requires a `Cell`
+The [shared layout](src/layout.nk) determines both the label list and the
+payload type. `Field k rest` requires a `Cell`
 with that actual label and the map's element type; `Branch` requires a `Fork`
 with the corresponding subproducts. `Empty` requires `End`. Computing labels
 by prepending into a suffix avoids a linear fold over each flattened branch.
@@ -839,8 +840,8 @@ for the four pure reductions (two schema, prefix and concatenation).
 A partial call borrows the remaining mask and
 collects explicit operands in order. It skips implicit indices and evidence
 before evaluation, so an inferred manifest mentioning a recipe does not
-register a derivation. Dispatch occurs only at saturation. `#map.replace`
-reads labels from the product cells, never from an evaluated layout index.
+register a derivation. Dispatch occurs only at saturation. `#map.replace` and
+`#nix.node` read labels from the product cells, never from an evaluated layout index.
 This convention does not apply to ordinary functions, whose implicit
 parameters can be relevant, or to compact implementations of checked code.
 
@@ -859,21 +860,28 @@ the exact field names of their input GADT products. Only this private library
 contributes entries. Ambiguous shapes fail bootstrap. Replay sees neither
 the index nor a rule for selecting optional fields. Each adapter consumes
 the specification once, projects the fields, supplies defaults and calls
-the host. A noncanonical builder layout is repacked using checked projections;
-only the environment needs a schema record. The [environment policy](src/build-policy.nk) rejects
-reserved names and the `__` prefix. There is no Rust list of reserved
-attributes in the kernel.
+the host. Only a noncanonical outer specification needs repacking. The
+adapter registry identifies the field depending on the layout binder and
+leaves its type open when guiding a literal. Its actual payload determines
+the proposed layout. No product-to-schema coercion remains.
 
-The private [node operation](src/host.nk) requires two `All` proofs over keys
-computed from `s`: each field must contain `Text`, and each key must satisfy
-`allowed`. The caller cannot supply a different key list. Replay checks the
-schema and both proofs even for a direct call that bypasses the adapter.
-The host accepts the name, system, builder, argument list, `Record s` and
-`Maybe Text` hash and `List Text` output names as typed operands, not a recipe record to decode. Private
-operations compute [schema keys](src/rows.nk) and [text prefixes](src/scalars.nk)
-during conversion; neither is a public function. `.out` on a
-derivation renders `output d "out"` as contextual text. Rendering a `Store`
-is one-way. Neither text nor a record can create a reference.
+The private [node operation](src/host.nk) takes the environment product
+`Row (labels layout) (Payload Text layout)` directly. The [shared layout](src/layout.nk)
+requires `Text` at every cell. A single `AllowedKeys (labels layout)` proof
+checks those same labels against the [environment policy](src/build-policy.nk),
+which rejects reserved names and the `__` prefix. Even a direct call
+cannot supply an unrelated list of keys or hide a non-text cell behind an
+allowed label index. There is no Rust list of reserved names in the kernel.
+
+The slot mask changes from `IPPEEEEEEE` to `IPEEEEEEE`: the layout replaces
+the schema, and the separate `TextFields` proof is gone. The seven runtime
+operands are still the name, system, builder, argument list, environment,
+optional hash and output names. Both runtimes must read the actual cell
+labels and preserve the dependency context when forcing each text value.
+The private [text prefix operation](src/scalars.nk) still reduces during
+conversion. `.out` on a derivation renders `output d "out"` as contextual
+text. Rendering a `Store` is one-way. Neither text nor a record can create
+a reference.
 
 The kernel checks that primitive and host signatures are closed, well-formed
 types. It assumes that the host implements them faithfully. It does not prove
@@ -979,7 +987,7 @@ table is a regression check, not an input to replay.
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
 | `#map.replace` | `IIIPEE` | Replace existing bindings with a homogeneous product while retaining the manifest. |
 | `Drv` | `-` | Opaque handle for a host input or a registered graph node. |
-| `#nix.node` | `IPPEEEEEEE` | Register a graph node after checking the environment obligations. |
+| `#nix.node` | `IPEEEEEEE` | Construct a graph node with a homogeneous text product and checked environment keys. |
 | `Store` | `-` | Opaque direct artifact or symbolic producer output. |
 | `output` | `EE` | Select a named output of a Drv, never a guessed concrete path. |
 | `#nix.render` | `E` | Render a Store as contextual text without dropping its dependencies. |

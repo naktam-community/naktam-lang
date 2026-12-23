@@ -290,9 +290,9 @@ fn node(a: &[V]) -> V {
     let mut inputs = Inputs::default();
     let builder = inputs.string(&a[2]);
     let args = items(&a[3]).iter().map(|x| inputs.string(x)).collect();
-    let vars = fields(&a[4])
-        .iter()
-        .map(|(k, x)| (k.clone(), inputs.string(x)))
+    let vars = row_fields(&a[4])
+        .into_iter()
+        .map(|(k, x)| (k, inputs.string(&x)))
         .collect();
     let hash = if let Tag("Just", fs) = &a[5] {
         Some(plain(&fs[1]))

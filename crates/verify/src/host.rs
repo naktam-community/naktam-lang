@@ -1,5 +1,5 @@
 //! Elaboration and bootstrap of the private Nix interface. The kernel only
-//! sees ordinary applications with explicit schema and evidence arguments.
+//! sees ordinary applications with explicit layout and evidence arguments.
 use super::*;
 use naktam_syntax::File;
 
@@ -22,8 +22,7 @@ fn build_files() -> anyhow::Result<Interface> {
         .iter()
         .flat_map(|f| declarations(f, Some("#nix")))
         .collect();
-    names.insert("schemaKeys".into(), "#row.schemaKeys".into());
-    names.insert("HasField".into(), "#row.HasField".into());
+    names.extend(product_host_bindings());
     names.insert("hasPrefix".into(), "#cmp.hasPrefix".into());
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
     for file in &mut files {
@@ -51,6 +50,15 @@ fn product_keys(ty: &Term) -> Option<BTreeSet<String>> {
         .collect()
 }
 
+// A literal needs context for fields like args = []. Leave the field that
+// determines a layout open until its product type is known.
+#[derive(Clone)]
+pub(super) struct Adapter {
+    name: String,
+    fixed: BTreeMap<String, Term>,
+    layout_field: Option<String>,
+}
+
 impl Checker {
     // The checked input types are the registry. Only this private library
     // can supply adapters, never a user definition with a similar signature.
@@ -71,8 +79,30 @@ impl Checker {
             let Some(keys) = product_keys(domain) else {
                 anyhow::bail!("expected record input for `{name}`")
             };
+            let mut fixed = BTreeMap::new();
+            let mut layout_field = None;
+            for key in &keys {
+                let Some(ty) = Self::gadt_field_type(domain, key) else {
+                    anyhow::bail!("invalid field `{key}` in `{name}`")
+                };
+                if prefix.iter().any(|(_, id, ..)| ty.free(*id)) {
+                    anyhow::ensure!(
+                        matches!(prefix, [(Mode::Implicit, id, _, t), ..] if *t == c("#product.Layout") && ty.free(*id))
+                            && layout_field.is_none(),
+                        "ambiguous layout for `{name}`"
+                    );
+                    layout_field = Some(key.clone());
+                } else {
+                    fixed.insert(key.clone(), ty.clone());
+                }
+            }
+            let adapter = Adapter {
+                name: name.clone(),
+                fixed,
+                layout_field,
+            };
             anyhow::ensure!(
-                checked.hints.adapters.insert(keys, name.clone()).is_none(),
+                checked.hints.adapters.insert(keys, adapter).is_none(),
                 "duplicate build adapter shape for `{name}`"
             );
         }
@@ -93,7 +123,11 @@ impl Checker {
                 .ok_or_else(|| self.error(x, "expected a derivation specification"))?;
             (keys, Some((value, ty)))
         };
-        let name = self.hints.adapters.get(&keys).ok_or_else(|| {
+        let Adapter {
+            name,
+            mut fixed,
+            layout_field,
+        } = self.hints.adapters.get(&keys).cloned().ok_or_else(|| {
             // Suggest the closest signature; never use it to accept a call.
             if let Some(shape) = self
                 .hints
@@ -110,22 +144,43 @@ impl Checker {
             }
             self.error(x, "expected a derivation specification")
         })?;
+        let (value, ty) = if let Some(spec) = known {
+            spec
+        } else {
+            if let Some(key) = &layout_field {
+                fixed.insert(key.clone(), self.implicit(&c("Type")));
+            }
+            let (value, ty) = self.judge(x, Some(&self.product_type(fixed)))?;
+            (value, self.nf(&ty))
+        };
+        let (op, signature) = if let Some(key) = layout_field {
+            Self::gadt_field_type(&ty, &key)
+                .and_then(|row| self.layout_operation(&name, row))
+                .ok_or_else(|| {
+                    self.error(
+                        x,
+                        format!("expected a record with a known layout for `{key}`"),
+                    )
+                })?
+        } else {
+            (c(&name), self.globals[&name].ty.clone())
+        };
         let mut obligations = infer::Arguments::default();
-        let (adapter, ty) =
-            self.instantiate(c(name), self.globals[name].ty.clone(), &mut obligations)?;
-        let Pi(Mode::Explicit, id, _, input, result) = ty else {
+        let (adapter, ty_op) = self.instantiate(op, signature, &mut obligations)?;
+        let Pi(Mode::Explicit, id, _, input, result) = ty_op else {
             return Err(self.error(x, "invalid build adapter"));
         };
-        let value = if let Some((value, ty)) = known {
+        let input = self.nf(&input);
+        let value = if input == ty {
+            value
+        } else {
             let (value, ty) = self
-                .adapter_product(value, ty, &input)
+                .adapter_product(value, ty)
                 .ok_or_else(|| self.error(x, "invalid build adapter layout"))?;
             if !self.unify(&input, &ty) {
                 return Err(self.mismatch(x, &input, &ty));
             }
             value
-        } else {
-            self.check(x, &input)?
         };
         self.discharge(&obligations, x).map_err(|d| {
             let Some(key) = obligations

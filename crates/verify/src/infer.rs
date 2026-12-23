@@ -137,9 +137,6 @@ impl Checker {
         let result = self.infer(e, expected.as_ref());
         self.locals.truncate(mark);
         let (mut v, mut ty) = result?;
-        if expected.as_ref().is_some_and(|t| t.named().0 == "Record") && ty.named().0 != "Record" {
-            (v, ty) = self.host_record(v, self.nf(&ty));
-        }
         if expected
             .as_ref()
             .is_some_and(|want| renders_store(&ty, want))
@@ -886,11 +883,8 @@ impl Checker {
         {
             self.guide_result(&self.zonk(&ty), &self.zonk(want));
         }
-        let mut value = self.finish_arguments(head, &mut plan)?;
+        let value = self.finish_arguments(head, &mut plan)?;
         self.infer_indexed_result(&ty, &call.indexed)?;
-        if expected.is_some_and(|t| t.named().0 == "Record") && ty.named().0 != "Record" {
-            (value, ty) = self.host_record(value, self.nf(&ty));
-        }
         if let Some(want) = expected
             && !renders_store(&ty, want)
             && !self.unify(&ty, want)

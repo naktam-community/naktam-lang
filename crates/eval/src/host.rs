@@ -75,12 +75,11 @@ impl<'p> Machine<'p> {
                 let Seq(vs) = args else {
                     bail!("expected args list")
                 };
-                let Rec(vars) = vars else {
-                    bail!("expected environment record")
-                };
                 let env = vars
-                    .iter()
-                    .map(|(k, v)| Ok((k.clone(), self.force(v)?.text()?.clone())))
+                    .row_fields()
+                    .context("expected environment product")?
+                    .into_iter()
+                    .map(|(k, v)| Ok((k, self.force(&v)?.text()?.clone())))
                     .collect::<Result<_>>()?;
                 let sha256 = match hash {
                     Ctor(n, 0, _) if n == "Nothing" => None,

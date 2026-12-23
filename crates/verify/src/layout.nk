@@ -1,0 +1,26 @@
+-- Map patches and build environments share a description of a homogeneous
+-- product. Compute both indices from one layout, never from separate lists.
+Layout ::= {
+  Empty : Layout;
+  Field : Text -> Layout -> Layout;
+  Branch : Layout -> Layout -> Layout;
+}
+
+-- Accumulate into the suffix rather than folding over a flattened left
+-- subtree. The depth of reduction then follows the balanced product.
+prepend : Layout -> List Text -> List Text
+prepend = \{
+  Empty => xs => xs;
+  Field k rest => xs => listCons k (prepend rest xs);
+  Branch l r => xs => prepend l (prepend r xs);
+}
+
+labels : Layout -> List Text
+labels = layout => prepend layout []
+
+Payload : Type -> Layout -> Type
+Payload = a => \{
+  Empty => End;
+  Field k rest => Cell k a (Payload a rest);
+  Branch l r => Fork (Payload a l) (Payload a r);
+}
