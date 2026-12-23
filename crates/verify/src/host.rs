@@ -39,16 +39,6 @@ fn build_files() -> anyhow::Result<Interface> {
 pub(super) static BUILD: LazyLock<Interface> =
     LazyLock::new(|| build_files().expect("bundled build interface"));
 
-pub(super) fn abi() -> anyhow::Result<Program> {
-    use naktam_elab::resolve::{Resolver, declarations};
-    let mut file = naktam_syntax::parse(include_str!("abi.nk"))?;
-    let mut names = declarations(&file, Some("#abi"));
-    names.insert("hostToken".into(), "#machine.token".into());
-    names.insert("hostRoutine".into(), "#machine.routine".into());
-    Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
-    Ok(naktam_elab::elaborate(&file, vec![])?)
-}
-
 fn product_keys(ty: &Term) -> Option<BTreeSet<String>> {
     let (records::GADT_ROW, [List(keys), _]) = ty.named() else {
         return None;

@@ -225,6 +225,14 @@ fn signature(ty: &Term, scope: &mut Vec<Id>) -> String {
                 .collect::<Vec<_>>();
             format!("({})", items.join(" "))
         }
+        Text(label) => format!("{label:?}"),
+        List(labels) => {
+            let items = labels
+                .iter()
+                .map(|k| signature(k, scope))
+                .collect::<Vec<_>>();
+            format!("[{}]", items.join(","))
+        }
         Row(fields) => {
             let items = fields
                 .iter()

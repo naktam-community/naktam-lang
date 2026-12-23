@@ -26,30 +26,39 @@ pub(super) fn compile<'p>(
     arity: &Value<'p>,
     functions: &Value<'p>,
 ) -> Result<Value<'p>> {
+    // Walk each product once. In particular, don't rebuild the token's
+    // field map for every operand or force fields before they are needed.
+    fn field<'p>(m: &mut Machine<'p>, fields: &super::Env<'p>, k: &str) -> Result<Value<'p>> {
+        m.force(
+            fields
+                .get(k)
+                .with_context(|| format!("missing native field {k}"))?,
+        )
+    }
     let program = functions
         .seq()?
         .iter()
         .map(|f| {
-            let params = m
-                .field(f, "params")?
+            let routine = f.row_fields().context("expected native routine product")?;
+            let params = field(m, &routine, "params")?
                 .seq()?
                 .iter()
                 .map(Value::plain)
                 .collect::<Result<_>>()?;
-            let body = m
-                .field(f, "body")?
+            let body = field(m, &routine, "body")?
                 .seq()?
                 .iter()
                 .map(|op| {
+                    let token = op.row_fields().context("expected native token product")?;
                     Op::decode(
-                        &m.field(op, "op")?.plain()?,
-                        m.field(op, "name")?.plain()?,
-                        m.field(op, "value")?.word()?,
+                        &field(m, &token, "op")?.plain()?,
+                        field(m, &token, "name")?.plain()?,
+                        field(m, &token, "value")?.word()?,
                     )
                 })
                 .collect::<Result<_>>()?;
             Ok(Function {
-                name: m.field(f, "name")?.plain()?,
+                name: field(m, &routine, "name")?.plain()?,
                 params,
                 body,
             })

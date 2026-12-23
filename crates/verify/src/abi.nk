@@ -1,12 +1,3 @@
--- Keep the host's fixed record layouts out of source types. Both sides of
--- these conversions are checked, including the implicit types of the pair.
+-- Convert the fixed host pair to a product without serializing the requests.
 both : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
 both = x => y => bind (independent x y) (p => pure { first = p.first, second = p.second })
-
-map : @{a : Type} -> @{b : Type} -> List a -> (a -> b) -> List b
-map = xs => f => foldList (x => rest => listCons (f x) rest) [] xs
-
-compile : Nat -> List { name : Text, params : List Text,
-                       body : List { op : Text, name : Text, value : Nat } } -> NativeImage
-compile = count => functions => linuxX86_64 count (map functions (f =>
-  hostRoutine f.name f.params (map f.body (t => hostToken t.op t.name t.value))))

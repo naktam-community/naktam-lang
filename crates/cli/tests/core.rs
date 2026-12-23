@@ -176,14 +176,29 @@ replace : KnownMap PairRow ["x"] -> KnownMap PairRow ["x"]
 replace = m => override m { x = { first = 42, second = True } }
 token = { name = "", op = "const", value = 7 }
 code : List { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } }
-code = [{ name = "main", params = [], body = [token] }]
+code = [{ name = "main", params = [], body = [token, { op = "return", name = "", value = 0 }] }]
 compile = linuxX86_64 0
 image = compile code
-main = 0"#;
+main : { image : NativeImage, args : List Text }
+main = { image = image, args = [] }"#;
     let v = checked(src).unwrap();
     assert!(v.definitions()["pair"].references_global("#abi.both"));
-    assert!(v.definitions()["compile"].references_global("#abi.compile"));
+    assert!(v.definitions()["compile"].references_global("linuxX86_64"));
+    assert!(v.definitions()["code"].references_global("#product.Wrap"));
+    assert!(v.definitions()["token"].references_global("#product.Wrap"));
+    for adapter in [
+        "#abi.compile",
+        "#abi.map",
+        "#machine.routine",
+        "#machine.token",
+    ] {
+        assert!(!v.definitions().contains_key(adapter));
+    }
     assert!(v.definitions()["replace"].references_global("#map.replace"));
+    assert_eq!(v.host_layouts()["linuxX86_64"], [true, true]);
+    let (image, args) = naktam_eval::executable(&v).unwrap();
+    assert!(image.starts_with(b"\x7fELF") && args.is_empty());
+    assert!(checked(&src.replace("value = 7", "value = True")).is_err());
     assert!(checked(&src.replace("first = 42", "first = False")).is_err());
 }
 

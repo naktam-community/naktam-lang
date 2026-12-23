@@ -96,7 +96,6 @@ pub fn surface_name(name: &str) -> &str {
         "#product.Cell" => "Std.Record.Cell",
         "#product.End" => "Std.Record.End",
         "#abi.both" => "independent",
-        "#abi.compile" => "linuxX86_64",
         _ if name.starts_with("#sort.") || name.starts_with("#local.") => {
             name.rsplit('.').next().unwrap_or(name)
         }

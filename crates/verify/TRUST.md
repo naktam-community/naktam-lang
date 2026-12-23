@@ -52,10 +52,10 @@ applications, including the freshness evidence for `merge` and `insert`.
 recognizers or compact shortcuts. It made the [value transfer](#schema-evidence)
 assumption and its conversion step unnecessary; both have been removed. The
 `Schema` and `Record` carriers are private to the host interface and mixed
-input shapes. [Checked adapters](src/abi.nk) convert the host pair from
-`independent` to a product and marshal product routines and tokens through
-[fixed layouts](src/machine.nk) for `linuxX86_64`. Source references to these
-functions denote the adapters even when partially applied.
+input shapes. A [checked adapter](src/abi.nk) converts the host pair from
+`independent` to a product, including for partially applied source calls.
+[Machine programs](src/machine.nk) use products directly at both levels:
+`linuxX86_64` takes a list of routines, each containing a list of tokens.
 The evaluator and continuation runtime now recognize
 product constructors for export and [field demand](../eval/src/residual/product.rs).
 They retain label values, delay fields for selection and skip type indices.
@@ -936,8 +936,8 @@ modes with this table, checks the runtime erasure masks and accounts for
 all other prelude globals. `E` is explicit, `I` an implicit index, `P` a
 proof argument, and `-` means no arguments. Only `E` is evaluated in host
 calls. The signatures live in [primitives](src/primitives.nk),
-[scalars](src/scalars.nk), [rows](src/rows.nk), [maps](src/maps.nk) and
-[host](src/host.nk); the table is a regression check, not an input to replay.
+[scalars](src/scalars.nk), [rows](src/rows.nk), [maps](src/maps.nk),
+[machine](src/machine.nk) and [host](src/host.nk); the table is a regression check, not an input to replay.
 
 | Primitive | Slots | Why the interface remains |
 | --- | --- | --- |
@@ -970,7 +970,7 @@ calls. The signatures live in [primitives](src/primitives.nk),
 | `output` | `EE` | Select a named output of a Drv, never a guessed concrete path. |
 | `#nix.render` | `E` | Render a Store as contextual text without dropping its dependencies. |
 | `NativeImage` | `-` | Opaque representation of a compiled image. |
-| `linuxX86_64` | `EE` | Pass the staged program and arity to the machine-code backend. |
+| `linuxX86_64` | `EE` | Pass the arity and a list of product routines with product tokens to the machine-code backend. |
 | `imageChunks` | `E` | Expose the backend's image representation as transportable text chunks. |
 
 Bootstrap rejects a primitive whose signature has sort `Prop`. Only checked,

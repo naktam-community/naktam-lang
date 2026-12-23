@@ -127,6 +127,39 @@ def check_machine(cli, root):
     assert subprocess.run([program, *args], env={'KEY': 'value'}, timeout=5).returncode == 44
 
 
+def check_machine_products(cli, root):
+    # Literal and library-built rows must reach the very same backend,
+    # including through a re-exported, partially applied compiler.
+    (root / 'Backend.nk').write_text('{ lower = linuxX86_64 }')
+    literal = '''main : { image : NativeImage, args : List Text }
+main = { args = [], image = linuxX86_64 0 [
+  { name = "main", params = [], body = [
+    { name = "", value = 42, op = "const" },
+    { op = "return", name = "", value = 0 }
+  ] }
+] }'''
+    product = '''!{ M = "Backend.nk", R = "Std/Record.nk" }
+lower = M.lower 0
+empty : List Text
+empty = []
+token = (op : Text) => (n : Nat) =>
+  R.insert "name" "" (R.insert "op" op (R.insert "value" n R.empty))
+entry = R.insert "body" [token "const" 42, token "return" 0]
+  (R.insert "name" "main" (R.insert "params" empty R.empty))
+main = { image = lower [entry], args = empty }'''
+
+    def compile_image(name, source):
+        path = root / f'{name}.nk'
+        path.write_text(source)
+        program = root / name
+        command = [cli, 'native', path, '--output', program]
+        assert json.loads(subprocess.check_output(command, env={'PATH': '', 'NAKTAM_IMAGE_CACHE': '0'})) == []
+        assert subprocess.run([program], env={}, timeout=5).returncode == 42
+        return program.read_bytes()
+
+    assert compile_image('literal', literal) == compile_image('product', product)
+
+
 def check_standalone(cli, root):
     program = root / 'standalone'
     command = [cli, 'native', 'examples/native.nk', '--output', program]
@@ -169,4 +202,5 @@ if __name__ == '__main__':
             test(sys.argv[1], Path(tmp))
             check_standalone(sys.argv[1], Path(tmp))
             check_machine(sys.argv[1], Path(tmp))
+            check_machine_products(sys.argv[1], Path(tmp))
             check_files(sys.argv[1], Path(tmp))

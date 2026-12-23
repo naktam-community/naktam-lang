@@ -77,6 +77,15 @@ from text. Only the enclosing boundary can supply a `Drv`. Scope checking,
 operation validation and publication are execution obligations. Filesystem
 and command combinators are not individual kernel assumptions.
 
+`linuxX86_64` is admitted after the checked product declarations. Its second
+argument changed from nested schema records to nested `#product.Row` types.
+The frozen signature records both label lists and cell types. Replay uses
+ordinary application checking; `machine_replay_requires_products_at_both_levels`
+rejects either legacy layout, even with identical fields. The `EE` mask and
+opaque `NativeImage` result are unchanged. The [decoder](../eval/src/native.rs)
+checks plain text and word bounds before native compilation. Lean covers the
+argument mask, not the record representation or generated machine code.
+
 `#nix.publishImage` describes a producer of an already compiled executable.
 Only embedded `Std.Machine` sees this operation. Execution checks the literal
 argument vector against the image arity. Publication neither runs the image

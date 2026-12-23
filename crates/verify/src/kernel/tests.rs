@@ -71,6 +71,49 @@ main = choose True (take True { values = [], f = choose True })
 }
 
 #[test]
+fn machine_replay_requires_products_at_both_levels() {
+    let mut env = Checker::default();
+    env.prelude();
+    let layout = |product, fields| {
+        if product {
+            env.product_type(fields)
+        } else {
+            call("Record", [Row(fields)])
+        }
+    };
+    // Identical labels and field types do not make either former schema
+    // representation interchangeable with the product in the host domain.
+    for (routine, token) in [(true, true), (true, false), (false, true), (false, false)] {
+        let op = layout(
+            token,
+            Fields::from([
+                ("op".into(), c("Text")),
+                ("name".into(), c("Text")),
+                ("value".into(), c("Nat")),
+            ]),
+        );
+        let function = layout(
+            routine,
+            Fields::from([
+                ("name".into(), c("Text")),
+                ("params".into(), call("List", [c("Text")])),
+                ("body".into(), call("List", [op])),
+            ]),
+        );
+        let mut kernel = env.kernel();
+        let domain = call("List", [function]);
+        kernel.classifier(&domain).unwrap();
+        let (_, code) = kernel.bind("code", &domain);
+        let image = call("linuxX86_64", [Nat(0u8.into()), code]);
+        assert_eq!(
+            kernel.check(&image, &c("NativeImage")).is_ok(),
+            routine && token
+        );
+        assert_eq!(kernel.environment().nf(&image), image);
+    }
+}
+
+#[test]
 fn exhausted_unfolding_cannot_resize_a_declared_or_inferred_field() {
     let mut src = String::from("U0 = Type\n");
     for i in 1..=110 {

@@ -100,6 +100,14 @@ logical rule or compact shortcut replaces it. Private schema writes and
 known-map replacement remain. See the [trust inventory](../crates/verify/TRUST.md#schema-evidence)
 for the remaining rules and Rust/Lean coverage.
 
+The [machine signature](../crates/verify/src/machine.nk) now accepts GADT
+routines and tokens directly. Only the second domain of `linuxX86_64`
+changed. The intermediate `compile`, `map`, `routine` and `token` adapters
+were deleted. Counts remain **31 assumptions, 21 executable bindings and
+four host reductions**. No logical rule, kernel recognizer or compact
+shortcut changed. [Replay tests](../crates/verify/src/kernel/tests.rs)
+check both nested types; the Lean host-mask comparison is unchanged.
+
 ## Verification history
 
 `nix develop .#formal -c make verify` passed at each checkpoint. Rust counts

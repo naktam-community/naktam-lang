@@ -103,10 +103,6 @@ fn library() -> anyhow::Result<Program> {
         }
     }
     prelude.items.extend(host::BUILD.policy.items.clone());
-    let mut machine = naktam_syntax::parse(include_str!("machine.nk"))?;
-    Resolver::new(0, declarations(&machine, Some("#machine")), BTreeMap::new())
-        .items(&mut machine)?;
-    prelude.items.extend(machine.items);
     Ok(naktam_elab::elaborate(&prelude, vec![])?)
 }
 
@@ -465,8 +461,12 @@ impl Checker {
         *self = self
             .checked_library(&foundation(PRODUCTS, Some("#product")).expect("product syntax"))
             .unwrap_or_else(|e| panic!("invalid checked record products: {e:#}"));
+        self.assume(&naktam_syntax::parse(include_str!("machine.nk")).expect("machine signature"))
+            .expect("invalid machine operation");
         *self = self
-            .checked_products(&host::abi().expect("host adapter syntax"))
+            .checked_products(
+                &foundation(include_str!("abi.nk"), Some("#abi")).expect("host adapter syntax"),
+            )
             .unwrap_or_else(|e| panic!("invalid product adapters: {e:#}"));
         self.assume(&host::BUILD.operations)
             .expect("invalid build operations");
@@ -493,6 +493,9 @@ impl Checker {
         // Signatures may refer to previous declarations in this batch.
         // Stage them together: a late error must not leak any assumptions.
         let mut staged = self.prelude_context();
+        // Only the early bootstrap (independent) still needs schema literals.
+        // Once products exist, host signatures use ordinary record syntax.
+        staged.host_records = !self.families.contains_key(records::GADT_ROW);
         let mut kernel = self.kernel();
         for item in &signatures.items {
             let ItemKind::Signature(n, t) = &item.kind else {
@@ -869,7 +872,6 @@ pub fn product_bindings() -> BTreeMap<String, String> {
 fn source_global(name: &str) -> Option<&str> {
     match name {
         "independent" => Some("#abi.both"),
-        "linuxX86_64" => Some("#abi.compile"),
         _ if schema_carrier(name) => None,
         _ => Some(name),
     }

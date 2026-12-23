@@ -1,7 +1,4 @@
--- Marshal the machine IR to the fixed host ABI at the last step only.
-token : Text -> Text -> Nat -> { op : Text, name : Text, value : Nat }
-token = op => name => value => { op = op, name = name, value = value }
-
-routine : Text -> List Text -> List { op : Text, name : Text, value : Nat }
-       -> { name : Text, params : List Text, body : List { op : Text, name : Text, value : Nat } }
-routine = name => params => body => { name = name, params = params, body = body }
+-- Admitted after the checked product declarations. Routines and tokens
+-- use the same row types as the source program, including inside lists.
+linuxX86_64 : Nat -> List { name : Text, params : List Text,
+                           body : List { op : Text, name : Text, value : Nat } } -> NativeImage
