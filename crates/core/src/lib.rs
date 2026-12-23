@@ -1,5 +1,6 @@
 /// Literal layouts and stack-safe operations shared by conversion and evaluation.
 pub mod compact;
+pub mod product;
 pub mod term;
 use ExprKind::*;
 pub use naktam_syntax::{Diagnostic, Expr, ExprKind, Fields, Item, ItemKind, Mode, Pattern, Span};

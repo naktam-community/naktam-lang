@@ -248,8 +248,8 @@ struct Checker {
     proof_signatures: BTreeSet<String>,
     report: Analysis,
     builtin: bool,
-    // Only bootstrap batches targeting the schema-based host interface
-    // use the old literal representation. Never selected by imports.
+    // Legacy literals are confined to the private schema library and
+    // replay fixtures, never selected by source imports.
     host_records: bool,
     arithmetic_laws: Vec<arithmetic::Law>,
 }
@@ -688,7 +688,7 @@ impl Checker {
             }
             self.dictionaries.enter(item, p);
             let before = self.report.errors.len();
-            let result = self.item(item, &inputs);
+            let result = self.item(item, &inputs, &p.keys);
             if result.is_ok() {
                 self.finish_proofs();
                 self.expand_item(&item.kind);
@@ -737,7 +737,7 @@ impl Checker {
             }
         }
     }
-    fn item(&mut self, item: &Item, inputs: &Term) -> Result<()> {
+    fn item(&mut self, item: &Item, inputs: &Term, keys: &[String]) -> Result<()> {
         let span = Some(item.name_span.clone());
         let bad = |msg: String| Diagnostic::new(span.clone(), msg);
         match &item.kind {
@@ -771,11 +771,7 @@ impl Checker {
                     && sig.is_none()
                     && matches!(e.kind, E::Lambda(Mode::Explicit, _, None, _) | E::Match(_))
                 {
-                    let domain = match inputs.named() {
-                        ("Record", [Row(fields)]) => self.product_type(fields.clone()),
-                        _ => inputs.clone(),
-                    };
-                    sig = Some(arrow(domain, self.meta()));
+                    sig = Some(arrow(inputs.clone(), self.meta()));
                 }
                 let info_start = self.deferred_info.len();
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
@@ -808,15 +804,6 @@ impl Checker {
                     // conversion while checking later declarations.
                     return Err(bad(format!("residual recursion in `{n}`")));
                 }
-                if n == "main"
-                    && let Some(adapter) = self.input_adapter(&v, &ty, inputs)
-                {
-                    (v, ty) = adapter;
-                    if let Some(signature) = self.signatures.get_mut(n) {
-                        *signature = ty.clone();
-                        self.global(n, ty.clone(), span.clone());
-                    }
-                }
                 if n == "main" && matches!(self.nf(&ty), Pi(..)) {
                     let mut obligations = infer::Arguments::default();
                     let (entry, fun) = self.instantiate(c(n), ty.clone(), &mut obligations)?;
@@ -829,7 +816,12 @@ impl Checker {
                         if !self.unify(&a, inputs) {
                             return Err(bad(format!("main expects {a}, provided {inputs}")));
                         }
-                        c("#inputs")
+                        if inputs.named().0 == records::GADT_ROW {
+                            naktam_core::product::input_argument(keys, inputs.clone())
+                                .ok_or_else(|| bad("invalid mixed input layout".into()))?
+                        } else {
+                            c("#inputs")
+                        }
                     };
                     let (entry, result) = self.instantiate(
                         entry.app(argument.clone()),

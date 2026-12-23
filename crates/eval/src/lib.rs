@@ -523,6 +523,14 @@ impl<'p> Machine<'p> {
                     .collect();
                 let objects = Ctor("Exports".into(), 0, vec![Seq(Rc::new(entries))]);
                 self.globals.insert("#objects".into(), Rc::new(objects));
+            } else if !verified.stores().is_empty() {
+                // The checked entry builds the product. Supply just the
+                // symbolic leaves in manifest order, not sorted field order.
+                for (i, key) in verified.input_keys().iter().enumerate() {
+                    let slot = naktam_core::product::input_slot(i);
+                    self.globals
+                        .insert(slot, Rc::new(Object(inputs[key].clone())));
+                }
             } else {
                 let fields = inputs
                     .into_iter()
@@ -607,7 +615,7 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
     if let Build(c) = &result {
         let ty = program.entry_type().context("missing result type")?;
         ensure!(
-            matches!(ty.named(), ("Build", [t]) if matches!(t.named(), ("Record" | "KnownMap" | "Objects" | "#product.Row", _))),
+            matches!(ty.named(), ("Build", [t]) if matches!(t.named(), ("KnownMap" | "Objects" | "#product.Row", _))),
             "expected Build of an object collection"
         );
         let generator = residual::generate(&m, c, residual::Product::Exports)?;
@@ -665,9 +673,6 @@ fn known_object(program: &Verified, key: &str) -> bool {
         Some(("KnownMap", [ty, _])) => matches!(ty.named(), ("Drv" | "Store", [])),
         Some(("#product.Row", [_, payload])) => payload
             .product_field(key)
-            .is_some_and(|ty| matches!(ty.named(), ("Drv" | "Store", []))),
-        Some(("Record", [T::Row(fields)])) => fields
-            .get(key)
             .is_some_and(|ty| matches!(ty.named(), ("Drv" | "Store", []))),
         _ => false,
     }

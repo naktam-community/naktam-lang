@@ -128,8 +128,15 @@ records the runtime obligations.
 with `#map.replace`. Environment values are `Text` by construction, leaving
 only the checked [key policy](../crates/verify/src/build-policy.nk) as an
 obligation (`IPPEEEEEEE` → `IPEEEEEEE`). No executable host signature uses
-schema records. The remaining migration concerns mixed input shapes and the
-private schema library, carriers and rules. Counts and shortcuts are unchanged.
+schema records. Counts and shortcuts are unchanged.
+
+Mixed `Store`/`Drv` inputs now use a [checked product argument](../crates/kernel/AUDIT.md#mixed-input-entry)
+instead of rewriting `main` around a primitive record. The [same builder](../crates/core/src/product.rs)
+assembles literals and symbolic inputs. Replay checks the complete argument,
+including slot identity, against the manifest. The [surface check](../crates/verify/tests/kernel_api.rs)
+now covers this shared builder. No assumptions, reduction rules or compact
+shortcuts changed. The remaining work is to retire the private schema
+library, carriers and rules.
 
 ## Verification history
 

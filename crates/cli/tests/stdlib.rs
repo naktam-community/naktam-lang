@@ -918,11 +918,13 @@ row = R.insert "name" 42 R.empty
 }
 
 #[test]
-fn mixed_inputs_are_products_inside_the_program() {
+fn mixed_input_products_leave_main_callable_at_its_declared_type() {
     use naktam_db::lock::Object;
     let source = r#"!{ R = "Std/RecordGadt.nk" }
 main : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
-main = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }"#;
+main = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }
+again : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
+again = main"#;
     let check = |text: &str| {
         let mut p = naktam_db::compile(text.into(), vec!["tool".into(), "headers".into()])?;
         let headers = Object::Output {
@@ -935,7 +937,13 @@ main = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }"#;
     };
     let signature = source.lines().nth(1).unwrap();
     for text in [source.to_owned(), source.replace(signature, "")] {
-        let graph = naktam_eval::graph(&check(&text).unwrap()).unwrap();
+        let v = check(&text).unwrap();
+        let ("main", [arg]) = v.entry().unwrap().named() else {
+            panic!()
+        };
+        assert_eq!(arg.named().0, "#product.Wrap");
+        assert!(!v.definitions()["main"].references_global("Record"));
+        let graph = naktam_eval::graph(&v).unwrap();
         assert!(graph.nodes.is_empty());
         assert_eq!(
             graph.outputs["tool"],

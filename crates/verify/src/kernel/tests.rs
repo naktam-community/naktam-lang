@@ -455,6 +455,7 @@ fn replay_owns_the_declaration_namespace_even_with_stale_frontend_maps() {
         "#nix.node",
         "#proof",
         "#inputs",
+        "#input:0",
         "#subst",
         "=",
         "+",
@@ -2085,6 +2086,71 @@ fn replay_rejects_forged_store_handles_and_changed_input_kinds() {
         error.message.contains("Drv") && error.message.contains("Store"),
         "{error:?}"
     );
+}
+
+#[test]
+fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
+    use naktam_core::StoreInput;
+    let mut p = bundled("main = p => p\nafter : Store -> Store\nafter = x => x").unwrap();
+    p.keys = vec!["src".into(), "tool".into(), "headers".into()];
+    p.stores.insert("src".into(), StoreInput::Direct);
+    p.stores
+        .insert("headers".into(), StoreInput::Selected("dev".into()));
+    let mut base = Checker::default();
+    base.prelude();
+    let mut core = base.prelude_context();
+    core.elaborate(&p);
+    assert!(core.report.errors.is_empty(), "{:?}", core.report.errors);
+    let env = base.kernel().recheck_library(&core.submission(&p)).unwrap();
+    assert!(!env.globals.keys().any(|k| k.starts_with("#input:")));
+    assert!(!core.defs["main"].any(&|t| matches!(t, Row(_) | Record(_) | Proj(..))));
+    let ("main", [arg]) = core.entry.as_ref().unwrap().named() else {
+        panic!()
+    };
+    let mut arg = arg.clone();
+    for (k, i) in [("headers", 2), ("src", 0), ("tool", 1)] {
+        assert_eq!(*product_field(&mut arg, k), c(&format!("#input:{i}")));
+    }
+    // Canonical syntax alone is not a certificate. Replay still needs the
+    // checked constructor declaration, and slots cannot shadow a seed name.
+    let mut missing = base.kernel();
+    missing.environment().globals.remove("#product.Wrap");
+    let d = missing.recheck(&core.submission(&p)).unwrap_err();
+    assert!(
+        d.message
+            .contains("unknown or malformed primitive `#product.Wrap`"),
+        "{d:?}"
+    );
+    let mut collision = base.kernel();
+    collision
+        .environment()
+        .globals
+        .insert("#input:1".into(), c("Drv"));
+    let d = collision.recheck(&core.submission(&p)).unwrap_err();
+    assert!(d.message.contains("reserved input slot"), "{d:?}");
+    // Even an exchange of fields with identical types changes the wiring.
+    let mut swapped = arg.clone();
+    *product_field(&mut swapped, "headers") = c("#input:0");
+    *product_field(&mut swapped, "src") = c("#input:2");
+    let mut absent = arg.clone();
+    *product_field(&mut absent, "tool") = c("#input:3");
+    for wrong in [swapped, absent, c("#inputs"), Record(Fields::new())] {
+        core.entry = Some(call("main", [wrong]));
+        let d = base.kernel().recheck(&core.submission(&p)).unwrap_err();
+        assert!(d.message.contains("invalid mixed input argument"), "{d:?}");
+    }
+    core.entry = Some(call("main", [arg]));
+    p.keys.swap(0, 2);
+    let d = base.kernel().recheck(&core.submission(&p)).unwrap_err();
+    assert!(d.message.contains("invalid mixed input argument"), "{d:?}");
+    p.keys.swap(0, 2);
+    // The following declaration must never see an entry-only Store.
+    let Lam(_, _, body) = core.defs.get_mut("after").unwrap() else {
+        panic!()
+    };
+    **body = c("#input:0");
+    let d = base.kernel().recheck(&core.submission(&p)).unwrap_err();
+    assert!(d.message.contains("unknown constant `#input:0`"), "{d:?}");
 }
 
 #[test]

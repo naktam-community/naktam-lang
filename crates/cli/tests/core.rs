@@ -367,6 +367,74 @@ fn wide_map_patches_follow_both_branches_of_the_product() {
 }
 
 #[test]
+fn formal_mixed_entry_products() {
+    use naktam_db::lock::Object;
+    use naktam_eval::{Export, Ref};
+    // Manifest order is not product order. Include two different selected
+    // outputs, a direct store and labels that resemble private bindings.
+    let mut keys: Vec<_> = [
+        "z", "a", "#input:0", "src.h", "tool", "b", "c", "d", "e", "f", "g",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for src in [
+        "main = p => p",
+        "main : @{a : Type} -> a -> a\nmain = p => p",
+        "main : Objects -> Objects\nmain = p => p",
+    ] {
+        keys.rotate_right(3);
+        let mut p = naktam_db::compile(src.into(), keys.clone()).unwrap();
+        let kinds = [
+            "drv", "dev", "store", "bin", "store", "drv", "out", "drv", "drv", "store", "drv",
+        ];
+        for (k, kind) in keys.iter().zip(kinds) {
+            let obj = match kind {
+                "drv" => continue,
+                "store" => Object::Store("symbolic".into()),
+                name => Object::Output {
+                    drv: "symbolic".into(),
+                    name: name.into(),
+                },
+            };
+            p.stores.insert(k.clone(), obj.store_input().unwrap());
+        }
+        let v = verify(p).unwrap();
+        assert_eq!(v.input_keys(), keys);
+        let entry = v.entry().unwrap();
+        if src.contains("Objects") {
+            assert!(entry.references_global("#objects"));
+        } else {
+            assert!(entry.references_global("#product.Join"));
+            assert!(!entry.references_global("#inputs"));
+        }
+        let graph = naktam_eval::graph(&v).unwrap();
+        assert!(graph.nodes.is_empty());
+        assert_eq!(graph.inputs, graph.outputs);
+        assert_eq!(graph.outputs.len(), keys.len());
+        for (key, value) in &graph.outputs {
+            let (origin, kind) = match value {
+                Export::Drv(Ref::Input(k)) => (k, "drv"),
+                Export::Store(k) => (k, "store"),
+                Export::Selected {
+                    drv: Ref::Input(k),
+                    name,
+                } => (k, name.as_str()),
+                _ => panic!("unexpected producer"),
+            };
+            let slot = keys.iter().position(|k| k == origin).unwrap();
+            assert_eq!(key, origin);
+            assert_eq!(kinds[slot], kind);
+            formal_case(format_args!(
+                "mixed-input\t{}\t{}\t{key}\t{slot}\t{kind}",
+                keys.join(","),
+                kinds.join(",")
+            ));
+        }
+    }
+}
+
+#[test]
 fn formal_map_reads_and_replacements() {
     use naktam_eval::Ref;
     let inputs = || vec!["a".into(), "b".into(), "c".into()];

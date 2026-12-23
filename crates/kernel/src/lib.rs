@@ -10,6 +10,7 @@ use anyhow::{Context, Result as Checked, bail, ensure};
 use naktam_core::{
     Diagnostic, Mode, Pattern, Span, Stores,
     compact::ListOp,
+    product,
     term::{Code, Fields, Id, Term, arrow, c, call},
 };
 use std::{
@@ -62,7 +63,8 @@ pub struct SealedBatch {
     pub fresh: Id,
 }
 
-// Preserve indexed map membership for derivation-only collections.
+// Preserve indexed map membership for derivation-only collections. A
+// mixed collection has the type of an ordinary sorted product literal.
 pub fn inputs(keys: &[String], stores: &Stores) -> Term {
     if !stores.is_empty() {
         let fields = keys
@@ -74,7 +76,7 @@ pub fn inputs(keys: &[String], stores: &Stores) -> Term {
                 )
             })
             .collect();
-        return call("Record", [Row(fields)]);
+        return product::row_type(fields, |_| false);
     }
     call(
         "KnownMap",
@@ -528,9 +530,35 @@ impl Kernel {
                 ensure!(!supplied, "invalid entry argument");
                 if arg == &c("#objects") {
                     self.convert(&a, &c("Objects"))?;
-                } else {
+                } else if stores.is_empty() {
                     ensure!(arg == &c("#inputs"), "invalid entry argument");
                     self.convert(&a, &packages)?;
+                } else {
+                    // Check the exact wiring as well as the types: a swap of
+                    // two Store slots would otherwise be well typed.
+                    self.convert(&a, &packages)?;
+                    let expected = product::input_argument(keys, packages.clone())
+                        .context("invalid mixed input layout")?;
+                    ensure!(arg == &expected, "invalid mixed input argument");
+                    // Give the opaque leaves their actual kinds only while
+                    // checking this argument. No declaration or hidden
+                    // argument can name them. All constructors check normally.
+                    let slots: Vec<_> = (0..keys.len()).map(product::input_slot).collect();
+                    ensure!(
+                        slots.iter().all(|s| !self.env.globals.contains_key(s)),
+                        "reserved input slot"
+                    );
+                    for (slot, key) in slots.iter().zip(keys) {
+                        self.env.globals.insert(
+                            slot.clone(),
+                            c(naktam_core::objects::field_type(stores, key)),
+                        );
+                    }
+                    let checked = self.check(arg, &a);
+                    for slot in slots {
+                        self.env.globals.remove(&slot);
+                    }
+                    checked?;
                 }
                 supplied = true;
             } else {

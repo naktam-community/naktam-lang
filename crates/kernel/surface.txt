@@ -161,3 +161,12 @@ pub (super) enum Action < 'a > { Value (Term) , Step (Term) , Neutral , Unfold (
 # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum Integer { Add , Subtract , Multiply , Quotient , }
 # [derive (Clone , Copy , Debug , PartialEq , Eq)] pub enum ListOp { Pairs (PairPlan) , Lengths (PairPlan) , }
 # [derive (Debug , PartialEq , Eq)] pub enum ListCall { Partial , Open , Value (bool) , }
+
+[core/product.rs]
+const SLOT_PREFIX : & str = "#input:" ;
+literals {"#input:", "#product.Cell", "#product.Cons", "#product.End", "#product.Fact", "#product.Fork", "#product.Join", "#product.Nil", "#product.Prove", "#product.Row", "#product.Wrap"}
+pub const GADT_ROW : & str = "#product.Row" ;
+pub fn input_argument (keys : & [String] , ty : Term) -> Option < Term > { }
+pub fn input_slot (index : usize) -> String { }
+pub fn pack (ty : Term , mut fields : Fields) -> Option < (Term , Term) > { }
+pub fn row_type (fields : Fields , proof : impl Fn (& Term) -> bool) -> Term { }

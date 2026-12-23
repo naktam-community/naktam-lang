@@ -873,3 +873,58 @@ esac
         serde_json::json!(["out"])
     );
 }
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn mixed_product_slots_survive_native_continuation_capture() {
+    use naktam_db::lock::Object;
+    use std::{fs, process::Command};
+    let src = r#"main = p => {
+  job = {
+    a <- readText p.src;
+    b <- readText p.header;
+    c <- readText p.src;
+    pure (utf8Bytes "${a}:${b}:${c}")
+  };
+  file <- persistBytes job;
+  pure { default = file, alias = file }
+}"#;
+    let mut p = naktam_db::compile(src.into(), vec!["src".into(), "header".into()]).unwrap();
+    let header = Object::Output {
+        drv: "symbolic".into(),
+        name: "dev".into(),
+    };
+    p.stores
+        .insert("header".into(), header.store_input().unwrap());
+    p.stores.insert(
+        "src".into(),
+        Object::Store("symbolic".into()).store_input().unwrap(),
+    );
+    let graph = naktam_eval::graph(&verify(p).unwrap()).unwrap();
+    assert_eq!(graph.outputs["default"], graph.outputs["alias"]);
+    let [node] = graph.nodes.as_slice() else {
+        panic!()
+    };
+    assert_eq!(node.args.len(), 2);
+    let dir = tempfile::tempdir().unwrap();
+    let file = |s: &str| dir.path().join(s);
+    install(&file("builder"), node.native.as_ref().unwrap());
+    fs::write(file("src"), "source").unwrap();
+    fs::write(file("header"), "include").unwrap();
+    let mut run = Command::new(file("builder"));
+    run.env_clear().env("out", file("out"));
+    for arg in &node.args {
+        match arg.as_slice() {
+            [Part::Store(k)] if k == "src" => run.arg(file(k)),
+            [
+                Part::Named {
+                    drv: Ref::Input(k),
+                    name,
+                },
+            ] if k == "header" && name == "dev" => run.arg(file(k)),
+            _ => panic!("unexpected capture: {arg:?}"),
+        };
+    }
+    assert!(run.status().unwrap().success());
+    assert_eq!(fs::read(file("out")).unwrap(), b"source:include:source");
+}

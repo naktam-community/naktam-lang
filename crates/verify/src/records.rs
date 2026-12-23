@@ -1,8 +1,8 @@
 use super::*;
-use naktam_core::term::Fields;
+use naktam_core::{product, term::Fields};
 use naktam_syntax::File;
 
-pub(super) const GADT_ROW: &str = "#product.Row";
+pub(super) use naktam_core::product::GADT_ROW;
 pub(super) const GADT_VIEW: &str = "Std.RecordGadt.view";
 
 pub(super) struct Rows {
@@ -151,8 +151,8 @@ impl Checker {
             }
             types.insert(k.clone(), ty);
         }
-        // Only the original host interfaces still take schema-indexed
-        // records. Ordinary source syntax is independent of imports.
+        // Only the private schema library and its replay fixtures still
+        // construct legacy records. Source syntax always uses products.
         let head = expected.map(|t| t.named().0);
         if self.builtin && (head == Some("Record") || (self.host_records && head.is_none())) {
             let ty = call("Record", [Row(types)]);
@@ -166,8 +166,7 @@ impl Checker {
         if is_type {
             return Ok((ty, c("Type")));
         }
-        Self::pack_product(ty, values)
-            .ok_or_else(|| Diagnostic::new(None, "invalid product layout"))
+        product::pack(ty, values).ok_or_else(|| Diagnostic::new(None, "invalid product layout"))
     }
 
     // A proposition is not a Type. Select a proof cell without resizing it.
@@ -200,81 +199,7 @@ impl Checker {
     // bounds constructor depth and avoids a copy of a long suffix type at
     // every position. No record-specific rule is needed for conversion.
     pub(super) fn product_type(&self, fields: Fields) -> Term {
-        Self::product_type_by(fields, |ty| self.proof_field(ty))
-    }
-
-    pub(super) fn product_type_by(fields: Fields, proof: impl Fn(&Term) -> bool) -> Term {
-        let keys = List(fields.keys().cloned().map(Text).collect());
-        call(
-            GADT_ROW,
-            [
-                keys,
-                Self::product_layout(&fields.into_iter().collect::<Vec<_>>(), &proof),
-            ],
-        )
-    }
-
-    fn product_layout(fields: &[(String, Term)], proof: &impl Fn(&Term) -> bool) -> Term {
-        const BLOCK: usize = 8;
-        if fields.len() > BLOCK {
-            let (l, r) = fields.split_at(fields.len() / 2);
-            return call(
-                "#product.Fork",
-                [
-                    Self::product_layout(l, proof),
-                    Self::product_layout(r, proof),
-                ],
-            );
-        }
-        fields
-            .iter()
-            .rev()
-            .fold(c("#product.End"), |rest, (key, ty)| {
-                let cell = if proof(ty) {
-                    "#product.Fact"
-                } else {
-                    "#product.Cell"
-                };
-                call(cell, [Text(key.clone()), ty.clone(), rest])
-            })
-    }
-
-    // Follow the actual layout rather than re-sorting it: override must
-    // preserve even a noncanonical layout constructed by the library.
-    pub(super) fn pack_product(ty: Term, mut fields: Fields) -> Option<Judgment> {
-        fn pack(layout: &Term, fields: &mut Fields) -> Option<Term> {
-            match layout.named() {
-                ("#product.End", []) => Some(c("#product.Nil")),
-                ("#product.Fork", [l, r]) => Some(call(
-                    "#product.Join",
-                    [l.clone(), r.clone(), pack(l, fields)?, pack(r, fields)?],
-                )),
-                (name @ ("#product.Cell" | "#product.Fact"), [Text(key), ty, rest]) => {
-                    let ctor = if name == "#product.Cell" {
-                        "#product.Cons"
-                    } else {
-                        "#product.Prove"
-                    };
-                    Some(call(
-                        ctor,
-                        [
-                            Text(key.clone()),
-                            ty.clone(),
-                            rest.clone(),
-                            fields.remove(key)?,
-                            pack(rest, fields)?,
-                        ],
-                    ))
-                }
-                _ => None,
-            }
-        }
-        let (GADT_ROW, [keys, layout]) = ty.named() else {
-            return None;
-        };
-        let cells = pack(layout, &mut fields)?;
-        let value = call("#product.Wrap", [keys.clone(), layout.clone(), cells]);
-        fields.is_empty().then_some((value, ty))
+        product::row_type(fields, |ty| self.proof_field(ty))
     }
 
     // Bind the source once before projecting from it. In particular, an
@@ -301,43 +226,8 @@ impl Checker {
             .into_iter()
             .map(|(k, (v, t))| ((k.clone(), v), (k, t)))
             .unzip();
-        let (body, result) = Self::pack_product(self.product_type(types), values)?;
+        let (body, result) = product::pack(self.product_type(types), values)?;
         Some((Lam(id, String::new(), Box::new(body)).app(value), result))
-    }
-
-    // The frozen entry ABI supplies mixed inputs as a schema record. Pack
-    // the actual symbolic fields once, keeping the user's checked type as
-    // an annotation on the function being adapted. Replay still checks
-    // both the annotation and the outer signature against the input set.
-    pub(super) fn input_adapter(&self, value: &Term, ty: &Term, inputs: &Term) -> Option<Judgment> {
-        let ("Record", [Row(fields)]) = inputs.named() else {
-            return None;
-        };
-        let Pi(Mode::Explicit, i, name, domain, range) = ty else {
-            return None;
-        };
-        if self.nf(domain).named().0 != GADT_ROW {
-            return None;
-        }
-        let index = self.id();
-        let input = Local(index, name.clone());
-        let values = fields
-            .keys()
-            .map(|k| (k.clone(), Proj(Box::new(input.clone()), k.clone())))
-            .collect();
-        let (row, _) = Self::pack_product(self.product_type(fields.clone()), values)?;
-        let range = self.subst(range, *i, &row);
-        let body = value.clone().annotated(ty.clone()).app(row);
-        Some((
-            Lam(index, name.clone(), Box::new(body)),
-            Pi(
-                Mode::Explicit,
-                index,
-                name.clone(),
-                Box::new(inputs.clone()),
-                Box::new(range),
-            ),
-        ))
     }
 
     fn product_patch(
@@ -396,8 +286,8 @@ impl Checker {
         } else {
             self.product_type(types)
         };
-        let (mut v, t) = Self::pack_product(ty, values)
-            .ok_or_else(|| self.error(site, "invalid product layout"))?;
+        let (mut v, t) =
+            product::pack(ty, values).ok_or_else(|| self.error(site, "invalid product layout"))?;
         if let Some((id, input)) = right {
             v = Lam(id, String::new(), Box::new(v)).app(input);
         }

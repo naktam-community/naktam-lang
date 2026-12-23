@@ -1099,6 +1099,20 @@ main = pkgs => {
 
 `main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Maybe Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `overlay` takes every field from the right and keeps the other fields from the left. `merge` and `insert` require [fresh labels](../crates/verify/src/product.nk); they produce the canonical layout. Use `R.insert` when extending an abstract row whose layout is not yet known.
 
+If any input is a direct artifact or a selected output, the inferred input
+is an ordinary record. Both kinds have type `Store`. For example, given a
+`tool` derivation and its `dev` output supplied as `headers`, you can write:
+
+```haskell
+main : { tool : Drv, headers : Store } -> { default : Store, compiler : Drv }
+main = \{ { tool, headers } => { default = headers, compiler = tool }; }
+```
+
+The record type must match the whole input set. `main` remains callable at
+that type from other definitions. Forwarding `headers` keeps the `dev` edge
+without rendering it as text. Use an explicit `Objects` domain to accept a
+collection without fixing its field names.
+
 For a `KnownMap a ks`, the patch is an ordinary GADT record, not a second
 map. Every field must have type `a` and its label must be in `ks`. This
 works for computed records too. For example, `override p { a = p.b, b = p.a }`

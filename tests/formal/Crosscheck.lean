@@ -177,6 +177,14 @@ private def compareCase (fields : List String) : Option Bool := do
     let labels := fun (s : String) => s.toList.map String.singleton
     let moves := (labels src).zip (labels dst)
     return agree (Rows.transfer (← row l) (← row r) moves) (← row got)
+  | ["mixed-input", manifest, kinds, key, slot, kind] =>
+    -- An object is identified by its original slot, not its position in
+    -- the sorted product. The kind also distinguishes named selections.
+    let keys := manifest.splitOn ","
+    let tags := kinds.splitOn ","
+    guard (keys.length == tags.length && keys.eraseDups.length == keys.length)
+    let i ← slot.toNat?
+    return keys[i]? == some key && tags[i]? == some kind
   | ["map-read", patch, key, got] =>
     let m := Rows.overlay (← row "a:0,b:1,c:2") (← row patch)
     let value := Rows.probe m key some (fun _ => Rows.lookup "c" m)

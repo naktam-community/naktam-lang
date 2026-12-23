@@ -39,12 +39,14 @@ The [Rust reduction roadmap](ROADMAP.md) separates the **logical core** from the
 | Layer | Responsibility |
 | --- | --- |
 | Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality and conversion. Source recursion lowers to checked eliminators, local bindings to lambda applications, and ordinary records and dependent pairs to library data. |
-| Other compiler-supported operations | Compact literal storage, arithmetic, text, private host schemas, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Just` or `Nothing`. |
+| Other compiler-supported operations | Compact literal storage, arithmetic, text, legacy schema operations, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Just` or `Nothing`. |
 | Host interface | Supply a typed record or `KnownMap Drv keys`, preserve artifact and output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
 The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](../crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Private schema projections and special forms also have [typing rules in Rust](../crates/kernel/src/lib.rs). The [private build interface](../crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
 
 Source records are always GADT products. The evaluator, text specializer and native continuations use the [same constructor layout](../crates/eval/src/residual/product.rs) to return an ordinary `{ first, second }` product from `independent`. Both requests remain dependencies, but projecting one field need not force the other pure payload.
+
+Mixed input records use the [same constructor builder](../crates/core/src/product.rs) as source literals. The entry call supplies this product to `main` directly. Its leaves are symbolic input slots, numbered before sorting the record fields. Replay checks their exact wiring and types. Execution fills the slots from the verified manifest; it does not reconstruct a second record or query a store. Derivation-only inputs still use `Packages`, and an explicit `Objects` domain still receives the sorted export list.
 
 `KnownMap` replacement accepts a product directly. The [shared layout](../crates/verify/src/layout.nk) derives the keys and the required type of every field from one layout. The layout and the proof that the keys already exist are erased. Both runtimes read the actual cell labels and copy bindings without forcing their values.
 

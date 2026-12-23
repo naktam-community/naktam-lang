@@ -109,6 +109,13 @@ fn reviewed_kernel_surface() {
             }
         }
     }
+    // Mixed entry replay uses this builder to reconstruct the exact input
+    // wiring. Track its exported functions and constructor vocabulary too.
+    actual.push_str("\n[core/product.rs]\n");
+    for line in surface(include_str!("../../core/src/product.rs")) {
+        actual.push_str(&line);
+        actual.push('\n');
+    }
     assert_eq!(
         actual.trim_start(),
         include_str!("../../kernel/surface.txt"),

@@ -52,9 +52,9 @@ applications, including the freshness evidence for `merge` and `insert`.
 recognizers or compact shortcuts. It made the [value transfer](#schema-evidence)
 assumption and its conversion step unnecessary; both have been removed. The
 `Schema` and `Record` carriers remain private to the legacy schema library
-and mixed input shapes. No executable host operation takes or returns a
-schema record. The [product host signatures](src/product-host.nk) are admitted
-only after replay checks the product declarations. `linuxX86_64` takes a list
+and its tests. Neither the input interface nor any executable host operation
+requires a schema record. The [product host signatures](src/product-host.nk)
+are admitted only after replay checks the product declarations. `linuxX86_64` takes a list
 of routine products, each containing a list of token products. `independent`
 returns a product directly, with no implicit conversion or extra `bind`.
 
@@ -174,6 +174,22 @@ execution uses its checked fused layout. Sealed batches do not publish their
 bodies. Replay rejects duplicate input keys and an entry application without
 `main`. Both the evaluator and Nix backend use the exported key sequence,
 not source metadata. `Verified::program` remains available for inspection.
+
+For a derivation-only manifest, `#inputs` still denotes the entire indexed
+map. `#objects` requests the explicit `Objects` representation. Otherwise,
+when a manifest includes a `Store`, the [entry checker](../kernel/src/lib.rs)
+checks a product built over one symbolic handle per input. The user's `main`
+retains its original signature and body. The [shared term builder](../core/src/product.rs)
+fixes each `#input:i` by manifest position, not sorted label position. Replay
+reconstructs both the product type and the exact argument from keys and
+kinds, so even two `Store` slots cannot be exchanged by an entry proposal.
+
+The slots are not a primitive family or an operation for looking up inputs.
+Only the canonical explicit argument receives their types, after a collision
+check and until ordinary checking of the constructors finishes. They cannot
+be used in a declaration, a hidden argument or a proof. A direct store and
+a selected output both have type `Store`; the exported input metadata, not
+that type, distinguishes their identities. See the [entry audit](../kernel/AUDIT.md#mixed-input-entry).
 
 Host and sealed batches stage their signatures before publishing any. The
 kernel derives host erasure masks from the checked telescopes. An invalid
@@ -384,7 +400,7 @@ implementation correct.
 
 `Schema`, `Record`, `#row.schemaKeys` and `#row.write` remain assumed,
 but are not source bindings. The following rules concern
-private host records, not the GADT products used by source programs.
+legacy records, not the GADT products used for source programs or inputs.
 
 Replay forms each field type of a submitted row at `Type` or `Prop`, never
 `#Kind`. For inferred records, replay has already typed the values. It cannot
@@ -925,10 +941,10 @@ development dependency; it is not part of the production call graph.
 - The [surface test](tests/kernel_api.rs) parses the Rust declarations and
   compares them with [surface.txt](../kernel/surface.txt). It covers the
   checker methods, submitted and exported fields, trait hooks, operation and
-  core-term variants, and simple string literals used as rule heads. It
-  discards function bodies after collecting literals. It is a change alarm,
-  not a semantic diff: changes inside methods, computed names and macros
-  still need review against the [audit](../kernel/AUDIT.md).
+  core-term variants, the shared input product builder and simple string
+  literals used as rule heads. It discards function bodies after collecting
+  literals. It is a change alarm, not a semantic diff: changes inside methods,
+  computed names and macros still need review against the [audit](../kernel/AUDIT.md).
 - The [bootstrap test](src/audit.rs) independently locks [assumptions.txt](../kernel/assumptions.txt)
   against the actual admitted types, primitive classes, four integer tags,
   two list plans and five erased prefixes. `$0` denotes the nearest binder,
@@ -1001,8 +1017,8 @@ come from the local telescope. This check excludes direct proof postulates,
 not every inconsistent assumption: an arbitrary data-producing function
 could still have an uninhabited result. The exact types and implementations
 of these interfaces remain trusted. The sorts, equality rules, entry value
-`#inputs` / `#objects` and computation rules are not extra signature declarations; their
-separate obligations are described above and below.
+markers `#inputs` / `#objects`, mixed input slots and computation rules are
+not extra signature declarations; their obligations are described above and below.
 
 ### Trusted rules and execution dependencies
 
@@ -1022,8 +1038,8 @@ literal representations and primitive reductions below.
 | Equality | Typed `===`, reflexivity and the substitution rule above. `transport`, `rewrite` and `cast` are checked specializations. |
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
-| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema writes and symbolic selection. Private host schemas only; no primitive record value transfer. |
-| Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use exact record schemas checked again at replay. |
+| [Rows](src/records.rs) | `Schema`, `Record`, key enumeration, concrete projection, paired schema writes and symbolic selection. Private legacy schemas only; no primitive record value transfer. |
+| Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use checked product terms with exact symbolic slot wiring. |
 | Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 

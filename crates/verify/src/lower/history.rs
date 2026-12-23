@@ -232,7 +232,7 @@ impl History {
         }
         // Local predicate binders have left scope by lowering time. The
         // motive already determines the sort of every delayed result.
-        Some(Checker::product_type_by(fields, |_| {
+        Some(naktam_core::product::row_type(fields, |_| {
             kind == Elimination::Induct
         }))
     }
@@ -309,7 +309,7 @@ impl History {
                 (Self::label(path), thunk)
             })
             .collect();
-        Some(Checker::pack_product(ty.clone(), fields)?.0)
+        Some(naktam_core::product::pack(ty.clone(), fields)?.0)
     }
 }
 

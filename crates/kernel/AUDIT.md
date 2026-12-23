@@ -17,7 +17,7 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | [Arithmetic bootstrap](../verify/src/arithmetic.rs), [list bootstrap](../verify/src/contracts.rs) | Laws must be sealed before private renaming; `Law::read` admits only closed single-variable Nat equations with fixed atoms. Their witnesses must type-check again. Computational contracts instead require definitional equality with the optimization disabled. | `dependent_laws_do_not_authorize_reflexivity_in_replay`; contract tests cover corrupt equations and circular rewrites. Equation selection, arity and enabling order remain trusted. |
 | `declarations`, `highest`, `reserve`, [term walk](../core/src/term.rs) | No duplicate keys, orphan stores, missing or repeated declarations, reserved names, free/zero locals, repeated live IDs, metas or malformed spines. Reserve above every submitted ID. Scope is not a typing judgment: residual cases and evidence slots also fail typing or export. | `replay_checks_scope_before_opening_binders`, `replay_rejects_duplicate_inputs_and_orphan_entries`. Canonical encoding is tested against Lean, not proved to implement the Rust walk. |
 | `replay`, `declaration`, `recheck_library`, `recheck` | A signature alone never supplies a global. Check each type and body against the preceding environment before installation. No self-reference. Use only replayed order and layouts. Candidate probes cannot publish anything. | `checks_signatures_ascriptions_and_unused_lets`, `residual_matches_and_recursion_are_rejected_even_in_signed_definitions`, `only_bootstrap_can_supply_payload_layouts`. Unconsumed proposal maps are not executable definitions. |
-| `entry`, `inputs`, [input kinds](../core/src/objects.rs) | A function entry must supply exactly one explicit argument: `#inputs` at the checked map or mixed row type, or `#objects` at the checked `Objects` type. The latter exposes only the declared keys and typed object constructors, never membership evidence. Check hidden arguments, substitute through the result. No concrete paths or realization are needed. | `entry_uses_the_actual_input_set_and_package_evidence`, `replay_rejects_forged_store_handles_and_changed_input_kinds`. Host fulfillment and concrete identity remain external. |
+| `entry`, `inputs`, [input kinds](../core/src/objects.rs) | Check exactly one explicit argument: the derivation map `#inputs`, a [mixed product](#mixed-input-entry), or `#objects` at `Objects`. Check hidden arguments outside the slot scope and substitute through the result. | `entry_uses_the_actual_input_set_and_package_evidence`, `replay_rejects_forged_store_handles_and_changed_input_kinds`, `mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument`. Host fulfillment and concrete identity remain external. |
 
 ## Logical rules in [lib.rs](src/lib.rs)
 
@@ -47,6 +47,29 @@ consumption, evaluator recursion, native output and Nix interchange affect
 **what runs**, not which equalities replay admits. They remain dependencies
 of execution. No theorem here establishes external IO safety, compiler
 correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
+
+### Mixed input entry
+
+The compiler no longer rewrites `main` to accept a primitive record. Its
+entry argument is an ordinary constructor term over opaque `Store` and `Drv`
+slots. Input identity is external: a Naktam term cannot manufacture these
+handles or decide which one a manifest supplies. The [product builder](../core/src/product.rs)
+pairs labels with their original slot numbers **before** sorting. Its key
+ordering and slot mapping are now part of the entry contract and covered by
+the [surface guard](../verify/tests/kernel_api.rs). No new kernel method,
+term variant, reduction, host signature or compact shortcut was added.
+
+Replay compares the domain with the type reconstructed from the actual
+keys and kinds, requires exactly the canonical wiring, then checks the term
+by ordinary application. Exact wiring excludes substitutions at equal types.
+Slot names have no dots and cannot be declared by a submission. Check for
+seed collisions before installation and remove the temporary types before
+checking anything else. No slot definitions or reduction rules are installed.
+The [evaluator](../eval/src/lib.rs) must supply each symbolic object in the
+original order, retaining selected output names. [Execution fixtures](../cli/tests/core.rs)
+compare these identities against the manifest in Lean, not a proof of the
+builder or runtime. The [native test](../cli/tests/build.rs) covers sharing
+and direct and named captures without a store.
 
 ### Known-map replacement
 
