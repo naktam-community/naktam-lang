@@ -48,6 +48,18 @@ consumption, evaluator recursion, native output and Nix interchange affect
 of execution. No theorem here establishes external IO safety, compiler
 correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
 
+### Known-map replacement
+
+`#map.replace` now takes a GADT product instead of a schema record. The
+`IIIPEE` mask erases the layout, element type, manifest and key inclusion
+proof. The [checked policy](../verify/src/map-policy.nk) derives the label
+list and payload from that layout. No kernel recognizer interprets it.
+`map_replay_checks_keys_element_types_and_the_entire_patch` corrupts the
+layout, manifest and actual cells. Lean `Rows.Payload.read` and
+`Rows.Manifest.replaceProduct` cover the modeled type and key invariants,
+not the decoder. Execution must obtain labels from actual cells and replace
+only those bindings, preserving identities and suspended values.
+
 ### Build execution boundary
 
 `Build` is an opaque carrier, not an inductive with a relaxed positivity

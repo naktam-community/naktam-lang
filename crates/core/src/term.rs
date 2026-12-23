@@ -454,7 +454,7 @@ impl<P: Phase> fmt::Display for Term<P> {
                         return write!(f, "{map}.{k}");
                     }
                     ("#map.probe", [_, _, map, k, _, _, _]) => return write!(f, "{map}[{k}]"),
-                    ("#map.replace", [_, _, _, _, _, map, patch]) => {
+                    ("#map.replace", [_, _, _, _, map, patch]) => {
                         return write!(f, "override {map} {patch}");
                     }
                     _ => (),

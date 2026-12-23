@@ -1,0 +1,13 @@
+!{ R = "Std/Record.nk" }
+
+-- A key does not need to be a literal. The caller proves it is already in
+-- the manifest; the singleton patch cannot change the map's element type.
+replace : @{a : Type} -> @{ks : List Text} -> (key : Text) -> ?{Member key ks}
+       -> a -> KnownMap a ks -> KnownMap a ks
+replace = key => value => m => override m (R.insert key value R.empty)
+
+-- Unlike replacement, reading an arbitrary key does not require evidence.
+lookup : @{a : Type} -> @{ks : List Text} -> Text -> KnownMap a ks -> Maybe a
+lookup = key => m => m[key]
+
+{ replace = replace, lookup = lookup }

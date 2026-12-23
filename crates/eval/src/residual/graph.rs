@@ -388,25 +388,7 @@ fn persist(m: V, binary: bool) -> V {
 fn publish(v: V) {
     let exports = match v {
         Fields(r) => (*r).clone(),
-        Tag("#product.Wrap", xs) => {
-            let mut fields = BTreeMap::new();
-            let mut pending = vec![&xs[2]];
-            while let Some(cell) = pending.pop() {
-                match cell {
-                    Tag("#product.Nil", _) => (),
-                    Tag("#product.Join", args) => pending.extend([&args[2], &args[3]]),
-                    Tag("#product.Cons" | "#product.Prove", args) => {
-                        let Hidden(key) = &args[0] else {
-                            panic!("missing cell label")
-                        };
-                        assert!(fields.insert(plain(key), args[3].clone()).is_none());
-                        pending.push(&args[4]);
-                    }
-                    _ => panic!("invalid row product"),
-                }
-            }
-            fields
-        }
+        row @ Tag("#product.Wrap", _) => row_fields(&row),
         Tag("Exports", xs) => {
             let mut r = BTreeMap::new();
             for entry in items(&xs[0]).iter() {

@@ -280,25 +280,119 @@ main = p => { default = (override p { a = (update 0 p).a }).a }"#;
     assert!(v.definitions()["update"].references_global("#map.probe"));
     assert_eq!(
         v.host_layouts()["#map.replace"],
-        [false, false, false, false, false, true, true]
+        [false, false, false, false, true, true]
     );
     assert!(v.definitions()["read"].references_global("Just"));
     assert!(v.definitions()["update"].references_global("#map.replace"));
+    assert!(v.definitions()["update"].references_global("#product.Wrap"));
+    assert!(!v.definitions()["update"].references_global("Record"));
+    for old in ["#map.Existing", "#map.Uniform"] {
+        assert!(!v.definitions().contains_key(old));
+    }
     assert!(v.definitions()["update"].references_global("#map.foldVoid"));
+}
+
+#[test]
+fn known_map_replace_accepts_a_proven_key_but_lookup_needs_no_proof() {
+    let src = r#"!{ K = "Std/KnownMap.nk" }
+redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks} -> Drv -> Packages ks -> Packages ks
+redirect = key => d => p => K.replace key d p
+main = p => {
+  changed = redirect "a" p.b p;
+  read = (k : Text) => foldMaybe p.a (v => v) (K.lookup k changed);
+  { hit = read "a", miss = read "missing", original = p.a }
+}"#;
+    let run = |s: &str| verify(naktam_db::compile(s.into(), vec!["a".into(), "b".into()])?);
+    let graph = naktam_eval::graph(&run(src).unwrap()).unwrap();
+    assert_eq!(graph.outputs["hit"], graph.inputs["b"]);
+    assert_eq!(graph.outputs["miss"], graph.inputs["a"]);
+    assert_eq!(graph.outputs["original"], graph.inputs["a"]);
+    for bad in [
+        src.replace("?{Member key ks} -> ", ""),
+        src.replace("redirect \"a\"", "redirect \"missing\""),
+    ] {
+        let error = run(&bad).unwrap_err();
+        assert!(error.to_string().contains("Member"), "{error}");
+    }
+}
+
+#[test]
+fn known_map_patches_check_values_in_context_and_preserve_sharing() {
+    let src = r#"functions : KnownMap (Nat -> Nat) ["f"] -> KnownMap (Nat -> Nat) ["f"]
+functions = m => override m { f = x => x + 1 }
+lists : KnownMap (List Text) ["xs"] -> KnownMap (List Text) ["xs"]
+lists = m => override m { xs = [] }
+make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+main = p => {
+  shared = make "shared";
+  patch = { a = shared, b = shared, c = make "unused" };
+  m = override p patch;
+  { left = m.a, right = m.b, original = p.a }
+}"#;
+    let run = |s: &str| {
+        verify(naktam_db::compile(
+            s.into(),
+            vec!["a".into(), "b".into(), "c".into()],
+        )?)
+    };
+    let v = run(src).unwrap();
+    let graph = naktam_eval::graph(&v).unwrap();
+    assert_eq!(graph.outputs["left"], graph.outputs["right"]);
+    assert_eq!(graph.outputs["original"], graph.inputs["a"]);
+    let selected = naktam_eval::selected_graph(&v, "left").unwrap();
+    assert_eq!(selected.nodes.len(), 1);
+    assert_eq!(selected.nodes[0].name, "shared");
+    assert!(run(&src.replace("c = make", "d = make")).is_err());
+    assert!(run(&src.replace("b = shared", "b = 1")).is_err());
+    assert!(run(&src.replace("xs = []", "xs = [42]")).is_err());
+}
+
+#[test]
+fn wide_map_patches_follow_both_branches_of_the_product() {
+    // A linear fold of the flattened first half would exceed conversion depth.
+    let keys: Vec<_> = (0..128).map(|i| format!("k{i:03}")).collect();
+    let fields = keys
+        .iter()
+        .zip(keys.iter().rev())
+        .map(|(k, v)| format!("{k} = p.{v}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let src = format!("main = p => override p {{ {fields} }}");
+    let v = verify(naktam_db::compile(src, keys.clone()).unwrap()).unwrap();
+    assert!(v.definitions()["main"].references_global("#map.Branch"));
+    let graph = naktam_eval::graph(&v).unwrap();
+    for (k, v) in keys.iter().zip(keys.iter().rev()) {
+        assert_eq!(graph.outputs[k], graph.inputs[v]);
+    }
 }
 
 #[test]
 fn formal_map_reads_and_replacements() {
     use naktam_eval::Ref;
     let inputs = || vec!["a".into(), "b".into(), "c".into()];
-    for (bindings, patch, a, b) in [
-        ("", "", 0, 1),
-        ("a = p.b", "a:1", 1, 1),
-        ("a = p.b, b = p.a", "a:1,b:0", 1, 0),
+    for (imports, expression, patch, a, b) in [
+        ("", "override p {}", "", 0, 1),
+        ("", "override p { a = p.b }", "a:1", 1, 1),
+        ("", "override p { a = p.b, b = p.a }", "a:1,b:0", 1, 0),
+        (
+            r#"!{ R = "Std/Record.nk" }"#,
+            r#"override p (R.insert "b" p.a (R.insert "a" p.b R.empty))"#,
+            "b:0,a:1",
+            1,
+            0,
+        ),
+        (
+            r#"!{ K = "Std/KnownMap.nk" }"#,
+            r#"K.replace "b" p.c p"#,
+            "b:2",
+            0,
+            2,
+        ),
     ] {
         let src = format!(
-            r#"main = p => {{
-  m = override p {{ {bindings} }};
+            r#"{imports}
+main = p => {{
+  m = {expression};
   read = (k : Text) => \{{ Just v => v; Nothing => m.c; }} m[k];
   {{ a = read "a", b = read "b", c = read "c", absent = read "absent", static = m.a }}
 }}"#
@@ -318,7 +412,7 @@ fn formal_map_reads_and_replacements() {
                 .into_iter()
                 .position(|k| *actual == Ref::Input(k.into()))
                 .unwrap();
-            assert_eq!(input, expected, "{field} in {bindings}");
+            assert_eq!(input, expected, "{field} in {expression}");
             formal_case(format_args!("map-read\t{patch}\t{key}\t{input}"));
         }
     }

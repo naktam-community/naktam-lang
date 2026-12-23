@@ -966,6 +966,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Merge](../Std/Merge.nk) | `merge`, `mergeBy`, `ordered`, `permutation` |
 | [Std.MergeSort](../Std/MergeSort.nk) | `sort`, `sortBy`, `verified`, `verifiedBy`, `resultSorted`, `resultPermutation` |
 | [Std.BinaryTree](../Std/BinaryTree.nk) | `Tree`, `Empty`, `Node`, `foldTree`, `toList`, `mirror`, `mirrorTwice`, `sizeMap` |
+| [Std.KnownMap](../Std/KnownMap.nk) | `replace` at a proven key, `lookup` at any key |
 | [Std.Map](../Std/Map.nk) | `Map`, `empty`, `insert`, `remove`, `lookup`, `map`, `lookupInsert`, `lookupRemoveOther` |
 | [Std.StrictOrder](../Std/StrictOrder.nk) | `Comparison`, `compare`, `Smaller`, `chain`, `irrefl` |
 | [Std.SortedMap](../Std/SortedMap.nk) | `Map`, `empty`, `insert`, `lookup`, `toList`, `uniqueKeys`, `lookupInsert` |
@@ -1097,6 +1098,32 @@ main = pkgs => {
 ```
 
 `main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Maybe Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `overlay` takes every field from the right and keeps the other fields from the left. `merge` and `insert` require [fresh labels](../crates/verify/src/product.nk); they produce the canonical layout. Use `R.insert` when extending an abstract row whose layout is not yet known.
+
+For a `KnownMap a ks`, the patch is an ordinary GADT record, not a second
+map. Every field must have type `a` and its label must be in `ks`. This
+works for computed records too. For example, `override p { a = p.b, b = p.a }`
+swaps the two inputs without changing `p` or allocating new producers.
+
+When a key is a parameter rather than a literal, use [Std.KnownMap](../Std/KnownMap.nk).
+`K.replace` requires evidence that the key exists; `K.lookup` takes any
+key and returns a `Maybe`. For inputs named `a` and `b`:
+
+```haskell
+!{ K = "Std/KnownMap.nk" }
+
+redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks}
+        -> Drv -> Packages ks -> Packages ks
+redirect = key => d => p => K.replace key d p
+
+main = p => {
+  changed = redirect "a" p.b p;
+  { default = changed.a, original = p.a }
+}
+```
+
+`default` refers to input `b`; `original` still refers to `a`. Replacing
+`"a"` with a missing key fails checking. `K.replace` is implemented in
+Naktam as `override m (R.insert key value R.empty)` using `Std.Record`.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept `Objects` or a record of `Drv` or `Store` exports, optionally wrapped in `Build`. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 

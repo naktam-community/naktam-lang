@@ -70,6 +70,29 @@ fn fields(v: &V) -> Rc<BTreeMap<String, V>> {
     };
     r
 }
+// Export and map replacement use the same labels and keep values suspended.
+fn row_fields(row: &V) -> BTreeMap<String, V> {
+    let Tag("#product.Wrap", xs) = row else {
+        panic!("expected a row product")
+    };
+    let mut fields = BTreeMap::new();
+    let mut pending = vec![&xs[2]];
+    while let Some(cell) = pending.pop() {
+        match cell {
+            Tag("#product.Nil", _) => (),
+            Tag("#product.Join", args) => pending.extend([&args[2], &args[3]]),
+            Tag("#product.Cons" | "#product.Prove", args) => {
+                let Hidden(key) = &args[0] else {
+                    panic!("missing cell label")
+                };
+                assert!(fields.insert(plain(key), args[3].clone()).is_none());
+                pending.push(&args[4]);
+            }
+            _ => panic!("invalid row product"),
+        }
+    }
+    fields
+}
 fn field(v: V, k: &str) -> V {
     force(&fields(&v)[k])
 }
@@ -388,7 +411,11 @@ fn host(op: Op, slots: &'static [u8], args: Vec<V>) -> V {
         },
         (Replace, [a, b]) => {
             let mut r = fields(a);
-            Rc::make_mut(&mut r).extend((*fields(b)).clone());
+            for (key, value) in row_fields(b) {
+                *Rc::make_mut(&mut r)
+                    .get_mut(&key)
+                    .expect("missing map binding") = value;
+            }
             Fields(r)
         }
         _ => panic!("unsupported native operation"),

@@ -396,10 +396,9 @@ for propositions quantified over large types.
 
 The [schema library](src/schema.nk) defines `#row.HasField` as an equality
 between the selection of a label and a singleton schema with the requested
-field type. The [environment](src/build-policy.nk) and [map replacement](src/map-policy.nk)
-policies check every label enumerated by `#row.schemaKeys` this way. For a
-map patch only the outer container is marshalled; product values retain
-the map's element type.
+field type. The [environment policy](src/build-policy.nk) checks every
+label enumerated by `#row.schemaKeys` this way. Map patches no longer use
+schema operations.
 
 `select` writes one field into the empty schema, with an optional change
 of label. Selection skips a known distinct write, stops at a matching label
@@ -805,17 +804,28 @@ at its proposed annotation. This costs a copy of the adapter per use but
 keeps the manifest in erased positions even under eager execution. A key
 that computes a graph node is still evaluated exactly once.
 
-The [checked replacement predicates](src/map-policy.nk) require `Existing`
-(`Requires` for the patch's own keys) and `Uniform` (an `All` proof that
-every replacement has the map's element type). Moving the conditions out of
-the assumed telescope does not change their force. Neither host operation
-was removed: there are still 19 assumptions, 10 executable bindings, the
-same six optional shortcuts and no new replay rule. The result
-retains the original manifest. The elaborator selects the operation and
-infers its arguments. Replay checks ordinary applications; neither record
-projection nor the record overlay operation accepts a map. The host must supply
-the actual inputs promised by the entry telescope and implement these
-operations faithfully.
+The [checked patch policy](src/map-policy.nk) uses one layout to compute
+both the label list and the payload type. `Field k rest` requires a `Cell`
+with that actual label and the map's element type; `Branch` requires a `Fork`
+with the corresponding subproducts. `Empty` requires `End`. Computing labels
+by prepending into a suffix avoids a linear fold over each flattened branch.
+The layout carries no values and is not a second record representation.
+
+The elaborator proposes the layout from the patch's payload. Replay checks
+`Requires (labels layout) ks` and the whole `Row (labels layout) (Payload a layout)`
+against the same layout. A forged row with a matching label index but a
+wrong cell label or type therefore fails. A key can be a variable with a
+local `Member` proof. Proof fields are not cells of a map's element type.
+`#map.replace` changes from `IIIPPEE` to `IIIPEE`: the separate `Uniform`
+proof is unnecessary because the checked payload type enforces uniformity.
+The host still gets just the original map and the original product. It must
+preserve the manifest, unchanged bindings and sharing of suspended values.
+
+The [Lean model](../../formal/Naktam/Rows.lean) proves `Payload.labels`,
+`Payload.read` and `Manifest.replaceProduct` for indexed patches. [Execution
+fixtures](../cli/tests/core.rs) compare static and dynamic reads after swaps,
+noncanonical layouts and singleton updates. These are not proofs of the
+Rust decoder, input fulfillment or Naktam elaboration.
 
 At bootstrap replay derives a mask from every assumed telescope, including
 all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
@@ -830,7 +840,7 @@ A partial call borrows the remaining mask and
 collects explicit operands in order. It skips implicit indices and evidence
 before evaluation, so an inferred manifest mentioning a recipe does not
 register a derivation. Dispatch occurs only at saturation. `#map.replace`
-uses the keys of the runtime patch as both source and destination labels.
+reads labels from the product cells, never from an evaluated layout index.
 This convention does not apply to ordinary functions, whose implicit
 parameters can be relevant, or to compact implementations of checked code.
 
@@ -967,7 +977,7 @@ table is a regression check, not an input to replay.
 | `#row.write` | `EEEE` | Transfer paired labels from a heterogeneous patch to a base schema without resizing fields. |
 | `KnownMap` | `EE` | Carrier of host inputs with an element type and a possibly abstract manifest. |
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
-| `#map.replace` | `IIIPPEE` | Update opaque map bindings from a typed record while retaining the manifest. |
+| `#map.replace` | `IIIPEE` | Replace existing bindings with a homogeneous product while retaining the manifest. |
 | `Drv` | `-` | Opaque handle for a host input or a registered graph node. |
 | `#nix.node` | `IPPEEEEEEE` | Register a graph node after checking the environment obligations. |
 | `Store` | `-` | Opaque direct artifact or symbolic producer output. |

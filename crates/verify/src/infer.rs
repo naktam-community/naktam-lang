@@ -607,11 +607,19 @@ impl Checker {
         name: &str,
         args: impl IntoIterator<Item = Judgment>,
     ) -> Result<Judgment> {
+        self.apply_operation(e, (c(name), self.globals[name].ty.clone()), args)
+    }
+    pub(super) fn apply_operation(
+        &mut self,
+        e: &Expr,
+        (head, signature): Judgment,
+        args: impl IntoIterator<Item = Judgment>,
+    ) -> Result<Judgment> {
         let mut call = Arguments {
             span: e.span.clone(),
             ..Default::default()
         };
-        let mut operation = self.instantiate(c(name), self.globals[name].ty.clone(), &mut call)?;
+        let mut operation = self.instantiate(head, signature, &mut call)?;
         for (value, ty) in args {
             let (f, Pi(Mode::Explicit, id, _, domain, rest)) = operation else {
                 return Err(self.error(e, "invalid operation signature"));

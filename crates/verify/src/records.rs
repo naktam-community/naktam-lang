@@ -8,12 +8,13 @@ pub(super) const GADT_VIEW: &str = "Std.RecordGadt.view";
 pub(super) struct Rows {
     pub operations: File,
     pub library: File,
+    pub policy: Program,
     pub maps: File,
     pub reads: Program,
 }
 
-// Resolve the operations, predicates and policy together. Check the record
-// definitions before installing the map interface that depends on them.
+// Keep the remaining schema operations separate from the product-based
+// map policy. The latter is checked only after product declarations exist.
 fn row_files() -> anyhow::Result<Rows> {
     use naktam_elab::resolve::{Resolver, declarations};
     let mut operations = naktam_syntax::parse(include_str!("rows.nk"))?;
@@ -23,23 +24,22 @@ fn row_files() -> anyhow::Result<Rows> {
     let mut reads = naktam_syntax::parse(include_str!("map-reads.nk"))?;
     let mut names = declarations(&operations, Some("#row"));
     names.extend(declarations(&library, Some("#row")));
+    let mut resolver = Resolver::new(0, names, BTreeMap::new());
+    resolver.items(&mut operations)?;
+    resolver.items(&mut library)?;
+
+    let mut names = product_bindings();
     names.extend(declarations(&maps, Some("#map")));
     names.extend(declarations(&policy, Some("#map")));
     names.extend(declarations(&reads, Some("#map")));
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
-    for file in [
-        &mut operations,
-        &mut library,
-        &mut maps,
-        &mut policy,
-        &mut reads,
-    ] {
+    for file in [&mut maps, &mut policy, &mut reads] {
         resolver.items(file)?;
     }
-    library.items.extend(policy.items);
     Ok(Rows {
         operations,
         library,
+        policy: naktam_elab::elaborate(&policy, vec![])?,
         maps,
         reads: naktam_elab::elaborate(&reads, vec![])?,
     })
@@ -74,6 +74,50 @@ impl Checker {
             .annotated(self.subst(result, *j, &keys));
         Ok((args.fold(specialized, Term::app), ty))
     }
+
+    fn map_replace(&mut self, map: Judgment, element: &Term, patch: &Expr) -> Result<Judgment> {
+        // Read the payload, not just the separate label list. Replay checks
+        // the proposed layout against both indices of the original product.
+        fn layout(t: &Term) -> Option<Term> {
+            match t.named() {
+                ("#product.End", []) => Some(c("#map.Empty")),
+                ("#product.Cell", [k, _, rest]) => {
+                    Some(call("#map.Field", [k.clone(), layout(rest)?]))
+                }
+                ("#product.Fork", [l, r]) => Some(call("#map.Branch", [layout(l)?, layout(r)?])),
+                _ => None,
+            }
+        }
+        // Guide empty lists, callbacks and indexed constructors in a literal.
+        let expected = match &patch.kind {
+            E::Record(false, fields) => Some(
+                self.product_type(
+                    fields
+                        .iter()
+                        .map(|(k, _)| (k.clone(), element.clone()))
+                        .collect(),
+                ),
+            ),
+            _ => None,
+        };
+        let (value, ty) = self.judge(patch, expected.as_ref())?;
+        let row = self.nf(&ty);
+        let shape = match row.named() {
+            (GADT_ROW, [_, payload]) => layout(payload),
+            _ => None,
+        }
+        .ok_or_else(|| self.error(patch, "expected a record of map values with a known layout"))?;
+        let Pi(Mode::Implicit, id, _, _, rest) = &self.globals["#map.replace"].ty else {
+            return Err(self.error(patch, "invalid map replacement signature"));
+        };
+        let op = (
+            call("#map.replace", [shape.clone()]),
+            self.subst(rest, *id, &shape),
+        );
+        let (v, t) = self.apply_operation(patch, op, [map, (value, ty)])?;
+        Ok((v, self.nf(&t)))
+    }
+
     pub(super) fn record_expr(
         &mut self,
         is_type: bool,
@@ -312,8 +356,6 @@ impl Checker {
         };
         let mut types = Fields::new();
         let mut values = Fields::new();
-        // Only the container is a host record. A KnownMap element can
-        // itself be a product and must retain its original type and value.
         for (k, (v, t)) in fields {
             types.insert(k.clone(), t);
             values.insert(k, v);
@@ -582,15 +624,10 @@ impl Checker {
             ("merge" | "overlay" | "override", [x, y]) => {
                 let (l, left_type) = self.judge(x, None)?;
                 let lt = self.nf(&left_type);
-                if n == "override" && lt.named().0 == "KnownMap" {
-                    // Only map replacement takes a schema-indexed host patch.
-                    let (r, t) = self.judge(y, None)?;
-                    let patch = self.host_record(r, self.nf(&t));
-                    if !matches!(patch.1.named(), ("Record", [Row(_)])) {
-                        return Err(err("expected a concrete override record"));
-                    }
-                    let (value, ty) = self.operation(y, "#map.replace", [(l, left_type), patch])?;
-                    return Ok((value, self.nf(&ty)));
+                if n == "override"
+                    && let ("KnownMap", [element, _]) = lt.named()
+                {
+                    return self.map_replace((l, left_type), element, y);
                 }
                 self.product_patch(e, n, (l, lt), y, None)
             }

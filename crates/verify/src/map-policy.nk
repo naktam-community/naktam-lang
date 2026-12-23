@@ -1,10 +1,29 @@
 -- A miss rules out membership. The empty family has no constructors.
 Void ::= {}
 
--- A replacement can neither add keys nor change their element type. Both
--- obligations observe the actual patch, never a caller-supplied key list.
-Existing : Schema -> List Text -> Prop
-Existing = s => ks => Requires (schemaKeys s) ks
+-- A patch describes only the labels and their grouping, never the values.
+-- Use the very same layout to check membership and every cell's type.
+Layout ::= {
+  Empty : Layout;
+  Field : Text -> Layout -> Layout;
+  Branch : Layout -> Layout -> Layout;
+}
 
-Uniform : Schema -> Type -> Prop
-Uniform = s => a => All (k => HasField s k a) (schemaKeys s)
+-- Accumulate into the suffix rather than folding over a flattened left
+-- subtree. The depth of reduction then follows the balanced product.
+prepend : Layout -> List Text -> List Text
+prepend = \{
+  Empty => xs => xs;
+  Field k rest => xs => listCons k (prepend rest xs);
+  Branch l r => xs => prepend l (prepend r xs);
+}
+
+labels : Layout -> List Text
+labels = layout => prepend layout []
+
+Payload : Type -> Layout -> Type
+Payload = a => \{
+  Empty => End;
+  Field k rest => Cell k a (Payload a rest);
+  Branch l r => Fork (Payload a l) (Payload a r);
+}

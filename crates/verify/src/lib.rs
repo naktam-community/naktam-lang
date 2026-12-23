@@ -471,6 +471,9 @@ impl Checker {
             .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
             .unwrap_or_else(|e| panic!("invalid build adapters: {e:#}"));
+        *self = self
+            .checked_products(&records::ROWS.policy)
+            .unwrap_or_else(|e| panic!("invalid map policy: {e:#}"));
         self.assume(&records::ROWS.maps)
             .expect("invalid map operations");
         interface::validate(&self.host_layouts).expect("invalid primitive interface");

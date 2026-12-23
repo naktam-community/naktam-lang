@@ -57,9 +57,9 @@ execution-time recognizer does not necessarily reduce logical trust. See the
   paired labels and `Rows.transfer_overlay` covers complete identity schedules.
 - XXVI: [checked map reads](../crates/verify/src/map-reads.nk) now apply `probe`
   themselves. Elaboration specializes the manifest binder before replay.
-  [Checked predicates](../crates/verify/src/map-policy.nk) express both patch
-  obligations. The two host operations, 19 assumptions and six shortcuts
-  remain. Lean covers probe results and manifest preservation; graph fixtures
+  Checked predicates originally expressed both patch obligations. The two
+  host operations, 19 assumptions and six shortcuts remained. Lean covers
+  probe results and manifest preservation; graph fixtures
   check hits, misses and simultaneous replacement.
 - XXVII: [checked comparators](../crates/verify/src/comparators.nk) supply the
   five operand types and text prefix wiring. Selection now uses their
@@ -115,6 +115,14 @@ constructs the pair using the existing product constructors. No host operation
 returns a schema record. Counts, kernel rules, recognizers, compact shortcuts
 and the Lean operand-mask comparison are unchanged. The constructor layout
 is an execution obligation, tested in both the evaluator and native runtime.
+
+`#map.replace` now takes the patch product itself. Its mask changed from
+`IIIPPEE` to `IIIPEE` without changing the two runtime operands. A [checked
+layout](../crates/verify/src/map-policy.nk) computes the keys and homogeneous
+payload, replacing `Existing` and `Uniform`. No new assumption, kernel rule,
+recognizer or shortcut was added. [Lean](../formal/Naktam/Rows.lean) models
+layout order, element typing and manifest preservation. The [audit](../crates/kernel/AUDIT.md)
+records the runtime obligations.
 
 ## Verification history
 

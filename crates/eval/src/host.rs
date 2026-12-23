@@ -137,9 +137,15 @@ impl<'p> Machine<'p> {
                     None => self.apply(miss.clone(), Erased),
                 }
             }
-            (HostOp::Replace, [Rec(a), Rec(b)]) => {
-                let keys = b.keys().map(String::as_str);
-                Ok(Rec(Rc::new(compact::transfer(a, b, keys.clone(), keys))))
+            (HostOp::Replace, [Rec(base), patch]) => {
+                let fields = patch.row_fields().context("expected a map patch product")?;
+                let mut result = base.clone();
+                for (key, value) in fields {
+                    *Rc::make_mut(&mut result)
+                        .get_mut(&key)
+                        .context("missing map binding")? = value;
+                }
+                Ok(Rec(result))
             }
             _ => bail!("invalid operands for {op:?}"),
         }

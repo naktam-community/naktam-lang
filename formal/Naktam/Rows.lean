@@ -111,6 +111,57 @@ theorem Manifest.replace (h : Manifest keys r)
   | none => exact h k
   | some v => exact ⟨fun _ => allowed k (by simp [e]), fun _ => by simp⟩
 
+/-- Model the checked patch layout independently of its executable values. -/
+inductive Layout where
+  | empty
+  | field (key : String) (tail : Layout)
+  | branch (left right : Layout)
+
+def Layout.prepend : Layout → List String → List String
+  | .empty, xs => xs
+  | .field k rest, xs => k :: rest.prepend xs
+  | .branch l r, xs => l.prepend (r.prepend xs)
+
+/-- Every cell in the layout carries a value of the same element type. -/
+inductive Payload (Γ : Ctx) (a : Term) : Layout → Fields → Prop where
+  | empty : Payload Γ a .empty []
+  | field (k : String) (v : HasType Γ x a) (tail : Payload Γ a t xs) :
+      Payload Γ a (.field k t) ((k, x) :: xs)
+  | branch (left : Payload Γ a l xs) (right : Payload Γ a r ys) :
+      Payload Γ a (.branch l r) (xs ++ ys)
+
+theorem Payload.labels (p : Payload Γ a layout patch) (suffix : List String) :
+    layout.prepend suffix = patch.map Prod.fst ++ suffix := by
+  induction p generalizing suffix with
+  | empty => rfl
+  | field _ _ _ ih => simp [Layout.prepend, ih]
+  | branch _ _ l r => simp [Layout.prepend, l, r, List.append_assoc]
+
+theorem Payload.read (p : Payload Γ a layout patch) (hit : lookup k patch = some x) :
+    k ∈ patch.map Prod.fst ∧ HasType Γ x a := by
+  induction p with
+  | empty => simp [lookup] at hit
+  | field key typed _ ih =>
+    simp only [lookup] at hit
+    split at hit
+    · cases hit; exact ⟨by simp_all, typed⟩
+    · exact ⟨List.mem_cons_of_mem _ (ih hit).1, (ih hit).2⟩
+  | branch _ _ l r =>
+    rw [List.map_append, List.mem_append]
+    rw [← overlay, lookup_overlay, Option.or_eq_some_iff] at hit
+    rcases hit with hit | ⟨_, hit⟩
+    · exact ⟨.inl (l hit).1, (l hit).2⟩
+    · exact ⟨.inr (r hit).1, (r hit).2⟩
+
+theorem Manifest.replaceProduct (h : Manifest keys r) (p : Payload Γ a layout patch)
+    (allowed : ∀ k, k ∈ layout.prepend [] → k ∈ keys) :
+    Manifest keys (overlay r patch) := by
+  apply h.replace
+  intro k present
+  cases e : lookup k patch with
+  | none => contradiction
+  | some x => apply allowed; simpa [p.labels] using (p.read e).1
+
 def probe (r : Fields) (k : String) (hit : Term → α) (miss : lookup k r = none → α) : α :=
   match e : lookup k r with
   | some v => hit v

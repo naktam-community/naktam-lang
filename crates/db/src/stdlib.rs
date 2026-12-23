@@ -48,6 +48,7 @@ modules!(
     "FunctionalLaws",
     "Functor",
     "Identity",
+    "KnownMap",
     "Laws",
     "Library",
     "LinuxFile",

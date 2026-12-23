@@ -44,7 +44,9 @@ The [Rust reduction roadmap](ROADMAP.md) separates the **logical core** from the
 
 The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](../crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. Private schema projections and special forms also have [typing rules in Rust](../crates/kernel/src/lib.rs). The [private build interface](../crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
 
-Source records are always GADT products. The evaluator, text specializer and native continuations use the [same constructor layout](../crates/eval/src/residual/product.rs) to return an ordinary `{ first, second }` product from `independent`. Both requests remain dependencies, but projecting one field need not force the other pure payload. For `KnownMap` replacement, only the patch container becomes a host record: if the map stores records, its elements remain products.
+Source records are always GADT products. The evaluator, text specializer and native continuations use the [same constructor layout](../crates/eval/src/residual/product.rs) to return an ordinary `{ first, second }` product from `independent`. Both requests remain dependencies, but projecting one field need not force the other pure payload.
+
+`KnownMap` replacement accepts a product directly. The [checked patch policy](../crates/verify/src/map-policy.nk) derives the keys and the required type of every field from one layout. The layout and the proof that the keys already exist are erased. Both runtimes read the actual cell labels and copy bindings without forcing their values.
 
 ## Low-level machine code
 

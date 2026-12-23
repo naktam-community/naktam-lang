@@ -7,8 +7,7 @@ pub const QUOTIENT: &str = "#nat.quotient";
 use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
-// Schema writes pair arbitrary labels. Map replacement uses the patch keys
-// on both sides. Copy bindings without forcing their payloads.
+// Schema writes pair arbitrary labels, reading from the original patch.
 pub fn transfer<'a, T: Clone>(
     base: &BTreeMap<String, T>,
     patch: &BTreeMap<String, T>,

@@ -719,23 +719,45 @@ f = p => p["cc"]"#,
     );
     let replace = r#"f : Packages ["cc"] -> Packages ["cc"]
 f = p => override p { cc = p.cc }"#;
+    let field = |k: &str| call("#map.Field", [Text(k.into()), c("#map.Empty")]);
+    for (slot, bad) in [
+        (0, field("ld")), // keep the original membership proof
+        (0, c("#map.Empty")),
+        (1, c("Nat")),
+        (2, List(vec![Text("ld".into())])),
+        (5, Record(Fields::from([("cc".into(), Nat(1u8.into()))]))),
+    ] {
+        reject(
+            replace,
+            |core| {
+                let (head, args) = read(core);
+                assert_eq!(*head, c("#map.replace"));
+                assert_eq!(args[0], field("cc"));
+                args[slot] = bad;
+            },
+            "expected",
+        );
+    }
+    // A matching label list alone is insufficient. Forge a well-typed Wrap
+    // whose payload uses another label or a different element type. Replay
+    // must require the computed payload even with the original proof intact.
     for (key, ty) in [("ld", c("Drv")), ("cc", c("Nat"))] {
         reject(
             replace,
             |core| {
                 let args = read(core).1;
-                args[2] = Row(Fields::from([(key.into(), ty)]));
+                let App(_, wrap) = &mut args[5] else { panic!() };
+                let App(_, cons) = &mut wrap[2] else { panic!() };
+                cons[0] = Text(key.into());
+                cons[1] = ty.clone();
+                if ty == c("Nat") {
+                    cons[3] = Nat(1u8.into());
+                }
+                wrap[1] = call("#product.Cell", cons[..3].iter().cloned());
             },
             "expected",
         );
     }
-    reject(
-        replace,
-        |core| {
-            read(core).1[6] = Record(Fields::from([("cc".into(), Nat(1u8.into()))]));
-        },
-        "expected Drv",
-    );
 }
 
 #[test]

@@ -53,6 +53,8 @@ open Naktam
 #print axioms Rows.Fits.transfer
 #print axioms Rows.transfer_overlay
 #print axioms Rows.Manifest.replace
+#print axioms Rows.Payload.read
+#print axioms Rows.Manifest.replaceProduct
 #print axioms Rows.probe_get
 #print axioms Rows.probe_lookup
 #print axioms erase_observation
