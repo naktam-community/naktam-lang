@@ -12,7 +12,7 @@ reviewable. Do not edit the sibling Mathlib as a way of making a regression
 pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
 [kernel roadmap](ROADMAP.md).
 
-## First checkpoint
+## Completed checkpoints
 
 - **M0: Baseline.** Reproduce the 13 probe groups, run the existing language
   suite and measure all 13 external modules. Separate confirmed defects
@@ -21,21 +21,26 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   returning proofs using existing checked eliminators. Test nested matches,
   captures, data results and invalid cases. Neither proof wrappers nor a
   weaker replay path are acceptable fixes.
+- **M2: Predicate inference.** Infer omitted unary predicates under paired
+  binders, including transparent existential encodings. Keep explicit
+  applications, scope checks and independent replay. Compare equivalent
+  local, imported, aliased and projected expressions. See the
+  [inference limits](language.md#inferring-a-predicate-under-a-binder).
 
-M0 and M1 results are recorded in the [comparison](MATHLIB-BASELINE.md#m1-comparison).
-For M2 start with R07-intro and R07-elim, not transparency syntax. In both
-cases unification leaves an unsolved predicate applied to a bound variable.
-Test inferring that predicate only where the arguments uniquely determine
-it, alongside ambiguous and scope-escaping counterexamples. A client of
-the actual `GroupTheory.nk` proved `G.inverse g x === (fst g).inv x` by
-`Refl` on both builds; obtain a different reproducer before changing
-imported unfolding behavior.
+See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
+[M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
+`GroupTheory.nk` proved `G.inverse g x === (fst g).inv x` by `Refl` even on
+the baseline; obtain a different reproducer before changing imported
+unfolding behavior.
 
-## Later checkpoints (not part of M1)
+## Later checkpoints
+
+For M3, repeat R13 with 1,024 fields instead of 256. The current CLI
+prints 12,294 bytes for that single mismatch via `/dev/stdin`. Preserve
+the failing expression and the useful part of the type within the budget.
 
 | Stage | Experiment and acceptance condition |
 |---|---|
-| M2 | Compare equivalent refactorings across aliases, projections, imports and explicit/implicit applications. First reduce failing real examples; fix inference without defaulting ambiguous arguments. Document conversion limits. |
 | M3 | Preserve aliases and show the first differing subterm, unresolved constraints and dictionary candidates. Share CLI/LSP diagnostics; target 8 KiB per default error and opt-in detail. |
 | M4 | Prototype small named dependent products as checked `Sigma` telescopes. Preserve canonical independent rows. Earlier labels scope over later types; check literals in dependency order. Reject forward references, cycles and row updates on dependent layouts. Require projections through aliases and imports before adoption. Stop for review if representation cannot preserve names safely. |
 | M5 | Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |

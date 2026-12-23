@@ -9,7 +9,7 @@ no external Mathlib. Adding `--library` also measures the sibling project.
 nix develop .#formal -c cargo build --locked --workspace
 # On the baseline, or set NAKTAM to an absolute path to a baseline binary:
 nix develop .#formal -c python3 tests/mathlib.py --baseline --library ../naktam-mathlib
-# After M1, require R02 and R03 to succeed instead:
+# Current branch: R02, R03 and the inferred R07 variants must now succeed.
 nix develop .#formal -c python3 tests/mathlib.py --library ../naktam-mathlib
 NAKTAM="$PWD/target/debug/naktam" bash ../naktam-mathlib/check.sh
 ```
@@ -94,3 +94,41 @@ audit and 8,107 matching Rust/Lean cases. A prior parallel run hit an OS
 `Text file busy` error starting a native test builder. The build tests also
 passed in isolation with one test thread. No kernel, core term, grammar,
 trusted signature or formal model changes were required.
+
+## M2 comparison
+
+At `4d0e3f7`, R07-intro and R07-elim pass with inferred as well as
+explicit predicates, both normally and with `--reduced`. The probes
+import ordinary sibling definitions rather than compiler-recognized
+existentials. R08 still rejects function eta. No conversion or kernel
+rule changed.
+
+In temporary copies of the external modules, these substitutions removed
+four explicit hidden applications (60 to 56 by the baseline count):
+
+| Module | Before | After |
+|---|---|---|
+| Logic | `exists @{a} @{p} x h` | `exists x h` |
+| Examples | `L.exists @{Nat} @{n => n === 3} 3 Refl` | `L.exists 3 Refl` |
+
+Both copies and a separate client using `L.existsElim e k` passed in
+both checking modes. The [inference tests](../crates/cli/tests/inference.rs)
+cover dependent pairs behind aliases and record projections, a local
+binding, precedence of a direct family argument, and negative cases for
+false witnesses, conflicting predicates, single samples and escaping
+variables. A verifier test also checks that two unknown predicates are
+not solved in terms of one another.
+
+The unchanged corpus passed 13/13, with peak child RSS 291,440 KiB.
+The first run took 141.758 s while other checks were running, above the
+10% investigation threshold relative to M1. A follow-up started the M1
+and M2 binaries together for each module and waited for both before the
+next module. Summed wall times were 120.725 s (M1) and 119.519 s (M2).
+`RingTheory` took 46.365 s and 46.670 s respectively. The slowdown did
+not reproduce across the full corpus; these observations are not evidence
+of a speedup.
+
+`nix develop .#formal -c env RUST_TEST_THREADS=4 make verify` passed:
+436 workspace tests, integration and object suites, kernel boundary,
+formal audit, 8,107 matching Rust/Lean cases and formatting. The ignored
+workspace fixture generator ran separately as part of the cross-check.
