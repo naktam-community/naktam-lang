@@ -14,13 +14,22 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
 
 ## First checkpoint
 
-- **M0: Baseline.** Reproduce the 13 probes, run the existing language
+- **M0: Baseline.** Reproduce the 13 probe groups, run the existing language
   suite and measure all 13 external modules. Separate confirmed defects
   from restrictions and reports needing smaller examples.
 - **M1: Elimination.** Lower applied and locally bound matching lambdas
   returning proofs using existing checked eliminators. Test nested matches,
   captures, data results and invalid cases. Neither proof wrappers nor a
   weaker replay path are acceptable fixes.
+
+M0 and M1 results are recorded in the [comparison](MATHLIB-BASELINE.md#m1-comparison).
+For M2 start with R07-intro and R07-elim, not transparency syntax. In both
+cases unification leaves an unsolved predicate applied to a bound variable.
+Test inferring that predicate only where the arguments uniquely determine
+it, alongside ambiguous and scope-escaping counterexamples. A client of
+the actual `GroupTheory.nk` proved `G.inverse g x === (fst g).inv x` by
+`Refl` on both builds; obtain a different reproducer before changing
+imported unfolding behavior.
 
 ## Later checkpoints (not part of M1)
 

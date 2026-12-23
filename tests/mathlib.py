@@ -21,6 +21,15 @@ Ops = a => { inv : a -> a }
 inverse : @{a : Type} -> Ops a -> a -> a
 inverse = g => x => g.inv x
 '''
+EXISTS = '''Exists : @{a : Type} -> (a -> Prop) -> Prop
+Exists = p => (r : Prop) -> ((x : a) -> p x -> r) -> r
+exists : @{a : Type} -> @{p : a -> Prop} -> (x : a) -> p x -> Exists p
+exists = x => h => r => k => k x h
+existsElim : @{a : Type} -> @{p : a -> Prop} -> @{q : Prop}
+          -> Exists p -> ((x : a) -> p x -> q) -> q
+existsElim = e => k => e q k
+{ Exists, exists, existsElim }
+'''
 
 
 def probes():
@@ -44,6 +53,18 @@ law = g => x => Refl''', None
 empty = []
 values : List Nat
 values = empty''', None
+    intro = '''!{ L = "Logic.nk" }
+example : L.Exists @{Nat} (n => n === 3)
+example = L.exists '''
+    elim = '''!{ L = "Logic.nk" }
+example : @{a : Type} -> @{p : a -> Prop} -> @{q : Prop}
+       -> L.Exists p -> ((x : a) -> p x -> q) -> q
+example = e => k => L.existsElim '''
+    # Paired M2 reproducers: require the explicit controls to keep checking.
+    yield 'R07-intro-explicit', intro + '@{Nat} @{n => n === 3} 3 Refl', None
+    yield 'R07-intro-inferred', intro + '3 Refl', 'Type mismatch'
+    yield 'R07-elim-explicit', elim + '@{a} @{p} @{q} e k', None
+    yield 'R07-elim-inferred', elim + 'e k', 'Type mismatch'
     yield 'R08', '''eta : (a : Type) -> (u : a -> Prop) -> (o : (a -> Prop) -> Prop)
     -> o u -> o (x => u x)
 eta = a => u => o => h => h''', 'Type mismatch'
@@ -69,6 +90,7 @@ def check(path, *flags):
 
 def run_probes(directory, baseline):
     (directory / 'Ops.nk').write_text(OPS + '{ Ops, inverse }\n')
+    (directory / 'Logic.nk').write_text(EXISTS)
     failures = []
     for name, source, expected in probes():
         if baseline and name in ('R02', 'R03'):

@@ -29,6 +29,8 @@ signature. Only the position of the matching lambda changes.
 | R05 | Local inverse helper equals projection by `Refl` | Control |
 | R06 | Same after sibling import | Broader transparency complaint unconfirmed |
 | R07 | Expected `List Nat` determines hidden argument to `empty` | Control, not a test of higher-order unification |
+| R07-intro | `L.exists 3 Refl` fails against `L.Exists @{Nat} (n => n === 3)`; explicit application passes | Missing predicate inference |
+| R07-elim | `L.existsElim e k` fails for `e : L.Exists p`; explicit application passes | Missing predicate inference |
 | R08 | `o u` does not convert to `o (x => u x)` | No function eta here |
 | R09 | Earlier label `one` is unknown in law field | Record elaboration limitation |
 | R10 | `{ obj : Type }` rejected | Small-field restriction |
@@ -60,3 +62,35 @@ binders and hidden lambdas. There are 30 `fst` and 32 `snd` tokens, four
 not a claim that every use is redundant.
 
 `make test`, `make kernel-boundary` and `make formal` passed at the baseline.
+
+## M1 comparison
+
+R01, R02 and R03 now pass with both `check` and `check --reduced`. No other
+probe changed status. All 13 original modules passed again in 114.722 s
+with peak child RSS 291,624 KiB. The runs overlapped other tests, so the
+timing difference does not establish a speedup. In temporary copies, both
+`Logic.stableDec` and `Apartness.notEqCotrans` also checked in both modes
+after removing the proof records, projections and unused `Wrap` definition
+and export. The original corpus was not changed.
+
+The [regression fixture](../tests/decision-proofs.nk) distinguishes a
+fixed parameter (`Dec`) from a varying index (`Decision`). An embedded
+match on `Decision p` can select a proof of an independent `q`. When the
+result depends on the index and the context contains `nn : (p -> Void) -> Void`,
+the direct `indexed` proof passes, but the following variant still needs
+generalization of the index and the captured hypothesis together:
+
+```haskell
+indexed = p => d => nn => (\{ Accept h => h; Deny nh => nn nh p; }) d
+```
+
+This variant now fails at the source expression rather than in replay.
+Treat generalization of captured indices separately from the callback
+result-sort fix. No new elimination principle was introduced.
+
+`nix develop .#formal -c env RUST_TEST_THREADS=4 make verify` passed,
+including integration and object tests, kernel-boundary checks, the formal
+audit and 8,107 matching Rust/Lean cases. A prior parallel run hit an OS
+`Text file busy` error starting a native test builder. The build tests also
+passed in isolation with one test thread. No kernel, core term, grammar,
+trusted signature or formal model changes were required.
