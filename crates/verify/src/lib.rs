@@ -252,6 +252,8 @@ struct Checker {
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,
     collect_info: bool,
+    verbose_diagnostics: bool,
+    implicit_origins: BTreeMap<Id, (String, Term)>,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     dictionaries: dictionary::Scope,
@@ -674,15 +676,25 @@ impl Checker {
         }
         Ok(templates)
     }
-    fn run(p: &Program, collect_info: bool) -> (Analysis, Option<naktam_kernel::Executable>) {
+    fn run(
+        p: &Program,
+        collect_info: bool,
+        verbose: bool,
+    ) -> (Analysis, Option<naktam_kernel::Executable>) {
         let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
         s.collect_info = collect_info;
+        s.verbose_diagnostics = verbose;
         s.elaborate(p);
         if s.report.errors.is_empty() {
             match kernel.recheck(&s.submission(p)) {
                 Ok(core) => return (s.report, Some(core)),
                 Err(d) => s.report.errors.push(d),
+            }
+        }
+        if !verbose {
+            for error in &mut s.report.errors {
+                error.limit();
             }
         }
         (s.report, None)
@@ -719,6 +731,7 @@ impl Checker {
             self.dictionaries.reset();
             self.constructors_inferred.clear();
             self.predicate_metas.clear();
+            self.implicit_origins.clear();
             self.proof_terms.clear();
             self.locals.clear();
             self.local_predicates.clear();
@@ -814,9 +827,14 @@ impl Checker {
                     return Err(self.error(e, "a local escapes the checked definition"));
                 }
                 if v.metas() || ty.metas() {
+                    let mut details = self.implicit_details(&[&v, &ty]);
+                    if details.is_empty() {
+                        details.push_str("; add a signature or local annotation");
+                    }
+                    let shown = self.diagnostic_term(&ty);
                     return Err(self.error(
                         e,
-                        format!("ambiguous implicit argument in {n} : {ty}; add a signature or local annotation"),
+                        format!("ambiguous implicit argument in {n} : {shown}{details}"),
                     ));
                 }
                 let decreasing = v
@@ -918,12 +936,16 @@ pub fn prelude_names() -> Vec<String> {
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p, true).0
+    Checker::run(p, true, false).0
 }
 /// Replay user declarations without recursive applications, pattern
 /// judgments, certificates or theorem-directed conversion. No retry.
 pub fn verify(program: Program) -> anyhow::Result<Verified> {
-    let (report, core) = Checker::run(&program, false);
+    verify_with_diagnostics(program, false)
+}
+/// The detail level affects error rendering only, never replay.
+pub fn verify_with_diagnostics(program: Program, verbose: bool) -> anyhow::Result<Verified> {
+    let (report, core) = Checker::run(&program, false, verbose);
     Ok(Verified {
         program,
         core: core.ok_or(diagnostics::Errors(report.errors))?,

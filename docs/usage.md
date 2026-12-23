@@ -40,6 +40,42 @@ remain supported. Use `build` for other derivations or deferred outputs.
 Only execute trusted programs: standalone binaries run with your permissions,
 outside the Nix sandbox.
 
+## Read a checker error
+
+`naktam check FILE` and the language server share the same diagnostic
+summary. A type mismatch keeps the aliases available at the failing
+expression. For example, two records that differ in a nested field report:
+
+```text
+Type mismatch: expected Want, found Got
+First difference at .z.item: expected Bool, found Nat
+```
+
+Paths can also name a function's domain or result, an application argument
+(numbered from one, including inferred arguments), or an equality endpoint.
+The first difference is a guide to comparing the reduced types, not a
+proof of inequality. Short expansions may appear below the summary. If a
+further normalization pass makes progress, a reduction-limit note warns
+that the first pass did not finish. That diagnostic pass cannot make an
+otherwise failing program pass.
+
+For an unresolved `@{...}` parameter, look for the binder name and type
+next to its `?` number. A missing dictionary can list visible candidates
+and the argument or prerequisite that prevented selection.
+
+Each default CLI diagnostic is at most 8 KiB, including the location,
+source excerpt and caret. Multiple errors are reported separately. Long
+lines are cropped around the original span; editor ranges are unchanged.
+To see expanded types, uncropped source and all recorded candidate
+failures, put `--verbose` before the file name:
+
+```sh
+naktam check --verbose FILE
+naktam check --reduced --verbose FILE
+```
+
+Both commands run the same reduced replay and remain silent on success.
+
 ## Build the pinned examples
 
 The [greeting project](../examples/main.nk) uses Bash and GNU Hello. The

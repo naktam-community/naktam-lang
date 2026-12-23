@@ -463,11 +463,20 @@ impl<P: Phase> fmt::Display for Term<P> {
                         .iter()
                         .map(|key| {
                             let Text(label) = key else { return None };
-                            Some(format!("{label} : {}", payload.product_field(label)?))
+                            Some((label, payload.product_field(label)?))
                         })
                         .collect::<Option<Vec<_>>>()
                     {
-                        return write!(f, "{{ {} }}", fields.join(", "));
+                        // Stream field values so a bounded diagnostic writer
+                        // can stop before expanding every nested product.
+                        f.write_str("{ ")?;
+                        for (i, (label, ty)) in fields.into_iter().enumerate() {
+                            if i != 0 {
+                                f.write_str(", ")?;
+                            }
+                            write!(f, "{label} : {ty}")?;
+                        }
+                        return f.write_str(" }");
                     }
                 }
                 // Surface pair operations infer the domain and family.
@@ -491,14 +500,16 @@ impl<P: Phase> fmt::Display for Term<P> {
             }
             Nat(n) => write!(f, "{n}"),
             Text(s) => write!(f, "{s:?}"),
-            List(xs) => write!(
-                f,
-                "[{}]",
-                xs.iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            List(xs) => {
+                f.write_str("[")?;
+                for (i, x) in xs.iter().enumerate() {
+                    if i != 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{x}")?;
+                }
+                f.write_str("]")
+            }
             Case(..) => write!(f, "<match>"),
         }
     }

@@ -478,7 +478,7 @@ fn position(text: &str, at: usize) -> Value {
 fn diagnostic(text: &str, d: &Diagnostic) -> Value {
     let span = d.span.clone().unwrap_or(0..0);
     json!({"range":{"start":position(text,span.start),"end":position(text,span.end)},
-        "severity":1,"source":"naktam","message":d.message})
+        "severity":1,"source":"naktam","message":d.brief_message()})
 }
 struct Document {
     src: Source,
@@ -1012,6 +1012,18 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_bound_messages_without_moving_utf16_ranges() {
+        let prefix = "🍵".repeat(2000);
+        let src = format!("{prefix}bad");
+        let d = Diagnostic::new(prefix.len()..src.len(), "🍵".repeat(3000));
+        let shown = diagnostic(&src, &d);
+        assert_eq!(shown["range"]["start"]["character"], 4000);
+        assert_eq!(shown["range"]["end"]["character"], 4003);
+        let message = shown["message"].as_str().unwrap();
+        assert!(message.len() <= 8192 && message.contains("check --verbose"));
+    }
     fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
         checked_scope(text, at, p, &Analysis::default())
     }

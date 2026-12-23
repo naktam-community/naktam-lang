@@ -181,6 +181,12 @@ enum Failure {
     Fatal(String),
 }
 
+enum Rejection {
+    Arity,
+    Argument(usize),
+    Undetermined,
+}
+
 struct Selection {
     term: Term,
     // The term can reference the output meta until the winner is committed.
@@ -377,17 +383,17 @@ impl Checker {
         args: &[Term],
         vars: &BTreeSet<Id>,
         output: Option<(usize, &Term)>,
-    ) -> Option<(BTreeMap<Id, Term>, Option<Term>)> {
+    ) -> std::result::Result<(BTreeMap<Id, Term>, Option<Term>), Rejection> {
         let mut subst = BTreeMap::new();
         if fields.len() != args.len() {
-            return None;
+            return Err(Rejection::Arity);
         }
         for (pos, (p, x)) in fields.iter().zip(args).enumerate() {
             if output.is_some_and(|(i, _)| i == pos) {
                 continue;
             }
             if !capture(self, p, x, vars, &mut subst) {
-                return None;
+                return Err(Rejection::Argument(pos));
             }
         }
         let mut inferred = None;
@@ -406,10 +412,12 @@ impl Checker {
                     }
                     inferred = Some(ty);
                 }
-                _ => return None,
+                _ => return Err(Rejection::Undetermined),
             }
         }
-        (subst.len() == vars.len()).then_some((subst, inferred))
+        (subst.len() == vars.len())
+            .then_some((subst, inferred))
+            .ok_or(Rejection::Undetermined)
     }
 
     fn find_dictionary(
@@ -439,6 +447,10 @@ impl Checker {
         }
         let output = self.indexed_output(goal);
         let mut failures = vec![];
+        // Keep near misses separate from failed prerequisites. Only format
+        // them if all priority levels fail to find a viable implementation.
+        let mut rejected = Vec::new();
+        let mut omitted = 0;
         for mut candidates in self.candidates(goal, locals) {
             candidates.sort_by_key(|b| &b.name);
             let mut matches = vec![];
@@ -467,11 +479,18 @@ impl Checker {
                     )));
                 }
                 *budget -= 1;
-                let Some((subst, mut inferred)) =
-                    self.match_candidate(pattern.named().1, goal.named().1, &vars, output)
-                else {
-                    continue;
-                };
+                let (subst, mut inferred) =
+                    match self.match_candidate(pattern.named().1, goal.named().1, &vars, output) {
+                        Ok(selection) => selection,
+                        Err(reason) => {
+                            if self.verbose_diagnostics || rejected.len() < 4 {
+                                rejected.push((&b.name, pattern, reason));
+                            } else {
+                                omitted += 1;
+                            }
+                            continue;
+                        }
+                    };
                 let mut term = b.value.clone();
                 let mut trace = if b.name.is_empty() {
                     format!("parameter {goal}")
@@ -533,6 +552,23 @@ impl Checker {
             }
         }
         failures.sort();
+        for (name, pattern, reason) in rejected {
+            let label = if name.is_empty() { "parameter" } else { name };
+            let reason = match reason {
+                Rejection::Arity => "different number of arguments".into(),
+                Rejection::Argument(pos) => format!("argument {} does not match", pos + 1),
+                Rejection::Undetermined => "cannot determine all parameters".into(),
+            };
+            failures.push(format!(
+                "{label} provides {}: {reason}",
+                self.diagnostic_term(&pattern)
+            ));
+        }
+        if omitted > 0 {
+            failures.push(format!(
+                "{omitted} more rejected candidates (check --verbose)"
+            ));
+        }
         let details = if failures.is_empty() {
             String::new()
         } else {
@@ -589,7 +625,9 @@ impl Checker {
             return Err(Diagnostic::new(
                 r.span,
                 format!(
-                    "cannot determine the computation type or dictionary {goal}; add a type annotation"
+                    "cannot determine the computation type or dictionary {}; add a type annotation{}",
+                    self.diagnostic_term(&goal),
+                    self.implicit_details(&[&goal])
                 ),
             ));
         }

@@ -80,8 +80,9 @@ second = { inv = x => 0 }
 choose : ?{o : Ops Nat} -> Nat
 choose = o.inv 1
 main = choose''', 'ambiguous implementation'
-    fields = ', '.join(f'f{i} : Nat' for i in range(256))
-    yield 'R13', f'bad : (r : {{ {fields} }}) -> Nat\nbad = r => r', 'Type mismatch'
+    for name, width in [('R13', 256), ('R13-wide', 1024)]:
+        fields = ', '.join(f'f{i} : Nat' for i in range(width))
+        yield name, f'bad : (r : {{ {fields} }}) -> Nat\nbad = r => r', 'Type mismatch'
 
 
 def check(path, *flags):
@@ -102,6 +103,11 @@ def run_probes(directory, baseline):
         result = check(path)
         ok = result.returncode == 0 if expected is None else (
             result.returncode == 1 and expected.encode() in result.stderr)
+        if not baseline and name == 'R13-wide':
+            verbose = check(path, '--verbose')
+            ok = (ok and len(result.stderr) <= 8192 and b'1024 fields' in result.stderr
+                  and b'bad = r => r' in result.stderr and verbose.returncode == 1
+                  and b'f1023 : Nat' in verbose.stderr and b'f999 : Nat' in verbose.stderr)
         status = 'accepted' if not result.returncode else f'rejected ({len(result.stderr)} bytes)'
         print(name, status)
         if not ok:

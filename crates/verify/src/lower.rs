@@ -460,7 +460,18 @@ impl Checker {
     // rejects residual cases independently, including in forged submissions.
     pub(super) fn require_lowered(&self, name: &str, expr: &Expr, term: &Term) -> Result<()> {
         if term.any(&|t| matches!(t, Case(..))) {
-            return Err(self.error(expr, format!(
+            // For an applied matching lambda, point at the match rather
+            // than the prefix of ordinary parameters or the scrutinee.
+            let mut head = expr;
+            while let E::Lambda(_, _, _, body) | E::App(body, _) = &head.kind {
+                head = body;
+            }
+            let site = if matches!(head.kind, E::Match(_)) {
+                head
+            } else {
+                expr
+            };
+            return Err(self.error(site, format!(
                 "cannot lower matching lambda in `{name}` to a checked eliminator (residual pattern)"
             )));
         }
