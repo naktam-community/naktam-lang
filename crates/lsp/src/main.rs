@@ -1,7 +1,7 @@
 use anyhow::Result;
 use lsp_server::{Connection, Message, Notification, Response};
 use naktam_core::Span;
-use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Mode, Program, spine};
+use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Mode, Pattern, Program, spine};
 use naktam_db::{Bundle, Database, Source, Workspace, check_project, link};
 use naktam_verify::{Analysis, Info};
 use serde_json::{Value, json};
@@ -128,22 +128,56 @@ fn fields(t: &Expr, receiver: Option<&Expr>, out: &mut BTreeSet<String>) {
         _ => {}
     }
 }
-// Match hidden binders and record patterns even in an unfinished definition.
-// Map each closing brace to its opening marker; applications have no arrow.
-fn braced_lambdas(tokens: &[(usize, &str)]) -> BTreeMap<usize, usize> {
-    let mut braces = Vec::new();
+// Reuse the pattern parser even when the body is unfinished. Only the
+// first arrow of an arm ends its pattern; subsequent arrows belong to it.
+fn braced_lambdas(text: &str, tokens: &[(usize, &str)]) -> BTreeMap<usize, (usize, Pattern)> {
+    let mut stack = Vec::new();
     let mut lambdas = BTreeMap::new();
-    for (i, &(_, token)) in tokens.iter().enumerate() {
+    for (i, &(pos, token)) in tokens.iter().enumerate() {
         match token {
-            "{" | "!{" | "\\{" | "@{" | "?{" => braces.push(i),
-            "}" => {
-                if let Some(start) = braces.pop()
-                    && (matches!(tokens[start].1, "@{" | "?{")
-                        || (tokens[start].1 == "{" && start > 0 && tokens[start - 1].1 == "\\{"))
-                    && tokens.get(i + 1).is_some_and(|t| t.1 == "=>")
-                    && start + 1 < i
+            "{" | "!{" | "\\{" | "@{" | "?{" | "(" | "[" => {
+                stack.push((i, (token == "\\{").then_some(i + 1)));
+            }
+            ";" => {
+                if let Some((open, arm)) = stack.last_mut()
+                    && tokens[*open].1 == "\\{"
                 {
-                    lambdas.insert(i, start);
+                    *arm = Some(i + 1);
+                }
+            }
+            "=>" => {
+                if let Some((_, arm)) = stack.last_mut()
+                    && let Some(start) = arm.take()
+                    && start < i
+                {
+                    let at = tokens[start].0;
+                    if let Some(pat) = naktam_syntax::parse_pattern_at(&text[at..pos], at) {
+                        lambdas.insert(start, (i - 1, pat));
+                    }
+                }
+            }
+            "}" | ")" | "]" => {
+                let Some((start, _)) = stack.pop() else {
+                    continue;
+                };
+                if matches!(tokens[start].1, "@{" | "?{")
+                    && start + 1 < i
+                    && tokens.get(i + 1).is_some_and(|t| t.1 == "=>")
+                {
+                    let (at, name) = tokens[start + 1];
+                    let pat = if name == "{" {
+                        let end = tokens[start + 1..i]
+                            .iter()
+                            .find(|t| t.1 == ":")
+                            .map_or(pos, |t| t.0);
+                        let Some(pat) = naktam_syntax::parse_pattern_at(&text[at..end], at) else {
+                            continue;
+                        };
+                        pat
+                    } else {
+                        Pattern::variable(name.into(), at..at + name.len())
+                    };
+                    lambdas.insert(start, (i, pat));
                 }
             }
             _ => {}
@@ -151,20 +185,26 @@ fn braced_lambdas(tokens: &[(usize, &str)]) -> BTreeMap<usize, usize> {
     }
     lambdas
 }
-// The inner braces contain field names, not a block or a type annotation.
-fn lambda_names(tokens: &[(usize, &str)], start: usize, end: usize) -> Vec<usize> {
-    let open = if tokens[start].1 == "{" {
-        start
-    } else {
-        start + 1
-    };
-    if tokens[open].1 != "{" {
-        return vec![open];
+fn pattern_locals(pat: &Pattern, domain: Option<&Expr>, locals: &mut BTreeMap<String, Expr>) {
+    if pat.fields.is_empty() && !pat.constructor && pat.name != "_" {
+        locals.insert(
+            pat.name.clone(),
+            domain.cloned().unwrap_or_else(|| Hole.into()),
+        );
     }
-    (open + 1..end)
-        .take_while(|&i| tokens[i].1 != "}")
-        .filter(|&i| tokens[i].1 != ",")
-        .collect()
+    for field in &pat.fields {
+        let ty = match domain.map(|e| &e.kind) {
+            Some(Record(true, fields)) => fields
+                .iter()
+                .find(|(k, _)| k == &field.label)
+                .map(|(_, t)| t),
+            _ => None,
+        };
+        pattern_locals(&field.pattern, ty, locals);
+    }
+    for arg in &pat.args {
+        pattern_locals(arg, None, locals);
+    }
 }
 // A binding becomes visible only after its semicolon. Scope stacks allow completion even mid-edit.
 fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
@@ -173,8 +213,9 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         Binding(String, Expr),
     }
     let ts = naktam_syntax::tokens(text);
-    let lambdas = braced_lambdas(&ts);
-    let starts: BTreeSet<_> = lambdas.values().copied().collect();
+    let lambdas = braced_lambdas(text, &ts);
+    let mut skip = 0;
+    let mut arm_scopes = Vec::new();
     let mut scopes = vec![BTreeMap::new()];
     let mut pending = vec![None];
     let mut goal = None;
@@ -185,54 +226,61 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         }
         let next = ts.get(i + 1).map(|x| x.1);
         let prev = i.checked_sub(1).map(|i| ts[i].1);
+        // Skip pattern interiors: a field rename is not a block binding.
+        if i < skip {
+            continue;
+        }
+        if let Some((end, pat)) = lambdas.get(&i) {
+            skip = end + 1;
+            if ts[*end].0 >= at {
+                break;
+            }
+            let hidden = matches!(x, "@{" | "?{");
+            let domain = if let Some(Pi(mode, _, a, b)) = ty.map(|t: &Expr| &t.kind)
+                && (*mode == Mode::Explicit) != hidden
+            {
+                ty = Some(b.as_ref());
+                *a.clone()
+            } else if hidden
+                && let Some(annotation) = text[pat.span.end..ts[*end].0]
+                    .trim_start()
+                    .strip_prefix(':')
+                && let Ok(file) = naktam_syntax::parse(&format!("param : {annotation}"))
+                && let Some(ItemKind::Signature(_, ann)) =
+                    file.items.into_iter().next().map(|i| i.kind)
+            {
+                ann
+            } else {
+                Hole.into()
+            };
+            pattern_locals(pat, Some(&domain), scopes.last_mut().unwrap());
+            continue;
+        }
         match x {
             "{" | "!{" | "\\{" | "@{" | "?{" | "(" | "[" => {
                 scopes.push(BTreeMap::new());
-                pending.push(None)
-            }
-            "}" | ")" | "]" if scopes.len() > 1 => {
-                scopes.pop();
-                pending.pop();
-                if let Some(&start) = lambdas.get(&i) {
-                    let (at, first) = ts[start + 1];
-                    let ordinary = ts[start].1 == "{";
-                    let domain = if let Some(Pi(mode, _, a, b)) = ty.map(|t: &Expr| &t.kind)
-                        && (*mode == Mode::Explicit) == ordinary
-                    {
-                        ty = Some(b.as_ref());
-                        *a.clone()
-                    } else if !ordinary
-                        && first != "{"
-                        && let Ok(file) = naktam_syntax::parse(&text[at..pos])
-                        && let Some(ItemKind::Signature(_, ann)) =
-                            file.items.into_iter().next().map(|i| i.kind)
-                    {
-                        ann
-                    } else {
-                        Hole.into()
-                    };
-                    for j in lambda_names(&ts, start, i) {
-                        let name = ts[j].1;
-                        if name == "_" {
-                            continue;
-                        }
-                        let field = if ordinary || first == "{" {
-                            match &domain.kind {
-                                Record(true, fields) => fields
-                                    .iter()
-                                    .find(|(k, _)| k == name)
-                                    .map(|(_, t)| t.clone())
-                                    .unwrap_or_else(|| Hole.into()),
-                                _ => Hole.into(),
-                            }
-                        } else {
-                            domain.clone()
-                        };
-                        scopes.last_mut().unwrap().insert(name.into(), field);
-                    }
+                pending.push(None);
+                if x == "\\{" {
+                    arm_scopes.push((scopes.len(), ty));
                 }
             }
+            "}" | ")" | "]" if scopes.len() > 1 => {
+                if arm_scopes
+                    .last()
+                    .is_some_and(|(depth, _)| *depth == scopes.len())
+                {
+                    arm_scopes.pop();
+                }
+                scopes.pop();
+                pending.pop();
+            }
             ";" => {
+                if let Some((depth, original)) = arm_scopes.last()
+                    && *depth == scopes.len()
+                {
+                    scopes.last_mut().unwrap().clear();
+                    ty = *original;
+                }
                 if let Some(Pending::Binding(name, t)) = pending.last_mut().unwrap().take() {
                     scopes.last_mut().unwrap().insert(name, t);
                 }
@@ -287,7 +335,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
         }
         // Only insert omitted binders at the start of a body. A written
         // lambda above consumes its own parameter under the local name.
-        if !matches!(x, "=" | "=>") || starts.contains(&(i + 1)) {
+        if !matches!(x, "=" | "=>") || lambdas.contains_key(&(i + 1)) {
             continue;
         }
         while let Some(Pi(Mode::Implicit | Mode::Evidence, name, param, rest)) = ty.map(|t| &t.kind)
@@ -429,10 +477,23 @@ const TOKEN_TYPES: [&str; 9] = [
 ];
 fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) -> Value {
     let tokens = naktam_syntax::tokens(text);
-    let binders: BTreeSet<_> = braced_lambdas(&tokens)
-        .into_iter()
-        .flat_map(|(end, start)| lambda_names(&tokens, start, end))
-        .collect();
+    fn highlight(p: &Pattern, kinds: &mut BTreeMap<usize, usize>) {
+        if p.fields.is_empty() {
+            kinds.insert(p.span.start, if p.constructor { 2 } else { 3 });
+        }
+        for field in &p.fields {
+            kinds.insert(field.span.start, 5);
+            // A field pun is itself the parameter definition.
+            highlight(&field.pattern, kinds);
+        }
+        for arg in &p.args {
+            highlight(arg, kinds);
+        }
+    }
+    let mut patterns = BTreeMap::new();
+    for (_, pat) in braced_lambdas(text, &tokens).values() {
+        highlight(pat, &mut patterns);
+    }
     let mut data = vec![];
     let (mut prev_line, mut prev_col) = (0, 0);
     for (j, &(start, t)) in tokens.iter().enumerate() {
@@ -452,7 +513,7 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             _ if t.as_bytes()[0].is_ascii_digit() => 6,
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
             _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 8,
-            _ if binders.contains(&j) => 3,
+            _ if patterns.contains_key(&start) => patterns[&start],
             _ if after == "::="
                 || matches!(ty, "Type" | "Prop" | "#Kind")
                 || matches!(
@@ -963,6 +1024,37 @@ main = 0";
                 .count();
             assert_eq!(params, if src.contains("@{") { 3 } else { 2 });
         }
+    }
+    #[test]
+    fn nested_record_patterns_scope_only_their_own_arm() {
+        let src = r"f : { opt : Maybe Nat, inner : { x : Nat } } -> Nat
+f = \{ { opt = Just n, inner = { x = y } } => n + y; { inner = { x } } => x; }";
+        let program = naktam_db::compile(src.into(), vec![]).unwrap();
+        let (first, _) = scope(src, src.find("n + y").unwrap(), Some(&program));
+        assert_eq!(show(&first["y"]), "Nat");
+        assert!(first.contains_key("n"));
+        for name in ["opt", "inner", "Just", "x", "="] {
+            assert!(!first.contains_key(name));
+        }
+        let (second, _) = scope(src, src.find("x;").unwrap(), Some(&program));
+        assert_eq!(show(&second["x"]), "Nat");
+        assert!(!second.contains_key("n") && !second.contains_key("y"));
+        let result = semantic(src, &Analysis::default(), &[]);
+        assert_eq!(
+            result["data"]
+                .as_array()
+                .unwrap()
+                .chunks_exact(5)
+                .filter(|t| t[3] == 3)
+                .count(),
+            3
+        );
+        let unfinished = "f = @{{ inner = { x = n } } : { inner : { x : Nat } }} => ";
+        let (names, _) = scope(unfinished, unfinished.len(), None);
+        assert_eq!(show(&names["n"]), "Nat");
+        let unfinished = "f = ?{{ inner = { equal = eq } }} => ";
+        let (names, _) = scope(unfinished, unfinished.len(), None);
+        assert!(names.contains_key("eq") && !names.contains_key("equal"));
     }
     #[test]
     fn dictionary_and_monadic_scope() {

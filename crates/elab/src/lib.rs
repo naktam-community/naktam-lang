@@ -134,7 +134,11 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
         Lambda(_, binder, t, b) => {
             let shadows = match binder {
                 LambdaBinder::Name(n) => n == name,
-                LambdaBinder::Record(fields) => fields.iter().any(|(n, _)| n == name),
+                LambdaBinder::Record(pat) => {
+                    let mut names = vec![];
+                    pat.bindings(&mut names);
+                    names.iter().any(|n| n == name)
+                }
             };
             t.as_deref().is_some_and(has) || !shadows && in_body(b)
         }

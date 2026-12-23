@@ -1,0 +1,14 @@
+-- Match the contents of a record, not the order of its fields.
+read : { payload : Maybe { value : Nat, active : Bool }, fallback : Nat } -> Nat
+read = \{
+  { payload = Just { active = True, value = n } } => n;
+  { payload = Just { active = False }, fallback } => fallback;
+  { payload = Nothing } => 0;
+}
+
+values = [read { fallback = 5, payload = Just { value = 8, active = True } },
+          read { payload = Just { active = False, value = 8 }, fallback = 5 },
+          read { payload = Nothing, fallback = 5 }]
+computed : values === [8, 5, 0]
+computed = Refl
+main = values

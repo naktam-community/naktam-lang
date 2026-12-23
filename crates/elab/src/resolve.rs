@@ -140,6 +140,10 @@ impl Resolver {
                 self.qualify(&mut p.name)
             }
         }
+        for field in &mut p.fields {
+            shift(&mut field.span, self.base);
+            self.pattern(&mut field.pattern)?;
+        }
         for child in &mut p.args {
             self.pattern(child)?;
         }
@@ -175,11 +179,9 @@ impl Resolver {
                 }
                 match n {
                     LambdaBinder::Name(name) => self.locals.push(name.clone()),
-                    LambdaBinder::Record(fields) => {
-                        for (name, span) in fields {
-                            shift(span, self.base);
-                            self.locals.push(name.clone());
-                        }
+                    LambdaBinder::Record(pat) => {
+                        self.pattern(pat)?;
+                        pat.bindings(&mut self.locals);
                     }
                 }
                 self.typed_expr(b, result)?;

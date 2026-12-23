@@ -596,6 +596,41 @@ bad = \{ { out } => out; }",
 }
 
 #[test]
+fn record_aliases_bind_only_leaves_and_keep_their_source_locations() {
+    let src = r#"name = 4
+read : { user : { name : Text }, visible : Bool } -> Text
+read = \{ { user = { name = who }, visible = _ } => who; }
+main = { outer = name, inner = read { user = { name = "demo" }, visible = True } }"#;
+    assert_eq!(eval(src), r#"{ inner = "demo", outer = 4 }"#);
+    let report = analyze(&naktam_db::compile(src.into(), vec![]).unwrap());
+    let site = src.find("who }").unwrap();
+    assert!(
+        report
+            .info
+            .iter()
+            .any(|info| info.span.start == src.find("who;").unwrap()
+                && info.ty == "Text"
+                && info.definition == Some(site..site + 3))
+    );
+    reject(
+        &src.replace("=> who;", "=> user;"),
+        "Unknown identifier `user`",
+    );
+    reject(
+        &src.replace("visible = _", "visible = who"),
+        "duplicate pattern variable `who`",
+    );
+    reject(
+        &src.replace("visible = _", "absent = _"),
+        "missing field `absent`",
+    );
+    reject(
+        &src.replace("visible = _", "visible = { x }"),
+        "record pattern requires a record",
+    );
+}
+
+#[test]
 fn hidden_record_patterns_do_not_skip_parameters_or_disable_search() {
     let src = [
         INTERFACE,
@@ -608,6 +643,16 @@ main = [probe 1, probe @{Nat} ?{{ equal = x => y => False }} 1, [getX @{{ x = 8 
     ]
     .concat();
     assert_eq!(eval(&src), "[[True, True], [False, False], [True]]");
+    let renamed = src
+        .replace("?{{ equal }}", "?{{ equal = test }}")
+        .replace("[equal x x", "[test x x");
+    assert_eq!(eval(&renamed), "[[True, True], [False, False], [True]]");
+    assert_eq!(
+        eval(
+            "get = @{{ inner = { x = n } } : { inner : { x : Nat } }} => n\nmain = get @{{ inner = { x = 8 } }}"
+        ),
+        "8"
+    );
     reject(&src.replace("@{_} => ", ""), "expected @{...}");
     reject(
         &src.replace("?{{ equal }}", "@{{ equal }}"),

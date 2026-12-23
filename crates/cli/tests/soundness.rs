@@ -574,6 +574,36 @@ main = 1";
 }
 
 #[test]
+fn record_patterns_require_full_coverage_and_check_every_field() {
+    let src = include_str!("../../../tests/record-patterns.nk");
+    assert_eq!(eval(src), "[8, 5, 0]");
+    for arm in ["active = True", "active = False", "payload = Nothing"] {
+        let incomplete = src
+            .lines()
+            .filter(|line| !line.contains(arm) || !line.contains("=>"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        reject(&incomplete, "non-exhaustive match");
+    }
+    reject(
+        &src.replace("value = n", "missing = n"),
+        "missing field `missing`",
+    );
+    reject(
+        &src.replace("value = n", "value = False"),
+        "not a constructor of Nat",
+    );
+    reject(
+        &src.replace("value = n } }", "value = n }, fallback = n }"),
+        "duplicate pattern variable `n`",
+    );
+    reject(
+        &src.replace("=> fallback;", "=> n;"),
+        "Unknown identifier `n`",
+    );
+}
+
+#[test]
 fn coverage_uses_the_executable_positions_of_nested_patterns() {
     let src = include_str!("../../../tests/coverage.nk");
     assert_eq!(eval(src), "[0, 1, 2, 3]");

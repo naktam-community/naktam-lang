@@ -954,6 +954,7 @@ fn coverage(out: &mut String, base: &Checker) {
     let pat = |name: &str, args| Pattern {
         name: name.into(),
         span: 0..0,
+        fields: vec![],
         constructor: name != "_",
         args,
     };

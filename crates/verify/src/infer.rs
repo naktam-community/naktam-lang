@@ -471,8 +471,8 @@ impl Checker {
                     binder(e, name),
                     mode == Mode::Evidence,
                 );
-                if let LambdaBinder::Record(fields) = param {
-                    self.bind_fields(&var, &domain, fields)?;
+                if let LambdaBinder::Record(pat) = param {
+                    self.bind_fields(&var, &domain, pat, &mut BTreeSet::new())?;
                 }
                 let (value, ty) = self.judge(body, target.as_ref())?;
                 (

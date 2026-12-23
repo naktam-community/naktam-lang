@@ -379,16 +379,102 @@ impl Checker {
         &mut self,
         v: &Term,
         t: &Term,
-        fields: &[(String, Span)],
+        pat: &Pattern,
+        seen: &mut BTreeSet<String>,
     ) -> Result<()> {
-        for (name, span) in fields {
-            let mut site: Expr = E::Var(name.clone()).into();
-            site.span = Some(span.clone());
-            let (value, field) = self.field_access(&site, v.clone(), t.clone(), name, true)?;
-            self.bind(name, field, value, Some(span.clone()), false);
+        for field in &pat.fields {
+            let mut site: Expr = E::Var(field.label.clone()).into();
+            site.span = Some(field.span.clone());
+            let (value, ty) = self.field_access(&site, v.clone(), t.clone(), &field.label, true)?;
+            let child = &field.pattern;
+            if !child.fields.is_empty() {
+                self.bind_fields(&value, &ty, child, seen)?;
+            } else if child.name != "_" {
+                if !seen.insert(child.name.clone()) {
+                    return Err(Diagnostic::new(
+                        child.span.clone(),
+                        format!("duplicate pattern variable `{}`", child.name),
+                    ));
+                }
+                self.bind(&child.name, ty, value, Some(child.span.clone()), false);
+            }
         }
         Ok(())
     }
+
+    // Refutable patterns use the ordinary constructor matrix. Follow the
+    // actual payload (including balanced and library-built rows), pruning
+    // unmentioned subtrees to wildcards. No label tests survive elaboration.
+    pub(super) fn product_pattern(pat: &Pattern, domain: &Term) -> Result<Pattern> {
+        fn constructor(name: &str, args: Vec<Pattern>) -> Pattern {
+            Pattern {
+                name: name.into(),
+                span: 0..0,
+                args,
+                constructor: true,
+                fields: vec![],
+            }
+        }
+        fn wildcard() -> Pattern {
+            Pattern::variable("_".into(), 0..0)
+        }
+        fn cells(layout: &Term, fields: &mut BTreeMap<&str, &Pattern>) -> Option<Pattern> {
+            if fields.is_empty() {
+                return None;
+            }
+            let (ctor, left, right) = match layout.named() {
+                ("#product.Fork", [l, r]) => ("#product.Join", cells(l, fields), cells(r, fields)),
+                (name @ ("#product.Cell" | "#product.Fact"), [Text(key), _, tail]) => {
+                    let ctor = if name == "#product.Cell" {
+                        "#product.Cons"
+                    } else {
+                        "#product.Prove"
+                    };
+                    (
+                        ctor,
+                        fields.remove(key.as_str()).cloned(),
+                        cells(tail, fields),
+                    )
+                }
+                _ => return None,
+            };
+            if left.is_none() && right.is_none() {
+                return None;
+            }
+            Some(constructor(
+                ctor,
+                vec![
+                    left.unwrap_or_else(wildcard),
+                    right.unwrap_or_else(wildcard),
+                ],
+            ))
+        }
+        let (GADT_ROW, [_, layout]) = domain.named() else {
+            return Err(Diagnostic::new(
+                pat.span.clone(),
+                format!("record pattern requires a concrete record, found {domain}"),
+            ));
+        };
+        let mut fields = pat
+            .fields
+            .iter()
+            .map(|f| (f.label.as_str(), &f.pattern))
+            .collect();
+        let payload = cells(layout, &mut fields);
+        for field in &pat.fields {
+            if fields.contains_key(field.label.as_str()) {
+                return Err(Diagnostic::new(
+                    field.span.clone(),
+                    format!("missing field `{}` in {domain}", field.label),
+                ));
+            }
+        }
+        Ok(constructor(
+            "#product.Wrap",
+            vec![payload.unwrap_or_else(wildcard)],
+        ))
+    }
+
     pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
         let (v, t) = self.judge(r, None)?;
         self.field_access(e, v, t, k, false)

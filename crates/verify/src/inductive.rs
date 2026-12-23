@@ -320,8 +320,13 @@ impl Checker {
         expected: &Term,
         seen: &mut BTreeSet<String>,
     ) -> Result<(Term, Pattern)> {
+        if !p.fields.is_empty() {
+            let expanded = Self::product_pattern(p, &self.nf(expected))?;
+            return self.pattern(&expanded, expected, seen);
+        }
         let error = |msg: String| Diagnostic::new(p.span.clone(), msg);
-        let mut lowered = p.clone();
+        // Do not clone the entire expanded product at every constructor.
+        let mut lowered = Pattern::variable(p.name.clone(), p.span.clone());
         if !p.constructor {
             let v = Local(self.id(), p.name.clone());
             if p.name != "_" {
@@ -368,17 +373,14 @@ impl Checker {
         if count != p.args.len() {
             return Err(error(format!("{} expects {count} fields", p.name)));
         }
-        self.record(p.span.clone(), &domain, self.globals[&p.name].span.clone());
-        lowered.args.clear();
+        if !p.span.is_empty() {
+            self.record(p.span.clone(), &domain, self.globals[&p.name].span.clone());
+        }
+        lowered.constructor = true;
         let mut children = p.args.iter();
         let mut value = c(&p.name);
         let mut substitutions = Vec::new();
-        let hidden = |name: &str| Pattern {
-            name: name.into(),
-            span: p.span.clone(),
-            args: vec![],
-            constructor: false,
-        };
+        let hidden = |name: &str| Pattern::variable(name.into(), p.span.clone());
         for (arg, ty) in view.fields {
             let (x, child) = match arg {
                 Explicit(id) => {
@@ -476,6 +478,7 @@ Tree ::= {
         let pat = |name: &str, constructor, args| Pattern {
             name: name.into(),
             span: 0..0,
+            fields: vec![],
             constructor,
             args,
         };

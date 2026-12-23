@@ -31,8 +31,12 @@ returns small records, not records of polymorphic fields. Neither the search
 order nor the monad laws are kernel assumptions. There is no new primitive,
 erasure rule, trusted signature or runtime lookup.
 
-A record pattern introduces local projections from one lambda parameter,
-not a new case rule. Record-family methods abstract their live type arguments
+A single record pattern without constructor tests introduces local projections
+from one lambda parameter. In a constructor match, the [elaborator](src/records.rs)
+expands record patterns against the actual payload into `Wrap`, `Join`,
+`Cons` and `Prove` patterns. Unselected paths become wildcards. Ordinary
+coverage checking and lowering handle the expanded patterns; there is no
+record case rule in replay. Record-family methods abstract their live type arguments
 so each use can specialize independently. Concrete field access uses the
 [checked product projections](src/product.nk); for abstract rows the
 elaborator can propose a call to a directly imported `Std.RecordGadt.view`

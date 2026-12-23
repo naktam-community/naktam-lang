@@ -18,16 +18,39 @@ pub struct Import {
     pub span: Span,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PatternField {
+    pub label: String,
+    pub span: Span,
+    pub pattern: Pattern,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pattern {
     pub name: String,
     pub span: Span,
     pub args: Vec<Pattern>,
     pub constructor: bool,
+    /// Nonempty only for a source record, before expansion to constructors.
+    pub fields: Vec<PatternField>,
 }
 impl Pattern {
+    pub fn variable(name: String, span: Span) -> Self {
+        Self {
+            name,
+            span,
+            args: vec![],
+            constructor: false,
+            fields: vec![],
+        }
+    }
+    fn projections_only(&self) -> bool {
+        !self.constructor && self.fields.iter().all(|f| f.pattern.projections_only())
+    }
     pub fn bindings(&self, names: &mut Vec<String>) {
-        if !self.constructor && self.name != "_" {
+        if self.fields.is_empty() && !self.constructor && self.name != "_" {
             names.push(self.name.clone());
+        }
+        for field in &self.fields {
+            field.pattern.bindings(names);
         }
         for p in &self.args {
             p.bindings(names);
@@ -83,8 +106,8 @@ pub struct Expr {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LambdaBinder {
     Name(String),
-    /// Irrefutable field puns; each name has its own definition span.
-    Record(Vec<(String, Span)>),
+    /// A single record arm with no constructor tests, including hidden binders.
+    Record(Box<Pattern>),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExprKind {
@@ -223,6 +246,12 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
         kind: 0,
     });
     Ok(ts)
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PatternSite {
+    Head,
+    Argument,
+    Field,
 }
 struct Parser<'a> {
     ts: Vec<Token<'a>>,
@@ -429,7 +458,11 @@ impl<'a> Parser<'a> {
         let kind = match t {
             "?" => Hole,
             "@{" | "?{" if self.hidden_record_pattern() => {
-                let fields = self.record_pattern()?;
+                let pattern = self.pattern(PatternSite::Field)?;
+                ensure!(
+                    pattern.projections_only(),
+                    "hidden record binders cannot test constructors"
+                );
                 let ann = if self.eat(":") {
                     Some(Box::new(self.expr(0)?))
                 } else {
@@ -437,7 +470,12 @@ impl<'a> Parser<'a> {
                 };
                 self.need("}")?;
                 self.need("=>")?;
-                Lambda(hidden_mode(t), fields, ann, Box::new(self.expr(1)?))
+                Lambda(
+                    hidden_mode(t),
+                    LambdaBinder::Record(Box::new(pattern)),
+                    ann,
+                    Box::new(self.expr(1)?),
+                )
             }
             "@{" | "?{" => {
                 let mode = hidden_mode(t);
@@ -509,18 +547,10 @@ impl<'a> Parser<'a> {
                 List(xs)
             }
             "{" => self.braces()?,
-            "\\{" if self.peek() == "{" => {
-                let fields = self.record_pattern()?;
-                self.need("=>")?;
-                let body = self.expr(0)?;
-                self.eat(";");
-                ensure!(self.eat("}"), "a record pattern must be the only arm");
-                Lambda(Mode::Explicit, fields, None, Box::new(body))
-            }
             "\\{" => {
                 let mut arms = vec![];
                 while !self.eat("}") {
-                    let pat = self.pattern(true)?;
+                    let pat = self.pattern(PatternSite::Head)?;
                     self.need("=>")?;
                     arms.push((pat, self.expr(0)?));
                     if !self.eat(";") {
@@ -529,7 +559,20 @@ impl<'a> Parser<'a> {
                     }
                 }
                 ensure!(!arms.is_empty(), "empty match");
-                Match(arms)
+                // Keep projection-only binders usable on abstract rows and
+                // polymorphic dictionary families, without inspecting their layout.
+                if !arms[0].0.fields.is_empty() && arms[0].0.projections_only() {
+                    ensure!(arms.len() == 1, "unreachable arm after record binding");
+                    let (pat, body) = arms.pop().unwrap();
+                    Lambda(
+                        Mode::Explicit,
+                        LambdaBinder::Record(Box::new(pat)),
+                        None,
+                        Box::new(body),
+                    )
+                } else {
+                    Match(arms)
+                }
             }
             _ if ident(t) => Var(t.into()),
             _ if k == 3 => Num(t.into()),
@@ -545,86 +588,116 @@ impl<'a> Parser<'a> {
         }
         Ok(expr)
     }
-    // A brace expression in a hidden parameter type is still an expression,
-    // e.g. ?{{ p }} -> T. Only look ahead through a flat list of names.
+    // Look past the complete pattern, not just its first nested record.
+    // A hidden domain such as ?{{ p }} -> T is still an expression.
     fn hidden_record_pattern(&self) -> bool {
         if self.peek() != "{" {
             return false;
         }
-        let mut tokens = self.ts[self.i + 1..]
+        let mut tokens = self.ts[self.i..]
             .iter()
             .filter(|t| t.kind != 1)
             .map(|t| t.text);
-        if tokens.find(|t| !ident(t) && *t != ",") != Some("}") {
-            return false;
+        let mut depth = 0;
+        while let Some(t) = tokens.next() {
+            match t {
+                "{" | "@{" | "?{" | "\\{" | "!{" => depth += 1,
+                "}" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return match tokens.next() {
+                            Some(":") => true,
+                            Some("}") => tokens.next() == Some("=>"),
+                            _ => false,
+                        };
+                    }
+                }
+                _ => {}
+            }
         }
-        match tokens.next() {
-            Some(":") => true,
-            Some("}") => tokens.next() == Some("=>"),
-            _ => false,
-        }
+        false
     }
-    fn record_pattern(&mut self) -> Result<LambdaBinder> {
+    fn record_pattern(&mut self) -> Result<Pattern> {
+        let start = self.at();
         self.need("{")?;
         let mut fields = vec![];
         let mut seen = std::collections::BTreeSet::new();
         ensure!(self.peek() != "}", "empty record pattern");
         loop {
             let span = self.token_span();
-            let name = self.name()?;
+            let label = self.name()?;
             ensure!(
-                name != "_",
+                label != "_",
                 Diagnostic::new(span.clone(), "expected a field name")
             );
             ensure!(
-                seen.insert(name.clone()),
+                seen.insert(label.clone()),
                 Diagnostic::new(
                     span.clone(),
-                    format!("duplicate field `{name}` in record pattern")
+                    format!("duplicate field `{label}` in record pattern")
                 )
             );
-            fields.push((name, span));
+            let pattern = if self.eat("=") {
+                self.pattern(PatternSite::Field)?
+            } else {
+                Pattern::variable(label.clone(), span.clone())
+            };
+            fields.push(PatternField {
+                label,
+                span,
+                pattern,
+            });
             if !self.eat(",") || self.peek() == "}" {
                 self.need("}")?;
                 break;
             }
         }
-        Ok(LambdaBinder::Record(fields))
+        Ok(Pattern {
+            fields,
+            ..Pattern::variable(String::new(), start..self.end)
+        })
     }
-    fn pattern(&mut self, head: bool) -> Result<Pattern> {
+    fn pattern(&mut self, site: PatternSite) -> Result<Pattern> {
         ensure!(self.depth < 128, "pattern nesting too deep");
-        let mut span = self.token_span();
-        let mut name = self.name()?;
-        while self.eat(".") {
-            name += ".";
-            name += &self.name()?;
-            span.end = self.end;
-        }
-        let constructor =
-            name != "_" && (head || name.contains('.') || name.starts_with(char::is_uppercase));
-        let mut args = vec![];
-        if head {
-            self.depth += 1;
-            while !matches!(self.peek(), "=>" | ")") {
-                if self.eat("(") {
-                    args.push(self.pattern(true)?);
-                    self.need(")")?;
-                } else {
-                    args.push(self.pattern(false)?);
+        self.depth += 1;
+        let pat = if self.peek() == "{" {
+            self.record_pattern()?
+        } else if site != PatternSite::Head && self.eat("(") {
+            let p = self.pattern(PatternSite::Head)?;
+            self.need(")")?;
+            p
+        } else {
+            let mut span = self.token_span();
+            let mut name = self.name()?;
+            while self.eat(".") {
+                name += ".";
+                name += &self.name()?;
+                span.end = self.end;
+            }
+            let constructor = name != "_"
+                && (site == PatternSite::Head
+                    || name.contains('.')
+                    || name.starts_with(char::is_uppercase));
+            let mut args = vec![];
+            if site != PatternSite::Argument {
+                while !matches!(self.peek(), "=>" | ")" | "," | "}" | "") {
+                    args.push(self.pattern(PatternSite::Argument)?);
                 }
             }
-            self.depth -= 1;
-        }
-        ensure!(
-            constructor || args.is_empty(),
-            "wildcards take no arguments"
-        );
-        Ok(Pattern {
-            name,
-            span,
-            args,
-            constructor,
-        })
+            ensure!(
+                constructor || args.is_empty(),
+                "only constructors take pattern arguments"
+            );
+            Pattern {
+                name,
+                span,
+                args,
+                constructor,
+                fields: vec![],
+            }
+        };
+        self.depth -= 1;
+        Ok(pat)
     }
     fn braces(&mut self) -> Result<ExprKind> {
         let mut fields = vec![];
@@ -794,6 +867,12 @@ fn text(t: &str, base: usize) -> Result<ExprKind> {
         Ok(Concat(parts))
     }
 }
+/// Parse a complete arm pattern without requiring its body (editor queries).
+pub fn parse_pattern_at(src: &str, base: usize) -> Option<Pattern> {
+    let mut p = Parser::new(src, base).ok()?;
+    let pat = p.pattern(PatternSite::Head).ok()?;
+    p.peek().is_empty().then_some(pat)
+}
 pub fn parse(src: &str) -> Result<File, Diagnostic> {
     parse_at(src, 0)
 }
@@ -951,6 +1030,11 @@ rec = export
     fn record_patterns_are_lossless_and_do_not_steal_brace_expressions() {
         for src in [
             r"f = \{ { x, y, } => x; }",
+            r"f = \{ { x = Just { a = n }, y = _ } => n; _ => 0; }",
+            r"f = \{ Just { x = (F.Pair a b) } => a; Nothing => 0; }",
+            "f = @{{ inner = { x = n } } : { inner : { x : Nat } }} => n",
+            "f = ?{{ equal = eq }} => eq",
+            "main = f ?{{ inner = { x = n } }}",
             "map = @{_} => ?{{ map }} => map",
             "f = ?{{ pure, bind } : Monad Maybe} => pure 1",
             "f = @{{ x } : { x : Nat }} => x",
@@ -969,6 +1053,11 @@ rec = export
             r"f = \{ { _ } => 0; }",
             r"f = \{ { x } => x; _ => 0; }",
             r"f = \{ { x = 1 } => x; }",
+            r"f = \{ { x = { y, y = z } } => z; }",
+            r"f = \{ { x = } => x; }",
+            r"f = \{ { x = f y } => y; }",
+            "f = ?{{ inner = { x = True } }} => 1",
+            "f = @{{ x = Just y }} => y",
             "f = ?{{ x, x }} => x",
             "f = ?{{ x } : R} -> Nat",
         ] {

@@ -192,9 +192,9 @@ Dictionary resolution does not change the meaning of `==`.
 
 #### Record patterns and local methods
 
-A matching lambda can bind just the fields it needs. The pattern has one
-arm because it cannot fail at runtime: the checker requires every listed
-field, even an unused one. Other fields are allowed.
+A matching lambda can bind just the fields it needs. The checker requires
+all listed fields, even unused ones. Other fields are allowed. A pattern
+that only binds fields always succeeds, so it needs just one arm:
 
 ```haskell
 !{ R = "Std/RecordGadt.nk" }
@@ -205,12 +205,36 @@ main = name { count = 42, name = "demo" }
 -- "demo"
 ```
 
-The inner braces are a nonempty list of distinct field names. Each field
-binds a local of the same name. This first form does not support renaming,
-nesting, or testing a field's value. To branch on a field, apply a separate
-matching lambda to it.
+Inside the braces, `name` binds a local of the same name. Use `name = who`
+to bind `who` instead, `name = _` to require a field without binding it, or
+`user = { name = who }` to look inside another record. Each set of braces
+must list at least one field and cannot repeat a label. Local names must be
+distinct across the entire arm.
 
-The same pattern works inside a hidden lambda. For example, this is how
+To branch on a field, put a constructor pattern after `=`. You can also
+match a record inside a constructor:
+
+```haskell
+read : { payload : Maybe { value : Nat, active : Bool }, fallback : Nat } -> Nat
+read = \{
+  { payload = Just { active = True, value = n } } => n;
+  { payload = Just { active = False }, fallback } => fallback;
+  { payload = Nothing } => 0;
+}
+
+main = read { fallback = 5, payload = Just { value = 8, active = False } }
+-- 5
+```
+
+Arms are tried in order and must cover every possible value. A final `_`
+catches all remaining cases. Removing any arm in [this example](../tests/record-patterns.nk)
+leaves a case uncovered. A missing **label** is a type error, not a reason
+to try the next arm. Constructor matching needs a known product layout. For
+an abstract row with `R.Has` evidence, bind the field first as above and
+apply a separate matching lambda to its value.
+
+Hidden binders `@{...}` and `?{...}` allow renaming and nested record
+bindings but not constructor tests. For example, this is how
 [Std.Functor](../Std/Functor.nk) defines its public `map` without `d.map`:
 
 ```haskell
@@ -225,10 +249,11 @@ main = map (x => x + 1) [1, 2]
 
 `@{_}` consumes the first parameter. `?{{ map }}` consumes the dictionary
 and binds its `map` field, **not** the entire dictionary as `?{map}` would.
-The last `map` refers to that local field, not a recursive call. The whole
-dictionary remains available to automatic search. A method from a record
-family can specialize independently at each use. Nothing else is brought
-into scope or exported.
+The last `map` refers to that local field, not a recursive call. You could
+also write `@{_} => ?{{ map = apply }} => apply`. The whole dictionary
+remains available to automatic search. A method from a record family can
+specialize independently at each use. Nothing else is brought into scope
+or exported.
 
 An annotation can go after the pattern, as in
 `?{{ equal } : Equal Nat} => equal`. For an ordinary inferred record

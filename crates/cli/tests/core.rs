@@ -588,6 +588,25 @@ main = overlay { default = make "old" } { default = make "new", spare = make "un
 }
 
 #[test]
+fn record_matching_follows_actual_layouts_and_preserves_arm_order() {
+    let src = r#"!{ R = "Std/Record.nk" }
+wide : { a : Bool, b : Nat, c : Nat, d : Nat, e : Nat, f : Nat, g : Nat, h : Nat, i : Bool, p : 1 === 1 } -> Nat
+wide = \{
+  { i = False, a = True, h = n, p = _ } => n;
+  { a = True } => 1;
+  _ => 0;
+}
+row = R.insert "z" True { a = 7 }
+main = [wide { a = True, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 8, i = False, p = Refl },
+        (\{ { a, z = True } => a; _ => 0; }) row]"#;
+    assert_eq!(eval(src), "[8, 7]");
+    assert_eq!(
+        eval(&src.replace("i = False, p = Refl", "i = True, p = Refl")),
+        "[1, 7]"
+    );
+}
+
+#[test]
 fn record_operations_use_products_in_conversion_and_execution() {
     let src = r#"base = { a = 1, b = "text" }
 more = merge base { c = 2 }
