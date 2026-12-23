@@ -1,5 +1,5 @@
 //! Elaboration only. A successful translation must be checked without the
-//! function in scope. Unsupported shapes retain the original checked match.
+//! function in scope. Unsupported shapes must not be submitted for replay.
 use super::*;
 use inductive::{Slot, lambdas};
 
@@ -65,13 +65,24 @@ struct Arm<'a> {
 struct Plan {
     budget: usize,
     probe: bool,
+    predicates: BTreeMap<Id, usize>,
+}
+
+pub(super) fn predicate_arity(mut ty: &Term) -> Option<usize> {
+    let mut arity = 0;
+    while let Pi(_, _, _, _, range) = ty {
+        ty = range;
+        arity += 1;
+    }
+    matches!(ty, Const(name) if name == "Prop").then_some(arity)
 }
 
 impl Plan {
-    fn new() -> Self {
+    fn new(env: &Checker) -> Self {
         Self {
             budget: 10000,
             probe: false,
+            predicates: env.local_predicates.clone(),
         }
     }
 }
@@ -108,6 +119,12 @@ impl Matrix<'_> {
                 continue; // forced implicit, not a branch binder
             }
             let Lam(i, _, body) = rhs else { return None };
+            // Specialization replaces the pattern binder by a fresh field.
+            if let Local(field, _) = column.value
+                && let Some(arity) = predicate_arity(&column.ty)
+            {
+                self.plan.predicates.insert(field, arity);
+            }
             bindings.push((*i, column.value.clone()));
             rhs = body;
         }
@@ -405,15 +422,20 @@ impl Checker {
             && fun.any(&|t| matches!(t, Case(..)))
         {
             plan.probe = true;
-            // The callback's result sort is independent of the enclosing
-            // definition. This is only a hint; replay checks the motive.
-            let (_, result) = inductive::peel(*sig.clone());
-            let head = result.named().0;
-            let proof = head == "="
-                || self
-                    .globals
-                    .get(head)
-                    .is_some_and(|b| inductive::peel(b.ty.clone()).1 == c("Prop"));
+            // A callback may return a local p : Prop or r x : Prop, even
+            // inside a data-valued definition. Its own telescope can also
+            // introduce those binders. Replay still checks the motive.
+            let mut result = sig.as_ref();
+            while let Pi(_, id, _, domain, range) = result {
+                if let Some(arity) = predicate_arity(domain) {
+                    plan.predicates.insert(*id, arity);
+                }
+                result = range;
+            }
+            let proof = match result.split() {
+                (Local(id, _), args) => plan.predicates.get(id) == Some(&args.len()),
+                _ => self.predicate(result),
+            };
             let kind = if proof {
                 Elimination::Induct
             } else {
@@ -428,10 +450,21 @@ impl Checker {
     // Types can contain ordinary calls with matching arguments too.
     pub(super) fn lower_type(&self, ty: Term) -> Term {
         if ty.any(&|t| matches!(t, Case(..))) {
-            self.lower_embedded(&ty, &mut Plan::new())
+            self.lower_embedded(&ty, &mut Plan::new(self))
         } else {
             ty
         }
+    }
+
+    // Report the source expression while it is available. The kernel still
+    // rejects residual cases independently, including in forged submissions.
+    pub(super) fn require_lowered(&self, name: &str, expr: &Expr, term: &Term) -> Result<()> {
+        if term.any(&|t| matches!(t, Case(..))) {
+            return Err(self.error(expr, format!(
+                "cannot lower matching lambda in `{name}` to a checked eliminator (residual pattern)"
+            )));
+        }
+        Ok(())
     }
 
     pub(super) fn lower_match(
@@ -455,7 +488,7 @@ impl Checker {
         } else {
             Elimination::Rec
         };
-        let mut plan = Plan::new();
+        let mut plan = Plan::new(self);
         plan.probe = expanded.is_some();
         let term = self
             .compile_match(
@@ -658,6 +691,26 @@ impl Checker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_matches_use_the_callbacks_own_result_sort() {
+        let p = bundled(include_str!("../../../tests/decision-proofs.nk")).unwrap();
+        let mut base = Checker::default();
+        base.prelude();
+        let env = base.checked_library(&p).unwrap();
+        for name in [
+            "direct", "applied", "bound", "nested", "packed", "local", "aliased", "recover",
+        ] {
+            let term = &env.defs[name];
+            assert!(term.references_global("inductDec"), "{name}");
+            assert!(
+                !term.any(&|t| matches!(t, Case(..) | Certificate(_))),
+                "{name}"
+            );
+        }
+        assert!(env.defs["nested"].references_global("inductBool"));
+        assert!(env.defs["mixed"].references_global("recDec"));
+    }
 
     #[test]
     fn fixed_and_changing_arguments_become_ordinary_handlers() {

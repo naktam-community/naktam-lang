@@ -1,0 +1,74 @@
+-- Moving a match under an application or into a local binding must not
+-- change its motive. Dec is data; only the payloads are proofs.
+Void : Prop
+Void = (p : Prop) -> p
+Dec : Prop -> Type
+Dec ::= p => { Yes : p -> Dec p; No : (p -> Void) -> Dec p; }
+
+direct : (p : Prop) -> Dec p -> ((p -> Void) -> Void) -> p
+direct = p => \{ Yes h => nn => h; No nh => nn => nn nh p; }
+
+applied : (p : Prop) -> Dec p -> ((p -> Void) -> Void) -> p
+applied = p => d => nn => (\{ Yes h => h; No nh => nn nh p; }) d
+
+bound : (p : Prop) -> Dec p -> ((p -> Void) -> Void) -> p
+bound = p => d => nn => {
+  f : Dec p -> p = \{ Yes h => h; No nh => nn nh p; };
+  f d
+}
+
+nested : (r : Nat -> Prop) -> (x : Nat) -> Dec (r x) -> Bool -> r x -> r x
+nested = r => x => d => b => fallback => (\{
+  Yes h => (\{ True => h; False => fallback; }) b;
+  No _ => fallback;
+}) d
+
+-- A proof callback inside a data result, and a data callback inside a proof.
+packed : (p : Prop) -> Dec p -> p -> Dec p
+packed = p => d => fallback => Yes ((\{ Yes h => h; No _ => fallback; }) d)
+
+useFlag : (p : Prop) -> Bool -> p -> p
+useFlag = p => b => h => h
+
+mixed : (p : Prop) -> Dec p -> p -> p
+mixed = p => d => h => useFlag p ((\{ Yes _ => True; No _ => False; }) d) h
+
+-- The callback itself binds the proposition.
+local : (p : Prop) -> Dec p -> p -> p
+local = p => d => h => {
+  choose : (q : Prop) -> Dec q -> q -> q = q => \{
+    Yes y => fallback => y;
+    No _ => fallback => fallback;
+  };
+  choose p d h
+}
+
+-- A proof captured by an annotated local function, whose result is a
+-- locally named proposition rather than the outer variable.
+aliased : (p : Prop) -> Dec p -> p -> p
+aliased = p => d => h => {
+  q = p;
+  choose : Dec p -> q = \{ Yes y => y; No _ => h; };
+  choose d
+}
+
+-- The outer match gives the inner callback its local predicate.
+Request ::= { RequestProof : (p : Prop) -> p -> Dec p -> Request; }
+recover : Request -> Request
+recover = \{
+  RequestProof p h d => RequestProof p ((\{ Yes y => y; No _ => h; }) d) d;
+}
+
+-- Unlike Dec, Decision has a genuine varying index. The direct proof
+-- abstracts that index, while the embedded match selects a proof of q.
+Decision : Prop -> Type
+Decision ::= {
+  Accept : @{p : Prop} -> p -> Decision p;
+  Deny : @{p : Prop} -> (p -> Void) -> Decision p;
+}
+
+indexed : (p : Prop) -> Decision p -> ((p -> Void) -> Void) -> p
+indexed = p => \{ Accept h => nn => h; Deny nh => nn => nn nh p; }
+
+selectProof : (p : Prop) -> (q : Prop) -> Decision p -> q -> q -> q
+selectProof = p => q => d => yes => no => (\{ Accept _ => yes; Deny _ => no; }) d

@@ -13,31 +13,36 @@ const GROUP: usize = CHUNK * CHUNK;
 impl Checker {
     // A dependent type can contain applications with evidence arguments,
     // just like a definition. Include the separately synthesized entry.
-    pub(crate) fn expand_item(&mut self, item: &ItemKind) {
+    pub(crate) fn expand_item(&mut self, item: &ItemKind) -> Result<()> {
         match item {
-            ItemKind::Signature(n, _) => {
+            ItemKind::Signature(n, expr) => {
                 let ty = self.signatures.remove(n).unwrap();
                 let ty = self.expanded_proofs(&ty, false).unwrap_or(ty);
                 let signature = self.lower_type(ty);
+                self.require_lowered(n, expr, &signature)?;
                 self.signatures.insert(n.clone(), signature);
             }
-            ItemKind::Def(n, _) => {
+            ItemKind::Def(n, expr) => {
                 if let Some(body) = self.expanded_proofs(&self.defs[n], false) {
                     self.defs.insert(n.clone(), body);
                 }
                 if let Some(ty) = self.expanded_proofs(&self.globals[n].ty, false) {
                     self.globals.get_mut(n).unwrap().ty = ty;
                 }
+                self.require_lowered(n, expr, &self.defs[n])?;
+                self.require_lowered(n, expr, &self.globals[n].ty)?;
                 if n == "main"
-                    && let Some(entry) = &self.entry
-                    && let Some(entry) = self.expanded_proofs(entry, false)
+                    && let Some(entry) = self.entry.take()
                 {
+                    let entry = self.expanded_proofs(&entry, false).unwrap_or(entry);
+                    self.require_lowered(n, expr, &entry)?;
                     self.entry = Some(entry);
                 }
             }
             // Constructors must expand before deriving handler types.
             ItemKind::Data(..) => {}
         }
+        Ok(())
     }
 
     pub(crate) fn propose_proof(

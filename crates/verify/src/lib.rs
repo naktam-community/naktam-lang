@@ -245,6 +245,9 @@ struct Checker {
     state: State,
     globals: BTreeMap<String, Binding>,
     locals: Vec<Binding>,
+    // Preserve local predicate arities for match lowering after judge pops
+    // the lexical context, including unannotated block bindings.
+    local_predicates: BTreeMap<Id, usize>,
     simplified_text_lists: RefCell<BTreeMap<String, Term>>,
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,
@@ -353,6 +356,11 @@ impl Checker {
             && let Some(s) = &span
         {
             self.record(s.clone(), &ty, span.clone());
+        }
+        if let Local(id, _) = &value
+            && let Some(arity) = lower::predicate_arity(&ty)
+        {
+            self.local_predicates.insert(*id, arity);
         }
         let role = if evidence || self.predicate(&self.nf(&ty)) {
             Role::Hypothesis
@@ -691,11 +699,11 @@ impl Checker {
             }
             self.dictionaries.enter(item, p);
             let before = self.report.errors.len();
-            let result = self.item(item, &inputs, &p.keys);
-            if result.is_ok() {
+            let result = self.item(item, &inputs, &p.keys).and_then(|()| {
                 self.finish_proofs();
-                self.expand_item(&item.kind);
-            } else {
+                self.expand_item(&item.kind)
+            });
+            if result.is_err() {
                 // An interrupted application can leave Refl waiting for
                 // arguments. Don't obscure the actual type error with metas.
                 self.pending.clear();
@@ -706,6 +714,7 @@ impl Checker {
             self.constructors_inferred.clear();
             self.proof_terms.clear();
             self.locals.clear();
+            self.local_predicates.clear();
             self.let_values.clear();
             if let Err(mut d) = result {
                 if d.span.is_none() {

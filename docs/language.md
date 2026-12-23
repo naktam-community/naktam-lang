@@ -860,6 +860,21 @@ With `Vec ::= { ... }` instead, both arguments would be indices and each constru
 
 Each data declaration exposes three eliminators, with handlers in constructor order. The fold is a checked constant-motive adapter over the recursor. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
 
+A matching lambda inside another expression can itself return a proof.
+The checker chooses the eliminator for the **match's result**, not the
+enclosing definition. For example, this [decision procedure](../tests/decision-proofs.nk)
+inspects a data tag and returns a proof of a local proposition `p`:
+
+```haskell
+applied : (p : Prop) -> Dec p -> ((p -> Void) -> Void) -> p
+applied = p => d => nn => (\{ Yes h => h; No nh => nn nh p; }) d
+```
+
+Here `Dec p` is data in `Type`, with `p` a fixed parameter. This does not
+permit pattern matching on a proof to recover computational data. For
+families with a varying index, a direct matching lambda can abstract the
+index and dependent arguments that an embedded match cannot generalize.
+
 `Nat` and `List` have the same rules. Their generated folds are called `iterNat` and `iterList` so the ordinary prelude functions `foldNat` and `foldList` can keep their existing argument conventions. `iterNat base step n` passes only the previous result to `step`; `foldNat` also passes the predecessor. `iterList` takes the empty case first, whereas `foldList` takes the step first. Use `recList` when the step needs the original tail as well as its result.
 
 When a recursor handler ignores a recursive result, the evaluator can skip computing it. For example, `recNat (n => Nat) 0 (n => ih => n)` takes the predecessor of a positive literal in one step, even for a very large number. The verifier records unused arguments before execution. Ordinary function calls keep their usual evaluation behavior.
