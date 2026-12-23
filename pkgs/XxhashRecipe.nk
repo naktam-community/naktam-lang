@@ -50,10 +50,10 @@ files = {
 }
 
 headers = ["xxhash.h", "xxh3.h"]
-plan : S.LibraryPlan "xxhash" "xxhash" headers Lib.Shared
+plan : S.LibraryPlan "xxhash" "xxhash" "0" headers Lib.Shared
 plan = {
-  extra = S.noExtras, src = S.nativeSource Src.xxhash, api = S.interface "xxhash" headers, headerRoot = P.work,
-  abi = "0", binaryVersion = version => version,
+  extra = S.noExtras, src = S.nativeSource Src.xxhash, api = S.interface "xxhash" "0" headers, headerRoot = P.work,
+  binaryVersion = version => version,
   products = Lib.Dynamic cc Lib.defaults objects, suites = [suite], files = files,
   exports = [metadata], configure = configure,
   -- The upstream --version path also runs XSUM_sanityCheck.

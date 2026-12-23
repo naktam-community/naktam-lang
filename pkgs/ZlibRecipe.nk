@@ -1,4 +1,4 @@
-!{
+!{ Product = "Product.nk",
   Linux = "Linux.nk",
   A = "Std/Operation.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
   Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
@@ -69,12 +69,12 @@ check = names => L.concat [checkVariant names.archive [], checkVariant names.sha
 
 headers = ["zlib.h", "zconf.h"]
 
-plan : S.LibraryPlan "zlib" "z" headers Lib.Both
+plan : S.LibraryPlan "zlib" "z" "1" headers Lib.Both
 plan = {
   share = P.dir P.output "share";
   data = name => dir => { source = P.file P.work name, destination = P.file dir name };
   {
-    extra = S.noExtras, src = S.nativeSource Src.zlib, api = S.interface "z" headers, abi = "1",
+    extra = S.noExtras, src = S.nativeSource Src.zlib, api = S.interface "z" "1" headers,
     binaryVersion = version => version, headerRoot = P.work,
     suites = [], products = products, configure = configure, check = check,
     exports = [], files = [
@@ -83,4 +83,41 @@ plan = {
   }
 }
 
-{ plan = plan }
+ZlibHeaders = Product.Headers "zlib" headers
+ZlibShared = Product.Shared "zlib" "z" "1"
+ZlibStatic = Product.Static "zlib" "z" "1"
+Zlib = { drv : Drv, headers : Ref ZlibHeaders, shared : Ref ZlibShared, static : Ref ZlibStatic }
+
+build : S.Stage Native.host Linux.tools -> Build Zlib
+build = stage => S.library stage plan
+
+-- Neither a Drv nor a Store proves an ABI. An adapter declares the Linux
+-- interface and maps its fields only to names in the provider manifest.
+Interface = S.Interface "z" "1" headers
+headersView = Product.headersView "zlib" headers
+sharedView = Product.sharedView "zlib" "z" "1"
+staticView = Product.staticView "zlib" "z" "1"
+
+foreign : Interface -> (outputs : List Text) -> (keys : { headers : Text, shared : Text, static : Text })
+        -> ?{Requires [keys.headers, keys.shared, keys.static] outputs} -> Drv -> Zlib
+foreign = api => outputs => keys => d => {
+  drv = d, headers = B.select headersView d keys.headers,
+  shared = B.select sharedView d keys.shared, static = B.select staticView d keys.static,
+}
+
+-- A shared-only provider need not pretend to supply an archive. Direct
+-- stores have no producer to export, so expose just the consumer fields.
+SharedInputs = { headers : Ref ZlibHeaders, shared : Ref ZlibShared }
+split : Interface -> (outputs : List Text) -> (keys : { headers : Text, shared : Text })
+      -> ?{Requires [keys.headers, keys.shared] outputs} -> Drv
+      -> { drv : Drv, headers : Ref ZlibHeaders, shared : Ref ZlibShared }
+split = api => outputs => keys => d => {
+  drv = d, headers = B.select headersView d keys.headers, shared = B.select sharedView d keys.shared,
+}
+
+fromStores : Interface -> Store -> Store -> SharedInputs
+fromStores = api => dev => runtime => {
+  headers = B.provided headersView dev, shared = B.provided sharedView runtime,
+}
+
+{ plan, Zlib, ZlibHeaders, ZlibShared, ZlibStatic, SharedInputs, build, foreign, split, fromStores }

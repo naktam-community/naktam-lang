@@ -42,18 +42,13 @@ application = cc => (select : Text -> Build (C.Input P.Store C.C)) => names => {
   pure { library = library, objects = objects }
 }
 
-Names ::= { Known : List Text -> Names; Discover : Store -> Names; }
-
-project : Store -> (Text -> Build (C.Input P.Store C.C)) -> Names -> Build Objects
-project = cc => select => origin => {
-  modules = (\{ Known xs => pure xs; Discover file => { source <- readText file; parse source }; }) origin;
-  resolve : Ref (List Text) -> Build (List Text) = index =>
-    (\{ Known xs => pure xs; Discover _ => load index; }) origin;
-  index <- B.storeWith (Codec.list Codec.text) modules;
-  names <- resolve index;
+project : Store -> (Text -> Build (C.Input P.Store C.C)) -> Build (List Text) -> Build Objects
+project = cc => select => modules => {
+  index <- B.persist (Codec.list Codec.text) modules;
+  names <- load index;
   result <- application cc select names;
   objects = L.map (x => B.exportRef "object-${x.key}" x.object) result.objects;
   pure (Exports (L.append [B.exportRef "default" result.library, B.exportRef "index" index] objects))
 }
 
-{ Known = Known, Discover = Discover, project = project }
+{ parse, project }

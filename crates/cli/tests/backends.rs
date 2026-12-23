@@ -524,44 +524,85 @@ fn catalog_requires_explicit_bootstrap_providers() {
     }
 }
 
-#[test]
-fn package_roles_and_tool_identities_are_checked_before_lowering() {
+fn catalog_fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pkgs");
-    for file in [
-        "Catalog.nk",
-        "Bootstrap.nk",
-        "Seed.nk",
-        "GNU.nk",
-        "GNURecipes.nk",
-        "Stdenv.nk",
-        "Sources.nk",
-        "Phases.nk",
-        "Native.nk",
-        "Linux.nk",
-        "Runtime.nk",
-        "ZlibRecipe.nk",
-        "OggRecipe.nk",
-        "Libtool.nk",
-        "PngRecipe.nk",
-        "VorbisRecipe.nk",
-        "CMakeExport.nk",
-        "DeflateRecipe.nk",
-        "XxhashRecipe.nk",
-        "naktam.lock",
-    ] {
-        std::fs::copy(root.join(file), dir.path().join(file)).unwrap();
+    for file in std::fs::read_dir(&root).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "nk") {
+            std::fs::copy(&path, dir.path().join(path.file_name().unwrap())).unwrap();
+        }
     }
-    let program = r#"!{ Src = "Sources.nk", N = "Native.nk", Seed = "Seed.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
+    std::fs::copy(root.join("naktam.lock"), dir.path().join("naktam.lock")).unwrap();
+    dir
+}
+
+#[test]
+fn foreign_products_keep_one_producer_and_exact_selections() {
+    let dir = catalog_fixture();
+    let src = r#"!{ Z = "ZlibRecipe.nk", S = "Stdenv.nk", B = "Std/Build.nk" }
+main = {
+  api = S.interface "z" "1" ["zlib.h", "zconf.h"];
+  keys = { headers = "dev", shared = "out", static = "archive" };
+  outputs = ["out", "dev", "archive"];
+  provider = Z.foreign api outputs keys;
+  recipe = B.recipe "foreign" "x86_64-linux" "builder" [];
+  z = provider (package (B.withOutputs outputs recipe));
+  other = provider (package (B.withOutputs outputs (B.rename "other" recipe)));
+  same = Z.fromStores api (refStore z.shared) (refStore z.shared);
+  pure (Exports [B.exportDrv "whole" z.drv, B.exportRef "shared" z.shared, B.exportRef "again" z.shared,
+    B.exportRef "headers" z.headers, B.exportRef "static" z.static, B.exportRef "other" other.shared,
+    B.exportRef "view" same.headers, B.exportRef "alias" same.shared])
+}"#;
+    let graph = |source: &str| {
+        std::fs::write(dir.path().join("main.nk"), source).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_naktam"))
+            .current_dir(dir.path())
+            .env("PATH", "")
+            .arg("graph")
+            .output()
+            .unwrap()
+    };
+    let result = graph(src);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let g: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(g["nodes"].as_array().unwrap().len(), 2);
+    let out = &g["outputs"];
+    assert!(out["whole"]["Node"].is_number());
+    for (key, name) in [("headers", "dev"), ("shared", "out"), ("static", "archive")] {
+        assert_eq!(out[key]["Selected"]["drv"], out["whole"]);
+        assert_eq!(out[key]["Selected"]["name"], name);
+    }
+    for key in ["again", "view", "alias"] {
+        assert_eq!(out[key], out["shared"]);
+    }
+    assert_ne!(out["other"]["Selected"]["drv"], out["whole"]);
+    let invalid = graph(&src.replace(
+        "withOutputs outputs recipe",
+        "withOutputs [\"out\", \"dev\"] recipe",
+    ));
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing output `archive`"));
+}
+
+#[test]
+fn package_roles_and_tool_identities_are_checked_before_lowering() {
+    let dir = catalog_fixture();
+    let program = r#"!{ Z = "ZlibRecipe.nk", Product = "Product.nk", Png = "PngRecipe.nk", Src = "Sources.nk", N = "Native.nk", Seed = "Seed.nk", Lib = "Std/Library.nk", CC = "Std/C.nk", T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
 main = inputs => {
   tools = S.nativeTools inputs;
   bind (S.initial tools) (initial => bind (Seed.bzip2 initial) (bz => bind (Seed.patchelf bz.stage) (elf => {
   runtime = elf.stage;
   bind (S.library runtime C.zlib) (z => bind (S.program runtime C.hello) (hello =>
   bind (S.program runtime C.lzip) (lzip => bind (S.library runtime C.libogg) (ogg => {
-  zstatic = S.staticLibrary z;
-  zshared = S.sharedLibrary z;
-  oggshared = S.sharedLibrary ogg;
+  zstatic = Product.staticLibrary z.static;
+  zshared = Product.sharedLibrary z.shared;
+  oggshared = Product.sharedLibrary ogg.shared;
+  api = S.interface "z" "1" ["zlib.h", "zconf.h"];
   cross = CC.compiler (T.Linux T.AArch64) (Path.tool "cross-cc") CC.defaults;
   obj = CC.compile cross (CC.Unit Path.work "main");
   arm = CC.link cross (Path.executable Path.work "app") obj [] [];
@@ -603,29 +644,40 @@ main = inputs => {
             "override C.lzip { executable = C.tree.executable }",
             "Std.C.Cxx",
         ),
-        ("C.ed hello", r#"Artifact Stdenv.Program "lzip""#),
-        ("C.ed lzip hello", r#"Artifact Stdenv.Program "gnused""#),
-        ("C.libpng ogg", r#"Installed "zlib" "z""#),
-        ("C.libdeflate (S.artifact z)", r#"Installed "zlib" "z""#),
-        (r#"S.header z "absent.h""#, r#"Member "absent.h""#),
+        ("C.ed hello", r#"Executable "lzip""#),
+        ("C.ed lzip hello", r#"Executable "gnused""#),
+        ("C.libpng ogg", r#"Headers "zlib""#),
+        ("C.libdeflate z.drv", "found Drv"),
         (
-            r#"(x : S.Installed "zlib" "z" ["zconf.h"] Lib.Both) => C.libpng x"#,
-            r#"Requires ["zlib.h", "zconf.h"]"#,
+            r#"Product.header z.headers "absent.h""#,
+            r#"Member "absent.h""#,
+        ),
+        ("Png.recipe { shared = z.shared }", "headers"),
+        ("Png.recipe inputs.compiler", "found Drv"),
+        ("Product.staticLibrary z.shared", "Static"),
+        ("Product.sharedLibrary z.static", "Shared"),
+        (
+            r#"Z.fromStores (S.interface "z" "1" ["zconf.h"])"#,
+            "zlib.h",
         ),
         (
-            r#"(x : S.Installed "zlib" "z" ["zlib.h"] Lib.Both) => C.libdeflate x"#,
-            r#"Requires ["zlib.h", "zconf.h"]"#,
+            r#"Z.fromStores (S.interface "z" "2" ["zlib.h", "zconf.h"])"#,
+            "Interface",
         ),
         (
-            r#"(x : S.Installed "zlib" "other" ["zlib.h", "zconf.h"] Lib.Both) => C.libpng x"#,
-            r#"Installed "zlib" "z""#,
+            r#"Z.fromStores (S.interface "other" "1" ["zlib.h", "zconf.h"])"#,
+            "Interface",
+        ),
+        (
+            r#"Z.split api ["out"] { headers = "dev", shared = "out" } inputs.libc"#,
+            "Requires",
+        ),
+        (
+            r#"Z.foreign api ["dev", "out"] { headers = "dev", shared = "out", static = "archive" } inputs.libc"#,
+            "Requires",
         ),
         ("S.TestVersion tools.bash", "Path.Output"),
         ("C.gnum4 (Path.store inputs.libc)", "Path.Executable"),
-        (
-            r#"(p : S.Installed "zlib" "z" ["zlib.h", "zconf.h"] Lib.Shared) => C.libdeflate p"#,
-            "cannot establish evidence",
-        ),
         (
             "override C.xxhash { suites = (C.libdeflate z).suites }",
             "Std.Library.Shared",
@@ -634,25 +686,14 @@ main = inputs => {
             "override C.xxhash { exports = (C.libdeflate z).exports }",
             "Std.Library.Shared",
         ),
-        ("S.staticLibrary ogg", "cannot establish evidence"),
-        (
-            r#"(p : S.Installed "libogg" "ogg" ["ogg/config_types.h", "ogg/ogg.h", "ogg/os_types.h"] Lib.Static) => C.libvorbis p"#,
-            "cannot establish evidence",
-        ),
-        (
-            r#"(p : S.Installed "x" "x" [] Lib.Static) => S.sharedLibrary p"#,
-            "cannot establish evidence",
-        ),
+        ("ogg.static", "static"),
         (
             "override C.libogg { products = C.zlib.products }",
             "Std.Library.Shared",
         ),
+        ("C.libvorbis ogg.drv", "found Drv"),
         (
-            "C.libvorbis (S.artifact ogg)",
-            r#"Installed "libogg" "ogg""#,
-        ),
-        (
-            r#"(p : S.Installed "libogg" "ogg" ["ogg/ogg.h", "ogg/os_types.h"] Lib.Shared) => C.libvorbis p"#,
+            r#"(p : Product.Library "libogg" "ogg" "0" ["ogg/ogg.h", "ogg/os_types.h"] Lib.Shared) => C.libvorbis p"#,
             r#""ogg/config_types.h""#,
         ),
         (
@@ -660,15 +701,11 @@ main = inputs => {
             "Phases.CMakeTool",
         ),
         ("P.cmakeTool inputs", r#"Member "cmake""#),
-        ("S.Link hello", "Artifact Stdenv.Library"),
-        ("S.Link (S.output (S.artifact ogg))", "found Drv"),
+        ("S.link hello.executable", "Shared"),
+        ("S.link ogg.drv", "found Drv"),
         (
             "override C.lzip { src = C.hello.src }",
             r#"NativeSource Stdenv.Program "lzip""#,
-        ),
-        (
-            r#"(p : S.Installed "zlib" "z" ["zlib.h", "zconf.h"] Lib.Static) => C.libpng p"#,
-            "cannot establish evidence",
         ),
         (
             r#"override (S.plan Src.libpng) { checks = S.TestVersion (Path.bin Path.output "libz") }"#,

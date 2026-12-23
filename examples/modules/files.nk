@@ -9,5 +9,5 @@ main = p => {
       False => (\{ True => C.sourceFile C.C name p.c; False => failBuild "unknown module"; }) (name == "C");
     }) (name == "B");
   }) (name == "A");
-  Modules.project p.cc select (Modules.Known ["A", "B", "C"])
+  Modules.project p.cc select (pure ["A", "B", "C"])
 }

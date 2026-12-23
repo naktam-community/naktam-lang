@@ -63,11 +63,11 @@ selfTest = stem => {
 }
 
 headers = ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"]
-plan : S.LibraryPlan "libogg" "ogg" headers Lib.Shared
+plan : S.LibraryPlan "libogg" "ogg" "0" headers Lib.Shared
 plan = {
-  extra = S.noExtras, src = S.nativeSource Src.libogg, api = S.interface "ogg" headers, headerRoot = include,
+  extra = S.noExtras, src = S.nativeSource Src.libogg, api = S.interface "ogg" "0" headers, headerRoot = include,
   -- libtool current:revision:age = 8:6:8, independent of the source version.
-  abi = "0", binaryVersion = version => "0.8.6",
+  binaryVersion = version => "0.8.6",
   suites = [], products = Lib.Dynamic cc Lib.defaults objects, files = files, exports = [metadata], configure = configure,
   check = names => L.append (selfTest "bitwise") (selfTest "framing"),
 }

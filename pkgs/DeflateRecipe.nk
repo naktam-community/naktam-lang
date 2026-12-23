@@ -1,4 +1,4 @@
-!{
+!{ Z = "ZlibRecipe.nk", Product = "Product.nk",
   Linux = "Linux.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
@@ -83,13 +83,11 @@ files = {
 }
 
 headers = ["libdeflate.h"]
-plan : @{provided : List Text} -> @{kind : Lib.Linkage}
-     -> ?{Lib.hasArchive kind === True} -> ?{Requires ["zlib.h", "zconf.h"] provided}
-     -> S.Installed "zlib" "z" provided kind -> S.LibraryPlan "libdeflate" "deflate" headers Lib.Both
+plan : Z.Zlib -> S.LibraryPlan "libdeflate" "deflate" "0" headers Lib.Both
 plan = zlib => {
-  extra = S.noExtras, src = S.nativeSource Src.libdeflate, api = S.interface "deflate" headers, headerRoot = P.work,
-  abi = "0", binaryVersion = version => "0", products = products,
-  suites = [suite (S.includeDirectory zlib) (S.staticLibrary zlib)],
+  extra = S.noExtras, src = S.nativeSource Src.libdeflate, api = S.interface "deflate" "0" headers, headerRoot = P.work,
+  binaryVersion = version => "0", products = products,
+  suites = [suite (Product.includeDirectory zlib.headers) (Product.staticLibrary zlib.static)],
   files = files, exports = [metadata], configure = configure, check = names => [],
 }
 

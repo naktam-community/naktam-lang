@@ -357,6 +357,90 @@ main = p => bind (persistBytes (B.map transform (readText (output p.tool "out"))
 }
 
 #[test]
+fn known_persistence_reuses_only_the_wire_bytes() {
+    let src = r#"!{ B = "Std/Build.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { encode = x => utf8Bytes "wire" }
+main = {
+  r <- B.persist codec (pure "source");
+  key <- B.load r;
+  pure (Exports [B.exportRef key r, B.exportRef "alias" r])
+}"#;
+    let g = naktam_nix::lower(&checked(src)).unwrap();
+    assert!(g.generator.is_none() && g.deferred.is_none());
+    assert_eq!(g.nodes.len(), 1);
+    assert_eq!(
+        g.outputs["wire"],
+        Export::Selected {
+            drv: Ref::Node(0),
+            name: "out".into()
+        }
+    );
+    assert_eq!(g.outputs["wire"], g.outputs["alias"]);
+    for invalid in [
+        src.replace(
+            "B.load r",
+            "B.load (B.reference (override codec { tag = [2] }) (refStore r))",
+        ),
+        src.replace(
+            "B.persist codec (pure \"source\")",
+            "B.persistBytes (pure [119,105,114,101])",
+        )
+        .replace("B.load r", "B.load (B.reference codec (refStore r))"),
+    ] {
+        let error = naktam_nix::lower(&checked(&invalid)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("invalid persisted data"),
+            "{error:#}"
+        );
+    }
+}
+
+#[test]
+fn persistence_keeps_captures_and_suspended_producers_deferred() {
+    let src = r#"!{ B = "Std/Build.nk" }
+constant : Store -> List Nat
+constant = s => [42]
+nested : Drv -> List Nat
+nested = d => [42]
+main = p => {
+  bytes <- B.persistBytes (pure (PAYLOAD));
+  xs <- load bytes;
+  pure { default = refStore bytes }
+}"#;
+    // A closure can capture an input even if its result is a constant.
+    let captured = src.replace("PAYLOAD", r#"constant (output p.tool "dev")"#);
+    let nested = src.replace(
+        "PAYLOAD",
+        r#"nested (package (B.recipe "inner" "linux" "builder" []))"#,
+    );
+    for program in [&captured, &nested] {
+        let g = naktam_nix::lower(&checked(program)).unwrap();
+        assert_eq!(g.nodes.len(), 1);
+        assert!(g.generator.is_some());
+        assert_eq!(
+            g.deferred,
+            Some(Frontier::ReadBytes(Export::Selected {
+                drv: Ref::Node(0),
+                name: "out".into()
+            }))
+        );
+        if program == &captured {
+            assert!(!g.nodes[0].args.is_empty());
+        } else {
+            assert!(g.nodes[0].native.as_ref().unwrap().generator);
+        }
+    }
+    // Exporting the reference alone must not force the encoding computation.
+    let suspended = src
+        .replace("PAYLOAD", "utf8Bytes p.tool.out")
+        .replace("xs <- load bytes;", "");
+    let g = naktam_nix::lower(&checked(&suspended)).unwrap();
+    assert!(g.deferred.is_none());
+    assert_eq!(g.nodes.len(), 1);
+}
+
+#[test]
 fn versioned_data_round_trips_and_rejects_malformed_payloads() {
     let run = |body: &str| {
         eval(&format!(

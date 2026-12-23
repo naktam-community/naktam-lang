@@ -50,10 +50,10 @@ selected output, dependency context or explicit persistence boundaries.
   `bind` retains its checked function and captures. `graph` and `inspect`
   show the known frontier, the generator's captures and any producers
   already allocated. They do not guess runtime export names.
-- `store`, `B.storeBytes` and `B.storeWith` each allocate a separate
+- `B.persist codec job`, `B.persistBytes job` and raw text `store job` each allocate a separate
   producer. `refStore` forwards its `out` selection without reading it.
   `load` reads that selection and applies the reference's decoder. Copying a
-  reference does not create another producer.
+  reference does not create another producer. There is no implicit serializer.
 - Checking and evaluation use symbolic input shapes. They do not query Nix,
   open artifacts, execute staged IO or invoke `rustc`. `add` registers the
   reachable builders and derivations without realizing them. `build` submits
@@ -89,8 +89,8 @@ main = bind (B.both (pure 20) (pure 22)) (\{
 `append`, `slice offset count` (zero based, clipped), `encodeUtf8`, and
 `toOctets`. `fromOctets` returns `Nothing` for values outside 0–255 and
 `decodeUtf8` returns `Nothing` for malformed UTF-8. Use `F.readBytes` for a
-`Build X.Bytes`, `X.persist` for raw bytes or `B.storeWith Codec.binary` for
-framed data. The existing `readBytes`, `B.storeBytes` and `Codec.bytes`
+`Build X.Bytes`, `X.persist` for raw bytes or `B.persist Codec.binary` for
+framed data. The existing `readBytes`, `B.persistBytes` and `Codec.bytes`
 list interfaces are still available. Neither encoding nor decoding plain
 bytes transports a store context. Pass paths as contextual text instead.
 
@@ -157,7 +157,8 @@ relocation mode is an assertion, not a filesystem or binary inspection.
 not read a directory or executable into memory. `load` on encoded data
 instead needs bytes. Use `refStore` to pass the selected artifact, and
 `B.exportRef key r` to export an independent producer as a `Drv` or forward
-a selected/direct `Store` unchanged. Manifests carry identities, not the
+a selected/direct `Store` unchanged. `B.exportDrv key product.drv` always
+exports the whole producer. Manifests carry identities, not the
 provider's type declarations. See [the product fixture](tests/build/products.nk)
 and [consumer test](tests/objects.sh).
 
@@ -186,9 +187,12 @@ main = p => {
 ```
 
 [Static](examples/modules/static.nk) and [discovered](examples/modules/main.nk)
-names feed one [application](examples/modules/Modules.nk). Both export the
-index, objects and library. Only the discovered list needs to be loaded
-from its typed index. Module stems are nonempty ASCII letters. The list
+names feed one [project](examples/modules/Modules.nk) as `Build (List Text)`:
+`pure names` or `bind (readText p.modules) Modules.parse`. Both persist and
+load a typed index and export it alongside the objects and library. For a
+closed, pure byte payload the evaluator can reuse the encoded octets on
+read, without skipping the decoder or replacing the index producer. A
+captured or discovered list keeps a deferred read frontier. Module stems are nonempty ASCII letters. The list
 accepts one optional final newline, not duplicate or empty lines.
 
 A directory is **one input**. `C.selectSource` can explicitly extract a file
@@ -203,8 +207,8 @@ suffix in the store.
 | Interface | Representation | Reader |
 | --- | --- | --- |
 | `store : Build Text -> Build (Ref Text)` | `Text/utf8-v1`, raw UTF-8 without an added BOM or newline | `readText` or `load (TextRef source)` |
-| `B.storeBytes` | `Bytes/raw-v1`, raw file, including NULs | `readBytes`, returning `List Nat` |
-| `B.storeWith codec` | Versioned data file for `codec : C.Codec a` | `load` or `load (B.reference codec source)` |
+| `B.persistBytes` | `Bytes/raw-v1`, raw file, including NULs | `load` or `readBytes`, returning `List Nat` |
+| `B.persist codec` | Versioned data file for `codec : C.Codec a` | `load` or `load (B.reference codec source)` |
 
 ```haskell
 !{ B = "Std/Build.nk", C = "Std/Codec.nk" }
@@ -212,7 +216,7 @@ main = p => {
   strings = C.list C.text;
   values = B.map (s => ["copy: ", s]) (readText p.source);
   join = xs => foldList (x => y => "${x}${y}") "" xs;
-  bind (B.storeWith strings values) (r =>
+  bind (B.persist strings values) (r =>
     bind (store (B.map join (load r))) (s =>
       pure { default = refStore s, data = refStore r }))
 }
@@ -376,7 +380,8 @@ naktam build forward.nk --inputs "$manifest" --output object-A
 ## Software catalog
 
 [pkgs/main.nk](pkgs/main.nk) exports 15 packages and aliases `default` to
-`hello`. `S.initial` publishes the checked tool manifest. `S.buildTool`
+`hello`. [Catalog.construct](pkgs/Catalog.nk) keeps typed [product records](pkgs/Product.nk)
+until the entry point projects their `drv` fields. `S.initial` publishes the checked tool manifest. `S.buildTool`
 extends the typed search path first with bzip2, then patchelf. Both use
 the same `produce` function as `S.program` and `S.library`. The graph has
 31 derivations: the tool environment, 15 source fetches and 15 workspaces.

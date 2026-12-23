@@ -1,0 +1,65 @@
+!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Linux = "Linux.nk" }
+
+-- The executable's installed basename can differ from the source key (gnused/sed).
+Executable : Text -> Type
+Executable ::= name => { Command : P.Path P.Store P.Executable -> Executable name; }
+Program : Text -> Type
+Program = name => { drv : Drv, executable : Ref (Executable name) }
+program : (name : Text) -> Text -> Drv -> Program name
+program = name => binary => d => {
+  drv = d, executable = B.select (s => Command (P.bin (P.artifact s) binary)) d "out",
+}
+
+-- Separate views, even when all three select the very same Store.
+Headers : Text -> List Text -> Type
+Headers ::= name => files => { Include : P.Path P.Store P.Directory -> Headers name files; }
+Shared : Text -> Text -> Text -> Type
+Shared ::= name => stem => abi => { Dynamic : C.Library Linux.host -> Shared name stem abi; }
+Static : Text -> Text -> Text -> Type
+Static ::= name => stem => abi => { Archive : C.Library Linux.host -> Static name stem abi; }
+
+-- Share the layout between loaded views and pure recipe construction.
+includeRoot : Store -> P.Path P.Store P.Directory
+includeRoot = root => P.dir (P.artifact root) "include"
+sharedAt : Text -> Store -> C.Library Linux.host
+sharedAt = stem => root => C.storeShared Linux.host (P.dir (P.artifact root) "lib") (Lib.linkName stem)
+staticAt : Text -> Store -> C.Library Linux.host
+staticAt = stem => root => C.library Linux.host (P.file (P.dir (P.artifact root) "lib") (Lib.archiveName stem))
+
+headersView : (name : Text) -> (files : List Text) -> Store -> Headers name files
+headersView = name => files => root => Include (includeRoot root)
+sharedView : (name : Text) -> (stem : Text) -> (abi : Text) -> Store -> Shared name stem abi
+sharedView = name => stem => abi => root => Dynamic (sharedAt stem root)
+staticView : (name : Text) -> (stem : Text) -> (abi : Text) -> Store -> Static name stem abi
+staticView = name => stem => abi => root => Archive (staticAt stem root)
+
+includeDirectory : @{name : Text} -> @{files : List Text} -> Ref (Headers name files) -> P.Path P.Store P.Directory
+includeDirectory = r => includeRoot (refStore r)
+header : @{name : Text} -> @{files : List Text} -> Ref (Headers name files)
+       -> (file : Text) -> ?{Member file files} -> P.Path P.Store P.File
+header = r => file => P.file (includeDirectory r) file
+sharedLibrary : @{name : Text} -> @{stem : Text} -> @{abi : Text} -> Ref (Shared name stem abi) -> C.Library Linux.host
+sharedLibrary = r => sharedAt stem (refStore r)
+staticLibrary : @{name : Text} -> @{stem : Text} -> @{abi : Text} -> Ref (Static name stem abi) -> C.Library Linux.host
+staticLibrary = r => staticAt stem (refStore r)
+
+Library : Text -> Text -> Text -> List Text -> Lib.Linkage -> Type
+Library = name => stem => abi => files => \{
+  Lib.Static => { drv : Drv, headers : Ref (Headers name files), static : Ref (Static name stem abi) };
+  Lib.Shared => { drv : Drv, headers : Ref (Headers name files), shared : Ref (Shared name stem abi) };
+  Lib.Both => { drv : Drv, headers : Ref (Headers name files), shared : Ref (Shared name stem abi), static : Ref (Static name stem abi) };
+}
+
+library : (name : Text) -> (stem : Text) -> (abi : Text) -> (files : List Text)
+        -> (kind : Lib.Linkage) -> Drv -> Library name stem abi files kind
+library = name => stem => abi => files => \{
+  Lib.Static => d => { drv = d, headers = B.select (headersView name files) d "out",
+    static = B.select (staticView name stem abi) d "out" };
+  Lib.Shared => d => { drv = d, headers = B.select (headersView name files) d "out",
+    shared = B.select (sharedView name stem abi) d "out" };
+  Lib.Both => d => { drv = d, headers = B.select (headersView name files) d "out",
+    shared = B.select (sharedView name stem abi) d "out", static = B.select (staticView name stem abi) d "out" };
+}
+
+{ Program, program, Headers, Shared, Static, headersView, sharedView, staticView,
+  header, includeDirectory, sharedLibrary, staticLibrary, Library, library }

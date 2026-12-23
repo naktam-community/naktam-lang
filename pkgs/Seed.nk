@@ -50,6 +50,6 @@ patchelf = engine => {
 }
 
 build = (providers : S.NativeTools) => bind (bind (S.initial providers) bzip2) (bz =>
-  bind (patchelf bz.stage) (elf => pure { bzip2 = bz.artifact, patchelf = elf.artifact, stage = elf.stage }))
+  bind (patchelf bz.stage) (elf => pure { bzip2 = bz.product, patchelf = elf.product, stage = elf.stage }))
 
 { build = build, bzip2 = bzip2, patchelf = patchelf }

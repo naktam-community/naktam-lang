@@ -1,4 +1,4 @@
-!{
+!{ Product = "Product.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
   A = "Std/Operation.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
@@ -62,14 +62,13 @@ checks = opts => ogg => names => {
 }
 
 headers = ["vorbis/codec.h", "vorbis/vorbisfile.h", "vorbis/vorbisenc.h"]
-plan : @{provided : List Text} -> @{kind : Lib.Linkage}
+plan : @{provided : List Text}
      -> ?{Requires ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"] provided}
-     -> ?{Lib.hasShared kind === True}
-     -> S.Installed "libogg" "ogg" provided kind -> S.LibraryPlan "libvorbis" "vorbis" headers Lib.Shared
+     -> { drv : Drv, headers : Ref (Product.Headers "libogg" provided), shared : Ref (Product.Shared "libogg" "ogg" "0") } -> S.LibraryPlan "libvorbis" "vorbis" "0" headers Lib.Shared
 plan = ogg => {
   src = S.nativeSource Src.libvorbis;
-  include = P.render (S.includeDirectory ogg);
-  dep = S.sharedLibrary ogg;
+  include = P.render (Product.includeDirectory ogg.headers);
+  dep = Product.sharedLibrary ogg.shared;
   opts = override C.defaults {
     standard = C.GNU23, flags = ["-I./lib", "-I./include", "-I${include}", "-O3", "-Wall", "-Wextra", "-ffast-math",
       "-fsigned-char", "-Wdeclaration-after-statement"],
@@ -85,11 +84,11 @@ plan = ogg => {
     products = Lib.Dependent cc Lib.defaults (Lib.Inputs (compile api.stem) []) [local names, dep],
   };
   {
-    src = src, api = S.interface core.stem headers, headerRoot = P.dir P.work "include",
-    abi = core.abi, binaryVersion = v => LT.version core,
+    src = src, api = S.interface core.stem core.abi headers, headerRoot = P.dir P.work "include",
+    binaryVersion = v => LT.version core,
     products = Lib.Dependent cc Lib.defaults objects [math, dep],
     extra = override S.noExtras {
-      generate = Config.checks cc features, propagates = [S.Link (S.artifact ogg)],
+      generate = Config.checks cc features, propagates = [S.link ogg.shared],
       companions = names => L.map (companion names) [file, encoder],
     },
     suites = [], files = resources (S.version src), exports = [], configure = configure, check = checks opts dep,

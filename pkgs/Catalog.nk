@@ -1,4 +1,4 @@
-!{
+!{ Product = "Product.nk",
   Linux = "Linux.nk", Seed = "Seed.nk",
   Xx = "XxhashRecipe.nk", Deflate = "DeflateRecipe.nk",
   Png = "PngRecipe.nk", Vorbis = "VorbisRecipe.nk", Ogg = "OggRecipe.nk", Zlib = "ZlibRecipe.nk",
@@ -8,7 +8,7 @@
 }
 
 -- Plans are ordinary values. Recipes needing another package take that
--- specific artifact rather than a store path or an untyped package set.
+-- specific product rather than a store path or an untyped package set.
 hello = Recipes.hello
 gnused = Recipes.gnused
 gnum4 = Recipes.gnum4
@@ -75,7 +75,7 @@ lzip = {
   override (S.native src exe (docs "lzip")) { checks = [check] }
 }
 
-ed = (lzip : S.Artifact S.Program "lzip") => (sed : S.Artifact S.Program "gnused") => {
+ed = (lzip : Product.Program "lzip") => (sed : Product.Program "gnused") => {
   src = S.nativeSource (Src.ed lzip);
   v = S.version src;
   opts = override C.defaults { standard = C.GNU23, flags = ["-Wall", "-W", "-O2"] };
@@ -87,7 +87,7 @@ ed = (lzip : S.Artifact S.Program "lzip") => (sed : S.Artifact S.Program "gnused
   exe = C.link cc (Path.executable Path.work "ed") (compile "buffer") rest [];
   files = L.append (docs "ed") [Native.Script (Path.file Path.work "red.in") (Path.bin Path.output "red"),
     Native.Symlink (Path.file man1 "ed.1.gz") (Path.file man1 "red.1.gz")];
-  check = Native.checkUsing (Path.dir (Path.store (S.output sed)) "bin")
+  check = Native.checkUsing (Path.dir (Path.artifact (refStore sed.executable)) "bin")
     ["cat", "cmp", "cp", "date", "grep", "mkdir", "mv", "rm", "sort", "touch", "wc"]
     suite [Path.render tests, v];
   override (S.native src exe files) { checks = [check] }
@@ -99,12 +99,12 @@ xxhash = Xx.plan
 libogg = Ogg.plan
 
 -- All branches share the completed seed environment. Dependencies retain
--- artifact, header and linkage indices until the final projection.
+-- source, header and linkage indices until the final projection.
 construct = (tools : S.NativeTools) => {
   seed <- Seed.build tools;
   runtime = seed.stage;
   toolsForEd = B.both (S.program runtime lzip) (S.program runtime gnused);
-  libraries = B.both (S.library runtime zlib) (S.library runtime libogg);
+  libraries = B.both (Zlib.build runtime) (S.library runtime libogg);
   deps <- B.both toolsForEd libraries;
   zip = deps.first.first;
   sed = deps.first.second;
@@ -112,7 +112,7 @@ construct = (tools : S.NativeTools) => {
   ogg = deps.second.second;
   editors = B.both (S.program runtime (ed zip sed)) (S.program runtime (gnum4 tools.bash));
   helloPkg = S.program runtime hello;
-  compression = B.both (S.library runtime (Deflate.plan z)) (S.library runtime (Png.plan z));
+  compression = B.both (S.library runtime (Deflate.plan z)) (Png.build runtime z);
   audio = S.library runtime (Vorbis.plan ogg);
   programs = B.both (S.program runtime tree) (S.program runtime which);
   hash = S.library runtime xxhash;
@@ -120,12 +120,11 @@ construct = (tools : S.NativeTools) => {
   libs <- B.both compression audio;
   rest <- B.both programs hash;
   pure {
-    bzip2 = S.output seed.bzip2, patchelf = S.output seed.patchelf,
-    hello = S.output apps.second, tree = S.output rest.first.first, which = S.output rest.first.second,
-    gnused = S.output sed, gnum4 = S.output apps.first.second, lzip = S.output zip, ed = S.output apps.first.first,
-    zlib = S.output (S.artifact z), libpng = S.output (S.artifact libs.first.second),
-    libogg = S.output (S.artifact ogg), libvorbis = S.output (S.artifact libs.second),
-    libdeflate = S.output (S.artifact libs.first.first), xxhash = S.output (S.artifact rest.second),
+    bzip2 = seed.bzip2, patchelf = seed.patchelf,
+    hello = apps.second, tree = rest.first.first, which = rest.first.second,
+    gnused = sed, gnum4 = apps.first.second, lzip = zip, ed = apps.first.first,
+    zlib = z, libpng = libs.first.second, libogg = ogg, libvorbis = libs.second,
+    libdeflate = libs.first.first, xxhash = rest.second,
   }
 }
 

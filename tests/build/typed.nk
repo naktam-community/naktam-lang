@@ -6,7 +6,7 @@ main = p => {
   strings = C.list C.text;
   split = x => ["loaded: ", x];
   join = xs => foldList (x => y => "${x}${y}") "" xs;
-  bind (B.storeWith strings (B.map split (readText p.source))) (r =>
+  bind (B.persist strings (B.map split (readText p.source))) (r =>
     bind (store (B.map join (load r))) (s =>
       pure { default = refStore s, index = refStore r }))
 }

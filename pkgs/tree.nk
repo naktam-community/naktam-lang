@@ -2,7 +2,7 @@
 
 -- Standalone entry: the two seed tools and just the tree recipe.
 main = inputs => {
-  tools = S.nativeTools inputs;
-  bind (Seed.build tools) (seed => bind (S.program seed.stage Catalog.tree)
-    (pkg => pure { default = S.output pkg }))
+  seed <- Seed.build (S.nativeTools inputs);
+  pkg <- S.program seed.stage Catalog.tree;
+  pure { default = pkg.drv }
 }

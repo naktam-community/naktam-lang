@@ -1,7 +1,7 @@
 !{ Seed = "Seed.nk", S = "Stdenv.nk", Zlib = "ZlibRecipe.nk" }
 
 main = inputs => {
-  tools = S.nativeTools inputs;
-  bind (Seed.build tools) (seed => bind (S.library seed.stage Zlib.plan)
-    (pkg => pure { default = S.output (S.artifact pkg) }))
+  seed <- Seed.build (S.nativeTools inputs);
+  pkg <- Zlib.build seed.stage;
+  pure { default = pkg.drv }
 }

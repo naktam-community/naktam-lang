@@ -126,6 +126,17 @@ impl<'p> Machine<'p> {
                 },
             )?
         };
+        // Keep the wire value, never the source value: codecs need not round-trip.
+        // Do not force a payload just to export it or bypass captured inputs.
+        if bytes
+            && let Computation::Pure(value) = c
+            && node
+                .native
+                .as_ref()
+                .is_some_and(|n| !n.generator && n.captures.is_empty())
+        {
+            self.pure_bytes.insert(start, value.clone());
+        }
         let drv = Ref::Node(start);
         self.nodes.push(node);
         Ok(Build(Rc::new(Computation::Pure(Object(

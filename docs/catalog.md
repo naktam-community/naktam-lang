@@ -4,34 +4,40 @@ Use `naktam build pkgs/main.nk --output tree` to request only tree and its
 dependencies. `python3 tests/unified.py` exercises all 15 packages and the
 manifest round trip without Nix expression evaluation.
 
-[Catalog.nk](../pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](../flake.lock) to `x86_64-linux`. The [Build entry](../pkgs/main.nk) composes indexed artifacts without discarding program, library, linkage or header evidence. The graph has **15 package builds, 15 fixed-output downloads and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
+[Catalog.nk](../pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](../flake.lock) to `x86_64-linux`. The [Build entry](../pkgs/main.nk) composes typed products without discarding program, library, linkage or header evidence. The graph has **15 package builds, 15 fixed-output downloads and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
 
 [pkgs/naktam.lock](../pkgs/naktam.lock) pins 11 bootstrap providers, including
 the compiler and linker wrappers. These have their own transitive dependencies;
 this is not a bootstrap from scratch. `python3 pkgs/bench.py --verify` audits
 the provider paths, builder images and direct package edges in Nix.
 
-[Sources.nk](../pkgs/Sources.nk) declares versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](../pkgs/Stdenv.nk) tracks a package's role and name from `Source role name` through `Plan role name` to `Artifact role name`. Native programs use `ProgramPlan name language` (`NativePlan name` for C) and native libraries use `LibraryPlan name stem headers linkage`. These plans are data: inspect them or use `override` before calling `S.program` or `S.library`. For example, with `Png` bound to [PngRecipe.nk](../pkgs/PngRecipe.nk):
+[Sources.nk](../pkgs/Sources.nk) pins versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](../pkgs/Stdenv.nk) keeps the role and name on each source. `ProgramPlan name language` and `LibraryPlan name stem abi headers linkage` are ordinary records: inspect or override them before calling `S.program` or `S.library`.
+
+[Product.nk](../pkgs/Product.nk) describes the result, not the recipe. A program exposes `drv` and a named `executable` reference. A library exposes `drv`, `headers` and exactly the `shared` and/or `static` references its linkage supports. The same ABI index determines the installed SONAME and the library’s type. [Catalog.construct](../pkgs/Catalog.nk) returns these records; [main.nk](../pkgs/main.nk) exports their derivations.
+
+For example, with `Z` bound to [ZlibRecipe.nk](../pkgs/ZlibRecipe.nk) and `Png` to [PngRecipe.nk](../pkgs/PngRecipe.nk):
 
 ```haskell
-libpng : @{headers : List Text} -> @{kind : Lib.Linkage}
-       -> ?{Requires ["zlib.h", "zconf.h"] headers} -> ?{Lib.hasShared kind === True}
-       -> S.Installed "zlib" "z" headers kind
-       -> S.LibraryPlan "libpng" "png16" ["png.h", "pngconf.h", "pnglibconf.h"] Lib.Shared
-libpng = zlib => Png.plan zlib
+build = stage => {
+  z <- Z.build stage;
+  png <- Png.build stage z;
+  pure (Exports [B.exportDrv "default" png.drv, B.exportDrv "producer" z.drv,
+    B.exportRef "runtime" z.shared, B.exportRef "headers" z.headers])
+}
 ```
 
-Passing `libogg` instead of `zlib` fails even though both are libraries. The linker stem must be `z`, the declared headers must include both files in any order, and the provider must supply a shared library. The checker also rejects using a raw `Drv` as a library, replacing a plan's source with another package's source, or applying `TestVersion` to a library. These checks concern the declared identities and roles; they don't prove that a tarball implements an ABI or that a command exists.
+The native zlib exposes three typed views of one `out` selection. Libpng uses `headers` and `shared`; libdeflate uses `headers` and `static` for tests. Neither consumer chooses Nix output names. A foreign provider with separate outputs can declare the mapping explicitly:
 
-The same libpng recipe takes the native checked interface, a split external
-provider ([png-split.nk](../pkgs/png-split.nk)) or two artifact roots
-([png-stores.nk](../pkgs/png-stores.nk)). The latter two adapters **assert**
-that `dev/include` supplies `zlib.h` and `zconf.h` and `out/lib` supplies a
-compatible shared `libz`; store identity cannot prove this. With provisioned
-bootstrap and external zlib pins, `python3 tests/libraries.py` checks actual
-files, inspects dependency edges and builds libpng in all three configurations,
-including a native manifest round trip. Successful compilation and executed
-recipe tests are evidence for these combinations, not a universal ABI proof.
+```haskell
+adapt = d => {
+  api = S.interface "z" "1" ["zlib.h", "zconf.h"];
+  Z.foreign api ["dev", "out", "static"] { headers = "dev", shared = "out", static = "static" } d
+}
+```
+
+The checker requires the declared stem, ABI and headers and checks each mapping against the declared output list. Graph construction also checks selected names against locally defined producers. For external derivations the manifest is a provider assertion: the checker cannot inspect the actual outputs, files or ABI. A bare `Drv` is not a library.
+
+[The split adapter](../pkgs/png-split.nk) uses `Z.split` for a provider without an archive. [The direct adapter](../pkgs/png-stores.nk) uses `Z.fromStores` for independent roots with no common producer. Both pass just the two required fields to `Png.recipe`. With provisioned bootstrap and external zlib pins, `python3 tests/libraries.py` checks actual files, inspects dependency edges and builds libpng in all three configurations, including a native manifest round trip.
 
 [Phases.nk](../pkgs/Phases.nk) remains available for generic configure/make, make-only and CMake experiments outside the catalog. Its `S.build` adapter takes a separate record with `bash` and `stdenv` paths, not the native runtime.
 
@@ -106,7 +112,7 @@ The native `lzip` → `ed` chain uses neither configure nor Make. `ed` supplies 
 
 [Std.Library](../Std/Library.nk) models the product as `Plan target linkage`. An `Archive` can use ordinary or position-independent objects. `Dynamic`, `Dependent` and `Dual` require a nonempty `Objects target C.PIC` built with `C.compilePIC`. The archiver, compiler and objects must agree on the target. `Dual` compiles once and uses the same objects for both products.
 
-[ZlibRecipe.nk](../pkgs/ZlibRecipe.nk) specifies 15 translation units, a linker version script, the Linux/glibc configuration and template substitutions. One layout derives `libz.a`, `libz.so`, the SONAME `libz.so.1` and the release filename `libz.so.1.4`. The declared headers also drive installation. `S.header pkg "zlib.h"` needs membership evidence; `S.staticLibrary pkg` and `S.sharedLibrary pkg` select the corresponding files for a native C link.
+[ZlibRecipe.nk](../pkgs/ZlibRecipe.nk) specifies 15 translation units, a linker version script, the Linux/glibc configuration and template substitutions. One layout derives `libz.a`, `libz.so`, the SONAME `libz.so.1` and the release filename `libz.so.1.4`. The declared headers also drive installation. `Product.header pkg.headers "zlib.h"` needs membership evidence; `Product.staticLibrary pkg.static` and `Product.sharedLibrary pkg.shared` select the corresponding files for a native C link.
 
 The build compiles and runs upstream's `example` and `minigzip` against the installed library in three configurations: static, shared and static with 64-bit file offsets. Each also checks a compression round trip. As with `tree`, the [standalone zlib entry](../pkgs/zlib.nk) needs no CMake pin. `bench.py --verify` checks that both standalone derivations match the catalog.
 
@@ -115,7 +121,7 @@ target/release/naktam build pkgs/zlib.nk
 ls -l result/lib
 ```
 
-[OggRecipe.nk](../pkgs/OggRecipe.nk) builds just the shared library and runs both upstream self-tests. It separates the source version (`1.3.6`) from the library filename (`libogg.so.0.8.6`) and SONAME (`libogg.so.0`). `S.staticLibrary ogg` is a type error because the installed linkage is `Lib.Shared`. `libvorbis` asks for evidence that the provider includes a shared library and all three Ogg headers. It accepts a dual provider too.
+[OggRecipe.nk](../pkgs/OggRecipe.nk) builds just the shared library and runs both upstream self-tests. It separates the source version (`1.3.6`) from the library filename (`libogg.so.0.8.6`) and SONAME (`libogg.so.0`). `ogg.static` is a type error because the installed linkage is `Lib.Shared`. `libvorbis` asks for evidence that the provider includes a shared library and all three Ogg headers. For a dual provider, pass its `drv`, `headers` and `shared` fields.
 
 [Std.ELF](../Std/ELF.nk) pairs each product’s working and installed paths. `ELF.install` sets executable permissions for programs and shared libraries, but not archives. All three can be stripped; `ELF.shrink` requires a dynamic product and a kit with `patchelf`. `ELF.wrapperRpath` takes an output directory, not a file or an arbitrary string. These checks describe the plan, not the bytes of the files.
 
@@ -123,7 +129,7 @@ ls -l result/lib
 
 [Std.Config](../Std/Config.nk) turns a list of `Requirement target` records into a C probe and compiler definitions. A requirement pairs a header, function declaration or architecture-specific feature with a macro. For example, `Config.SSE2` is specific to Linux x86-64; using it with an AArch64 compiler fails verification. The build runs `-fsyntax-only` with the recipe’s actual compiler and include paths. It checks declarations, not linkability, and stops on missing features rather than guessing fallbacks. The evaluator never inspects the host headers or executes target binaries.
 
-`Lib.Dependent` adds target-matched link inputs after the PIC objects. `S.sharedLibrary` supplies the provider’s file and runtime directory. `S.noExtras` is the starting point for generated files, additional shared objects, versioned include directories, upstream scripts and propagated libraries. The installer writes `nix-support/propagated-build-inputs` directly from those typed dependencies.
+`Lib.Dependent` adds target-matched link inputs after the PIC objects. `Product.sharedLibrary` supplies the provider’s file and runtime directory. `S.noExtras` is the starting point for generated files, additional shared objects, versioned include directories, upstream scripts and propagated libraries. The installer writes `nix-support/propagated-build-inputs` directly from those typed dependencies.
 
 - [PngRecipe.nk](../pkgs/PngRecipe.nk) uses the release’s AWK generators and the C preprocessor to derive `pnglibconf.h` and the `PNG16_0` symbol map against the selected zlib. It installs the shared library, `pngfix`, `png-fix-itxt`, config script, headers and manuals, then runs all 36 release test scripts, including the exhaustive image suite.
 - [VorbisRecipe.nk](../pkgs/VorbisRecipe.nk) links `libvorbis` against Ogg, then builds the `vorbisfile` and `vorbisenc` companion libraries against the installed core. It runs the sharedbook self-test and the upstream encode/decode suite. The three libraries share one output; the typed primary linker stem is `vorbis`.
@@ -145,7 +151,7 @@ The full benchmark obtains CMake separately from the pinned nixpkgs revision **o
 
 [Runtime.nk](../pkgs/Runtime.nk) assembles these tools once without sourcing `stdenv/setup` or discovering commands on an inherited `PATH`. It checks that the compiler uses the selected linker and that both wrappers report the pinned libc before installing links. Native workspaces install the tools and run each recipe directly, without per-package materializer derivations. Upstream C/C++ sources such as `lzip` still need their own compilers.
 
-[Seed.nk](../pkgs/Seed.nk) extends the build path in two steps. `S.initial` supplies only the pinned tools. `S.buildTool` checks the archive decoder against the current stage and returns both a named program artifact and a new stage with that executable’s directory prepended to `PATH`. The upstream check directory remains unchanged.
+[Seed.nk](../pkgs/Seed.nk) extends the build path in two steps. `S.initial` supplies only the pinned tools. `S.buildTool` checks the archive decoder against the current stage and returns both a named program product and a new stage with that executable’s directory prepended to `PATH`. The upstream check directory remains unchanged.
 
 1. Build `bzip2` 1.0.8 from a gzip archive. Link the codec directly into the command and check all three release samples in both directions. This is the command and manual, not a separate libbz2 or recovery utility.
 2. Use that decoder for the `.tar.bz2` release of `patchelf` 0.15.2. Build it with C++17. Neither seed tool needs a private output RPATH, so both are stripped without calling `patchelf`.
@@ -153,7 +159,7 @@ The full benchmark obtains CMake separately from the pinned nixpkgs revision **o
 
 [Linux.nk](../pkgs/Linux.nk) uses the build manifest to select the compiler and archiver, and lowers `TC.Hardening` into the Nix wrapper settings. `Fortify3` enables both the base and level-3 flags. Wrapper target markers, purity settings, seed, timestamp, timezone, RPATH and the stage-specific `PATH` are explicit in each native derivation; there is no sidecar configuration. This narrows what can be found by name, not what the tools themselves can access through absolute paths.
 
-[Std.Archive](../Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest, and `Src.gnum4` requires `bzip2`. For `.tar.lz`, the catalog supplies an `Artifact Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have seven nodes (the initial tool environment and two nodes each for bzip2, patchelf and the requested package).
+[Std.Archive](../Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest, and `Src.gnum4` requires `bzip2`. For `.tar.lz`, the catalog supplies an `Product.Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have seven nodes (the initial tool environment and two nodes each for bzip2, patchelf and the requested package).
 
 The permissions apply to operations constructed through this library. They are **not** a security boundary: an external process can use all the access provided by its sandbox. The filesystem primitives reject `..` and existing symlink components, but checks can race. Nix still provides isolation. See [tests/machine/actions.nk](../tests/machine/actions.nk) and [tests/io.py](../tests/io.py) for data separation, failure and concurrency tests.
 

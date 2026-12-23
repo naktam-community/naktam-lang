@@ -27,14 +27,14 @@ sequence = M.sequence
 
 -- Raw files have explicit interfaces. Typed data additionally validates
 -- its version, schema, framing and payload on every load, including imports.
-storeBytes : Build (List Nat) -> Build (Ref (List Nat))
-storeBytes = m => bind (persistBytes m) (s => pure (DataRef s Just))
+rawBytes : Build (List Nat) -> Build (Ref (List Nat))
+rawBytes = m => bind (persistBytes m) (s => pure (DataRef s Just))
 
 reference : @{a : Type} -> C.Codec a -> Store -> Ref a
 reference = codec => source => DataRef source (C.decode codec)
 
-storeWith : @{a : Type} -> C.Codec a -> Build a -> Build (Ref a)
-storeWith = codec => m => bind (persistBytes (map (C.encode codec) m)) (s => pure (reference codec s))
+persist : @{a : Type} -> C.Codec a -> Build a -> Build (Ref a)
+persist = codec => m => bind (persistBytes (map (C.encode codec) m)) (s => pure (reference codec s))
 
 -- Build specs are ordinary records until passed to package.
 Recipe : Type
@@ -133,11 +133,11 @@ runCommand = pkgs => system => name => script => package (bash pkgs.bash system 
 
 {
   ArtifactSpec = ArtifactSpec, file = file, executable = executable, directory = directory,
-  provided = provided, select = select, publish = publish, exportRef = exportRef,
+  provided = provided, select = select, publish = publish, exportDrv = ExportDrv, exportRef = exportRef,
   Environment = S.Environment, environment = S.environment, Workspace = S.Workspace, Unit = S.Unit, done = S.done, withBindings = withBindings,
   construct = construct, constructOutputs = constructOutputs, workspace = workspace, workspaceBytes = workspaceBytes, forEach = forEach,
-  Build = Build, Ref = Ref, store = store, load = load, artifact = refStore,
-  storeWith = storeWith, reference = reference, readBytes = readBytes, storeBytes = storeBytes,
+  Build = Build, Ref = Ref, load = load, artifact = refStore,
+  persist = persist, reference = reference, readBytes = readBytes, persistBytes = rawBytes,
   pure = pure, bind = bind, readText = readText, fail = failBuild,
   map = map, apply = apply, then = then, both = both, traverse = traverse, sequence = sequence,
   Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,

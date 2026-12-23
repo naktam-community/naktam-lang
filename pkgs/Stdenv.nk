@@ -1,4 +1,4 @@
-!{ Perm = "Std/Permission.nk",
+!{ Product = "Product.nk", Perm = "Std/Permission.nk",
   TC = "Std/Toolchain.nk", ELF = "Std/ELF.nk", Boot = "Bootstrap.nk", Linux = "Linux.nk", Tar = "Std/Archive.nk",
   Export = "CMakeExport.nk", A = "Std/Operation.nk", Runtime = "Runtime.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
@@ -8,21 +8,15 @@
 
 Role ::= { Program : Role; Library : Role; }
 
--- Only build can produce an artifact. A dependency carries its role and
--- package identity until we lower the plan, not just an output path.
-Artifact : Role -> Text -> Type
-Artifact ::= role => name => { Built : Drv -> Artifact role name; }
-
-output : @{role : Role} -> @{name : Text} -> Artifact role name -> Drv
-output = \{ Built d => d; }
-
-LibraryInput ::= { Link : @{name : Text} -> Artifact Library name -> LibraryInput; External : Store -> LibraryInput; }
-
+-- Only a shared product can be propagated as a runtime library.
+LibraryInput ::= { RuntimeInput : Store -> LibraryInput; }
+link : @{name : Text} -> @{stem : Text} -> @{abi : Text} -> Ref (Product.Shared name stem abi) -> LibraryInput
+link = lib => RuntimeInput (refStore lib)
 libPath : LibraryInput -> Text
-libPath = \{ Link lib => (output lib).out; External root => root.path; }
+libPath = \{ RuntimeInput root => root.path; }
 
 Archive : Type
-Archive = Tar.Tar (Artifact Program "lzip")
+Archive = Tar.Tar (Product.Program "lzip")
 
 tarGz : Archive
 tarGz = Tar.Gzip
@@ -33,12 +27,12 @@ tarXz = Tar.Xz
 tarBz2 : Archive
 tarBz2 = Tar.Bzip2
 
-tarLz : Artifact Program "lzip" -> Archive
+tarLz : Product.Program "lzip" -> Archive
 tarLz = tool => Tar.Lzip tool
 
 unpack : Archive -> { tool : Text, command : Text }
 unpack = \{
-  Tar.Lzip tool => { tool = (output tool).out, command = "tar --lzip -xf \"$curSrc\"" };
+  Tar.Lzip tool => { tool = (refStore tool.executable).path, command = "tar --lzip -xf \"$curSrc\"" };
   _ => { tool = "", command = "" };
 }
 
@@ -115,8 +109,8 @@ inputsFor = (stdenv : Path.Path Path.Store Path.Directory) => (src : Release) =>
     version = src.version, unpackCmd = decoder.command, nativeBuildInputs = decoder.tool }
 }
 
-lzip : Artifact Program "lzip" -> Path.Path Path.Store Path.Executable
-lzip = tool => Path.bin (Path.store (output tool)) "lzip"
+lzip : Product.Program "lzip" -> Path.Path Path.Store Path.Executable
+lzip = tool => Path.bin (Path.artifact (refStore tool.executable)) "lzip"
 
 -- Discharge decoder requirements when selecting the source. Carry the
 -- extraction function with that source, but only fetch it at build time.
@@ -148,7 +142,7 @@ produce = stage => ldflags => \{ Prepared src extract => steps => {
 }; }
 
 Tool : List Text -> Text -> Type
-Tool = tools => name => { artifact : Artifact Program name, stage : Stage Native.host (listCons name tools) }
+Tool = tools => name => { product : Product.Program name, stage : Stage Native.host (listCons name tools) }
 
 -- Seed programs have no private libraries. Don't add an output RPATH and
 -- don't invoke patchelf to remove it: patchelf itself is built at this stage.
@@ -165,7 +159,7 @@ buildTool = engine => source => exe => checks => files => {
   steps = L.concat [Task.map A.run (C.schedule exe), Task.serial checks, Task.serial install];
   bind (produce engine "" prepared steps) (drvInput => {
     bin = Path.render (Path.dir (Path.store drvInput) "bin");
-    pure { artifact = Built drvInput, stage = Active (baseRuntime engine) "${bin}:${search engine}" }
+    pure { product = Product.program name name drvInput, stage = Active (baseRuntime engine) "${bin}:${search engine}" }
   })
 }
 
@@ -189,16 +183,16 @@ programSteps = engine => spec => L.append (Task.serial spec.prepare)
   (Native.schedule (baseRuntime engine) spec.binaryName spec.executable spec.checks spec.files)
 
 program : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Language}
-        -> ProgramPlan name lang -> Build (Artifact Program name)
-program = stage => spec => B.map Built (produce stage Linux.rpath spec.src (programSteps stage spec))
+        -> ProgramPlan name lang -> Build (Product.Program name)
+program = stage => spec => B.map (Product.program name spec.binaryName) (produce stage Linux.rpath spec.src (programSteps stage spec))
 
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
-Interface : Text -> List Text -> Type
-Interface ::= stem => headers => { Exports : Interface stem headers; }
+Interface : Text -> Text -> List Text -> Type
+Interface ::= stem => abi => headers => { Exports : Interface stem abi headers; }
 
-interface : (stem : Text) -> (headers : List Text) -> Interface stem headers
-interface = stem => headers => Exports
+interface : (stem : Text) -> (abi : Text) -> (headers : List Text) -> Interface stem abi headers
+interface = stem => abi => headers => Exports
 
 Extras : Type
 Extras = {
@@ -208,9 +202,9 @@ Extras = {
 noExtras : Extras
 noExtras = { generate = [], propagates = [], includeSubdir = Nothing, companions = names => [], tests = [] }
 
-LibraryPlan : Text -> Text -> List Text -> Lib.Linkage -> Type
-LibraryPlan = name => stem => headers => kind => {
-  extra : Extras, src : NativeSource Library name, api : Interface stem headers, abi : Text,
+LibraryPlan : Text -> Text -> Text -> List Text -> Lib.Linkage -> Type
+LibraryPlan = name => stem => abi => headers => kind => {
+  extra : Extras, src : NativeSource Library name, api : Interface stem abi headers,
   binaryVersion : Text -> Text, headerRoot : Path.Path Path.Work Path.Directory,
   suites : List (Native.Suite kind),
   products : Lib.Plan Native.host kind, files : List Native.Resource,
@@ -219,37 +213,11 @@ LibraryPlan = name => stem => headers => kind => {
   check : Lib.Layout -> List A.Operation,
 }
 
-Installed : Text -> Text -> List Text -> Lib.Linkage -> Type
-Installed ::= name => stem => headers => kind => { Provided : Artifact Library name -> Installed name stem headers kind; }
-
-artifact : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-         -> Installed name stem headers kind -> Artifact Library name
-artifact = \{ Provided pkg => pkg; }
-
-includeDirectory : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-                 -> Installed name stem headers kind -> Path.Path Path.Store Path.Directory
-includeDirectory = pkg => Path.dir (Path.store (output (artifact pkg))) "include"
-
-header : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-       -> Installed name stem headers kind -> (file : Text) -> ?{Member file headers} -> Path.Path Path.Store Path.File
-header = pkg => file => Path.file (includeDirectory pkg) file
-
-staticLibrary : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-              -> Installed name stem headers kind -> ?{Lib.hasArchive kind === True} -> C.Library Native.host
-staticLibrary = pkg => {
-  lib = Path.dir (Path.store (output (artifact pkg))) "lib";
-  C.library Native.host (Path.file lib (Lib.archiveName stem))
-}
-
-sharedLibrary : @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-              -> Installed name stem headers kind -> ?{Lib.hasShared kind === True} -> C.Library Native.host
-sharedLibrary = pkg => C.storeShared Native.host (Path.dir (Path.store (output (artifact pkg))) "lib") (Lib.linkName stem)
-
-librarySteps : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-             -> LibraryPlan name stem headers kind -> Task.Plan A.Operation
+librarySteps : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{abi : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
+             -> LibraryPlan name stem abi headers kind -> Task.Plan A.Operation
 librarySteps = engine => spec => {
   v = version spec.src;
-  names = Lib.layout stem spec.abi (spec.binaryVersion v);
+  names = Lib.layout stem abi (spec.binaryVersion v);
   include = Path.dir Path.output "include";
   extra = spec.extra;
   installHeader = file => {
@@ -278,11 +246,11 @@ librarySteps = engine => spec => {
   steps
 }
 
-library : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
-        -> LibraryPlan name stem headers kind -> Build (Installed name stem headers kind)
-library = stage => spec => B.map (d => Provided (Built d)) (produce stage Linux.rpath spec.src (librarySteps stage spec))
+library : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{abi : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
+        -> LibraryPlan name stem abi headers kind -> Build (Product.Library name stem abi headers kind)
+library = stage => spec => B.map (Product.library name stem abi headers kind) (produce stage Linux.rpath spec.src (librarySteps stage spec))
 
-build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> @{role : Role} -> @{name : Text} -> Plan role name -> Artifact role name
+build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> @{role : Role} -> @{name : Text} -> Plan role name -> { drv : Drv, root : Ref (Path.Path Path.Store Path.Directory) }
 build = tools => spec => {
   inputs = inputsFor tools.stdenv (release spec.src);
   parallel = P.bit spec.parallel;
@@ -300,21 +268,21 @@ build = tools => spec => {
     NIX_CFLAGS_COMPILE = P.words spec.cflags,
   };
   recipe = B.process (T.system Native.host) "${name}-${env.version}" phases.command;
-  Built (package (B.withEnv env recipe))
+  d = package (B.withEnv env recipe);
+  { drv = d, root = B.select B.directory d "out" }
 }
 
 {
   program = program, library = library,
-  Program = Program, Library = Library, Artifact = Artifact, Link = Link, External = External, output = output,
+  Program = Program, Library = Library, link = link,
   TarGz = tarGz, TarXz = tarXz, TarBz2 = tarBz2, TarLz = tarLz,
   Source = Source, release = release, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
-  Interface = Interface, interface = interface, header = header,
-  Extras = Extras, noExtras = noExtras, LibraryPlan = LibraryPlan, Installed = Installed, artifact = artifact,
-  staticLibrary = staticLibrary, sharedLibrary = sharedLibrary,
+  Interface = Interface, interface = interface,
+  Extras = Extras, noExtras = noExtras, LibraryPlan = LibraryPlan,
   NativeSource = NativeSource, nativeSource = nativeSource, version = version,
   NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native,
   Stage = Stage, Tool = Tool, initial = initial, buildTool = buildTool,
-  NativeTools = NativeTools, includeDirectory = includeDirectory, nativeTools = nativeTools,
+  NativeTools = NativeTools, nativeTools = nativeTools,
   Plan = Plan, plan = plan, build = build,
 }

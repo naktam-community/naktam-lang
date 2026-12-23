@@ -243,6 +243,7 @@ struct Machine<'p> {
     scope_count: usize,
     active_scope: Option<usize>,
     specializing: bool,
+    pure_bytes: BTreeMap<usize, Value<'p>>,
     globals: Env<'p>,
     layouts: BTreeMap<String, Vec<bool>>,
     nodes: Vec<Derivation>,

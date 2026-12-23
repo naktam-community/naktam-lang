@@ -1,8 +1,11 @@
-!{ Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk" }
+!{ Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk" }
 
 -- The extra derivation is an external zlib with separate dev/out outputs.
 main = inputs => {
   tools = S.nativeTools inputs;
-  bind (Seed.build tools) (seed => bind (S.library seed.stage (Png.recipe (Png.split inputs.zlib)))
-    (pkg => pure { default = S.output (S.artifact pkg) }))
+  api = S.interface "z" "1" ["zlib.h", "zconf.h"];
+  seed <- Seed.build tools;
+  z = Z.split api ["dev", "out"] { headers = "dev", shared = "out" } inputs.zlib;
+  pkg <- S.library seed.stage (Png.recipe { headers = z.headers, shared = z.shared });
+  pure { default = pkg.drv }
 }

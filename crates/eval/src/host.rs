@@ -19,6 +19,17 @@ impl<'p> Machine<'p> {
             (HostOp::PersistText, [Build(m)]) => self.persist(m, false),
             (HostOp::PersistBytes, [Build(m)]) => self.persist(m, true),
             (HostOp::ReadBytes, [Object(r)]) => {
+                if let Export::Selected {
+                    drv: Ref::Node(id),
+                    name,
+                } = r
+                    && name == "out"
+                    && let Some(value) = self.pure_bytes.get(id).cloned()
+                    && let Ok(Seq(xs)) = self.force(&value)
+                    && xs.iter().all(|x| matches!(x, Nat(n) if n.bits() <= 8))
+                {
+                    return Ok(Build(Rc::new(Computation::Pure(Seq(xs)))));
+                }
                 Ok(Build(Rc::new(Computation::ReadBytes(r.clone()))))
             }
             (HostOp::Utf8Bytes, [s]) => Ok(Seq(Rc::new(
