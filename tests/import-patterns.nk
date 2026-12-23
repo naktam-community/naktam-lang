@@ -1,0 +1,9 @@
+!{
+  { map = listMap, sum } = "Std/List.nk",
+  { map = maybeMap, fromMaybe = _, ... } = "Std/Maybe.nk",
+}
+
+xs = listMap (n => n + 1) [1, 2, 3]
+first = maybeMap (n => n * 2) (listToMaybe xs)
+total = sum xs
+main = { xs, first, total, singleton = { total } }

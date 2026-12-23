@@ -1,5 +1,5 @@
 !{
-  _ = "Std/Machine.nk", _ = "Std/Memory.nk", B = "Std/Buffer.nk",
+  {...} = "Std/Machine.nk", {...} = "Std/Memory.nk", B = "Std/Buffer.nk",
   L = "Std/List.nk",
 }
 

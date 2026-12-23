@@ -1,4 +1,4 @@
-!{ _ = "Std/Machine.nk", _ = "Std/Memory.nk" }
+!{ {...} = "Std/Machine.nk", {...} = "Std/Memory.nk" }
 
 -- A buffer is a pair (address, length); file data may include NUL bytes.
 -- Only paths, argv and literal replacement patterns are NUL-terminated.

@@ -1,5 +1,5 @@
 !{
-  _ = "Std/Machine.nk", _ = "Std/Memory.nk", F = "Std/LinuxFile.nk",
+  {...} = "Std/Machine.nk", {...} = "Std/Memory.nk", F = "Std/LinuxFile.nk",
 }
 
 -- Filename matching is byte-oriented, not locale-dependent. Remember the

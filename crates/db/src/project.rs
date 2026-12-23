@@ -317,27 +317,61 @@ impl Linker<'_> {
                 .entry(namespace.unwrap_or_default().into())
                 .or_default()
                 .extend(exports.values().cloned());
-            if imp.alias == "_" {
-                for (name, target) in exports {
-                    if names.insert(name.clone(), target.clone()).is_some() {
+            // Dictionary visibility follows direct imports, not the local
+            // spelling (or omission) of a name in the import pattern.
+            let binding = &imp.binding;
+            let site = |s: &Span| s.start + base..s.end + base;
+            if binding.is_record() {
+                let mut bind = |name: &str, target: &String, span: &Span| {
+                    if names.insert(name.into(), target.clone()).is_some() {
                         return Err(Diagnostic::new(
-                            span,
+                            site(span),
                             format!("conflicting unqualified import `{name}`"),
                         ));
                     }
+                    if namespace.is_none() {
+                        self.unqualified.insert(name.into());
+                    }
+                    Ok(())
+                };
+                let mut selected = BTreeSet::new();
+                for field in &binding.fields {
+                    let target = exports.get(&field.label).ok_or_else(|| {
+                        Diagnostic::new(
+                            site(&field.span),
+                            format!("{} does not export `{}`", imp.name, field.label),
+                        )
+                    })?;
+                    selected.insert(&field.label);
+                    self.export_refs.push((site(&field.span), target.clone()));
+                    let local = &field.pattern;
+                    if local.name != "_" {
+                        bind(&local.name, target, &local.span)?;
+                        if local.span != field.span {
+                            self.export_refs.push((site(&local.span), target.clone()));
+                        }
+                    }
                 }
-                if namespace.is_none() {
-                    self.unqualified.extend(exports.keys().cloned());
+                if let Some(rest) = &binding.rest {
+                    for (name, target) in exports {
+                        if !selected.contains(name) {
+                            bind(name, target, rest)?;
+                        }
+                    }
                 }
-            } else {
-                if imports.insert(imp.alias.clone(), exports.clone()).is_some() {
-                    let mut alias = imp.alias_span.clone();
-                    shift(&mut alias, base);
-                    return Err(Diagnostic::new(alias, "duplicate import alias"));
+            } else if binding.name != "_" {
+                if imports
+                    .insert(binding.name.clone(), exports.clone())
+                    .is_some()
+                {
+                    return Err(Diagnostic::new(
+                        site(&binding.span),
+                        "duplicate import alias",
+                    ));
                 }
                 if namespace.is_none() {
                     self.aliases
-                        .insert(imp.alias.clone(), exports.keys().cloned().collect());
+                        .insert(binding.name.clone(), exports.keys().cloned().collect());
                 }
             }
         }
@@ -470,6 +504,44 @@ answer = { f : @{id : Type} -> id -> id = (x : id) => x; f 42 }
             assert!(err.message.contains(msg), "{err}");
             assert_eq!(&text[err.span.clone().unwrap()], token);
         }
+    }
+
+    #[test]
+    fn import_bindings_track_exports_and_original_definitions() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        let lib = ws.put(
+            &mut db,
+            "Lib.nk".into(),
+            "a = 1\nb = 2\nc = 3\n{ a, b, c }".into(),
+            vec![],
+        );
+        let text = r#"!{ { a = x, b = _, ... } = "Lib.nk" }
+main = { x, c }"#;
+        let root = ws.put(&mut db, "Root.nk".into(), text.into(), vec![]);
+        let bundle = link(&db, ws, root);
+        assert_eq!(bundle.unqualified, BTreeSet::from(["x".into(), "c".into()]));
+        assert!(bundle.exports.is_empty());
+        let report = check_project(&db, ws, root);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        for pos in [
+            text.find('a').unwrap(),
+            text.find('x').unwrap(),
+            text.rfind('x').unwrap(),
+        ] {
+            let def = report
+                .info
+                .iter()
+                .find(|i| i.span.start == pos && i.definition.is_some())
+                .unwrap();
+            let (unit, span) = bundle.locate(def.definition.as_ref().unwrap());
+            assert_eq!(unit.path, "Lib.nk");
+            assert_eq!(&unit.text[span], "a");
+        }
+        lib.edit(&mut db, "a = 1\nc = 3\n{ a, c }".into());
+        let err = link(&db, ws, root).program.as_ref().unwrap_err();
+        assert_eq!(&text[err.span.clone().unwrap()], "b");
+        assert!(err.message.contains("does not export `b`"));
     }
 
     #[test]

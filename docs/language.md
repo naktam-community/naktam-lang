@@ -854,6 +854,23 @@ Coverage excludes only constructors with provably incompatible indices. The chec
 
 Ordinary record types and literals use [checked indexed products](../crates/verify/src/product.nk).
 You don't need an import to construct a record or to select or bind its fields.
+
+In a literal or final export record, `{a}` means `{a = a}`: the field
+gets its value from the variable of the same name. Mix shorthand with
+explicit fields when you need to rename a value or compute one:
+
+```haskell
+name = "demo"
+count = 42
+main = { name, count, next = count + 1 }
+-- { count = 42, name = "demo", next = 43 }
+```
+
+Each value refers to the surrounding scope, not the other fields. **Migration:**
+if you used `{a}` to group a single name, write `(a)` instead. Semicolons
+still mark blocks: `{ a = 1; a }` returns `1`, while `{ a = 1; {a} }`
+returns `{ a = 1 }`.
+
 The checker sorts labels, so these two records have the same type and value:
 
 ```haskell
@@ -1147,12 +1164,44 @@ Its sibling `Main.nk` can use all three fields, but cannot access `offset` or `a
 main = T.total (T.map (n => n + 1) [1, 2]) + T.answer
 ```
 
+You can also [select exports](../tests/import-patterns.nk) with a flat
+record pattern instead of binding a namespace:
+
+```haskell
+!{
+  { map = listMap, sum } = "Std/List.nk",
+  { map = maybeMap, fromMaybe = _, ... } = "Std/Maybe.nk",
+}
+
+xs = listMap (n => n + 1) [1, 2, 3]
+first = maybeMap (n => n * 2) (listToMaybe xs)
+total = sum xs
+main = { xs, first, total }
+```
+
+The first import binds only `listMap` and `sum`. The second binds `maybeMap`,
+excludes `fromMaybe`, and opens the remaining public names, including
+`listToMaybe`. The old name `map` is not bound by either import. To re-export
+selected names, write a final record such as `{ listMap, sum }`.
+
+| Import | Names introduced |
+|---|---|
+| `!{ L = "Std/List.nk" }` | A namespace, e.g. `L.map` |
+| `!{ { map, sum } = "Std/List.nk" }` | Only `map` and `sum` |
+| `!{ {...} = "Std/List.nk" }` | All public names, without a prefix |
+| `!{ _ = "Std/List.nk" }` | None |
+
+Every direct import still makes its exported dictionary implementations
+available to search, regardless of name selection. Use `_` for an
+instance-only import. **Migration:** replace an old `_ = "Lib.nk"` open
+import with `{...} = "Lib.nk"` to keep its unqualified names.
+
 - Paths are literal sibling filenames such as `"Totals.nk"` or bundled paths such as `"Std/List.nk"`. The stem must be an identifier. Imports are transitive and must be acyclic. The prelude is implicit.
-- `!{ _ = "Totals.nk" }` brings the public names into scope without a prefix. Multiple `_` imports must have disjoint names and cannot conflict with local top-level declarations.
+- Each selected name must be exported, even when it is discarded with `= _`. Unqualified imports cannot conflict with each other or with local top-level declarations. Import patterns select names, not runtime values: they do not test constructors or unpack nested values.
 - Start the final record at column one on its own line. Indent a record argument when continuing an application on a new line. Export fields do not bind names for one another. A file without an export record is private by default.
 - Direct references preserve declaration identity, including types, constructors, generated eliminators and proofs. List each public name explicitly, as in [Std/Vec.nk](../Std/Vec.nk). Inline expressions are checked like ordinary definitions. The executable entry point is still a top-level `main`.
 
-**Migrating older programs:** delete module headers, explicit prelude imports and `rec` prefixes. Replace `import Build as Recipe` with `!{ Recipe = "Build.nk" }`. Move `export` annotations to a final record, for example `{ greeting = greeting }`. The old declaration syntax is no longer accepted.
+**Migrating older programs:** delete module headers, explicit prelude imports and `rec` prefixes. Replace `import Build as Recipe` with `!{ Recipe = "Build.nk" }`. Move `export` annotations to a final record, for example `{ greeting }`. The old declaration syntax is no longer accepted.
 
 [examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 

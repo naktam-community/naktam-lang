@@ -504,6 +504,22 @@ const TOKEN_TYPES: [&str; 9] = [
     "string",
     "operator",
 ];
+// Closing a selector such as `{ map, ... }` does not end the import map.
+fn import_path_position(tokens: &[(usize, &str)]) -> bool {
+    if !matches!(tokens, [(_, "!{"), .., (_, "=")]) {
+        return false;
+    }
+    let mut depth = 0;
+    for (_, token) in tokens {
+        match *token {
+            "!{" | "{" => depth += 1,
+            "}" if depth <= 1 => return false,
+            "}" => depth -= 1,
+            _ => {}
+        }
+    }
+    depth == 1
+}
 fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) -> Value {
     let tokens = naktam_syntax::tokens(text);
     fn highlight(p: &Pattern, kinds: &mut BTreeMap<usize, usize>) {
@@ -520,6 +536,15 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
         }
     }
     let mut patterns = BTreeMap::new();
+    // A renamed selector's left side is an export label. The right side
+    // and shorthand references keep the imported declaration's kind.
+    for import in imports {
+        for field in &import.binding.fields {
+            if field.span != field.pattern.span {
+                patterns.insert(field.span.start, 5);
+            }
+        }
+    }
     for (_, pat) in braced_lambdas(text, &tokens).values() {
         highlight(pat, &mut patterns);
     }
@@ -532,9 +557,11 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             .map(|i| i.ty.as_str())
             .unwrap_or("");
         let kind = match t {
-            _ if imports
-                .iter()
-                .any(|i| i.alias_span.start == start || (after == "." && i.alias == t)) =>
+            _ if imports.iter().any(|i| {
+                !i.binding.is_record()
+                    && i.binding.name != "_"
+                    && (i.binding.span.start == start || (after == "." && i.binding.name == t))
+            }) =>
             {
                 0
             }
@@ -762,8 +789,7 @@ impl Server {
                     text[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
                 if let Some(before) = prefix.strip_suffix("\"Std/")
                     && let tokens = naktam_syntax::tokens(before)
-                    && matches!(tokens.as_slice(), [(_, "!{"), .., (_, "=")])
-                    && !tokens.iter().any(|(_, t)| *t == "}")
+                    && import_path_position(&tokens)
                 {
                     return json!(
                         naktam_db::STANDARD_LIBRARY
@@ -951,6 +977,29 @@ mod tests {
             .map(|token| token[3].as_u64().unwrap())
             .collect();
         assert_eq!(kinds, [8, 0, 8, 7, 4, 8, 6, 4, 8, 0, 8, 5, 4, 8, 4]);
+    }
+    #[test]
+    fn import_patterns_keep_module_completion_and_highlight_selected_names() {
+        let text = r#"!{ {map = transform, sum} = "Std/List.nk", _ = "Std/Maybe.nk" }
+main = sum (transform NatSucc [1])"#;
+        let file = naktam_syntax::parse(text).unwrap();
+        let program = naktam_db::compile(text.into(), vec![]).unwrap();
+        let report = naktam_verify::analyze(&program);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let tokens = semantic(text, &report, &file.imports);
+        let kinds = tokens["data"]
+            .as_array()
+            .unwrap()
+            .chunks_exact(5)
+            .map(|t| t[3].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(&kinds[..9], &[8, 5, 8, 2, 2, 8, 7, 4, 8]);
+        for prefix in ["!{ {...} = ", r#"!{ {map} = "List.nk", M = "#] {
+            assert!(import_path_position(&naktam_syntax::tokens(prefix)));
+        }
+        for prefix in ["!{ {map = ", r#"!{ {map} = "List.nk" } main = "#] {
+            assert!(!import_path_position(&naktam_syntax::tokens(prefix)));
+        }
     }
     #[test]
     fn inductive_names_and_parameters_are_highlighted_before_checking() {

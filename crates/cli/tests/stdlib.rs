@@ -29,17 +29,73 @@ fn standard_modules_work_together_without_a_workspace() {
 
 #[test]
 fn open_imports_preserve_local_scope_and_reject_collisions() {
-    let src = r#"!{ _ = "Std/List.nk", _ = "Std/Nat.nk" }
+    let src = r#"!{ {...} = "Std/List.nk", {...} = "Std/Nat.nk" }
 main = { xs = map succ [1, 2]; n = sum xs; sum = 3; n + sum }"#;
     assert_eq!(eval(src), "8");
     reject(
-        r#"!{ _ = "Std/List.nk", _ = "Std/Maybe.nk" }"#,
+        r#"!{ {...} = "Std/List.nk", {...} = "Std/Maybe.nk" }"#,
         "conflicting unqualified import `map`",
     );
     reject(
-        r#"!{ _ = "Std/List.nk" } sum = 0"#,
+        r#"!{ {...} = "Std/List.nk" } sum = 0"#,
         "conflicting unqualified import `sum`",
     );
+}
+
+#[test]
+fn selective_imports_and_puns_bind_only_the_requested_names() {
+    let src = include_str!("../../../tests/import-patterns.nk");
+    assert_eq!(
+        eval(src),
+        "{ first = Just 4, singleton = { total = 9 }, total = 9, xs = [2, 3, 4] }"
+    );
+    for name in ["map", "fromMaybe", "reverse"] {
+        reject(
+            &format!("{src}\nbad = {name}"),
+            &format!("Unknown identifier `{name}`"),
+        );
+    }
+    reject(
+        r#"!{ { missing = _, ... } = "Std/List.nk" }"#,
+        "does not export `missing`",
+    );
+    reject(
+        r#"!{ { sum = map, ... } = "Std/List.nk" }"#,
+        "conflicting unqualified import `map`",
+    );
+    reject(
+        r#"!{ { sum = f, map = f } = "Std/List.nk" }"#,
+        "conflicting unqualified import `f`",
+    );
+    reject(
+        r#"!{ _ = "Std/List.nk" }
+main = sum [1]"#,
+        "Unknown identifier `sum`",
+    );
+    assert_eq!(
+        eval(
+            r#"!{ _ = "Std/List.nk" }
+sum = 1
+main = {sum}"#
+        ),
+        "{ sum = 1 }"
+    );
+}
+
+#[test]
+fn record_puns_use_the_surrounding_scope_and_leave_blocks_alone() {
+    let src = r"a = 1
+b = 7
+proof : {a} === { a = 1 }
+proof = Refl
+read = @{{ a } : { a : Nat }} => a
+main = { a = 3; { a, renamed = b, grouped = (a), block = { b = a; b }, hidden = read @{{a}} } }";
+    assert_eq!(
+        eval(src),
+        "{ a = 3, block = 3, grouped = 3, hidden = 3, renamed = 7 }"
+    );
+    assert_eq!(eval("a = 2\nmain = {a;}"), "2");
+    reject("main = {missing}", "Unknown identifier `missing`");
 }
 
 #[test]
@@ -82,6 +138,28 @@ main = { n = A.id (first xs + get (A.Present A.answer)), flag = A.id True }"#);
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(result.stdout, b"{ flag = True, n = 45 }\n");
+    // A punned re-export is the original declaration, not a wrapper
+    // that specializes the function, constructor, type, or proof.
+    std::fs::write(
+        dir.path().join("Bridge.nk"),
+        r#"!{ { Vector, Empty, Add = Push, transform, proof, n } = "Api.nk" }
+{ Vector, Empty, Push, transform, proof, n }"#,
+    )
+    .unwrap();
+    let result = run(r#"!{ { Vector = Vec, Push = Cons, ... } = "Bridge.nk" }
+xs : Vec Nat 1
+xs = transform (x => x + 1) (Cons 2 Empty)
+first : Vec Nat 1 -> Nat
+first = \{ Cons x _ => x; }
+p : n === 20
+p = proof
+main = first xs + n"#);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"23\n");
     let result = run("!{ A = \"Api.nk\" }\nmain = A.private");
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("does not export `private`"));
@@ -136,7 +214,7 @@ main = { filtered = M.mapMaybe positive [0,2,0,2,1], only = M.catMaybes [Nothing
 
 #[test]
 fn maybe_and_either_laws_check_against_the_selected_implementations() {
-    check(r#"!{ _ = "Std/Maybe.nk", E = "Std/Either.nk", M = "Std/MaybeLaws.nk", EL = "Std/EitherLaws.nk",
+    check(r#"!{ {...} = "Std/Maybe.nk", E = "Std/Either.nk", M = "Std/MaybeLaws.nk", EL = "Std/EitherLaws.nk",
   P = "Std/FunctionalLaws.nk", A = "Std/Applicative.nk", F = "Std/Functor.nk", D = "Std/Foldable.nk",
   T = "Std/Traversable.nk", I = "Std/Identity.nk", Laws = "Std/Laws.nk" }
 m : P.MonadLaws Maybe
@@ -155,7 +233,7 @@ fused : @{a : Type} -> @{b : Type} -> @{c : Type} -> (f : a -> Maybe b) -> (g : 
      -> mapMaybe g (mapMaybe f xs) === mapMaybe (x => andThen g (f x)) xs
 fused = M.mapMaybeFusion"#).unwrap();
     reject(
-        r#"!{ _ = "Std/Maybe.nk", L = "Std/MaybeLaws.nk", F = "Std/Functor.nk", P = "Std/FunctionalLaws.nk" }
+        r#"!{ {...} = "Std/Maybe.nk", L = "Std/MaybeLaws.nk", F = "Std/Functor.nk", P = "Std/FunctionalLaws.nk" }
 drop : F.Functor Maybe
 drop = a => b => { map = f => x => Nothing }
 bad : P.FunctorLaws Maybe ?{drop}

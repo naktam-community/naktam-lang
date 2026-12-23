@@ -1,5 +1,5 @@
 !{
-  _ = "Std/Machine.nk", _ = "Std/Memory.nk", B = "Std/Buffer.nk", Proc = "Std/LinuxProcess.nk",
+  {...} = "Std/Machine.nk", {...} = "Std/Memory.nk", B = "Std/Buffer.nk", Proc = "Std/LinuxProcess.nk",
 }
 
 -- Linux x86-64 stat: st_mode at 24, st_size at 48. Reject links, device

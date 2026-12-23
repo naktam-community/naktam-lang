@@ -1,4 +1,4 @@
-!{ _ = "Std/Machine.nk", _ = "Std/Memory.nk" }
+!{ {...} = "Std/Machine.nk", {...} = "Std/Memory.nk" }
 
 -- Recursive calls use both argument registers and stack arguments. Check
 -- access to the original process stack even at the bottom of the recursion.

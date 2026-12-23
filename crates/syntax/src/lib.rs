@@ -13,8 +13,8 @@ pub struct File {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Import {
     pub name: String,
-    pub alias: String,
-    pub alias_span: Span,
+    /// A namespace, `_`, or a flat pattern over the public export names.
+    pub binding: Pattern,
     pub span: Span,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -350,12 +350,21 @@ impl<'a> Parser<'a> {
         ensure!(ident(self.peek()), "expected identifier");
         Ok(self.bump().into())
     }
+    fn pattern_name(&mut self) -> Result<Pattern> {
+        let span = self.token_span();
+        Ok(Pattern::variable(self.name()?, span))
+    }
     fn imports(&mut self) -> Result<Vec<Import>> {
         let mut imports = vec![];
         if self.eat("!{") {
             while !self.eat("}") {
-                let alias_span = self.token_span();
-                let alias = self.name()?;
+                // Export names are static references, not runtime values.
+                // Even an uppercase rename is a binding, never a constructor test.
+                let binding = if self.peek() == "{" {
+                    self.record_pattern(Self::pattern_name)?
+                } else {
+                    self.pattern_name()?
+                };
                 self.need("=")?;
                 // File discovery is static: only a sibling or a bundled Std
                 // source, never an expression, interpolation or arbitrary path.
@@ -376,8 +385,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 imports.push(Import {
                     name,
-                    alias,
-                    alias_span,
+                    binding,
                     span,
                 });
                 if !self.eat(",") {
@@ -636,7 +644,7 @@ impl<'a> Parser<'a> {
         }
         false
     }
-    fn record_pattern(&mut self) -> Result<Pattern> {
+    fn record_pattern(&mut self, child: fn(&mut Self) -> Result<Pattern>) -> Result<Pattern> {
         let start = self.at();
         self.need("{")?;
         let mut fields = vec![];
@@ -664,7 +672,7 @@ impl<'a> Parser<'a> {
                 )
             );
             let pattern = if self.eat("=") {
-                self.pattern(PatternSite::Field)?
+                child(self)?
             } else {
                 Pattern::variable(label.clone(), span.clone())
             };
@@ -688,7 +696,7 @@ impl<'a> Parser<'a> {
         ensure!(self.depth < 128, "pattern nesting too deep");
         self.depth += 1;
         let pat = if self.peek() == "{" {
-            self.record_pattern()?
+            self.record_pattern(|p| p.pattern(PatternSite::Field))?
         } else if site != PatternSite::Head && self.eat("(") {
             let p = self.pattern(PatternSite::Head)?;
             self.need(")")?;
@@ -739,7 +747,10 @@ impl<'a> Parser<'a> {
         );
         let schema = self.next() == ":";
         loop {
-            if !ident(self.peek()) || !matches!(self.next(), "=" | "<-" | ":") {
+            // After a semicolon, a final name is the result of the block.
+            // Otherwise `{a}` and `{a, b = x}` are record literals.
+            let pun = bindings.is_empty() && !schema && matches!(self.next(), "," | "}");
+            if !ident(self.peek()) || !pun && !matches!(self.next(), "=" | "<-" | ":") {
                 ensure!(fields.is_empty(), "expected record field");
                 ensure!(self.peek() != "}", "missing final expression in block");
                 let end = self.expr(0)?;
@@ -760,7 +771,9 @@ impl<'a> Parser<'a> {
             };
             let operator_span = self.token_span();
             let monadic = self.eat("<-");
-            let mut value = if monadic || self.eat("=") {
+            let mut value = if pun {
+                Var(name.clone()).at(name_span.clone())
+            } else if monadic || self.eat("=") {
                 ensure!(
                     fields.is_empty() || (!schema && !monadic && annotation.is_none()),
                     Diagnostic::new(
@@ -982,7 +995,7 @@ rec = export
         let file = parse(src).unwrap();
         assert_eq!(file.tree.to_string(), src);
         assert_eq!(file.imports[0].name, "Std.List");
-        assert_eq!(file.imports[1].alias, "as");
+        assert_eq!(file.imports[1].binding.name, "as");
         assert_eq!(file.items.len(), 3);
         assert_eq!(file.exports.len(), 3);
         assert_eq!(
@@ -998,6 +1011,49 @@ rec = export
             ItemKind::Def(_, Expr { kind: App(..), .. })
         ));
         assert_eq!(file.exports.len(), 1);
+    }
+    #[test]
+    fn import_patterns_and_field_puns_preserve_source_spans() {
+        let src = r#"!{ { Thing = T, make, skip = _, ... } = "Lib.nk" }
+a = 1
+b = {a}
+c = { a, b, other = 3 }
+{ a, b, result = c }"#;
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        let pat = &file.imports[0].binding;
+        assert_eq!(pat.fields[0].pattern.name, "T");
+        assert!(!pat.fields[0].pattern.constructor);
+        assert_eq!(&src[pat.rest.clone().unwrap()], "...");
+        let ItemKind::Def(
+            _,
+            Expr {
+                kind: Record(false, fields),
+                ..
+            },
+        ) = &file.items[1].kind
+        else {
+            panic!()
+        };
+        for (label, value) in fields.iter().chain(&file.exports[..2]) {
+            assert_eq!(value.kind, Var(label.clone()));
+            assert_eq!(value.span, value.binding);
+            assert_eq!(&src[value.span.clone().unwrap()], label);
+        }
+        for bad in [
+            r#"!{ {a, a = b} = "Lib.nk" }"#,
+            r#"!{ {a = {b}} = "Lib.nk" }"#,
+            r#"!{ {a = Just x} = "Lib.nk" }"#,
+            r#"!{ {a} = "../Lib.nk" }"#,
+            "main = {a, a = 2}",
+            "main = {a = 1, a}",
+            "main = {a : Nat, b}",
+            "main = {a, b : Nat}",
+            "main = {a, b; b}",
+            "main = { a = 1; a, b }",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
     #[test]
     fn monadic_blocks_preserve_binding_kinds_and_annotations() {

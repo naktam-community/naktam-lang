@@ -1,4 +1,4 @@
-!{ _ = "Std/Machine.nk" }
+!{ {...} = "Std/Machine.nk" }
 
 -- Linux x86-64, little-endian. Temporary allocations belong to the current
 -- process and form an arena. Closed IO blocks rewind it as a unit.

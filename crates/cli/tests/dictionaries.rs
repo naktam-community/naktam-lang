@@ -214,6 +214,17 @@ impl = {{ equal = x => y => {body} }}
             .and_then(|p| naktam_eval::evaluate(&p))
     };
     let use_eq = "main = E.same 2 2";
+    // The module supplies its exported instance even when no names are bound.
+    assert_eq!(check(r#"_ = "Never.nk""#, use_eq).unwrap(), "False");
+    assert_eq!(
+        check(r#"{ impl = _ } = "Exact.nk""#, use_eq).unwrap(),
+        "True"
+    );
+    let err = check(r#"_ = "Never.nk""#, "main = impl")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("Unknown identifier `impl`"), "{err}");
+
     assert!(
         check("B = \"Bridge.nk\"", use_eq)
             .unwrap_err()
