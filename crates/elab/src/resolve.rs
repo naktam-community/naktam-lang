@@ -17,40 +17,41 @@ pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
         // (e.g. Std.Path's Store constructor and output value). Keep local
         // declarations and their generated eliminators in the same scope.
         let scope = namespace.or_else(|| {
-            matches!(
-                owner,
-                "Store"
-                    | "output"
-                    | "Build"
-                    | "Monad"
-                    | "monadPure"
-                    | "monadBind"
-                    | "buildMonad"
-                    | "maybeMonad"
-                    | "pure"
-                    | "bind"
-                    | "failBuild"
-                    | "independent"
-                    | "readBytes"
-                    | "persistBytes"
-                    | "utf8Bytes"
-                    | "decodeUtf8"
-                    | "ProductRef"
-                    | "ProvidedRef"
-                    | "DataRef"
-                    | "readText"
-                    | "persistText"
-                    | "Ref"
-                    | "TextRef"
-                    | "refStore"
-                    | "store"
-                    | "load"
-                    | "ObjectEntry"
-                    | "ExportDrv"
-                    | "ExportStore"
-                    | "Objects"
-                    | "Exports"
-            )
+            (naktam_syntax::operator::by_identifier(owner).is_some()
+                || matches!(
+                    owner,
+                    "Store"
+                        | "output"
+                        | "Build"
+                        | "Monad"
+                        | "monadPure"
+                        | "monadBind"
+                        | "buildMonad"
+                        | "maybeMonad"
+                        | "pure"
+                        | "bind"
+                        | "failBuild"
+                        | "independent"
+                        | "readBytes"
+                        | "persistBytes"
+                        | "utf8Bytes"
+                        | "decodeUtf8"
+                        | "ProductRef"
+                        | "ProvidedRef"
+                        | "DataRef"
+                        | "readText"
+                        | "persistText"
+                        | "Ref"
+                        | "TextRef"
+                        | "refStore"
+                        | "store"
+                        | "load"
+                        | "ObjectEntry"
+                        | "ExportDrv"
+                        | "ExportStore"
+                        | "Objects"
+                        | "Exports"
+                ))
             .then_some("#local")
         });
         let qualified = scope.map_or_else(|| n.to_owned(), |ns| format!("{ns}.{n}"));
@@ -139,7 +140,9 @@ impl Resolver {
             shift(span, self.base);
         }
         if p.constructor {
-            if let Some((alias, n)) = p.name.split_once('.') {
+            if naktam_syntax::operator::by_identifier(&p.name).is_none()
+                && let Some((alias, n)) = p.name.split_once('.')
+            {
                 p.name = self.imported(alias, n, Some(p.span.clone()))?
             } else {
                 self.qualify(&mut p.name)
@@ -245,7 +248,7 @@ impl Resolver {
             }
             Field(x, _) => self.expr(x)?,
             Selection(_, x) => self.expr(x)?,
-            App(x, y) | Lookup(x, y) | Binary(_, x, y) => {
+            App(x, y) | Lookup(x, y) => {
                 self.expr(x)?;
                 self.expr(y)?;
             }

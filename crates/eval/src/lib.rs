@@ -117,6 +117,9 @@ enum Value<'p> {
     KnownMap(Rc<Env<'p>>),
     // Borrow immutable code from Verified; applying a closure must not copy its body.
     Closure(Rc<Locals<'p>>, Binder, &'p T),
+    // A selected match arm discards its next parameter. Keep the distinction
+    // across partial application without changing eager ordinary graph calls.
+    Discard(Rc<Locals<'p>>, Binder, &'p T),
     Implicit(Box<Value<'p>>),
     Ctor(String, usize, Vec<Value<'p>>),
     // A partial host call borrows its remaining checked slots. Only explicit
@@ -137,7 +140,7 @@ impl<'p> Value<'p> {
     // Only recursors may skip an unused induction hypothesis. Ordinary
     // arguments retain their evaluation policy even for constant functions.
     fn discards_hypothesis(&self, position: u32) -> bool {
-        matches!(self, Closure(_, binder, _) if binder.discards(position))
+        matches!(self, Closure(_, binder, _) | Discard(_, binder, _) if binder.discards(position))
     }
     fn text(&self) -> Result<&ContextText> {
         match self {
@@ -302,7 +305,7 @@ impl<'p> Machine<'p> {
         match f {
             Transport(0) => Ok(x),
             Transport(n) => Ok(Transport(n - 1)),
-            Closure(mut env, binder, body) => {
+            Closure(mut env, binder, body) | Discard(mut env, binder, body) => {
                 Rc::make_mut(&mut env).insert(binder.id, Rc::new(x));
                 self.eval(&env, body)
             }
@@ -429,8 +432,10 @@ impl<'p> Machine<'p> {
                     };
                     // A type-level index may itself mention a derivation. It
                     // must not add a graph node just because it was inferred.
-                    let arg = if matches!(value, Transport(1..) | Host(_, [false, ..], _))
-                        || slot == product::Slot::Index
+                    let arg = if matches!(
+                        value,
+                        Discard(..) | Transport(1..) | Host(_, [false, ..], _)
+                    ) || slot == product::Slot::Index
                     {
                         Erased
                     } else if let Eliminator(rec, args) = &value

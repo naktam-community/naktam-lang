@@ -3,11 +3,19 @@ use lsp_server::{Connection, Message, Notification, Response};
 use naktam_core::Span;
 use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Mode, Pattern, Program, spine};
 use naktam_db::{Bundle, Database, Source, Workspace, check_project, link};
+use naktam_syntax::operator::{by_identifier, by_symbol};
 use naktam_verify::{Analysis, Info};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn show(t: &Expr) -> String {
+    if let App(f, y) = &t.kind
+        && let App(head, x) = &f.kind
+        && let Var(name) = &head.kind
+        && let Some(op) = by_identifier(name)
+    {
+        return format!("{} {} {}", show(x), op.symbol, show(y));
+    }
     match &t.kind {
         Var(n) | Num(n) => n.clone(),
         Text(s) => format!("{s:?}"),
@@ -31,7 +39,6 @@ fn show(t: &Expr) -> String {
             format!("{arg} -> {}", show(b))
         }
         List(xs) => format!("[{}]", xs.iter().map(show).collect::<Vec<_>>().join(", ")),
-        Binary(op, x, y) => format!("{} {op} {}", show(x), show(y)),
         Record(_, fs) => format!(
             "{{ {} }}",
             fs.iter()
@@ -377,7 +384,14 @@ fn checked_scope(
             ty = Some(rest);
         }
     }
-    let mut visible = p.map(|p| p.types.clone()).unwrap_or_default();
+    let mut visible = p
+        .map(|p| {
+            p.types
+                .iter()
+                .map(|(name, ty)| (naktam_core::surface_name(name).to_owned(), ty.clone()))
+                .collect::<BTreeMap<_, _>>()
+        })
+        .unwrap_or_default();
     for s in scopes {
         visible.extend(s)
     }
@@ -439,13 +453,13 @@ fn answer(
         if let Some(p) = p {
             for item in &p.items {
                 if let ItemKind::Def(n, _) = &item.kind {
-                    names.insert(n.clone());
+                    names.insert(naktam_core::surface_name(n).to_owned());
                 }
             }
         }
         // Linked names include transitive and private declarations. Suggest
         // the actual import aliases here, and only exports after the dot.
-        names.retain(|n| !n.contains('.'));
+        names.retain(|n| !n.contains('.') || by_identifier(n).is_some());
         names.extend(aliases);
     }
     json!(
@@ -568,6 +582,7 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             _ if t.starts_with('"') => 7,
             _ if t.as_bytes()[0].is_ascii_digit() => 6,
             "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" => continue,
+            _ if by_symbol(t).is_some() || by_identifier(t).is_some() => 8,
             _ if !t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => 8,
             _ if patterns.contains_key(&start) => patterns[&start],
             _ if after == "::="
@@ -669,7 +684,7 @@ impl Server {
                         && loc != *target
                     {
                         let (file, span) = bundle.locate(&info.span);
-                        if file.text.get(span) != Some(name) {
+                        if file.text.get(span).map(canonical) != Some(canonical(name)) {
                             continue;
                         }
                     }
@@ -765,7 +780,19 @@ impl Server {
                 }
                 if let Some(i) = info {
                     let name = &text[i.span.clone()];
-                    let mut value = if name.len() <= 60 && !name.contains('\n') {
+                    let mut value = if by_symbol(name).is_some() || by_identifier(name).is_some() {
+                        let qualifier = text[..i.span.start]
+                            .strip_suffix('.')
+                            .map(|left| {
+                                let q = left
+                                    .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                                    .next()
+                                    .unwrap();
+                                format!("{q}.")
+                            })
+                            .unwrap_or_default();
+                        format!("{qualifier}{} : {}", canonical(name), i.ty)
+                    } else if name.len() <= 60 && !name.contains('\n') {
                         format!("{name} : {}", i.ty)
                     } else {
                         i.ty.clone()
@@ -803,8 +830,28 @@ impl Server {
                         .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                         .next()
                         .unwrap_or("");
+                    let complete =
+                        |exports: &BTreeSet<String>| {
+                            let before = &left[..left.len() - name.len()];
+                            let infix = prefix.len() == at
+                                && naktam_syntax::tokens(before).last().is_some_and(
+                                    |(_, token)| {
+                                        matches!(*token, ")" | "]" | "}")
+                                            || token.starts_with(|c: char| {
+                                                c.is_ascii_alphanumeric() || c == '_' || c == '"'
+                                            })
+                                    },
+                                );
+                            let mut names = exports.clone();
+                            if infix {
+                                names.extend(exports.iter().filter_map(|n| {
+                                    by_identifier(n).map(|op| op.symbol.to_string())
+                                }));
+                            }
+                            labels(names.iter())
+                        };
                     if let Some(exports) = bundle.exports.get(name) {
-                        return labels(exports.iter());
+                        return complete(exports);
                     }
                     let receiver = report
                         .info
@@ -836,7 +883,7 @@ impl Server {
                         ws.load(&mut db, uri, &open);
                         let b = link(&db, ws, root);
                         if let Some(exports) = b.exports.get(name) {
-                            return labels(exports.iter());
+                            return complete(exports);
                         }
                         let r = check_project(&db, ws, root);
                         if let Some(i) = r
@@ -858,6 +905,9 @@ impl Server {
             _ => Value::Null,
         }
     }
+}
+fn canonical(name: &str) -> &str {
+    by_symbol(name).map_or(name, |op| op.identifier)
 }
 fn labels<'a>(items: impl Iterator<Item = &'a String>) -> Value {
     json!(
@@ -964,6 +1014,61 @@ mod tests {
     use super::*;
     fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
         checked_scope(text, at, p, &Analysis::default())
+    }
+    #[test]
+    fn qualified_operators_share_editor_references() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, BTreeMap::new());
+        let uri = "main.nk";
+        let text = "!{ F = \"Std/Function.nk\" }\nmain = 3 F.& (F._&_ 1 _+_)";
+        let src = ws.put(&mut db, uri.into(), text.into(), vec![]);
+        let doc = Document {
+            src,
+            version: Value::Null,
+            last: None,
+            published: None,
+        };
+        let server = Server {
+            db,
+            ws,
+            docs: BTreeMap::from([(uri.into(), doc)]),
+            keys: None,
+        };
+        let request = |method, at| {
+            server.request(
+                method,
+                &json!({"textDocument":{"uri":uri}, "position":position(text, at)}),
+            )
+        };
+        let at = text.find('&').unwrap();
+        let prefix = text.find("_&_").unwrap();
+        let def = request("textDocument/definition", at);
+        assert_eq!(def["uri"], "naktam-std:///Std/Function.nk");
+        assert_eq!(def, request("textDocument/definition", prefix));
+        assert_ne!(def, request("textDocument/definition", at - 2));
+        let references = request("textDocument/references", at);
+        let sites: Vec<_> = references
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["uri"] == uri)
+            .map(|r| r["range"]["start"].clone())
+            .collect();
+        assert_eq!(sites, [position(text, at), position(text, prefix)]);
+        let hover = request("textDocument/hover", at);
+        assert_eq!(
+            hover["contents"]["value"],
+            "F._&_ : Nat -> (Nat -> Nat) -> Nat"
+        );
+        for (pos, label) in [(at, "&"), (prefix + 1, "_&_")] {
+            assert!(
+                request("textDocument/completion", pos)
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|x| x["label"] == label)
+            );
+        }
     }
     #[test]
     fn module_aliases_are_namespaces_and_former_keywords_are_names() {

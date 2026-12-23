@@ -10,4 +10,13 @@ compose = g => f => x => g (f x)
 flip : @{a : Type} -> @{b : Type} -> @{c : Type} -> (a -> b -> c) -> b -> a -> c
 flip = f => y => x => f x y
 
-{ id = id, const = const, compose = compose, flip = flip }
+_$_ : @{a : Type} -> @{b : Type} -> (a -> b) -> a -> b
+_$_ = f => x => f x
+
+_&_ : @{a : Type} -> @{b : Type} -> a -> (a -> b) -> b
+_&_ = x => f => f x
+
+_>>>_ : @{a : Type} -> @{b : Type} -> @{c : Type} -> (a -> b) -> (b -> c) -> a -> c
+_>>>_ = f => g => x => g (f x)
+
+{ id, const, compose, flip, _$_, _&_, _<<<_ = compose, _>>>_ }

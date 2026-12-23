@@ -70,7 +70,10 @@ impl<'p> Machine<'p> {
             };
             handler = self.apply(handler, ih)?
         }
-        Ok(handler)
+        Ok(match handler {
+            Closure(env, binder, body) if binder.discards(0) => Discard(env, binder, body),
+            other => other,
+        })
     }
 
     fn eliminate_nat(

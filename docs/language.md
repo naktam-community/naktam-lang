@@ -6,7 +6,7 @@
 
 The parser has no keywords, including contextual declaration words. `module`, `import`, `as`, `export` and `rec` are ordinary identifiers. Files define modules, records describe their public interfaces, and the checker detects recursion. Prelude names and special operations still have their own binding rules.
 
-Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. `Bool.choose` in `Std.Bool` is an ordinary function. In strict evaluation both arguments run. Selected `build` and `native` can skip an unused argument; use pattern matching rather than relying on that optimization.
+Use a matching lambda as a conditional. Both arms must type-check, but only the selected body runs. This matters when a branch creates a derivation. Do not rely on ordinary function arguments being lazy: full graph evaluation can force arguments that selected `build` and `native` skip.
 
 ```haskell
 main = {
@@ -17,6 +17,64 @@ main = {
 ```
 
 The block binds `x` and then `y` with inferred types, and returns its last expression. The condition uses `==` (a `Bool`), not `===` (a proposition).
+
+### Infix operators
+
+`a + b` means `_+_ a b`. Likewise `a N.+ b` means `N._+_ a b`.
+The two underscores mark argument positions. The canonical name works in
+definitions, partial applications, import patterns, records and exports.
+Keep the qualifier, dot and symbol together, including `L..~` for `L._.~_`.
+
+```haskell
+!{ N = "Std/Nat.nk", { _&_, _>>>_ } = "Std/Function.nk" }
+
+adjust = N.succ >>> _*_ 2
+main = {
+  total = foldList _+_ 0 [1, 2, 3];
+  _+_ = _*_;
+  [total + 2, total N.+ 2, total & adjust]
+}
+```
+
+This returns `[12, 8, 14]`. The local `_+_` changes only unqualified
+uses after its initializer. Qualification never changes precedence.
+The vocabulary is fixed; there are no operator declarations or sections.
+
+| Precedence | Grouping | Notation | Provided by |
+|---:|---|---|---|
+| 10 | left | function application | syntax |
+| 9 | right | `<<<` `>>>` | `Std.Function` |
+| 8 | left | `^.` | `Std.Lens` |
+| 8 | right | `^` | prelude |
+| 7 | left | `*` `/` | prelude |
+| 6 | left | `+` `-` | prelude |
+| 4 | none | `==` `!=` `<` `<=` `>` `>=` `===` | prelude |
+| 4 | left | `<$>` | `Std.Functor` |
+| 4 | left | `<*>` `<*` `*>` | `Std.Applicative` |
+| 4 | right | `.~` `%~` `?~` | `Std.Lens` |
+| 3 | right | `&&` | prelude |
+| 2 | right | `\|\|` | prelude |
+| 1 | left | `>>=` `>>` | `Std.Monad` |
+| 1 | left | `<&>` | `Std.Functor` |
+| 1 | left | `&` | `Std.Function` |
+| 1 | right | `=<<` `>=>` `<=<` | `Std.Monad` |
+| 0 | right | `$` | `Std.Function` |
+
+Projection and adjacent indexing bind more tightly than application. Arrows
+bind below `$`. Parenthesize comparisons and mixed associativities at the
+same precedence: `(x == y) === True`, not `x == y === True`. `<-` is only
+a block binding marker. The prelude Boolean functions short-circuit in
+both spellings. `Std.Nat` re-exports natural arithmetic and comparisons;
+`Std.Numeric` exports dictionary-based `+`, `*`, `^` and group subtraction
+`-`, distinct from truncated natural subtraction. Both `x / n` and `_/_ x n`
+require evidence of `n > 0`.
+
+`_===_` always denotes logical equality and cannot be rebound. To pass
+an equality as a value, give its operand type with a signature or use
+`_===_ @{Nat}`. `Std.Lens` provides `Lens s a` with `get : s -> a` and
+`set : a -> s -> s`. Use `x ^. field` to read, `field .~ value` to set,
+`field %~ f` to modify, and `field ?~ value` to set `Just value`.
+See [Operators.nk](../examples/Operators.nk) for a complete example.
 
 ### Monadic bindings
 

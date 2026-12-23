@@ -50,6 +50,7 @@ modules!(
     "Identity",
     "KnownMap",
     "Laws",
+    "Lens",
     "Library",
     "LinuxFile",
     "LinuxProcess",

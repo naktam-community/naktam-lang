@@ -38,6 +38,19 @@ use std::{
 type Result<T> = std::result::Result<T, Diagnostic>;
 type Judgment = (Term, Term); // value, type
 
+// Aliases of checked prelude bindings, not additional kernel declarations.
+const PRELUDE_ALIASES: &[(&str, &str)] = &[
+    ("_+_", "+"),
+    ("_-_", "-"),
+    ("_*_", "*"),
+    ("_/_", "divide"),
+    ("_<_", "<"),
+    ("_<=_", "<="),
+    ("_>_", ">"),
+    ("_>=_", ">="),
+];
+const EQUALITIES: &[&str] = &["_===_", "_==_", "_!=_"];
+
 fn bundled(source: &str) -> anyhow::Result<Program> {
     let file = naktam_syntax::parse(source)?;
     Ok(naktam_elab::elaborate(&file, vec![])?)
@@ -274,11 +287,14 @@ impl Checker {
         Meta(id)
     }
     fn find(&self, n: &str) -> Option<&Binding> {
-        self.locals
-            .iter()
-            .rev()
-            .find(|b| b.name == n)
-            .or_else(|| self.globals.get(n))
+        if let Some(local) = self.locals.iter().rev().find(|b| b.name == n) {
+            return Some(local);
+        }
+        let n = n.strip_prefix("#prelude.").unwrap_or(n);
+        self.globals.get(n).or_else(|| {
+            let (_, target) = PRELUDE_ALIASES.iter().find(|(alias, _)| *alias == n)?;
+            self.globals.get(*target)
+        })
     }
     fn global(&mut self, n: &str, ty: Term, span: Option<Span>) {
         self.install(n, ty, span, Role::Ordinary);
@@ -325,6 +341,13 @@ impl Checker {
         matches!(result, Const(sort) if sort == "Prop")
     }
     fn bind(&mut self, n: &str, ty: Term, value: Term, span: Option<Span>, evidence: bool) {
+        if n == "_===_" {
+            self.report.errors.push(Diagnostic::new(
+                span,
+                "cannot replace logical equality `_===_`",
+            ));
+            return;
+        }
         if !n.is_empty()
             && !self.builtin
             && let Some(s) = &span
@@ -720,6 +743,13 @@ impl Checker {
     fn item(&mut self, item: &Item, inputs: &Term, keys: &[String]) -> Result<()> {
         let span = Some(item.name_span.clone());
         let bad = |msg: String| Diagnostic::new(span.clone(), msg);
+        let reserved = |n: &str| n == "_===_" || n.ends_with("._===_");
+        if match &item.kind {
+            ItemKind::Signature(n, _) | ItemKind::Def(n, _) => reserved(n),
+            ItemKind::Data(n, _, cs) => reserved(n) || cs.iter().any(|(k, _)| reserved(k)),
+        } {
+            return Err(bad("cannot replace logical equality `_===_`".into()));
+        }
         match &item.kind {
             ItemKind::Signature(n, e) => {
                 let (ty, sort) = self.formation(e)?;
@@ -854,7 +884,7 @@ pub fn product_bindings() -> BTreeMap<String, String> {
 
 /// Only actual globals can be re-exported by reference, not special forms.
 pub fn is_prelude_global(name: &str) -> bool {
-    PRELUDE.with(|p| p.globals.contains_key(name))
+    EQUALITIES.contains(&name) || PRELUDE.with(|p| p.find(name).is_some())
 }
 
 /// Completion names come from the same checked prelude as verification.
@@ -864,6 +894,8 @@ pub fn prelude_names() -> Vec<String> {
             .keys()
             .filter(|n| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             .cloned()
+            .chain(PRELUDE_ALIASES.iter().map(|(n, _)| n.to_string()))
+            .chain(EQUALITIES.iter().map(|n| n.to_string()))
             .chain(SPECIAL.iter().map(|s| s.to_string()))
             .collect()
     })

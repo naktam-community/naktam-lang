@@ -46,5 +46,6 @@ polynomial = coefficients => x =>
   foldList (c => rest => plus c (times x rest)) d.additive.empty coefficients
 
 { Semiring = Semiring, Group = Group, Ring = Ring, fromRing = fromRing,
+  _+_ = plus, _*_ = times, _-_ = minus, _^_ = power,
   additiveGroup = additiveGroup, nat = nat, bits = bits,
   plus = plus, times = times, minus = minus, power = power, polynomial = polynomial }

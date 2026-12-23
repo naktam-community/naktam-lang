@@ -69,12 +69,6 @@ pub fn simple_type(e: &Expr) -> Option<Expr> {
             Num(_) => Var("Nat".into()),
             Text(_) | Concat(_) => Var("Text".into()),
             Var(x) if matches!(&**x, "True" | "False") => Var("Bool".into()),
-            Binary(op, ..) => Var(match &**op {
-                "==" | "!=" => "Bool",
-                "+" | "-" | "*" | "/" => "Nat",
-                _ => "Prop",
-            }
-            .into()),
             Record(false, f) => Record(
                 true,
                 f.iter()
@@ -96,9 +90,8 @@ pub fn surface_name(name: &str) -> &str {
         "#product.Row" => "Std.Record.Row",
         "#product.Cell" => "Std.Record.Cell",
         "#product.End" => "Std.Record.End",
-        _ if name.starts_with("#sort.") || name.starts_with("#local.") => {
-            name.rsplit('.').next().unwrap_or(name)
-        }
+        _ if name.starts_with("#sort.") => name.rsplit('.').next().unwrap_or(name),
+        _ if name.starts_with("#local.") => &name["#local.".len()..],
         _ => name,
     }
 }

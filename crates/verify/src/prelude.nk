@@ -18,6 +18,15 @@ Requires = needed => available => All (key => Member key available) needed
 divide : Nat -> (n : Nat) -> ?{n > 0} -> Nat
 divide = x => n => quotient x n (nonzero n evidence) (n - 1)
 
+_^_ : Nat -> Nat -> Nat
+_^_ = base => exponent => foldNat 1 (i => acc => acc * base) exponent
+
+_&&_ : Bool -> Bool -> Bool
+_&&_ = \{ False => _ => False; True => y => y; }
+
+_||_ : Bool -> Bool -> Bool
+_||_ = \{ True => _ => True; False => y => y; }
+
 -- Heterogeneous exports whose labels need not be known at check time.
 ObjectEntry ::= { ExportDrv : Text -> Drv -> ObjectEntry; ExportStore : Text -> Store -> ObjectEntry; }
 Objects ::= { Exports : List ObjectEntry -> Objects; }

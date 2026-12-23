@@ -340,7 +340,9 @@ impl<'p> Compiler<'_, 'p> {
                 }
                 r
             }
-            Closure(e, b, t) => lambda(self.environment(e, t)?, *b, self.function(t)?),
+            Closure(e, b, t) | Discard(e, b, t) => {
+                lambda(self.environment(e, t)?, *b, self.function(t)?)
+            }
             Implicit(x) => call!(Hidden, self.value(x)?),
             Ctor(k, _, args) => call!(
                 Constructor,

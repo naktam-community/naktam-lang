@@ -1,6 +1,8 @@
 mod diagnostic;
+pub mod operator;
 use anyhow::{Result, bail, ensure};
 pub use diagnostic::{Diagnostic, Span};
+use operator::{Associativity, Operator};
 use rowan::{GreenNode, GreenNodeBuilder, SyntaxKind};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,7 +142,6 @@ pub enum ExprKind {
     List(Vec<Expr>),
     Field(Box<Expr>, String),
     Lookup(Box<Expr>, Box<Expr>),
-    Binary(String, Box<Expr>, Box<Expr>),
 }
 use ExprKind::*;
 impl From<ExprKind> for Expr {
@@ -185,7 +186,10 @@ fn hidden_mode(marker: &str) -> Mode {
 }
 /// Dynamic record labels can contain punctuation that source bindings cannot.
 pub fn binding_name(s: &str) -> bool {
-    s != "_" && ident(s) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    s != "_"
+        && ident(s)
+        && (s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || operator::by_identifier(s).is_some())
 }
 fn ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -203,6 +207,11 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
         } else if b.is_ascii_whitespace() {
             i += s.bytes().take_while(u8::is_ascii_whitespace).count();
             1
+        } else if b == b'_'
+            && let Some(name) = operator::prefix(s)
+        {
+            i += name.len();
+            2
         } else if b.is_ascii_alphabetic() || b == b'_' {
             i += s
                 .bytes()
@@ -234,20 +243,23 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
                 i += src[i..].chars().next().unwrap().len_utf8();
             }
             4
-        } else if let Some(op) = [
-            "...", "::=", "===", "==", "=>", "->", "<-", "@{", "?{", "\\{", ">=", "<=", "!=", "!{",
-        ]
-        .into_iter()
-        .find(|op| s.starts_with(op))
+        } else if let Some(op) = ["...", "::=", "=>", "->", "<-", "@{", "?{", "\\{", "!{"]
+            .into_iter()
+            .find(|op| s.starts_with(op))
+            .or_else(|| operator::prefix(s))
         {
             i += op.len();
             5
         } else {
             ensure!(
-                b"(){}[]:;=,.?+*-<>/".contains(&b),
+                b"(){}[]:;=,.?".contains(&b),
                 Diagnostic::new(
                     base + i..base + i + s.chars().next().unwrap().len_utf8(),
-                    "invalid character"
+                    if b.is_ascii_punctuation() {
+                        "unsupported operator or punctuation"
+                    } else {
+                        "invalid character"
+                    }
                 )
             );
             i += 1;
@@ -409,7 +421,24 @@ impl<'a> Parser<'a> {
         (self.peek() == "{" && newline && self.delimiters == 0)
             || (ident(self.peek()) && (newline || matches!(self.next(), "=" | "<-" | ":" | "::=")))
     }
+    fn infix(&self) -> Option<(&'static Operator, bool)> {
+        // Look ahead before application: `x M.+ y` but `f M._+_`.
+        if let [name, dot, symbol, ..] = &self.ts[self.i..]
+            && name.kind == 2
+            && dot.text == "."
+            && symbol.kind == 5
+        {
+            return operator::by_symbol(symbol.text).map(|op| (op, true));
+        }
+        operator::by_symbol(self.peek()).map(|op| (op, false))
+    }
     fn expr(&mut self, min: u8) -> Result<Expr> {
+        self.chain(min, None)
+    }
+    fn chain(&mut self, min: u8, parent: Option<&Operator>) -> Result<Expr> {
+        // Leave 1 for arrows, below even `$`.
+        const APPLICATION: u8 = 10 + 2;
+        let mut previous = None;
         self.b.start_node(SyntaxKind(12));
         self.depth += 1;
         ensure!(self.depth < 128, "expression nesting too deep");
@@ -420,26 +449,72 @@ impl<'a> Parser<'a> {
             let s = self.peek();
             if s == "." {
                 self.bump();
-                e = Field(Box::new(e), self.name()?).at(start..self.end)
+                let field = self.token_span();
+                let name = self.name()?;
+                let span = if operator::by_identifier(&name).is_some() {
+                    field
+                } else {
+                    start..self.end
+                };
+                e = Field(Box::new(e), name).at(span)
             } else if s == "[" && self.adjacent() {
                 self.bump();
                 let key = self.expr(0)?;
                 self.need("]")?;
                 e = Lookup(Box::new(e), Box::new(key)).at(start..self.end);
+            } else if let Some((op, qualified)) = self.infix() {
+                let prec = op.precedence + 2;
+                if prec < min {
+                    break;
+                }
+                let qualifier = qualified.then(|| {
+                    let span = self.token_span();
+                    let name = self.bump();
+                    self.bump();
+                    Box::new(Var(name.into()).at(span))
+                });
+                for other in [previous, parent].into_iter().flatten() {
+                    if other.precedence == op.precedence
+                        && (other.associativity != op.associativity
+                            || op.associativity == Associativity::None)
+                    {
+                        bail!(
+                            "cannot chain `{}` and `{}` at precedence {}; use parentheses",
+                            other.symbol,
+                            op.symbol,
+                            op.precedence
+                        );
+                    }
+                }
+                let head = match qualifier {
+                    Some(q) => Field(q, op.identifier.into()),
+                    None => Var(op.identifier.into()),
+                }
+                .at(self.token_span());
+                self.bump();
+                let left = App(Box::new(head), Box::new(e)).at(start..self.end);
+                ensure!(
+                    !matches!(self.peek(), "" | ";" | "," | ")" | "]" | "}"),
+                    "missing right operand for `{}`",
+                    op.symbol
+                );
+                let right = self.chain(
+                    prec + u8::from(op.associativity != Associativity::Right),
+                    Some(op),
+                )?;
+                e = App(Box::new(left), Box::new(right)).at(start..self.end);
+                previous = Some(op);
             } else {
                 let prec = match s {
                     "->" | "=>" => 1,
-                    "==" | "===" | ">" | "<" | "<=" | ">=" | "!=" => 2,
-                    "+" | "-" => 3,
-                    "*" | "/" => 4,
-                    "(" | "[" | "{" | "\\{" | "?" | "@{" | "?{" => 5,
-                    _ if ident(s) || matches!(self.ts[self.i].kind, 3 | 4) => 5,
+                    "(" | "[" | "{" | "\\{" | "?" | "@{" | "?{" => APPLICATION,
+                    _ if ident(s) || matches!(self.ts[self.i].kind, 3 | 4) => APPLICATION,
                     _ => break,
                 };
                 if prec < min || self.top_boundary() {
                     break;
                 }
-                if prec == 5 {
+                if prec == APPLICATION {
                     let arg = if matches!(s, "@{" | "?{") {
                         let start = self.at();
                         self.bump();
@@ -447,12 +522,12 @@ impl<'a> Parser<'a> {
                         self.need("}")?;
                         Selection(hidden_mode(s), Box::new(value)).at(start..self.end)
                     } else {
-                        self.expr(6)?
+                        self.expr(APPLICATION + 1)?
                     };
                     e = App(Box::new(e), Box::new(arg)).at(start..self.end)
                 } else {
                     self.bump();
-                    let r = Box::new(self.expr(if prec == 1 { 1 } else { prec + 1 })?);
+                    let r = Box::new(self.expr(1)?);
                     let binder = if s == "=>" { e.span.clone() } else { None };
                     e = match s {
                         "=>" => {
@@ -462,7 +537,7 @@ impl<'a> Parser<'a> {
                             Lambda(Mode::Explicit, LambdaBinder::Name(n), None, r)
                         }
                         "->" => Pi(Mode::Explicit, String::new(), Box::new(e), r),
-                        _ => Binary(s.into(), Box::new(e), r),
+                        _ => unreachable!(),
                     }
                     .at(start..self.end);
                     e.binder = binder;
@@ -476,6 +551,13 @@ impl<'a> Parser<'a> {
         Ok(e)
     }
     fn atom(&mut self) -> Result<Expr> {
+        if let Some((op, _)) = self.infix() {
+            bail!(
+                "missing left operand for `{}`; use `{}` as a value",
+                op.symbol,
+                op.identifier
+            );
+        }
         let span = self.token_span();
         let t = self.peek();
         ensure!(!t.is_empty(), "expected expression");
@@ -711,7 +793,7 @@ impl<'a> Parser<'a> {
             }
             let constructor = name != "_"
                 && (site == PatternSite::Head
-                    || name.contains('.')
+                    || (name.contains('.') && operator::by_identifier(&name).is_none())
                     || name.starts_with(char::is_uppercase));
             let mut args = vec![];
             if site != PatternSite::Argument {

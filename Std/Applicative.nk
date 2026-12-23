@@ -36,5 +36,13 @@ lift2 : @{f : Type -> Type} -> ?{Applicative f} -> @{a : Type} -> @{b : Type} ->
      -> (a -> b -> c) -> f a -> f b -> f c
 lift2 = g => xs => ys => apply (map g xs) ys
 
-{ Applicative = Applicative, fromMonad = fromMonad, listApplicative = listApplicative,
+_<*_ : @{f : Type -> Type} -> ?{Applicative f} -> @{a : Type} -> @{b : Type}
+    -> f a -> f b -> f a
+_<*_ = xs => ys => lift2 (x => _ => x) xs ys
+
+_*>_ : @{f : Type -> Type} -> ?{Applicative f} -> @{a : Type} -> @{b : Type}
+    -> f a -> f b -> f b
+_*>_ = xs => ys => lift2 (_ => y => y) xs ys
+
+{ _<*>_ = apply, _<*_, _*>_, Applicative = Applicative, fromMonad = fromMonad, listApplicative = listApplicative,
   pure = pureValue, apply = apply, map = map, lift2 = lift2 }

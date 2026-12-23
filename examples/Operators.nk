@@ -1,0 +1,16 @@
+!{ { _&_, _>>>_, _$_ } = "Std/Function.nk", N = "Std/Nat.nk",
+   { _>>=_ } = "Std/Monad.nk", L = "Std/Lens.nk" }
+
+Config : Type
+Config = { level : Nat }
+
+level : L.Lens Config Nat
+level = { get = x => x.level, set = n => _ => { level = n } }
+
+main = {
+  twice = _*_ 2;
+  adjust = N.succ >>> twice;
+  config : Config = { level = 1 };
+  updated = config & level L..~ 3 & level L.%~ adjust;
+  Just (updated L.^. level) >>= (n => Just $ n N.+ 1)
+}

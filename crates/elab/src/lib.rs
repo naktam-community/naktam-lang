@@ -146,7 +146,7 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
             t.as_deref().is_some_and(has) || !shadows && in_body(b)
         }
         Selection(_, x) => has(x),
-        App(x, y) | Binary(_, x, y) | Lookup(x, y) => has(x) || has(y),
+        App(x, y) | Lookup(x, y) => has(x) || has(y),
         Field(x, _) => has(x),
         List(xs) | Concat(xs) => xs.iter().any(has),
         Match(arms) => arms

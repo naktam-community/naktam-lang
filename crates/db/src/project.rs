@@ -323,6 +323,12 @@ impl Linker<'_> {
             let site = |s: &Span| s.start + base..s.end + base;
             if binding.is_record() {
                 let mut bind = |name: &str, target: &String, span: &Span| {
+                    if name == "_===_" && target != name {
+                        return Err(Diagnostic::new(
+                            site(span),
+                            "cannot replace logical equality `_===_`",
+                        ));
+                    }
                     if names.insert(name.into(), target.clone()).is_some() {
                         return Err(Diagnostic::new(
                             site(span),
@@ -381,15 +387,29 @@ impl Linker<'_> {
         let mut exported = Exports::new();
         for (key, mut value) in file.exports {
             resolve.expr(&mut value)?;
+            if key == "_===_" && !matches!(&value.kind, Var(n) if n == &key) {
+                return Err(Diagnostic::new(
+                    value.span,
+                    "cannot replace logical equality `_===_`",
+                ));
+            }
             // Keep the identity of polymorphic functions, types, constructors
             // and proofs. Wrapping a reference would instantiate implicits.
             let target = if let Var(n) = &value.kind
-                && (n.contains('.')
+                && ((n.contains('.') && naktam_syntax::operator::by_identifier(n).is_none())
                     || resolve.names.contains_key(n)
                     || naktam_verify::is_prelude_global(n))
             {
-                self.export_refs.push((value.span.unwrap(), n.clone()));
-                n.clone()
+                // A qualified reference to a prelude re-export must not be
+                // captured by a local binding with the same source spelling.
+                let target = if naktam_syntax::operator::by_identifier(n).is_some() && n != "_===_"
+                {
+                    format!("#prelude.{n}")
+                } else {
+                    n.clone()
+                };
+                self.export_refs.push((value.span.unwrap(), target.clone()));
+                target
             } else {
                 // Check inline expressions like ordinary definitions. Use an
                 // unspellable name: record siblings are not in scope here.
@@ -413,6 +433,42 @@ impl Linker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn infix_and_prefix_select_the_same_reexport() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, BTreeMap::new());
+        let mut exports = vec![];
+        let mut defs = String::new();
+        let mut program = String::from("!{ M = \"Middle.nk\", {...} = \"Middle.nk\" }\n");
+        for op in naktam_syntax::operator::OPERATORS {
+            let (s, n) = (op.symbol, op.identifier);
+            exports.push(n);
+            if n == "_===_" {
+                program.push_str("proof : 1 M.=== 1\nproof = Refl\n");
+                continue;
+            }
+            defs.push_str(&format!("{n} = (x : Nat) => (y : Nat) => x\n"));
+            for rhs in [
+                format!("1 {s} 2"),
+                format!("{n} 1 2"),
+                format!("1 M.{s} 2"),
+                format!("M.{n} 1 2"),
+            ] {
+                let id = program.len();
+                program.push_str(&format!("p{id} : ({rhs}) === 1\np{id} = Refl\n"));
+            }
+        }
+        let record = format!("{{ {} }}", exports.join(", "));
+        ws.put(&mut db, "Impl.nk".into(), defs + &record, vec![]);
+        ws.put(
+            &mut db,
+            "Middle.nk".into(),
+            format!("!{{ {{...}} = \"Impl.nk\" }}\n{record}"),
+            vec![],
+        );
+        let root = ws.put(&mut db, "main.nk".into(), program, vec![]);
+        link(&db, ws, root).verify().unwrap();
+    }
     #[test]
     fn implicit_binders_shadow_module_names_in_imported_bodies() {
         let mut db = Database::default();

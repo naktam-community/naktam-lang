@@ -14,5 +14,9 @@ replace : @{f : Type -> Type} -> ?{Functor f} -> @{a : Type} -> @{b : Type}
        -> b -> f a -> f b
 replace = y => xs => map (x => y) xs
 
-{ Functor = Functor, map = map, replace = replace, fromApplicative = fromApplicative,
+_<&>_ : @{f : Type -> Type} -> ?{Functor f} -> @{a : Type} -> @{b : Type}
+     -> f a -> (a -> b) -> f b
+_<&>_ = xs => g => map g xs
+
+{ _<$>_ = map, _<&>_, Functor = Functor, map = map, replace = replace, fromApplicative = fromApplicative,
   fromMonad = A.fromMonad, listApplicative = A.listApplicative }

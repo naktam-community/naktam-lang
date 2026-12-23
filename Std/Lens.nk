@@ -1,0 +1,26 @@
+Lens : Type -> Type -> Type
+Lens = s => a => { get : s -> a, set : a -> s -> s }
+
+compose : @{s : Type} -> @{a : Type} -> @{b : Type}
+       -> Lens s a -> Lens a b -> Lens s b
+compose = outer => inner => {
+  get = x => inner.get (outer.get x),
+  set = y => x => outer.set (inner.set y (outer.get x)) x,
+}
+
+view : @{s : Type} -> @{a : Type} -> Lens s a -> s -> a
+view = lens => lens.get
+
+set : @{s : Type} -> @{a : Type} -> Lens s a -> a -> s -> s
+set = lens => lens.set
+
+over : @{s : Type} -> @{a : Type} -> Lens s a -> (a -> a) -> s -> s
+over = lens => f => x => lens.set (f (lens.get x)) x
+
+_^._ : @{s : Type} -> @{a : Type} -> s -> Lens s a -> a
+_^._ = x => lens => lens.get x
+
+_?~_ : @{s : Type} -> @{a : Type} -> Lens s (Maybe a) -> a -> s -> s
+_?~_ = lens => y => lens.set (Just y)
+
+{ Lens, compose, view, set, over, _^._, _.~_ = set, _%~_ = over, _?~_ }

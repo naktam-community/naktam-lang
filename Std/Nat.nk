@@ -23,7 +23,7 @@ max : Nat -> Nat -> Nat
 max = x => y => x + (y - x)
 
 pow : Nat -> Nat -> Nat
-pow = base => exponent => foldNat 1 (i => acc => acc * base) exponent
+pow = _^_
 
 factorial : Nat -> Nat
 factorial = n => foldNat 1 (i => acc => succ i * acc) n
@@ -32,6 +32,7 @@ succPositive : (n : Nat) -> succ n > 0
 succPositive = n => evidence
 
 {
+  _+_, _-_, _*_, _/_, _^_, _==_, _!=_, _<_, _<=_, _>_, _>=_,
   succ = succ, pred = pred, isZero = isZero,
   even = even, odd = odd, min = min,
   max = max, pow = pow, factorial = factorial,

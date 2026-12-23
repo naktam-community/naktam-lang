@@ -51,6 +51,15 @@ pub(super) fn record_family(defs: &BTreeMap<String, Term>, name: &str) -> bool {
     false
 }
 fn namespace(name: &str) -> &str {
+    // Dots in lens identifiers are not namespace separators.
+    let name = if name.ends_with('_') {
+        naktam_syntax::operator::OPERATORS
+            .iter()
+            .find_map(|op| name.strip_suffix(op.identifier))
+            .unwrap_or(name)
+    } else {
+        name
+    };
     match name.rsplit_once('.') {
         Some(("#local" | "#exports", _)) | None => "",
         Some((ns, _)) => ns,

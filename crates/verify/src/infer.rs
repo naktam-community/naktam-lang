@@ -507,6 +507,9 @@ impl Checker {
                 (List(vs), call("List", [ty]))
             }
             E::Record(is_type, fields) => return self.record_expr(*is_type, fields, expected),
+            E::Field(_, k) if k == "_===_" => {
+                return Err(self.error(e, "logical equality `_===_` cannot be a record method"));
+            }
             E::Field(r, k) => return self.project(e, r, k),
             E::Lookup(r, k) => {
                 let map = self.judge(r, None)?;
@@ -515,49 +518,6 @@ impl Checker {
                 }
                 let key = self.check(k, &c("Text"))?;
                 self.map_read(e, "#map.lookup", map, key)?
-            }
-            E::Binary(op, a, b) => {
-                if matches!(op.as_str(), "===" | "==" | "!=") {
-                    let (x, ty) = self.judge(a, None)?;
-                    let y = self.check(b, &ty)?;
-                    if op == "===" {
-                        // The endpoints alone do not identify their type: all
-                        // synthesized proofs, for example, erase to #proof.
-                        (call("=", [ty, x, y]), c("Prop"))
-                    } else {
-                        let eq = self.comparison(&self.simplify(&ty)).ok_or_else(|| {
-                            self.error(e, "computational equality is not defined at this type")
-                        })?;
-                        let test = eq.app(x).app(y);
-                        (
-                            if op == "!=" {
-                                c("#cmp.not").app(test)
-                            } else {
-                                test
-                            },
-                            c("Bool"),
-                        )
-                    }
-                } else {
-                    // Infix syntax selects a global even when a local binding
-                    // shadows its name. The ordinary telescope supplies the
-                    // domains, result and any evidence (at the divisor span).
-                    let name = if op == "/" { "divide" } else { op };
-                    let f = self
-                        .globals
-                        .get(name)
-                        .ok_or_else(|| self.error(e, "unknown operator"))?;
-                    self.apply_arguments(
-                        b,
-                        None,
-                        (f.value.clone(), f.ty.clone()),
-                        Arguments {
-                            rest: &[a, b],
-                            span: b.span.clone(),
-                            ..Default::default()
-                        },
-                    )?
-                }
             }
         })
     }
@@ -735,6 +695,76 @@ impl Checker {
         }
         Ok(head)
     }
+    // The kernel relation must always include the carrier and both endpoints
+    // (even when the endpoints erase to proofs). Eta-expand missing arguments.
+    fn equality_application(
+        &mut self,
+        f: &Expr,
+        name: &str,
+        args: &[&Expr],
+        expected: Option<&Term>,
+    ) -> Result<Judgment> {
+        let (domain, args) = match args {
+            [arg, rest @ ..] if let E::Selection(Mode::Implicit, ty) = &arg.kind => {
+                (Some(self.form(ty)?), rest)
+            }
+            _ => (None, args),
+        };
+        if let Some(extra) = args.get(2) {
+            return Err(self.error(extra, "equality expects two arguments"));
+        }
+        let mut endpoints = vec![];
+        let ty = if let Some(ty) = domain {
+            ty
+        } else if let Some(arg) = args.first() {
+            let (x, ty) = self.judge(arg, None)?;
+            endpoints.push(x);
+            ty
+        } else if let Some(Pi(Mode::Explicit, _, _, domain, _)) = expected {
+            *domain.clone()
+        } else {
+            return Err(self.error(
+                f,
+                "equality needs an operand type; supply @{T} or a signature",
+            ));
+        };
+        for arg in &args[endpoints.len()..] {
+            endpoints.push(self.check(arg, &ty)?);
+        }
+        let mut missing = vec![];
+        for n in &["x", "y"][endpoints.len()..] {
+            let i = self.id();
+            endpoints.push(Local(i, (*n).into()));
+            missing.push((i, *n));
+        }
+        let mut result = c(if name == "_===_" { "Prop" } else { "Bool" });
+        if !self.builtin
+            && !args.is_empty()
+            && let Some(span) = &f.span
+        {
+            self.record(
+                span.clone(),
+                &arrow(ty.clone(), arrow(ty.clone(), result.clone())),
+                None,
+            );
+        }
+        let head = if name == "_===_" {
+            c("=").app(ty.clone())
+        } else {
+            self.comparison(&self.simplify(&ty)).ok_or_else(|| {
+                self.error(f, "computational equality is not defined at this type")
+            })?
+        };
+        let mut term = endpoints.into_iter().fold(head, Term::app);
+        if name == "_!=_" {
+            term = c("#cmp.not").app(term);
+        }
+        for (id, n) in missing.into_iter().rev() {
+            term = Lam(id, n.into(), Box::new(term));
+            result = arrow(ty.clone(), result);
+        }
+        Ok((term, result))
+    }
     fn application(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         let (f, args) = spine(e);
         let mut call = Arguments {
@@ -774,6 +804,10 @@ impl Checker {
             }
             E::Var(n) => {
                 let n = self.source_name(f, n);
+                let prelude = n.strip_prefix("#prelude.").unwrap_or(n);
+                if EQUALITIES.contains(&prelude) && self.find(n).is_none() {
+                    return self.equality_application(f, prelude, &args, expected);
+                }
                 if n == "#subst" {
                     return self.substitution(e, &args);
                 }
@@ -791,20 +825,31 @@ impl Checker {
                 } else {
                     n
                 };
-                let binding = self
-                    .find(lookup)
-                    .cloned()
-                    .ok_or_else(|| self.error(f, format!("Unknown identifier `{n}`")))?;
+                let binding = self.find(lookup).cloned().ok_or_else(|| {
+                    match naktam_syntax::operator::by_identifier(n) {
+                        Some(op) => self.error(
+                            f,
+                            format!(
+                                "Unknown identifier `{n}`; define or import it to use `{}`",
+                                op.symbol
+                            ),
+                        ),
+                        None => self.error(f, format!("Unknown identifier `{n}`")),
+                    }
+                })?;
+                if lookup != n {
+                    call.origin = dictionary::Origin::Legacy;
+                }
+                let function = self.instantiate(binding.value, binding.ty, &mut call)?;
                 if !args.is_empty()
                     && !self.builtin
                     && let Some(span) = &f.span
                 {
-                    self.record(span.clone(), &binding.ty, binding.span);
+                    // Deferred hover entries are zonked after the operands
+                    // determine the implicit types and dictionaries.
+                    self.record(span.clone(), &function.1, binding.span);
                 }
-                if lookup != n {
-                    call.origin = dictionary::Origin::Legacy;
-                }
-                self.instantiate(binding.value, binding.ty, &mut call)?
+                function
             }
             E::Match(_) | E::Lambda(Mode::Explicit, _, None, _) if !args.is_empty() => {
                 let (v, domain) = self.judge(args[0], None)?;
@@ -823,7 +868,11 @@ impl Checker {
                 self.instantiate(v, ty, &mut call)?
             }
         };
-        self.apply_arguments(e, expected, function, call)
+        let site = match (&function.0, args.as_slice()) {
+            (Const(n), [_, divisor, ..]) if n == "divide" => *divisor,
+            _ => e,
+        };
+        self.apply_arguments(site, expected, function, call)
     }
 
     fn apply_arguments(

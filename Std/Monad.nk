@@ -27,6 +27,19 @@ forEach : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
        -> (a -> m b) -> List a -> m S.Unit
 forEach = f => xs => foldList (x => next => then (f x) next) (pure S.done) xs
 
-{ Monad = Monad, pure = monadPure, bind = monadBind, map = map, apply = apply,
+_=<<_ : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type}
+     -> (a -> m b) -> m a -> m b
+_=<<_ = f => mx => bind mx f
+
+_>=>_ : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type} -> @{c : Type}
+     -> (a -> m b) -> (b -> m c) -> a -> m c
+_>=>_ = f => g => x => bind (f x) g
+
+_<=<_ : @{m : Type -> Type} -> ?{Monad m} -> @{a : Type} -> @{b : Type} -> @{c : Type}
+     -> (b -> m c) -> (a -> m b) -> a -> m c
+_<=<_ = g => f => x => bind (f x) g
+
+{ _>>=_ = monadBind, _>>_ = then, _=<<_, _>=>_, _<=<_,
+  Monad = Monad, pure = monadPure, bind = monadBind, map = map, apply = apply,
   then = then, traverse = traverse, sequence = sequence, forEach = forEach,
   buildMonad = buildMonad, maybeMonad = maybeMonad }

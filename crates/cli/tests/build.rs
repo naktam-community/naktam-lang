@@ -758,6 +758,49 @@ main = p => {
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
+fn native_operator_capture_preserves_selected_output() {
+    use std::{fs, process::Command};
+    let program = checked(
+        r#"!{ F = "Std/Function.nk", M = "Std/Monad.nk" }
+main = p => {
+  _+_ = _*_;
+  source = output p.tool "dev" F.& readText;
+  job = source M.>>= (s => pure (\{ True => [6 + 7]; False => [0]; } (s == "yes" || False)));
+  file <- persistBytes job;
+  pure { default = file }
+}"#,
+    );
+    let graph = naktam_eval::graph(&program).unwrap();
+    let [node] = graph.nodes.as_slice() else {
+        panic!()
+    };
+    assert_eq!(
+        node.args,
+        [vec![Part::Named {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }]]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("builder");
+    let input = dir.path().join("data");
+    let out = dir.path().join("out");
+    install(&exe, node.native.as_ref().unwrap());
+    fs::write(&input, "yes").unwrap();
+    assert!(
+        Command::new(exe)
+            .arg(input)
+            .env_clear()
+            .env("out", &out)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(out).unwrap(), [42]);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
 fn native_continuation_runs_scoped_methods_and_state_traversal() {
     use std::{fs, process::Command};
     let state = include_str!("../../../examples/monads/State.nk")

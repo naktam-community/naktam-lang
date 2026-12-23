@@ -12,6 +12,7 @@ applyAt : @{a : Type} -> @{b : Type} -> @{f : a -> b} -> @{g : a -> b} -> (f ===
 applyAt = fg => x => cong ((h : a -> b) => h x) fg
 
 {
+  _===_,
   refl = refl, join = join, cong2 = cong2,
   applyAt = applyAt,
 }
