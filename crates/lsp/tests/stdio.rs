@@ -198,6 +198,30 @@ fn versioned_diagnostics_and_goal_hover() {
         recv()["result"]["range"]["start"],
         json!({"line":2,"character":0})
     );
+    // All opened fields point to `...`, but a search for x must not return y.
+    let body = r"sum = \{ {...} => x + y + x; }";
+    send(change(
+        8,
+        format!("sum : {{ x : Nat, y : Nat }} -> Nat\n{body}"),
+    ));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    let pos = json!({"line":1,"character":body.find('x').unwrap()});
+    send(json!({"id":20,"method":"textDocument/definition","params":{
+        "textDocument":{"uri":uri},"position":pos
+    }}));
+    assert_eq!(
+        recv()["result"]["range"]["start"],
+        json!({"line":1,"character":body.find("...").unwrap()})
+    );
+    send(json!({"id":21,"method":"textDocument/references","params":{
+        "textDocument":{"uri":uri},"position":pos,"context":{"includeDeclaration":false}
+    }}));
+    let refs = recv();
+    assert_eq!(refs["result"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        refs["result"][1]["range"]["start"]["character"],
+        body.rfind('x').unwrap()
+    );
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
     let lib = "file:///Lib.nk";

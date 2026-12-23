@@ -207,9 +207,9 @@ main = name { count = 42, name = "demo" }
 
 Inside the braces, `name` binds a local of the same name. Use `name = who`
 to bind `who` instead, `name = _` to require a field without binding it, or
-`user = { name = who }` to look inside another record. Each set of braces
-must list at least one field and cannot repeat a label. Local names must be
-distinct across the entire arm.
+`user = { name = who }` to look inside another record. An empty pattern `{}`
+is invalid, and a label cannot appear twice at the same level. Local names
+must be distinct across the entire arm.
 
 To branch on a field, put a constructor pattern after `=`. You can also
 match a record inside a constructor:
@@ -259,6 +259,46 @@ An annotation can go after the pattern, as in
 `?{{ equal } : Equal Nat} => equal`. For an ordinary inferred record
 parameter use `@{{ x } : { x : Nat }} => x`. In application position
 `f ?{{ equal = impl }}` still passes a record value.
+
+#### Opening a record with `{...}`
+
+Use `{...}` instead of `_` to bind **all** the fields of a record locally.
+For example, `?{{...}}` here is equivalent to `?{{ pure, bind }}`:
+
+```haskell
+step : ?{Monad Maybe} -> Maybe Nat
+step = ?{{...}} => bind (pure True) (x => pure 4)
+
+sum : { x : Nat, y : Nat } -> Nat
+sum = \{ {...} => x + y; }
+
+main = { result = step, total = sum { x = 2, y = 3 } }
+-- { result = Just 4, total = 5 }
+```
+
+`@{{...}}` works the same way for an ordinary implicit argument. Just like
+other hidden patterns, it consumes exactly one argument. `{...}` is a pattern,
+not a value: pass a record or dictionary as usual when calling the function.
+
+Put `...` last in a field list to bind only the **remaining** fields. It
+opens one level at a time:
+
+```haskell
+score : { user : { points : Nat }, bonus : Nat, factor : Nat } -> Nat
+score = \{ { user = {...}, factor = weight, ... } => points * weight + bonus; }
+```
+
+The inner `...` binds `points`. The outer `...` binds only `bonus`: `user`
+and `factor` were already matched. This also works inside a constructor
+like `Just {...}`. See [the runnable examples](../tests/record-rest.nk).
+
+The checker must know the labels, and each opened label must be a valid
+local name. On an abstract row, select individual fields with `R.Has`
+instead. Two bindings of the same name in one pattern are an error. An
+opened name shadows an outer binding only in the body of that arm or
+lambda. Qualified references such as `F.map` still refer to the module.
+Opening a dictionary does not export its methods or change how the whole
+dictionary participates in automatic search.
 
 #### Inductive dictionaries and indexed witnesses
 

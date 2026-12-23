@@ -120,6 +120,13 @@ pub fn elaborate_objects(
         stores,
     })
 }
+// The typed checker resolves `...` fields. Until then a bare name may be a
+// local, not an unsigned self-call. An absent field still needs a binding.
+fn may_bind(pat: &Pattern, name: &str) -> bool {
+    let mut names = vec![];
+    pat.bindings(&mut names);
+    pat.opens_fields() || names.iter().any(|n| n == name)
+}
 fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
     let mut shadowed = false;
     let result = body_type(e, ty, |n| shadowed |= n == name);
@@ -134,11 +141,7 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
         Lambda(_, binder, t, b) => {
             let shadows = match binder {
                 LambdaBinder::Name(n) => n == name,
-                LambdaBinder::Record(pat) => {
-                    let mut names = vec![];
-                    pat.bindings(&mut names);
-                    names.iter().any(|n| n == name)
-                }
+                LambdaBinder::Record(pat) => may_bind(pat, name),
             };
             t.as_deref().is_some_and(has) || !shadows && in_body(b)
         }
@@ -146,11 +149,9 @@ fn references(e: &Expr, name: &str, ty: Option<&Expr>) -> bool {
         App(x, y) | Binary(_, x, y) | Lookup(x, y) => has(x) || has(y),
         Field(x, _) => has(x),
         List(xs) | Concat(xs) => xs.iter().any(has),
-        Match(arms) => arms.iter().any(|(pat, rhs)| {
-            let mut names = vec![];
-            pat.bindings(&mut names);
-            !names.iter().any(|n| n == name) && in_body(rhs)
-        }),
+        Match(arms) => arms
+            .iter()
+            .any(|(pat, rhs)| !may_bind(pat, name) && in_body(rhs)),
         Block(fs, b) => {
             for binding in fs {
                 if binding.annotation.as_ref().is_some_and(has)

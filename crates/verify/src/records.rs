@@ -1,6 +1,6 @@
 use super::*;
 use naktam_core::{product, term::Fields};
-use naktam_syntax::File;
+use naktam_syntax::{File, PatternField};
 
 pub(super) use naktam_core::product::GADT_ROW;
 pub(super) const GADT_VIEW: &str = "Std.RecordGadt.view";
@@ -338,7 +338,10 @@ impl Checker {
         let (params, result) = inductive::peel(t.clone());
         let shape = self.nf(&result);
         let method = Self::gadt_field_type(&shape, k)?;
-        let (_, first, _, _) = params.iter().find(|(_, i, _, _)| method.free(*i))?;
+        let first = params
+            .iter()
+            .find(|(_, i, _, _)| method.free(*i))
+            .map(|(_, i, _, _)| i);
         let mut binders = vec![];
         let mut fresh = |env: &mut Self| {
             if abstract_types {
@@ -350,12 +353,18 @@ impl Checker {
                 env.implicit(&c("Type"))
             }
         };
-        let shared = fresh(self);
+        // A constant field (e.g. a dictionary's name) has no live type
+        // parameter. Specialize at the empty product, not an unsolved meta.
+        let shared = if first.is_some() {
+            fresh(self)
+        } else {
+            self.product_type(Fields::new())
+        };
         let mut record = v.clone();
         let mut ty = method.clone();
         let mut specialized = shape.clone();
         for (_, i, _, _) in &params {
-            let a = if i == first || !method.free(*i) {
+            let a = if Some(i) == first || !method.free(*i) {
                 shared.clone()
             } else {
                 fresh(self)
@@ -375,6 +384,54 @@ impl Checker {
         Some((value, ty))
     }
 
+    // Expand `...` to ordinary field puns only once the expected type is
+    // available. A local Has witness cannot enumerate an abstract row.
+    fn remaining_fields(&mut self, pat: &Pattern, ty: &Term) -> Result<Vec<PatternField>> {
+        let Some(span) = &pat.rest else {
+            return Ok(vec![]);
+        };
+        let shape = if matches!(ty, Pi(..)) && dictionary::key(ty).is_some() {
+            self.nf(&inductive::peel(ty.clone()).1)
+        } else {
+            self.nf(ty)
+        };
+        let unknown = || {
+            Diagnostic::new(
+                span.clone(),
+                format!("`...` requires a record with statically known fields, found {ty}"),
+            )
+        };
+        let (GADT_ROW, [List(keys), payload]) = shape.named() else {
+            return Err(unknown());
+        };
+        let selected: BTreeSet<_> = pat.fields.iter().map(|f| &f.label).collect();
+        let mut extra = vec![];
+        for key in keys {
+            let Text(label) = key else {
+                return Err(unknown());
+            };
+            if selected.contains(label) {
+                continue;
+            }
+            if !naktam_syntax::binding_name(label) {
+                return Err(Diagnostic::new(
+                    span.clone(),
+                    format!("`...` cannot bind field `{label}` as a local name"),
+                ));
+            }
+            if payload.product_field(label).is_none() {
+                return Err(unknown());
+            }
+            extra.push(PatternField {
+                label: label.clone(),
+                span: span.clone(),
+                pattern: Pattern::variable(label.clone(), span.clone()),
+            });
+        }
+        self.record(span.clone(), ty, None);
+        Ok(extra)
+    }
+
     pub(super) fn bind_fields(
         &mut self,
         v: &Term,
@@ -382,12 +439,13 @@ impl Checker {
         pat: &Pattern,
         seen: &mut BTreeSet<String>,
     ) -> Result<()> {
-        for field in &pat.fields {
+        let extra = self.remaining_fields(pat, t)?;
+        for field in pat.fields.iter().chain(&extra) {
             let mut site: Expr = E::Var(field.label.clone()).into();
             site.span = Some(field.span.clone());
             let (value, ty) = self.field_access(&site, v.clone(), t.clone(), &field.label, true)?;
             let child = &field.pattern;
-            if !child.fields.is_empty() {
+            if child.is_record() {
                 self.bind_fields(&value, &ty, child, seen)?;
             } else if child.name != "_" {
                 if !seen.insert(child.name.clone()) {
@@ -405,7 +463,7 @@ impl Checker {
     // Refutable patterns use the ordinary constructor matrix. Follow the
     // actual payload (including balanced and library-built rows), pruning
     // unmentioned subtrees to wildcards. No label tests survive elaboration.
-    pub(super) fn product_pattern(pat: &Pattern, domain: &Term) -> Result<Pattern> {
+    pub(super) fn product_pattern(&mut self, pat: &Pattern, domain: &Term) -> Result<Pattern> {
         fn constructor(name: &str, args: Vec<Pattern>) -> Pattern {
             Pattern {
                 name: name.into(),
@@ -413,6 +471,7 @@ impl Checker {
                 args,
                 constructor: true,
                 fields: vec![],
+                rest: None,
             }
         }
         fn wildcard() -> Pattern {
@@ -455,9 +514,11 @@ impl Checker {
                 format!("record pattern requires a concrete record, found {domain}"),
             ));
         };
+        let extra = self.remaining_fields(pat, domain)?;
         let mut fields = pat
             .fields
             .iter()
+            .chain(&extra)
             .map(|f| (f.label.as_str(), &f.pattern))
             .collect();
         let payload = cells(layout, &mut fields);

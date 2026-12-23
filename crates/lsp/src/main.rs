@@ -185,8 +185,31 @@ fn braced_lambdas(text: &str, tokens: &[(usize, &str)]) -> BTreeMap<usize, (usiz
     }
     lambdas
 }
-fn pattern_locals(pat: &Pattern, domain: Option<&Expr>, locals: &mut BTreeMap<String, Expr>) {
-    if pat.fields.is_empty() && !pat.constructor && pat.name != "_" {
+fn pattern_locals(
+    pat: &Pattern,
+    domain: Option<&Expr>,
+    locals: &mut BTreeMap<String, Expr>,
+    report: &Analysis,
+) {
+    if let Some(span) = &pat.rest {
+        let mut add = |name: &str, ty: Expr| {
+            if naktam_syntax::binding_name(name) && !pat.fields.iter().any(|f| f.label == name) {
+                locals.insert(name.into(), ty);
+            }
+        };
+        // A literal domain is available even while the body is incomplete.
+        // For a named interface or a constructor argument use the checked row.
+        if let Some(Record(true, fields)) = domain.map(|e| &e.kind) {
+            for (name, ty) in fields {
+                add(name, ty.clone());
+            }
+        } else if let Some(row) = report.info.iter().find(|info| info.span == *span) {
+            for name in &row.fields {
+                add(name, Hole.into());
+            }
+        }
+    }
+    if !pat.is_record() && !pat.constructor && pat.name != "_" {
         locals.insert(
             pat.name.clone(),
             domain.cloned().unwrap_or_else(|| Hole.into()),
@@ -200,14 +223,19 @@ fn pattern_locals(pat: &Pattern, domain: Option<&Expr>, locals: &mut BTreeMap<St
                 .map(|(_, t)| t),
             _ => None,
         };
-        pattern_locals(&field.pattern, ty, locals);
+        pattern_locals(&field.pattern, ty, locals, report);
     }
     for arg in &pat.args {
-        pattern_locals(arg, None, locals);
+        pattern_locals(arg, None, locals, report);
     }
 }
 // A binding becomes visible only after its semicolon. Scope stacks allow completion even mid-edit.
-fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
+fn checked_scope(
+    text: &str,
+    at: usize,
+    p: Option<&Program>,
+    report: &Analysis,
+) -> (BTreeMap<String, Expr>, Option<Expr>) {
     enum Pending {
         Annotation(usize),
         Binding(String, Expr),
@@ -253,7 +281,7 @@ fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>,
             } else {
                 Hole.into()
             };
-            pattern_locals(pat, Some(&domain), scopes.last_mut().unwrap());
+            pattern_locals(pat, Some(&domain), scopes.last_mut().unwrap(), report);
             continue;
         }
         match x {
@@ -362,6 +390,7 @@ fn answer(
     p: Option<&Program>,
     keys: &[String],
     aliases: impl Iterator<Item = String>,
+    report: &Analysis,
 ) -> Value {
     let start = text[..at]
         .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
@@ -371,7 +400,7 @@ fn answer(
             .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
             .len();
     let word = &text[start..end];
-    let (visible, goal) = scope(text, at, p);
+    let (visible, goal) = checked_scope(text, at, p, report);
     if method == "textDocument/hover" {
         if (text[at..].starts_with('?') || text[..at].ends_with('?'))
             && naktam_syntax::tokens(text)
@@ -478,7 +507,7 @@ const TOKEN_TYPES: [&str; 9] = [
 fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) -> Value {
     let tokens = naktam_syntax::tokens(text);
     fn highlight(p: &Pattern, kinds: &mut BTreeMap<usize, usize>) {
-        if p.fields.is_empty() {
+        if !p.is_record() {
             kinds.insert(p.span.start, if p.constructor { 2 } else { 3 });
         }
         for field in &p.fields {
@@ -599,7 +628,7 @@ impl Server {
         }
         Ok(())
     }
-    fn references(&self, target: &Value, include: bool) -> Value {
+    fn references(&self, target: &Value, include: bool, opened: Option<&str>) -> Value {
         let mut locations = vec![];
         for doc in self.docs.values() {
             let bundle = link(&self.db, self.ws, doc.src);
@@ -608,6 +637,15 @@ impl Server {
                     && location(bundle, def) == *target
                 {
                     let loc = location(bundle, &info.span);
+                    // All fields introduced by one `...` share a definition site.
+                    if let Some(name) = opened
+                        && loc != *target
+                    {
+                        let (file, span) = bundle.locate(&info.span);
+                        if file.text.get(span) != Some(name) {
+                            continue;
+                        }
+                    }
                     if (include || loc != *target) && !locations.contains(&loc) {
                         locations.push(loc)
                     }
@@ -642,6 +680,7 @@ impl Server {
                 doc.last.as_ref(),
                 doc.src.keys(&self.db),
                 bundle.exports.keys().chain(&bundle.unqualified).cloned(),
+                report,
             )
         };
         match method {
@@ -651,7 +690,15 @@ impl Server {
                 };
                 let loc = location(bundle, def);
                 if method.ends_with("references") {
-                    self.references(&loc, params["context"]["includeDeclaration"] == true)
+                    let (file, span) = bundle.locate(def);
+                    let opened = (file.text.get(span) == Some("..."))
+                        .then(|| info.and_then(|i| text.get(i.span.clone())))
+                        .flatten();
+                    self.references(
+                        &loc,
+                        params["context"]["includeDeclaration"] == true,
+                        opened,
+                    )
                 } else {
                     loc
                 }
@@ -889,6 +936,9 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
+        checked_scope(text, at, p, &Analysis::default())
+    }
     #[test]
     fn module_aliases_are_namespaces_and_former_keywords_are_names() {
         let text = "!{ import = \"Lib.nk\" }\nrec = 1\nmodule = import.as\n{ export = rec }";
@@ -935,6 +985,7 @@ mod tests {
             None,
             &[],
             std::iter::empty(),
+            &Analysis::default(),
         );
         for label in [
             "transport",
@@ -1057,6 +1108,33 @@ f = \{ { opt = Just n, inner = { x = y } } => n + y; { inner = { x } } => x; }";
         assert!(names.contains_key("eq") && !names.contains_key("equal"));
     }
     #[test]
+    fn record_rest_completes_only_unselected_fields_in_scope() {
+        let src = r"f : { name : Text, size : Nat } -> Text
+f = \{ { name = alias, ... } => alias; }
+main = 0";
+        let p = naktam_db::compile(src.into(), vec![]).unwrap();
+        let (names, _) = scope(src, src.find("alias;").unwrap(), Some(&p));
+        assert_eq!(show(&names["size"]), "Nat");
+        assert_eq!(show(&names["alias"]), "Text");
+        assert!(!names.contains_key("name") && !names.contains_key("..."));
+        assert!(!scope(src, src.len(), Some(&p)).0.contains_key("size"));
+        let hidden = "f = @{{...} : { x : Nat }} => ";
+        assert_eq!(show(&scope(hidden, hidden.len(), None).0["x"]), "Nat");
+        let src = "D : Type\nD = { run : Nat -> Nat }\nf : ?{D} -> Nat\nf = ?{{...}} => run 5";
+        let p = naktam_db::compile(src.into(), vec![]).unwrap();
+        let report = naktam_verify::analyze(&p);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let (names, _) = checked_scope(src, src.len(), Some(&p), &report);
+        assert!(names.contains_key("run"));
+        let rest = src.find("...").unwrap();
+        assert_eq!(
+            info_at(&report, src.find("run 5").unwrap())
+                .unwrap()
+                .definition,
+            Some(rest..rest + 3)
+        );
+    }
+    #[test]
     fn dictionary_and_monadic_scope() {
         let src = "f : @{a : Type} -> (x : a) -> ?{p : x === x} -> ?{eq : Equal a} -> Bool\nf = x => eq.equal x x";
         let program = naktam_db::compile(src.into(), vec![]).unwrap();
@@ -1108,7 +1186,8 @@ f = x => y => y.size"#;
                     input.len(),
                     Some(&p),
                     &[],
-                    std::iter::empty()
+                    std::iter::empty(),
+                    &Analysis::default()
                 ),
                 json!([{"label":label}])
             );
@@ -1127,6 +1206,7 @@ f = x => y => y.size"#;
                 Some(&program),
                 &[],
                 std::iter::empty(),
+                &Analysis::default()
             ),
             json!([{"label":"hello"}])
         )

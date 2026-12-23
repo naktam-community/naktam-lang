@@ -1,0 +1,21 @@
+-- Open a dictionary without automatically exporting any of its methods.
+step : ?{Monad Maybe} -> Maybe Nat
+step = ?{{...}} => bind (pure True) (x => pure 4)
+
+-- `...` opens only this level. A selected field is not opened again.
+score : { user : { points : Nat }, bonus : Nat, factor : Nat } -> Nat
+score = \{ { user = {...}, factor = weight, ... } => points * weight + bonus; }
+
+-- The names introduced by `...` belong only to the matching arm.
+read : { item : Maybe { x : Nat, y : Nat }, fallback : Nat } -> Nat
+read = \{
+  { item = Just {...}, ... } => x + y + fallback;
+  {...} => fallback;
+}
+
+get = @{{...} : { x : Nat, y : Nat }} => x + y
+main = { first = step,
+         second = score { user = { points = 3 }, factor = 4, bonus = 2 },
+         third = read { item = Just { x = 1, y = 2 }, fallback = 5 },
+         fourth = read { item = Nothing, fallback = 7 },
+         fifth = get @{{ x = 1, y = 2 }} }

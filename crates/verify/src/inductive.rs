@@ -320,8 +320,8 @@ impl Checker {
         expected: &Term,
         seen: &mut BTreeSet<String>,
     ) -> Result<(Term, Pattern)> {
-        if !p.fields.is_empty() {
-            let expanded = Self::product_pattern(p, &self.nf(expected))?;
+        if p.is_record() {
+            let expanded = self.product_pattern(p, &self.nf(expected))?;
             return self.pattern(&expanded, expected, seen);
         }
         let error = |msg: String| Diagnostic::new(p.span.clone(), msg);
@@ -479,6 +479,7 @@ Tree ::= {
             name: name.into(),
             span: 0..0,
             fields: vec![],
+            rest: None,
             constructor,
             args,
         };

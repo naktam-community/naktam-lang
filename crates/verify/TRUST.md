@@ -36,8 +36,12 @@ from one lambda parameter. In a constructor match, the [elaborator](src/records.
 expands record patterns against the actual payload into `Wrap`, `Join`,
 `Cons` and `Prove` patterns. Unselected paths become wildcards. Ordinary
 coverage checking and lowering handle the expanded patterns; there is no
-record case rule in replay. Record-family methods abstract their live type arguments
-so each use can specialize independently. Concrete field access uses the
+record case rule in replay. A `{...}` pattern expands to bindings for the
+remaining known labels before either path. It adds no runtime enumeration
+or new source of dictionary candidates. Record-family methods abstract
+their live type arguments so each use can specialize independently. Unused
+type parameters share the first live type, or the empty product if the
+field's type mentions no parameter. Concrete field access uses the
 [checked product projections](src/product.nk); for abstract rows the
 elaborator can propose a call to a directly imported `Std.RecordGadt.view`
 with the same dictionary search as a written call. Neither field presence

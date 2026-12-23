@@ -955,6 +955,7 @@ fn coverage(out: &mut String, base: &Checker) {
         name: name.into(),
         span: 0..0,
         fields: vec![],
+        rest: None,
         constructor: name != "_",
         args,
     };

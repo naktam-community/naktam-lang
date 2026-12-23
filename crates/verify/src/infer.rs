@@ -115,6 +115,12 @@ impl Checker {
         }
         self.error(e, format!("Type mismatch: expected {want}, found {got}"))
     }
+    fn source_name<'a>(&self, e: &'a Expr, global: &'a str) -> &'a str {
+        e.local_candidate
+            .as_deref()
+            .filter(|name| self.locals.iter().rev().any(|b| b.name == *name))
+            .unwrap_or(global)
+    }
     pub(super) fn judge(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         let mark = self.locals.len();
         // A visible binder already exposes its domain. Keep that domain
@@ -175,7 +181,8 @@ impl Checker {
             && let Some(span) = &e.span
         {
             let def = if let E::Var(n) = &e.kind {
-                self.find(n).and_then(|b| b.span.clone())
+                self.find(self.source_name(e, n))
+                    .and_then(|b| b.span.clone())
             } else {
                 None
             };
@@ -766,6 +773,7 @@ impl Checker {
                 (op.app(value), result)
             }
             E::Var(n) => {
+                let n = self.source_name(f, n);
                 if n == "#subst" {
                     return self.substitution(e, &args);
                 }
@@ -774,8 +782,8 @@ impl Checker {
                 }
                 // The checked prelude itself uses the concrete Build primitives.
                 // Local bindings and qualified calls are never redirected.
-                let lookup = if !self.builtin && !self.locals.iter().any(|b| b.name == *n) {
-                    match n.as_str() {
+                let lookup = if !self.builtin && !self.locals.iter().any(|b| b.name == n) {
+                    match n {
                         "pure" => "monadPure",
                         "bind" => "monadBind",
                         _ => n,

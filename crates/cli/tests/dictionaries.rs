@@ -665,6 +665,131 @@ main = [probe 1, probe @{Nat} ?{{ equal = x => y => False }} 1, [getX @{{ x = 8 
 }
 
 #[test]
+fn record_rest_opens_only_unselected_fields_and_only_in_the_current_arm() {
+    let src = include_str!("../../../tests/record-rest.nk");
+    assert_eq!(
+        eval(src),
+        "{ fifth = 3, first = Just 4, fourth = 7, second = 14, third = 8 }"
+    );
+    for (before, after, error) in [
+        (
+            "points * weight",
+            "points * factor",
+            "Unknown identifier `factor`",
+        ),
+        (
+            "points * weight",
+            "user.points * weight",
+            "Unknown identifier `user`",
+        ),
+        ("{...} => fallback", "{...} => x", "Unknown identifier `x`"),
+        (
+            "factor = weight",
+            "factor = bonus",
+            "duplicate pattern variable `bonus`",
+        ),
+        (
+            "item = Just {...}",
+            "item = Just { x = fallback }",
+            "duplicate pattern variable `fallback`",
+        ),
+        (
+            "bonus : Nat",
+            "points : Nat",
+            "duplicate pattern variable `points`",
+        ),
+    ] {
+        reject(&src.replace(before, after), error);
+    }
+    assert_eq!(
+        eval(
+            r"x = (\{ {...} => x; }) { x = 2 }
+main = (\{ { x = y, ... } => x + y + z; }) { x = 3, z = 4 }"
+        ),
+        "9"
+    );
+}
+
+#[test]
+fn record_rest_requires_enumerable_record_labels() {
+    for src in [
+        r"bad : Nat -> Nat
+bad = \{ {...} => 0; }",
+        r"bad : @{r : Type} -> r -> Nat
+bad = \{ {...} => 0; }",
+        r"bad : ?{1 === 1} -> Nat
+bad = ?{{...}} => 0",
+        r"bad : KnownMap Nat [] -> Nat
+bad = \{ {...} => 0; }",
+    ] {
+        reject(src, "`...` requires a record with statically known fields");
+    }
+    reject(
+        r#"main = (\{ {...} => 0; }) (insert "not-a-name" 2 {})"#,
+        "cannot bind field `not-a-name`",
+    );
+    assert_eq!(eval(r"main = (\{ {...} => 42; }) {}"), "42");
+}
+
+#[test]
+fn record_rest_does_not_change_dictionary_search_or_capture_qualified_references() {
+    let src = [
+        INTERFACE,
+        DEFAULT,
+        r#"
+probe : @{a : Type} -> ?{Equal a} -> a -> List Bool
+probe = @{_} => ?{{...}} => x => [equal x x, same x x]
+main = [probe 1, probe @{Nat} ?{{ equal = x => y => False }} 1]"#,
+    ]
+    .concat();
+    assert_eq!(eval(&src), "[[True, True], [False, False]]");
+    reject(&src.replace("@{_} => ", ""), "expected @{...}");
+    let mut db = Database::default();
+    let ws = Workspace::new(&db, Default::default());
+    ws.put(
+        &mut db,
+        "Values.nk".into(),
+        "n = 5\n{ n = n }".into(),
+        vec![],
+    );
+    ws.put(
+        &mut db,
+        "Lib.nk".into(),
+        r#"!{ V = "Values.nk" }
+base = 10
+n : { n : Nat } -> Nat
+n = \{ {...} => n + V.n + base; }
+{ n = n }"#
+            .into(),
+        vec![],
+    );
+    let root = ws.put(
+        &mut db,
+        "Root.nk".into(),
+        r#"!{ L = "Lib.nk" }
+main = L.n { n = 2 }"#
+            .into(),
+        vec![],
+    );
+    assert_eq!(
+        naktam_eval::evaluate(&link(&db, ws, root).verify().unwrap()).unwrap(),
+        "17"
+    );
+}
+
+#[test]
+fn record_rest_opens_polymorphic_methods_and_constant_fields_together() {
+    let src = r"Class : Type -> Type
+Class = a => { identity : a -> a, count : Nat }
+impl : Class
+impl = a => { identity = x => x, count = 2 }
+f : ?{Class} -> { value : Nat, flag : Bool }
+f = ?{{...}} => { value = identity count, flag = identity True }
+main = f";
+    assert_eq!(eval(src), "{ flag = True, value = 2 }");
+}
+
+#[test]
 fn dictionary_patterns_specialize_each_method_at_each_use() {
     let src = r#"!{ F = "Std/Functor.nk" }
 map : @{f : Type -> Type} -> ?{F.Functor f} -> @{a : Type} -> @{b : Type}
@@ -674,10 +799,12 @@ both : ?{F.Functor List} -> { ns : List Nat, bs : List Bool }
 both = ?{{ map }} => { ns = map (x => x + 1) [2], bs = map (x => x) [True] }
 step = ?{{ pure, bind } : Monad Maybe} => bind (pure True) (x => pure 4)
 main = { first = map (x => x + 1) [4], second = both, third = step }"#;
-    assert_eq!(
-        eval(src),
-        "{ first = [5], second = { bs = [True], ns = [3] }, third = Just 4 }"
-    );
+    let expected = "{ first = [5], second = { bs = [True], ns = [3] }, third = Just 4 }";
+    assert_eq!(eval(src), expected);
+    let opened = src
+        .replace("{ map }", "{...}")
+        .replace("{ pure, bind }", "{...}");
+    assert_eq!(eval(&opened), expected);
 }
 
 #[test]

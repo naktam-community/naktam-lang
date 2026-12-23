@@ -79,6 +79,7 @@ pub struct Resolver {
     pub names: Exports,
     imports: BTreeMap<String, Exports>,
     locals: Vec<String>,
+    open_fields: bool,
 }
 impl Resolver {
     pub fn new(base: usize, names: Exports, imports: BTreeMap<String, Exports>) -> Self {
@@ -87,6 +88,7 @@ impl Resolver {
             names,
             imports,
             locals: vec![],
+            open_fields: false,
         }
     }
     pub fn items(&mut self, file: &mut File) -> Result<(), Diagnostic> {
@@ -133,6 +135,9 @@ impl Resolver {
     }
     fn pattern(&self, p: &mut Pattern) -> Result<(), Diagnostic> {
         shift(&mut p.span, self.base);
+        if let Some(span) = &mut p.rest {
+            shift(span, self.base);
+        }
         if p.constructor {
             if let Some((alias, n)) = p.name.split_once('.') {
                 p.name = self.imported(alias, n, Some(p.span.clone()))?
@@ -149,6 +154,22 @@ impl Resolver {
         }
         Ok(())
     }
+    fn arm(
+        &mut self,
+        pat: &mut Pattern,
+        body: &mut Expr,
+        ty: Option<&Expr>,
+    ) -> Result<(), Diagnostic> {
+        self.pattern(pat)?;
+        let mark = self.locals.len();
+        let outer = self.open_fields;
+        self.open_fields |= pat.opens_fields();
+        pat.bindings(&mut self.locals);
+        let result = self.typed_expr(body, ty);
+        self.locals.truncate(mark);
+        self.open_fields = outer;
+        result
+    }
     pub fn expr(&mut self, e: &mut Expr) -> Result<(), Diagnostic> {
         self.typed_expr(e, None)
     }
@@ -162,7 +183,14 @@ impl Resolver {
         let mark = self.locals.len();
         let result = body_type(e, ty, |n| self.locals.push(n.into()));
         match &mut e.kind {
-            Var(n) if !self.locals.contains(n) => self.qualify(n),
+            Var(n) if !self.locals.contains(n) => {
+                // The checker knows which names `...` opens. Keep the qualified
+                // fallback for bare names, but never redirect a written M.x.
+                if self.open_fields && self.names.get(n).is_some_and(|target| target != n) {
+                    e.local_candidate = Some(n.as_str().into());
+                }
+                self.qualify(n);
+            }
             Field(x, k) if matches!(&x.kind,Var(n) if self.imports.contains_key(n) && !self.locals.contains(n)) =>
             {
                 let Var(alias) = &x.kind else { unreachable!() };
@@ -178,21 +206,16 @@ impl Resolver {
                     self.expr(t)?
                 }
                 match n {
-                    LambdaBinder::Name(name) => self.locals.push(name.clone()),
-                    LambdaBinder::Record(pat) => {
-                        self.pattern(pat)?;
-                        pat.bindings(&mut self.locals);
+                    LambdaBinder::Name(name) => {
+                        self.locals.push(name.clone());
+                        self.typed_expr(b, result)?;
                     }
+                    LambdaBinder::Record(pat) => self.arm(pat, b, result)?,
                 }
-                self.typed_expr(b, result)?;
             }
             Match(arms) => {
-                let arm_mark = self.locals.len();
                 for (p, b) in arms {
-                    self.pattern(p)?;
-                    p.bindings(&mut self.locals);
-                    self.typed_expr(b, result)?;
-                    self.locals.truncate(arm_mark)
+                    self.arm(p, b, result)?;
                 }
             }
             Block(fs, b) => {

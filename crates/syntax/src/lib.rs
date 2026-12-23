@@ -31,6 +31,8 @@ pub struct Pattern {
     pub constructor: bool,
     /// Nonempty only for a source record, before expansion to constructors.
     pub fields: Vec<PatternField>,
+    /// `...` binds the labels not selected by `fields`, once the row is known.
+    pub rest: Option<Span>,
 }
 impl Pattern {
     pub fn variable(name: String, span: Span) -> Self {
@@ -40,13 +42,22 @@ impl Pattern {
             args: vec![],
             constructor: false,
             fields: vec![],
+            rest: None,
         }
+    }
+    pub fn is_record(&self) -> bool {
+        !self.fields.is_empty() || self.rest.is_some()
+    }
+    pub fn opens_fields(&self) -> bool {
+        self.rest.is_some()
+            || self.fields.iter().any(|f| f.pattern.opens_fields())
+            || self.args.iter().any(Self::opens_fields)
     }
     fn projections_only(&self) -> bool {
         !self.constructor && self.fields.iter().all(|f| f.pattern.projections_only())
     }
     pub fn bindings(&self, names: &mut Vec<String>) {
-        if self.fields.is_empty() && !self.constructor && self.name != "_" {
+        if !self.is_record() && !self.constructor && self.name != "_" {
             names.push(self.name.clone());
         }
         for field in &self.fields {
@@ -98,6 +109,8 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expr {
     pub kind: ExprKind,
+    /// Bare spelling before qualification, if `...` might bind it locally.
+    pub local_candidate: Option<Box<str>>,
     /// Lambda/Pi parameter and the optional enclosing let or constructor name.
     pub binder: Option<Span>,
     pub binding: Option<Span>,
@@ -135,6 +148,7 @@ impl From<ExprKind> for Expr {
         Self {
             kind,
             span: None,
+            local_candidate: None,
             binder: None,
             binding: None,
         }
@@ -144,6 +158,7 @@ impl ExprKind {
     fn at(self, span: Span) -> Expr {
         Expr {
             kind: self,
+            local_candidate: None,
             binder: None,
             binding: None,
             span: Some(span),
@@ -167,6 +182,10 @@ fn hidden_mode(marker: &str) -> Mode {
     } else {
         Mode::Evidence
     }
+}
+/// Dynamic record labels can contain punctuation that source bindings cannot.
+pub fn binding_name(s: &str) -> bool {
+    s != "_" && ident(s) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 fn ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -216,7 +235,7 @@ fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
             }
             4
         } else if let Some(op) = [
-            "::=", "===", "==", "=>", "->", "<-", "@{", "?{", "\\{", ">=", "<=", "!=", "!{",
+            "...", "::=", "===", "==", "=>", "->", "<-", "@{", "?{", "\\{", ">=", "<=", "!=", "!{",
         ]
         .into_iter()
         .find(|op| s.starts_with(op))
@@ -561,7 +580,7 @@ impl<'a> Parser<'a> {
                 ensure!(!arms.is_empty(), "empty match");
                 // Keep projection-only binders usable on abstract rows and
                 // polymorphic dictionary families, without inspecting their layout.
-                if !arms[0].0.fields.is_empty() && arms[0].0.projections_only() {
+                if arms[0].0.is_record() && arms[0].0.projections_only() {
                     ensure!(arms.len() == 1, "unreachable arm after record binding");
                     let (pat, body) = arms.pop().unwrap();
                     Lambda(
@@ -623,8 +642,15 @@ impl<'a> Parser<'a> {
         let mut fields = vec![];
         let mut seen = std::collections::BTreeSet::new();
         ensure!(self.peek() != "}", "empty record pattern");
+        let mut rest = None;
         loop {
             let span = self.token_span();
+            if self.eat("...") {
+                rest = Some(span);
+                self.eat(",");
+                ensure!(self.eat("}"), "`...` must be last in a record pattern");
+                break;
+            }
             let label = self.name()?;
             ensure!(
                 label != "_",
@@ -654,6 +680,7 @@ impl<'a> Parser<'a> {
         }
         Ok(Pattern {
             fields,
+            rest,
             ..Pattern::variable(String::new(), start..self.end)
         })
     }
@@ -694,6 +721,7 @@ impl<'a> Parser<'a> {
                 args,
                 constructor,
                 fields: vec![],
+                rest: None,
             }
         };
         self.depth -= 1;
@@ -1025,6 +1053,38 @@ rec = export
         assert_eq!(&src[bs[0].operator_span.clone()], "<-");
         assert_eq!(&src[bs[0].name_span.clone()], "x");
         assert_eq!(tokens(src).iter().filter(|(_, s)| *s == "<-").count(), 1);
+    }
+    #[test]
+    fn ellipsis_opens_only_record_patterns() {
+        for src in [
+            r"f = \{ {...} => x; }",
+            r"f = \{{...}=>x != y;}",
+            r"f = \{ { name = user, ... } => user; }",
+            r"f = \{ Just { config = {...} } => size; Nothing => 0; }",
+            "f = @{{...} : { x : Nat }} => x",
+            "f = @{_} => ?{{...}} => map",
+            "f = ?{{ pure = ret, ... } : Monad Maybe} => ret",
+            "!{ F = \"Std/Functor.nk\" }\nf = ?{{...}} => F.map",
+        ] {
+            assert_eq!(parse(src).unwrap().tree.to_string(), src);
+        }
+        for src in [
+            "f = !",
+            "f = ?{!} => x",
+            r"f = \{ ! => x; }",
+            "f = {...}",
+            "f = g ?{{...}}",
+            "f = g @{{...}}",
+            "f : ?{{...}} -> Nat",
+            "f = ?{...} => x",
+            r"f = \{ ... => x; }",
+            r"f = \{ { .. } => x; }",
+            r"f = \{ { ..., y } => y; }",
+            r"f = \{ { x, ..., ... } => x; }",
+            r"f = \{ {...} => x; _ => 0; }",
+        ] {
+            assert!(parse(src).is_err(), "{src}");
+        }
     }
     #[test]
     fn record_patterns_are_lossless_and_do_not_steal_brace_expressions() {
