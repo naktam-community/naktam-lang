@@ -26,6 +26,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   applications, scope checks and independent replay. Compare equivalent
   local, imported, aliased and projected expressions. See the
   [inference limits](language.md#inferring-a-predicate-under-a-binder).
+- **M3: Diagnostics.** Preserve available aliases, locate differing fields
+  and explain unresolved constraints and rejected dictionaries. Bound
+  default diagnostics, with [full CLI detail](usage.md#read-a-checker-error)
+  on request. See the [stress measurements](MATHLIB-BASELINE.md#m3-comparison).
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -35,13 +39,8 @@ unfolding behavior.
 
 ## Later checkpoints
 
-For M3, repeat R13 with 1,024 fields instead of 256. The current CLI
-prints 12,294 bytes for that single mismatch via `/dev/stdin`. Preserve
-the failing expression and the useful part of the type within the budget.
-
 | Stage | Experiment and acceptance condition |
 |---|---|
-| M3 | Preserve aliases and show the first differing subterm, unresolved constraints and dictionary candidates. Share CLI/LSP diagnostics; target 8 KiB per default error and opt-in detail. |
 | M4 | Prototype small named dependent products as checked `Sigma` telescopes. Preserve canonical independent rows. Earlier labels scope over later types; check literals in dependency order. Reject forward references, cycles and row updates on dependent layouts. Require projections through aliases and imports before adoption. Stop for review if representation cannot preserve names safely. |
 | M5 | Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |
 | M6 | Exercise dictionary inheritance, multiple operations, ambiguity and cycle bounds. Keep scoped selection and explicit alternatives; no new instance syntax. |

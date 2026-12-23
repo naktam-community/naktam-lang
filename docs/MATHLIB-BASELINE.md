@@ -132,3 +132,32 @@ of a speedup.
 436 workspace tests, integration and object suites, kernel boundary,
 formal audit, 8,107 matching Rust/Lean cases and formatting. The ignored
 workspace fixture generator ran separately as part of the cross-check.
+
+## M3 comparison
+
+R13 now has a second case, R13-wide. The program expects a `Nat` but
+returns a record parameter. The harness checks the rejection reason, the
+source line and the 8 KiB budget, and requires the full field list in
+`--verbose` mode. These byte counts include the CLI prefix and caret and
+use `/dev/stdin` for a constant path (the harness uses temporary filenames).
+
+| Record width | M2 | M3 default | M3 verbose |
+|---|---:|---:|---:|
+| 256 fields | 3,054 | 130 | 3,054 |
+| 1,024 fields | 12,294 | 131 | 12,294 |
+
+For a client returning `G.GroupOps Bool` where `G.GroupOps Nat` is
+required, the mismatch names both imported aliases and identifies
+`.inv.domain: expected Nat, found Bool`. No change to imports or conversion
+was needed. The [diagnostic tests](../crates/cli/tests/diagnostics.rs)
+include nested fields, shadowed names, a long alias chain, unavailable
+dictionaries, implicit constraints, source spans and a long UTF-8 line.
+The editor also tests that a shortened message preserves UTF-16 positions.
+
+All 13 unmodified Mathlib modules and the updated probes passed at
+`37e3111`. `nix develop .#formal -c env RUST_TEST_THREADS=4 make verify`
+passed (444 workspace tests, integration and object suites, kernel
+boundary, formal audit, 8,107 matching Rust/Lean cases and formatting).
+The ignored workspace fixture generator ran in the cross-check. The
+package-role suite caught a missing executable name in an early version;
+the final renderer keeps short type expansions along with the field path.
