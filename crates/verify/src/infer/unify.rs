@@ -2,6 +2,46 @@
 use super::*;
 
 impl Checker {
+    // Only a fresh variable shared by both sides of a product comparison
+    // may be abstracted. A call-site local or a literal is just one sample.
+    pub(super) fn compare_ranges<R>(
+        &mut self,
+        i: Id,
+        b: &Term,
+        j: Id,
+        y: &Term,
+        compare: fn(&mut Self, &Term, &Term) -> R,
+    ) -> R {
+        if self.predicate_metas.is_empty() {
+            let (b, y) = self.open_both(i, b, j, y);
+            return compare(self, &b, &y);
+        }
+        let id = self.id();
+        let rigid = Local(id, "x".into());
+        let (b, y) = (self.subst(b, i, &rigid), self.subst(y, j, &rigid));
+        self.comparison_binders.push(id);
+        let result = compare(self, &b, &y);
+        self.comparison_binders.pop();
+        result
+    }
+
+    // Unary pattern constraint ?p x = body. Do not solve flex-flex
+    // equations or capture another comparison binder: solve checks the
+    // original scope after x has been bound by the proposed lambda.
+    pub(super) fn infer_predicate(&mut self, pattern: &Term, body: &Term) -> bool {
+        let (Meta(p), [Local(x, name)]) = pattern.split() else {
+            return false;
+        };
+        if !self.predicate_metas.contains(p)
+            || self.solutions.contains_key(p)
+            || !self.comparison_binders.contains(x)
+            || body.metas()
+        {
+            return false;
+        }
+        self.solve(*p, &Lam(*x, name.clone(), Box::new(body.clone())))
+    }
+
     // Invert only a single Type -> Type slot against a known head with a
     // final Type parameter. Preserve a fixed prefix (e.g. State Nat) before
     // conversion can unfold it to an unrelated arrow or record.
@@ -58,8 +98,7 @@ impl Checker {
             }
             match (&x, &y) {
                 (Pi(m, i, _, a, b), Pi(n, j, _, u, v)) if m == n => {
-                    let (b, v) = self.open_both(*i, b, *j, v);
-                    return self.unify(a, u) && self.unify(&b, &v);
+                    return self.unify(a, u) && self.compare_ranges(*i, b, *j, v, Self::unify);
                 }
                 (Meta(i), head) | (head, Meta(i)) if self.constructors_inferred.contains(i) => {
                     let (f, args) = head.split();
@@ -97,12 +136,14 @@ impl Checker {
         if a == b {
             return true;
         }
+        if self.infer_predicate(&a, &b) || self.infer_predicate(&b, &a) {
+            return true;
+        }
         match (&a, &b) {
             (Meta(i), Meta(j)) if i < j => self.solve(*j, &a),
             (Meta(i), x) | (x, Meta(i)) => self.solve(*i, x),
             (Pi(m, i, _, a, b), Pi(k, j, _, x, y)) if m == k => {
-                let (b, y) = self.open_both(*i, b, *j, y);
-                self.unify(a, x) && self.unify(&b, &y)
+                self.unify(a, x) && self.compare_ranges(*i, b, *j, y, Self::unify)
             }
             (Lam(i, _, b), Lam(j, _, y)) => {
                 let (b, y) = self.open_both(*i, b, *j, y);
@@ -196,5 +237,32 @@ impl Checker {
         };
         self.solutions.insert(id, solution);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predicate_constraints_do_not_solve_unknowns_in_terms_of_one_another() {
+        let mut checker = Checker::default();
+        let predicate = arrow(c("Nat"), c("Prop"));
+        let p = checker.implicit(&predicate);
+        let q = checker.implicit(&predicate);
+        let product = |id, f: Term| {
+            Pi(
+                Mode::Explicit,
+                id,
+                "n".into(),
+                Box::new(c("Nat")),
+                Box::new(f.app(Local(id, "n".into()))),
+            )
+        };
+        let lhs = product(checker.id(), p);
+        let rhs = product(checker.id(), q);
+        assert!(!checker.unify(&lhs, &rhs));
+        assert!(checker.solutions.is_empty());
+        assert!(checker.comparison_binders.is_empty());
     }
 }

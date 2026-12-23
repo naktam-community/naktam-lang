@@ -256,6 +256,8 @@ struct Checker {
     pending: Vec<evidence::Obligation>,
     dictionaries: dictionary::Scope,
     constructors_inferred: BTreeSet<Id>,
+    predicate_metas: BTreeSet<Id>,
+    comparison_binders: Vec<Id>,
     proof_terms: BTreeMap<Id, Term>,
     hints: Hints,
     scopes: BTreeMap<Id, Id>,
@@ -284,7 +286,11 @@ impl Checker {
         if dictionary::unary(ty) {
             self.constructors_inferred.insert(id);
         }
-        if self.nf(ty) == c("Type") {
+        let ty = self.nf(ty);
+        if matches!(&ty, Pi(Mode::Explicit, _, _, _, range) if **range == c("Prop")) {
+            self.predicate_metas.insert(id);
+        }
+        if ty == c("Type") {
             self.small.insert(id);
         }
         Meta(id)
@@ -712,6 +718,7 @@ impl Checker {
             // the expanded terms can be used by later declarations.
             self.dictionaries.reset();
             self.constructors_inferred.clear();
+            self.predicate_metas.clear();
             self.proof_terms.clear();
             self.locals.clear();
             self.local_predicates.clear();

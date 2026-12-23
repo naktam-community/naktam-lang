@@ -675,15 +675,31 @@ impl Checker {
         // Check data before callbacks so `map (x => x.name) records` has
         // a concrete domain. No binder or evidence from one argument is in
         // scope in any other argument.
-        for arg in args.iter_mut() {
-            if let Argument::Later(e, ty) = arg
-                && !matches!(e.kind, E::Lambda(..) | E::Match(_) | E::Hole)
-                && !matches!(&spine(e).0.kind, E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none())
-            {
-                *arg = Argument::Ready(self.check_argument(e, ty)?);
+        // A direct family parameter also takes precedence over a pointwise
+        // constraint from a callback: q and (x => q x) need not convert.
+        for direct in [true, false] {
+            if direct && self.predicate_metas.is_empty() {
+                continue;
+            }
+            for arg in args.iter_mut() {
+                if let Argument::Later(e, ty) = arg
+                    && (!direct || self.has_predicate_parameter(ty))
+                    && !matches!(e.kind, E::Lambda(..) | E::Match(_) | E::Hole)
+                    && !matches!(&spine(e).0.kind, E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none())
+                {
+                    *arg = Argument::Ready(self.check_argument(e, ty)?);
+                }
             }
         }
         Ok(())
+    }
+
+    fn has_predicate_parameter(&self, ty: &Term) -> bool {
+        let (family, params) = ty.named();
+        self.families.contains_key(family)
+            && params
+                .iter()
+                .any(|t| matches!(t, Meta(i) if self.predicate_metas.contains(i)))
     }
     fn finish_arguments(&mut self, mut head: Term, args: &mut Vec<Argument<'_>>) -> Result<Term> {
         self.check_data(args)?;
@@ -938,7 +954,19 @@ impl Checker {
         if let Some(want) = expected
             && ty.metas()
         {
-            self.guide_result(&self.zonk(&ty), &self.zonk(want));
+            let result = self.zonk(&ty);
+            let want = self.zonk(want);
+            self.guide_result(&result, &want);
+            // A transparent encoding can hide the binder that determines a
+            // predicate. Expose that telescope before checking proof arguments.
+            if !self.predicate_metas.is_empty()
+                && !matches!(result, Pi(..))
+                && result.any(&|v| matches!(v, Meta(i) if self.predicate_metas.contains(i)))
+                && let exposed @ Pi(..) = self.expose_alias(&result)
+                && let target @ Pi(..) = self.expose_alias(&want)
+            {
+                self.guide_result(&exposed, &target);
+            }
         }
         let value = self.finish_arguments(head, &mut plan)?;
         self.infer_indexed_result(&ty, &call.indexed)?;
@@ -953,6 +981,9 @@ impl Checker {
     }
 
     fn guide_result(&mut self, result: &Term, want: &Term) {
+        if self.infer_predicate(result, want) {
+            return;
+        }
         if self.constructor_application(result) && !matches!(want, Meta(_)) {
             self.unify(result, want);
             return;
@@ -977,8 +1008,7 @@ impl Checker {
                 }
                 // Preserve typed arguments even under a dependent callback.
                 // The fresh rigid is outside every existing meta's scope.
-                let (b, y) = self.open_both(*i, b, *j, y);
-                self.guide_result(&b, &y);
+                self.compare_ranges(*i, b, *j, y, Self::guide_result);
             }
             _ => (),
         }

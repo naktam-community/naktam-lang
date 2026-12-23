@@ -210,3 +210,104 @@ main = [same 1 1, via @{Nat} ?{{ equal = x => y => False }} 2 2,
         reject(&src.replace(from, to), err);
     }
 }
+
+const EXISTS: &str = r"Exists : @{a : Type} -> (a -> Prop) -> Prop
+Exists = p => (r : Prop) -> ((x : a) -> p x -> r) -> r
+exists : @{a : Type} -> @{p : a -> Prop} -> (x : a) -> p x -> Exists p
+exists = x => h => r => k => k x h
+elim : @{a : Type} -> @{p : a -> Prop} -> @{q : Prop}
+    -> Exists p -> ((x : a) -> p x -> q) -> q
+elim = e => k => e q k
+";
+
+#[test]
+fn dependent_products_determine_hidden_predicates_in_both_directions() {
+    let src = r"Alias : (Nat -> Prop) -> Prop
+Alias = p => Exists p
+intro : Exists @{Nat} (n => n === 3)
+intro = exists 3 Refl
+captured : (m : Nat) -> m === m -> Alias (n => n === m)
+captured = m => h => exists m h
+forward : @{a : Type} -> @{p : a -> Prop} -> @{q : Prop}
+       -> Exists p -> ((x : a) -> p x -> q) -> q
+forward = e => k => elim e k
+viaLocal : (p : Nat -> Prop) -> (m : Nat) -> p m -> Exists p
+viaLocal = p => m => h => { e : Exists p = exists m h; e }
+constant : (q : Prop) -> q -> Exists @{Nat} (x => q)
+constant = q => h => exists 0 h";
+    check(&format!("{EXISTS}{src}")).unwrap();
+    reject(
+        &format!("{EXISTS}{}", src.replace("exists 3 Refl", "exists 4 Refl")),
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn predicate_inference_survives_projection_and_local_refactorings() {
+    let src = r"PairNat : Type
+PairNat = Sigma Nat (x => Nat)
+Point : Type
+Point = { coords : Sigma PairNat (v => Nat) }
+read : Point -> Nat
+read = pt => snd (fst pt.coords)
+project : (pt : Point) -> Exists @{Nat} (x => x === read pt)
+project = pt => exists (snd (fst pt.coords)) Refl
+bound : (pt : Point) -> Exists @{Nat} (x => x === snd (fst pt.coords))
+bound = pt => { n = read pt; exists n Refl }";
+    check(&format!("{EXISTS}{src}")).unwrap();
+}
+
+#[test]
+fn direct_family_arguments_take_precedence_without_function_eta() {
+    let src = r"Pred : Type -> Type
+Pred = a => a -> Prop
+Box : (Nat -> Prop) -> Type
+Box ::= p => { Pack : ((x : Nat) -> p x) -> Box p; }
+use : @{p : Pred Nat} -> ((x : Nat) -> p x) -> Box p -> Nat
+use = f => b => 0
+id : @{a : Type} -> a -> a
+id = x => x
+both : (q : Nat -> Prop) -> ((x : Nat) -> q x) -> Box q -> Nat
+both = q => f => b => use f (id b)
+only : @{p : Pred Nat} -> ((x : Nat) -> p x) -> Nat
+only = f => 1
+viaAlias : ((x : Nat) -> x === x) -> Nat
+viaAlias = f => only f";
+    check(src).unwrap();
+    check(&src.replace("Box q -> Nat", "Box (x => q x) -> Nat")).unwrap();
+    reject(
+        "eta : (q : Nat -> Prop) -> (f : (Nat -> Prop) -> Prop) -> f q -> f (x => q x)\neta = q => f => h => h",
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn predicate_inference_never_guesses_from_samples_or_captures_other_binders() {
+    let sample = r"sample : @{p : Nat -> Prop} -> (n : Nat) -> p n -> Nat
+sample = n => h => n
+bad : (x : Nat) -> x === x -> Nat
+bad = x => h => sample x h";
+    reject(sample, "Type mismatch");
+    check(&sample.replace("sample x h", "sample @{n => n === n} x h")).unwrap();
+    for (pattern, actual) in [
+        ("p 3", "x === x"),
+        ("p (NatSucc x)", "x === x"),
+        ("p x", "x === y"),
+        ("p y", "x === y"),
+    ] {
+        let src = format!(
+            "use : @{{p : Nat -> Prop}} -> ((x : Nat) -> (y : Nat) -> {pattern}) -> Nat\n\
+             use = f => 1\n\
+             bad : ((x : Nat) -> (y : Nat) -> {actual}) -> Nat\n\
+             bad = f => use f"
+        );
+        reject(&src, "Type mismatch");
+    }
+    reject(
+        r"use : @{p : Nat -> Prop} -> ((x : Nat) -> p x) -> ((x : Nat) -> p x) -> Nat
+use = f => g => 1
+bad : ((x : Nat) -> x === 0) -> ((x : Nat) -> x === 1) -> Nat
+bad = f => g => use f g",
+        "Type mismatch",
+    );
+}

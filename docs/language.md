@@ -199,6 +199,46 @@ In expressions, bare braces denote records or blocks, including a single-field
 record used as a function domain. A `?{...}` argument no longer skips `@{...}`
 parameters: supply those first or leave the whole group to inference.
 
+#### Inferring a predicate under a binder
+
+An expected type can determine a whole predicate, not just the type of a
+witness. For example, encode propositional existence with a continuation:
+
+```haskell
+Exists : @{a : Type} -> (a -> Prop) -> Prop
+Exists = p => (r : Prop) -> ((x : a) -> p x -> r) -> r
+
+exists : @{a : Type} -> @{p : a -> Prop} -> (x : a) -> p x -> Exists p
+exists = x => h => r => k => k x h
+
+three : Exists @{Nat} (n => n === 3)
+three = exists 3 Refl
+```
+
+Comparing the two `Exists` types introduces a fresh `x : Nat` on both
+sides. The missing `p` must satisfy `p x` equal to `x === 3` for **every**
+`x`, so the checker can supply `x => x === 3`. It then checks `Refl` at
+`3 === 3`. Changing the witness to `4` fails. The same comparison works
+when the dependent function type comes from an argument instead of the
+expected result.
+
+This inference rule is limited to a hidden predicate with one ordinary
+argument. The argument must be a variable introduced by comparing the two
+function types. The proposed body must have no unknowns and must not
+capture any other variable outside the predicate's scope. Knowing only
+`p 3`, or `p n` at a particular local `n`, does not determine `p`. Supply
+`exists @{Nat} @{n => n === 3} 3 Refl` when there is no expected type.
+
+Inference does not change conversion. Transparent aliases and ordinary
+definitions, including imported ones, can reduce when comparing types;
+record and `Sigma` projections compute when the product is known. A
+sealed interface does not expose its implementation for unfolding. Neither
+unbounded unfolding nor function eta is assumed. In particular, `q` and
+`x => q x` need not be interchangeable as arguments to a type family.
+When comparing deferred arguments, a direct predicate parameter of a
+known data family takes precedence over a pointwise constraint from a
+callback. Replay still checks all arguments in source order.
+
 ### Scoped computational dictionaries
 
 A dictionary is a checked value of a named interface. The interface can be a record or a user-defined inductive type.

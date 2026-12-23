@@ -62,9 +62,9 @@ example : @{a : Type} -> @{p : a -> Prop} -> @{q : Prop}
 example = e => k => L.existsElim '''
     # Paired M2 reproducers: require the explicit controls to keep checking.
     yield 'R07-intro-explicit', intro + '@{Nat} @{n => n === 3} 3 Refl', None
-    yield 'R07-intro-inferred', intro + '3 Refl', 'Type mismatch'
+    yield 'R07-intro-inferred', intro + '3 Refl', None
     yield 'R07-elim-explicit', elim + '@{a} @{p} @{q} e k', None
-    yield 'R07-elim-inferred', elim + 'e k', 'Type mismatch'
+    yield 'R07-elim-inferred', elim + 'e k', None
     yield 'R08', '''eta : (a : Type) -> (u : a -> Prop) -> (o : (a -> Prop) -> Prop)
     -> o u -> o (x => u x)
 eta = a => u => o => h => h''', 'Type mismatch'
@@ -95,6 +95,8 @@ def run_probes(directory, baseline):
     for name, source, expected in probes():
         if baseline and name in ('R02', 'R03'):
             expected = 'residual pattern in reduced replay'
+        if baseline and name in ('R07-intro-inferred', 'R07-elim-inferred'):
+            expected = 'Type mismatch'
         path = directory / (name + '.nk')
         path.write_text(source + '\n')
         result = check(path)
@@ -105,7 +107,7 @@ def run_probes(directory, baseline):
         if not ok:
             failures.append(name)
             print('expected:', expected or 'success', result.stderr[:500].decode(errors='replace'))
-        if name in ('R01', 'R02', 'R03') and expected is None:
+        if name.startswith(('R01', 'R02', 'R03', 'R07-')) and expected is None:
             reduced = check(path, '--reduced')
             if reduced.returncode:
                 failures.append(name + ' --reduced')
