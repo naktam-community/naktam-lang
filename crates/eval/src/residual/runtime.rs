@@ -64,11 +64,6 @@ fn unused(v: &V, n: u8) -> bool {
 fn transport(n: usize) -> V {
     function(move |x| if n == 0 { force(&x) } else { transport(n - 1) })
 }
-fn record(fs: Vec<(&str, V)>) -> V {
-    Fields(Rc::new(
-        fs.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-    ))
-}
 fn fields(v: &V) -> Rc<BTreeMap<String, V>> {
     let Fields(r) = force(v) else {
         panic!("expected record")
@@ -338,7 +333,15 @@ fn bind(m: V, k: V) -> V {
 }
 fn both(a: V, b: V) -> V {
     Job(Rc::new(move || {
-        record(vec![("first", run(&a)), ("second", run(&b))])
+        // Step both requests, but leave any pure payloads suspended.
+        product::pair(
+            step_job(&a),
+            step_job(&b),
+            Tag,
+            |x| Hidden(Rc::new(x)),
+            text,
+            Unit,
+        )
     }))
 }
 include!("../../../native/src/abi.rs");

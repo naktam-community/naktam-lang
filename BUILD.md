@@ -43,7 +43,9 @@ selected output, dependency context or explicit persistence boundaries.
 - `pure` allocates no producer. `bind (pure x) k` applies the checked
   closure immediately. Failure skips the continuation. [Std.Build](Std/Build.nk)
   supplies `map`, `apply`, `then`, `sequence`, `traverse`, `forEach` and `both`.
-  `both` preserves independent value dependencies.
+  `both` is an alias for `independent`. Given `Build a` and `Build b`, it
+  returns `Build { first : a, second : b }`. You can use a record pattern or
+  project either field. Selecting one field does not cancel the other request.
 - `readText` and `readBytes` describe reads of immutable files. A pending
   `bind` retains its checked function and captures. `graph` and `inspect`
   show the known frontier, the generator's captures and any producers
@@ -69,6 +71,17 @@ The equivalent block is `{ s <- readText p.source; pure (decorate s) }`.
 A function that itself returns `Build` goes directly after `bind`, or at the
 end of the block without another `pure`. See [scoped dictionaries](docs/language.md#scoped-computational-dictionaries)
 for how the checker selects `bind`.
+
+When neither computation depends on the other, `B.both` lets a single
+matching lambda name the two results locally:
+
+```haskell
+!{ B = "Std/Build.nk" }
+main = bind (B.both (pure 20) (pure 22)) (\{
+  { first, second } => pure (first + second);
+})
+-- 42
+```
 
 ### Bytes, local files and commands
 

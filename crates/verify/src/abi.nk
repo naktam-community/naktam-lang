@@ -1,3 +1,0 @@
--- Convert the fixed host pair to a product without serializing the requests.
-both : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
-both = x => y => bind (independent x y) (p => pure { first = p.first, second = p.second })

@@ -281,8 +281,10 @@ impl Checker {
     fn find(&self, n: &str) -> Option<&Binding> {
         self.locals.iter().rev().find(|b| b.name == n).or_else(|| {
             // Only checked bootstrap code can name the raw schema ABI.
-            let name = if self.builtin { n } else { source_global(n)? };
-            self.globals.get(name)
+            if !self.builtin && schema_carrier(n) {
+                return None;
+            }
+            self.globals.get(n)
         })
     }
     fn global(&mut self, n: &str, ty: Term, span: Option<Span>) {
@@ -461,13 +463,10 @@ impl Checker {
         *self = self
             .checked_library(&foundation(PRODUCTS, Some("#product")).expect("product syntax"))
             .unwrap_or_else(|e| panic!("invalid checked record products: {e:#}"));
-        self.assume(&naktam_syntax::parse(include_str!("machine.nk")).expect("machine signature"))
-            .expect("invalid machine operation");
-        *self = self
-            .checked_products(
-                &foundation(include_str!("abi.nk"), Some("#abi")).expect("host adapter syntax"),
-            )
-            .unwrap_or_else(|e| panic!("invalid product adapters: {e:#}"));
+        self.assume(
+            &naktam_syntax::parse(include_str!("product-host.nk")).expect("product signatures"),
+        )
+        .expect("invalid product operations");
         self.assume(&host::BUILD.operations)
             .expect("invalid build operations");
         self.build_adapters(&host::BUILD.adapters)
@@ -493,9 +492,9 @@ impl Checker {
         // Signatures may refer to previous declarations in this batch.
         // Stage them together: a late error must not leak any assumptions.
         let mut staged = self.prelude_context();
-        // Only the early bootstrap (independent) still needs schema literals.
-        // Once products exist, host signatures use ordinary record syntax.
-        staged.host_records = !self.families.contains_key(records::GADT_ROW);
+        // Assumed signatures use product literals. Any remaining private
+        // schema argument must be written explicitly as Record s.
+        staged.host_records = false;
         let mut kernel = self.kernel();
         for item in &signatures.items {
             let ItemKind::Signature(n, t) = &item.kind else {
@@ -869,17 +868,9 @@ pub fn product_bindings() -> BTreeMap<String, String> {
     )
 }
 
-fn source_global(name: &str) -> Option<&str> {
-    match name {
-        "independent" => Some("#abi.both"),
-        _ if schema_carrier(name) => None,
-        _ => Some(name),
-    }
-}
-
 /// Only actual globals can be re-exported by reference, not special forms.
 pub fn is_prelude_global(name: &str) -> bool {
-    source_global(name).is_some_and(|n| PRELUDE.with(|p| p.globals.contains_key(n)))
+    !schema_carrier(name) && PRELUDE.with(|p| p.globals.contains_key(name))
 }
 
 /// Completion names come from the same checked prelude as verification.
@@ -887,7 +878,7 @@ pub fn prelude_names() -> Vec<String> {
     PRELUDE.with(|p| {
         p.globals
             .keys()
-            .filter(|n| source_global(n).is_some())
+            .filter(|n| !schema_carrier(n))
             .filter(|n| n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
             .cloned()
             .chain(SPECIAL.iter().map(|s| s.to_string()))

@@ -1,0 +1,4 @@
+-- Trusted signatures that depend on the checked product declarations.
+independent : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
+linuxX86_64 : Nat -> List { name : Text, params : List Text,
+                           body : List { op : Text, name : Text, value : Nat } } -> NativeImage

@@ -182,11 +182,20 @@ image = compile code
 main : { image : NativeImage, args : List Text }
 main = { image = image, args = [] }"#;
     let v = checked(src).unwrap();
-    assert!(v.definitions()["pair"].references_global("#abi.both"));
+    assert!(v.definitions()["pair"].references_global("independent"));
+    assert_eq!(v.host_layouts()["independent"], [false, false, true, true]);
+    // Both runtimes build the same cells as literals, including hidden slots.
+    assert_eq!(v.layouts()["#product.Wrap"], [false, false, true]);
+    assert_eq!(
+        v.layouts()["#product.Cons"],
+        [false, false, false, true, true]
+    );
+    assert!(v.layouts()["#product.Nil"].is_empty());
     assert!(v.definitions()["compile"].references_global("linuxX86_64"));
     assert!(v.definitions()["code"].references_global("#product.Wrap"));
     assert!(v.definitions()["token"].references_global("#product.Wrap"));
     for adapter in [
+        "#abi.both",
         "#abi.compile",
         "#abi.map",
         "#machine.routine",

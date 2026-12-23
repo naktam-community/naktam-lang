@@ -26,9 +26,22 @@ impl<'p> Machine<'p> {
         c: &Computation<'p>,
         inputs: &mut Vec<ContextText>,
     ) -> Result<Value<'p>> {
+        match self.specialize_step(c, inputs)? {
+            value @ Deferred(_) => self.force(&value),
+            value => Ok(value),
+        }
+    }
+
+    // As in the native step_job, execute requests but let each product
+    // field keep its pure payload suspended until a projection demands it.
+    fn specialize_step(
+        &mut self,
+        c: &Computation<'p>,
+        inputs: &mut Vec<ContextText>,
+    ) -> Result<Value<'p>> {
         use Computation::*;
         match c {
-            Pure(x) => self.force(x),
+            Pure(x) => Ok(x.clone()),
             Failed(msg) => bail!("build failed: {msg}"),
             Local(..) | Sequence(..) => bail!("workspace effect outside workspace"),
             ReadBytes(_) => bail!("requires byte lowering"),
@@ -46,12 +59,12 @@ impl<'p> Machine<'p> {
                 else {
                     bail!("expected Build continuation")
                 };
-                self.specialize(&next, inputs)
+                self.specialize_step(&next, inputs)
             }
-            Both(a, b) => Ok(Rec(Rc::new(BTreeMap::from([
-                ("first".into(), Rc::new(self.specialize(a, inputs)?)),
-                ("second".into(), Rc::new(self.specialize(b, inputs)?)),
-            ])))),
+            Both(a, b) => Ok(Self::pair(
+                self.specialize_step(a, inputs)?,
+                self.specialize_step(b, inputs)?,
+            )),
         }
     }
 

@@ -52,14 +52,17 @@ applications, including the freshness evidence for `merge` and `insert`.
 recognizers or compact shortcuts. It made the [value transfer](#schema-evidence)
 assumption and its conversion step unnecessary; both have been removed. The
 `Schema` and `Record` carriers are private to the host interface and mixed
-input shapes. A [checked adapter](src/abi.nk) converts the host pair from
-`independent` to a product, including for partially applied source calls.
-[Machine programs](src/machine.nk) use products directly at both levels:
-`linuxX86_64` takes a list of routines, each containing a list of tokens.
-The evaluator and continuation runtime now recognize
-product constructors for export and [field demand](../eval/src/residual/product.rs).
-They retain label values, delay fields for selection and skip type indices.
-Those execution conventions are not part of conversion or proved in Lean.
+input shapes. The [product host signatures](src/product-host.nk) are admitted
+only after replay checks the product declarations. `linuxX86_64` takes a list
+of routine products, each containing a list of token products. `independent`
+returns a product directly, with no implicit conversion or extra `bind`.
+
+The evaluator, text specializer and native continuation runtime use the
+[same constructor layout](../eval/src/residual/product.rs) for the two results.
+`Wrap` contains two `Cons` cells followed by `Nil`. The cells retain the
+labels `first` and `second` in that order. Type indices are erased, and a
+suspended payload need not be forced to construct the pair. These execution
+conventions are not part of conversion or proved in Lean.
 
 The normalization schedule changed, not the set of equations. Consecutive
 beta steps use the same capture-avoiding substitution and share one reduced
@@ -937,14 +940,15 @@ all other prelude globals. `E` is explicit, `I` an implicit index, `P` a
 proof argument, and `-` means no arguments. Only `E` is evaluated in host
 calls. The signatures live in [primitives](src/primitives.nk),
 [scalars](src/scalars.nk), [rows](src/rows.nk), [maps](src/maps.nk),
-[machine](src/machine.nk) and [host](src/host.nk); the table is a regression check, not an input to replay.
+[product host operations](src/product-host.nk) and [host](src/host.nk); the
+table is a regression check, not an input to replay.
 
 | Primitive | Slots | Why the interface remains |
 | --- | --- | --- |
 | `Build` | `E` | Opaque computation; no elimination or conversion rule. |
 | `pure` | `IE` | Suspend a checked result without allocating an object. |
 | `bind` | `IIEE` | Sequence checked closures without exposing a result outside Build. |
-| `independent` | `IIEE` | Pair independent computations, retaining both requests. |
+| `independent` | `IIEE` | Return both results in a checked product type, retaining both requests. |
 | `persistText` | `E` | Lower a checked text computation to an immutable producer, not a host write. |
 | `readBytes` | `E` | Describe raw file bytes, each a natural less than 256. |
 | `persistBytes` | `E` | Produce a file from checked byte values, rejecting out-of-range values. |

@@ -69,15 +69,23 @@ impl<'p> Machine<'p> {
         }
     }
 
+    pub(super) fn pair(first: Value<'p>, second: Value<'p>) -> Value<'p> {
+        product::pair(
+            first,
+            second,
+            |name, args| Ctor(name.into(), 0, args),
+            |x| Implicit(Box::new(x)),
+            |key| Str(Rc::new(vec![Part::Literal(key.into())])),
+            Erased,
+        )
+    }
+
     pub(super) fn both(a: &Rc<Computation<'p>>, b: &Rc<Computation<'p>>) -> Value<'p> {
         use Computation::*;
         Build(match (a.as_ref(), b.as_ref()) {
             (Failed(_), _) => a.clone(),
             (_, Failed(_)) => b.clone(),
-            (Pure(x), Pure(y)) => Rc::new(Pure(Rec(Rc::new(BTreeMap::from([
-                ("first".into(), Rc::new(x.clone())),
-                ("second".into(), Rc::new(y.clone())),
-            ]))))),
+            (Pure(x), Pure(y)) => Rc::new(Pure(Self::pair(x.clone(), y.clone()))),
             _ => Rc::new(Both(a.clone(), b.clone())),
         })
     }

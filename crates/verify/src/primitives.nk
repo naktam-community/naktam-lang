@@ -13,7 +13,6 @@ pure : @{a : Type} -> a -> Build a
 bind : @{a : Type} -> @{b : Type} -> Build a -> (a -> Build b) -> Build b
 readText : Store -> Build Text
 failBuild : @{a : Type} -> Text -> Build a
-independent : @{a : Type} -> @{b : Type} -> Build a -> Build b -> Build { first : a, second : b }
 persistText : Build Text -> Build Store
 readBytes : Store -> Build (List Nat)
 persistBytes : Build (List Nat) -> Build Store

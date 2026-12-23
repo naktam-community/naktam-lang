@@ -100,13 +100,21 @@ logical rule or compact shortcut replaces it. Private schema writes and
 known-map replacement remain. See the [trust inventory](../crates/verify/TRUST.md#schema-evidence)
 for the remaining rules and Rust/Lean coverage.
 
-The [machine signature](../crates/verify/src/machine.nk) now accepts GADT
+The [machine signature](../crates/verify/src/product-host.nk) now accepts GADT
 routines and tokens directly. Only the second domain of `linuxX86_64`
 changed. The intermediate `compile`, `map`, `routine` and `token` adapters
 were deleted. Counts remain **31 assumptions, 21 executable bindings and
 four host reductions**. No logical rule, kernel recognizer or compact
 shortcut changed. [Replay tests](../crates/verify/src/kernel/tests.rs)
 check both nested types; the Lean host-mask comparison is unchanged.
+
+`independent` now returns a product directly instead of a private schema
+record. This changes only its result type and removes the checked `#abi.both`
+conversion. The [shared runtime builder](../crates/eval/src/residual/product.rs)
+constructs the pair using the existing product constructors. No host operation
+returns a schema record. Counts, kernel rules, recognizers, compact shortcuts
+and the Lean operand-mask comparison are unchanged. The constructor layout
+is an execution obligation, tested in both the evaluator and native runtime.
 
 ## Verification history
 

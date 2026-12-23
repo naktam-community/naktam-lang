@@ -1,4 +1,0 @@
--- Admitted after the checked product declarations. Routines and tokens
--- use the same row types as the source program, including inside lists.
-linuxX86_64 : Nat -> List { name : Text, params : List Text,
-                           body : List { op : Text, name : Text, value : Nat } } -> NativeImage

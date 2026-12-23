@@ -63,6 +63,67 @@ main = bind m (n => B.both (B.traverse (step n) [Nothing, Just 1])
 }
 
 #[test]
+fn independent_returns_an_ordinary_product_and_shares_selected_outputs() {
+    let src = r#"!{ R = "Std/Record.nk" }
+left = independent @{Nat} @{Text} (pure 7)
+main = bind (left (pure "ok")) (p => pure (R.put "first" (p.first + 1) p))"#;
+    assert_eq!(eval(src), r#"{ first = 8, second = "ok" }"#);
+
+    let program = checked(
+        r#"make = (name : Text) => drv { name = name, system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
+main = {
+  d = make "shared";
+  pair <- independent (pure d) (pure (output d "dev"));
+  pure pair
+}"#,
+    );
+    let graph = naktam_eval::graph(&program).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.outputs["first"], Export::Drv(Ref::Node(0)));
+    assert_eq!(
+        graph.outputs["second"],
+        Export::Selected {
+            drv: Ref::Node(0),
+            name: "dev".into()
+        }
+    );
+
+    let lazy = checked(
+        r#"main = p => independent (pure p.tool)
+  (pure (drv { name = "unused", system = "os", builder = "cmd", args = [] }))"#,
+    );
+    let first = naktam_eval::selected_graph(&lazy, "first").unwrap();
+    assert_eq!(first.outputs["first"], first.inputs["tool"]);
+    assert!(first.nodes.is_empty());
+}
+
+#[test]
+fn independent_text_specialization_does_not_force_unused_pure_fields() {
+    // utf8Bytes would reject contextual text if the second field were
+    // forced. The real read must still appear once, with its named output.
+    let program = checked(
+        r#"main = p => {
+  job = independent (readText (output p.tool "dev")) (pure (utf8Bytes p.tool.out));
+  result <- persistText (bind job (pair => pure pair.first));
+  pure { default = result }
+}"#,
+    );
+    let graph = naktam_eval::graph(&program).unwrap();
+    let [node] = graph.nodes.as_slice() else {
+        panic!()
+    };
+    assert!(node.image.is_some());
+    assert_eq!(node.args.len(), 2); // input and output placeholder
+    assert_eq!(
+        node.args[0],
+        [Part::Named {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }]
+    );
+}
+
+#[test]
 fn failure_does_not_enter_the_continuation() {
     let src = r#"m : Build Nat
 m = failBuild "stop"
@@ -501,6 +562,60 @@ fn install(path: &std::path::Path, native: &naktam_eval::Native) {
     let bytes = native.image().unwrap();
     fs::write(path, bytes).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn independent_products_agree_in_text_and_native_continuations() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    // The outer pair is a suspended Both. The inner pair is created only
+    // inside the continuation, exercising the native independent host tag.
+    let src = r#"main = p => {
+  job = {
+    outer <- independent (readText (output p.tool "dev")) (readText (output p.tool "out"));
+    inner <- independent (pure outer.second) (pure outer.first);
+    pure "${inner.first}:${inner.second}"
+  };
+  result <- persistText job;
+  pure { default = result }
+}"#;
+    let native = src.replace(
+        "persistText job",
+        "persistBytes (bind job (s => pure (utf8Bytes s)))",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = |s: &str| dir.path().join(s);
+    fs::write(file("dev"), "headers").unwrap();
+    fs::write(file("out"), "program").unwrap();
+    for (text, source) in [(true, src), (false, native.as_str())] {
+        let graph = naktam_eval::graph(&checked(source)).unwrap();
+        let [node] = graph.nodes.as_slice() else {
+            panic!()
+        };
+        assert_eq!(
+            node.args[0],
+            [Part::Named {
+                drv: Ref::Input("tool".into()),
+                name: "dev".into()
+            }]
+        );
+        assert_eq!(node.args[1], [Part::Output(Ref::Input("tool".into()))]);
+        let exe = file("builder");
+        let out = file("result");
+        let mut run = Command::new(&exe);
+        run.env_clear().arg(file("dev")).arg(file("out"));
+        if text {
+            fs::write(&exe, node.image.as_ref().unwrap()).unwrap();
+            fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+            run.arg(&out);
+        } else {
+            install(&exe, node.native.as_ref().unwrap());
+            run.env("out", &out);
+        }
+        assert!(run.status().unwrap().success());
+        assert_eq!(fs::read_to_string(&out).unwrap(), "program:headers");
+        fs::remove_file(out).unwrap();
+    }
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]

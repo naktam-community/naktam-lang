@@ -71,6 +71,26 @@ main = choose True (take True { values = [], f = choose True })
 }
 
 #[test]
+fn independent_replay_keeps_the_product_fields_in_operand_order() {
+    let mut env = Checker::default();
+    env.prelude();
+    let mut kernel = env.kernel();
+    let build = |ty| call("Build", [ty]);
+    let (_, x) = kernel.bind("x", &build(c("Nat")));
+    let (_, y) = kernel.bind("y", &build(c("Bool")));
+    let pair = call("independent", [c("Nat"), c("Bool"), x, y]);
+    let fields = |a, b| Fields::from([("first".into(), a), ("second".into(), b)]);
+    let expected = fields(c("Nat"), c("Bool"));
+    let product = build(env.product_type(expected.clone()));
+    let swapped = build(env.product_type(fields(c("Bool"), c("Nat"))));
+    let legacy = build(call("Record", [Row(expected)]));
+    kernel.check(&pair, &product).unwrap();
+    assert!(kernel.check(&pair, &swapped).is_err());
+    assert!(kernel.check(&pair, &legacy).is_err());
+    assert_eq!(kernel.environment().nf(&pair), pair);
+}
+
+#[test]
 fn machine_replay_requires_products_at_both_levels() {
     let mut env = Checker::default();
     env.prelude();

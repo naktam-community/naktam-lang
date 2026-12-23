@@ -53,12 +53,18 @@ correctness, consistency of arbitrary seeds or full Rust/Lean refinement.
 `Build` is an opaque carrier, not an inductive with a relaxed positivity
 check. Its operations have no reduction, proof, evidence or extraction
 rule in replay. `bind` consumes the actual checked function at the argument
-and result types in the telescope. `independent` produces a record with
-exactly the two declared fields. Neither a failed computation nor an
+and result types in the telescope. Neither a failed computation nor an
 unavailable artifact supplies a value of the parameter type. Execution is
 responsible for these invariants; the kernel never consults a store. See the
 slot inventory in TRUST.md and the frozen types in assumptions.txt.
 
+`independent` changed from `Build (Record s)` to `Build` of a checked GADT
+product. The `IIEE` mask is unchanged. `independent_replay_keeps_the_product_fields_in_operand_order`
+rejects both the old schema result and swapped result types. As with `Maybe`,
+execution must supply the correct constructor arguments. The [shared pair
+builder](../eval/src/residual/product.rs) retains both labels and erases the
+type indices. [Build tests](../cli/tests/build.rs) compare text and native
+continuations. Lean checks the operand mask, not the runtime construction.
 
 The two additional file operations (`readBytes`, `persistBytes`) describe
 raw octets as `List Nat`. Execution must reject non-octets on write. The two
