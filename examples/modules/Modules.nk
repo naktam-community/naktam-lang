@@ -1,4 +1,4 @@
-!{ B = "Std/Build.nk", Codec = "Std/Codec.nk", C = "Std/C.nk", P = "Std/Path.nk", L = "Std/List.nk", Bool = "Std/Bool.nk", Task = "Std/Task.nk" }
+!{ B = "Std/Build.nk", Codec = "Std/Codec.nk", Persist = "Std/Persist.nk", C = "Std/C.nk", P = "Std/Path.nk", L = "Std/List.nk", Bool = "Std/Bool.nk", Task = "Std/Task.nk" }
 
 -- One ASCII identifier per line. Do not pass config text to the shell or
 -- let a module name choose an arbitrary directory or a compiler option.
@@ -44,11 +44,11 @@ application = cc => (select : Text -> Build (C.Input P.Store C.C)) => names => {
 
 project : Store -> (Text -> Build (C.Input P.Store C.C)) -> Build (List Text) -> Build Objects
 project = cc => select => modules => {
-  index <- B.persist (Codec.list Codec.text) modules;
+  index <- Persist.persist modules;
   names <- load index;
   result <- application cc select names;
   objects = L.map (x => B.exportRef "object-${x.key}" x.object) result.objects;
   pure (Exports (L.append [B.exportRef "default" result.library, B.exportRef "index" index] objects))
 }
 
-{ parse, project }
+{ parse, application, project }

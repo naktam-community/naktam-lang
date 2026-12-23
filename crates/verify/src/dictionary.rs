@@ -292,7 +292,7 @@ impl Checker {
     // A known index can determine one uniform type parameter, e.g.
     // Path "name" ?a (Cell "name" Text r). Never guess a label, an index,
     // a type constructor, or any argument of an ordinary record dictionary.
-    fn indexed_output(&self, goal: &Term) -> Option<(usize, Id)> {
+    fn indexed_output<'a>(&self, goal: &'a Term) -> Option<(usize, &'a Term)> {
         let (name, args) = goal.named();
         let uniform = *self.dictionaries.inductives.get(name)?;
         if uniform >= args.len() {
@@ -303,11 +303,16 @@ impl Checker {
             if !arg.metas() {
                 continue;
             }
-            let Meta(id) = arg else { return None };
-            if pos >= uniform || output.is_some() || !self.small.contains(id) {
+            // A later consumer may have already constrained the result
+            // (e.g. List ?a). Infer the whole parameter from the indices,
+            // then unify with that constraint only after unique selection.
+            // The inferred uniform parameter can occur inside a type
+            // constructor (Ref a, Build (List a), ...). The candidate's
+            // fully known indices determine that complete parameter below.
+            if pos >= uniform || output.is_some() {
                 return None;
             }
-            output = Some((pos, *id));
+            output = Some((pos, arg));
         }
         output
     }
@@ -371,7 +376,7 @@ impl Checker {
         fields: &[Term],
         args: &[Term],
         vars: &BTreeSet<Id>,
-        output: Option<(usize, Id)>,
+        output: Option<(usize, &Term)>,
     ) -> Option<(BTreeMap<Id, Term>, Option<Term>)> {
         let mut subst = BTreeMap::new();
         if fields.len() != args.len() {
@@ -386,13 +391,21 @@ impl Checker {
             }
         }
         let mut inferred = None;
-        if let Some((pos, id)) = output {
+        if let Some((pos, expected)) = output {
             match &fields[pos] {
                 Local(i, _) if vars.contains(i) => {
                     inferred = subst.get(i).cloned();
-                    subst.entry(*i).or_insert(Meta(id));
+                    subst.entry(*i).or_insert_with(|| expected.clone());
                 }
-                _ if vars.is_empty() => inferred = Some(fields[pos].clone()),
+                // A compound output is determined only when the known
+                // indices already fixed every parameter of the candidate.
+                field if subst.len() == vars.len() => {
+                    let mut ty = field.clone();
+                    for (i, v) in &subst {
+                        ty = self.subst(&ty, *i, v);
+                    }
+                    inferred = Some(ty);
+                }
                 _ => return None,
             }
         }
@@ -535,16 +548,16 @@ impl Checker {
         if slots.is_empty() {
             return Ok(());
         }
-        let Meta(result) = self.zonk(ty) else {
-            return Ok(());
-        };
+        // The caller may need a field of a result nested in a computation
+        // before the continuation has been checked.
+        let result = self.zonk(ty);
         for slot in slots {
             if let Some(r) = self.dictionaries.pending.get(slot)
-                && let Some((_, id)) = self.indexed_output(&self.zonk(&r.goal))
-                && result == id
+                && let Some((_, Meta(id))) = self.indexed_output(&self.zonk(&r.goal))
+                && result.any(&|t| matches!(t, Meta(i) if i == id))
             {
                 let r = self.dictionaries.pending.remove(slot).unwrap();
-                return self.resolve_dictionary(*slot, r);
+                self.resolve_dictionary(*slot, r)?;
             }
         }
         Ok(())
@@ -585,11 +598,11 @@ impl Checker {
             .map_err(|failure| match failure {
                 Failure::Missing(msg) | Failure::Fatal(msg) => Diagnostic::new(r.span.clone(), msg),
             })?;
-        if let Some((_, id)) = output {
+        if let Some((_, expected)) = output {
             let Some(t) = s.output else {
                 return Err(Diagnostic::new(r.span, format!("cannot determine {goal}")));
             };
-            if t.metas() || !self.unify(&Meta(id), &t) {
+            if t.metas() || !self.unify(expected, &t) {
                 return Err(Diagnostic::new(
                     r.span,
                     format!("invalid inferred type for {goal}"),

@@ -1178,6 +1178,8 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Task](../Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](../Std/Process.nk) | `Command root`, `command`, `append`, `argv`, `Set`, `execute`, `capture` |
 | [Std.File](../Std/File.nk) | `readText`, `readBytes`, `readLocal`, `writeText`, `writeBytes`, `mkdir`, `copy`, `install`, `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |
+| [Std.Producer](../Std/Producer.nk) | `Fields`, `field`, `Contract`, `contract`, `Producer`, `assume` |
+| [Std.Persist](../Std/Persist.nk) | `Persistent`, `persist`, `Plain`, `using`, `Job`, `workspace`, `direct` |
 | [Std.Build](../Std/Build.nk) | `pure`, `bind`, `map`, `then`, `sequence`, `traverse`, `forEach`, `both`, `environment`, `withBindings`, `construct`, `constructOutputs`, `workspace`, `workspaceBytes`, `publish`, `select`, `provided`, `exportRef`, `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `bash`, `runCommand`, `fetchurl` |
 
 `V.head` and `V.tail` require a vector of length `n + 1`, so `V.head V.Nil` fails at check time. `V.reindex` takes an equality proof, not a new length. See [tests/stdlib.nk](../tests/stdlib.nk) for a complete program and [the library tests](../crates/cli/tests/stdlib.rs) for rejected examples.

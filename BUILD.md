@@ -27,6 +27,8 @@ equivalent to `pure` of that result. No new syntax is needed.
 | `Drv` | An external construction, possibly with several outputs |
 | `B.Recipe` | An inspectable specification, not a registered producer |
 | `Objects` | The named interchange collection of `Store` and `Drv` identities |
+| `Producer contract` | A checked logical product layout projected from one `Drv` |
+| `Job contract` | A suspended package construction, not yet published |
 
 `Build` does not imply a derivation, process, fresh environment, persistent
 result or dynamic graph. A `bind` continuation may use its argument to
@@ -53,7 +55,7 @@ selected output, dependency context or explicit persistence boundaries.
 - `B.persist codec job`, `B.persistBytes job` and raw text `store job` each allocate a separate
   producer. `refStore` forwards its `out` selection without reading it.
   `load` reads that selection and applies the reference's decoder. Copying a
-  reference does not create another producer. There is no implicit serializer.
+  reference does not create another producer. There is no implicit serializer in `Std.Build`. `Std.Persist` provides one checked `persist` operation with explicit dictionaries: plain jobs use a canonical `Plain a` codec, while `Job row` uses its `Persistent` instance to publish one declared producer. Use `Persist.using codec` when a representation needs to be chosen explicitly. Unsupported references, functions and closures do not acquire a serializer.
 - Checking and evaluation use symbolic input shapes. They do not query Nix,
   open artifacts, execute staged IO or invoke `rustc`. `add` registers the
   reachable builders and derivations without realizing them. `build` submits
@@ -431,3 +433,31 @@ systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 \
 This limits the command and its descendants, not a separate system Nix
 daemon. Use `command -v` for provisioned compilers and tools; avoid shell
 wildcards over the store, which can exhaust memory before a command runs.
+
+
+## Typed producers and unified persistence
+
+`Std.Producer` builds a contract using checked `fields`, ordinary records,
+`Member` and `Requires` evidence. The contract associates logical fields with
+declared physical output names. `Producer.assume layout drv` is the explicit
+trust boundary for an imported derivation: field types and selected names are
+checked, but the provider's ABI and realized files are not proven. Projecting
+several fields applies one layout function to the same `Drv`; it does not
+allocate producers. Independent `Store` references remain independent inputs.
+
+`Std.Persist` adds `persist` over the checked dictionary
+`Persistent result job`. `Plain a` selects a codec for `Build a`; `Job row`
+selects the artifact-publishing instance. `Pure`/`bind` remain computation
+operations and do not publish anything. Persisting is the independent identity
+boundary; `load` still reads a realized persistent value, whereas forwarding a
+reference preserves its selected store identity. A custom codec uses
+`Persist.using codec`. The `Plain` list adapter composes only when its element
+representation is available; `List Nat` means a list of naturals, not raw
+bytes. Use `Std.Bytes.Bytes` or explicitly select the legacy octet-list codec.
+
+The existing `Std.Build.persist codec`, `Std.Build.publish` and package APIs
+remain compatibility paths. `Stdenv.programJob` and `Stdenv.libraryJob` expose
+construction descriptions alongside the compatibility wrappers that persist
+them. Static and dynamically discovered module names both flow through the
+same `Modules.project` function in `examples/modules`; the binding of names is
+not itself a producer boundary.

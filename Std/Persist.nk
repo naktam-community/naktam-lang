@@ -1,0 +1,60 @@
+!{ B = "Std/Build.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk", T = "Std/Producer.nk", Perm = "Std/Permission.nk" }
+
+-- Result is the uniform parameter; the job is the known index. Only a
+-- unique checked implementation can determine the result of a call.
+Persistent : Type -> Type -> Type
+Persistent ::= result => {
+  Via : @{job : Type} -> (job -> Build result) -> Persistent result job;
+}
+run : @{job : Type} -> @{result : Type} -> Persistent result job -> job -> Build result
+run = \{ Via f => f; }
+
+persist : @{job : Type} -> @{result : Type} -> ?{p : Persistent result job} -> job -> Build result
+persist = run p
+
+-- List Nat is a list of naturals, not raw octets. Use X.Bytes for binary
+-- data, or explicitly request C.bytes for the legacy octet-list format.
+Plain : Type -> Type
+Plain = a => { codec : C.Codec a }
+text : Plain Text
+text = { codec = C.text }
+natural : Plain Nat
+natural = { codec = C.natural }
+binary : Plain X.Bytes
+binary = { codec = C.binary }
+list : @{a : Type} -> ?{element : Plain a} -> Plain (List a)
+list = { codec = C.list element.codec }
+
+using : @{a : Type} -> C.Codec a -> Persistent (Ref a) (Build a)
+using = codec => Via (B.persist codec)
+plain : @{a : Type} -> ?{data : Plain a} -> Persistent (Ref a) (Build a)
+plain = using data.codec
+
+-- Keep the description suspended, including package and dependency creation.
+-- No public constructor takes an already published Drv or a row of Refs.
+Job : Type -> Type
+Job ::= row => { Prepare : (B.Unit -> Build row) -> Job row; }
+artifact : @{row : Type} -> Persistent row (Job row)
+artifact = Via (\{ Prepare produce => produce B.done; })
+
+-- Delay preparation that itself allocates dependencies (e.g. fetchurl).
+defer : @{row : Type} -> (B.Unit -> Job row) -> Job row
+defer = f => Prepare (u => run artifact (f u))
+
+workspace : @{names : List Text} -> @{row : Type} -> (layout : T.Contract names row)
+          -> @{caps : Perm.Effects} -> @{a : Type} -> B.Environment caps -> Text
+          -> (B.Workspace caps -> Build a) -> Job (T.Producer layout)
+workspace = layout => env => name => body => Prepare (u =>
+  B.map (T.assume layout) (B.constructOutputs env name names body))
+
+-- A standalone driver can be the builder directly. Preserve ProductRef's
+-- whole-producer export convention for these single-output recipes.
+direct : @{a : Type} -> B.ArtifactSpec a -> (B.Unit -> Build B.Recipe)
+       -> Job { drv : Drv, product : Ref a }
+direct = view => recipe => Prepare (u => B.map (spec => {
+  d = package spec;
+  { drv = d, product = ProductRef d view }
+}) (recipe u))
+
+{ Persistent, persist, Plain, text, natural, binary, list, using, plain,
+  Job, artifact, defer, workspace, direct, load = load }

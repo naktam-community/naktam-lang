@@ -1,14 +1,17 @@
-!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Linux = "Linux.nk" }
+!{ T = "Std/Producer.nk", P = "Std/Path.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Linux = "Linux.nk" }
 
 -- The executable's installed basename can differ from the source key (gnused/sed).
 Executable : Text -> Type
 Executable ::= name => { Command : P.Path P.Store P.Executable -> Executable name; }
 Program : Text -> Type
 Program = name => { drv : Drv, executable : Ref (Executable name) }
-program : (name : Text) -> Text -> Drv -> Program name
-program = name => binary => d => {
-  drv = d, executable = B.select (s => Command (P.bin (P.artifact s) binary)) d "out",
+programContract : (name : Text) -> Text -> T.Contract ["out"] (Program name)
+programContract = name => binary => {
+  view : Store -> Executable name = s => Command (P.bin (P.artifact s) binary);
+  T.contract (T.field (T.outputs ["out"]) "executable" "out" view)
 }
+program : (name : Text) -> Text -> Drv -> Program name
+program = name => binary => T.assume (programContract name binary)
 
 -- Separate views, even when all three select the very same Store.
 Headers : Text -> List Text -> Type
@@ -50,16 +53,44 @@ Library = name => stem => abi => files => \{
   Lib.Both => { drv : Drv, headers : Ref (Headers name files), shared : Ref (Shared name stem abi), static : Ref (Static name stem abi) };
 }
 
-library : (name : Text) -> (stem : Text) -> (abi : Text) -> (files : List Text)
-        -> (kind : Lib.Linkage) -> Drv -> Library name stem abi files kind
-library = name => stem => abi => files => \{
-  Lib.Static => d => { drv = d, headers = B.select (headersView name files) d "out",
-    static = B.select (staticView name stem abi) d "out" };
-  Lib.Shared => d => { drv = d, headers = B.select (headersView name files) d "out",
-    shared = B.select (sharedView name stem abi) d "out" };
-  Lib.Both => d => { drv = d, headers = B.select (headersView name files) d "out",
-    shared = B.select (sharedView name stem abi) d "out", static = B.select (staticView name stem abi) d "out" };
+-- Reverse field order because field prepends to the logical row. The
+-- interface, unlike the layout, does not mention physical output names.
+sharedContract : (name : Text) -> (stem : Text) -> (abi : Text) -> (files : List Text)
+               -> (outputs : List Text) -> (keys : { headers : Text, shared : Text })
+               -> ?{Requires [keys.headers, keys.shared] outputs}
+               -> T.Contract outputs (Library name stem abi files Lib.Shared)
+sharedContract = name => stem => abi => files => outputs => keys => {
+  libs = T.field (T.outputs outputs) "shared" keys.shared (sharedView name stem abi);
+  T.contract (T.field libs "headers" keys.headers (headersView name files))
 }
 
-{ Program, program, Headers, Shared, Static, headersView, sharedView, staticView,
-  header, includeDirectory, sharedLibrary, staticLibrary, Library, library }
+bothContract : (name : Text) -> (stem : Text) -> (abi : Text) -> (files : List Text)
+             -> (outputs : List Text) -> (keys : { headers : Text, shared : Text, static : Text })
+             -> ?{Requires [keys.headers, keys.shared, keys.static] outputs}
+             -> T.Contract outputs (Library name stem abi files Lib.Both)
+bothContract = name => stem => abi => files => outputs => keys => {
+  archive = T.field (T.outputs outputs) "static" keys.static (staticView name stem abi);
+  libs = T.field archive "shared" keys.shared (sharedView name stem abi);
+  T.contract (T.field libs "headers" keys.headers (headersView name files))
+}
+
+libraryContract : (name : Text) -> (stem : Text) -> (abi : Text) -> (files : List Text)
+                -> (kind : Lib.Linkage) -> T.Contract ["out"] (Library name stem abi files kind)
+libraryContract = name => stem => abi => files => \{
+  Lib.Static => {
+    archive = T.field (T.outputs ["out"]) "static" "out" (staticView name stem abi);
+    T.contract (T.field archive "headers" "out" (headersView name files))
+  };
+  Lib.Shared => sharedContract name stem abi files ["out"] { headers = "out", shared = "out" };
+  Lib.Both => bothContract name stem abi files ["out"] { headers = "out", shared = "out", static = "out" };
+}
+
+library : (name : Text) -> (stem : Text) -> (abi : Text) -> (files : List Text)
+        -> (kind : Lib.Linkage) -> Drv -> Library name stem abi files kind
+library = name => stem => abi => files => kind => T.assume (libraryContract name stem abi files kind)
+
+assume : @{names : List Text} -> @{row : Type} -> (layout : T.Contract names row) -> Drv -> T.Producer layout
+assume = T.assume
+{ Program, program, programContract, Headers, Shared, Static, headersView, sharedView, staticView,
+  header, includeDirectory, sharedLibrary, staticLibrary, Library, library,
+  sharedContract, bothContract, libraryContract, assume }

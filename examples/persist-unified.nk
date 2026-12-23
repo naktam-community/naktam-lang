@@ -1,0 +1,7 @@
+!{ Persist = "Std/Persist.nk", B = "Std/Build.nk" }
+
+main = {
+  numbers <- Persist.persist (pure [1, 2, 3]);
+  message <- Persist.persist (pure "Hello, Naktam");
+  pure { default = refStore message, numbers = refStore numbers }
+}

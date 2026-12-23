@@ -1,4 +1,4 @@
-!{ Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk", Boot = "Bootstrap.nk" }
+!{ Persist = "Std/Persist.nk", Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk", Boot = "Bootstrap.nk" }
 
 -- Works for direct artifacts and for selected outputs from another project.
 main = p => {
@@ -8,6 +8,6 @@ main = p => {
   };
   api = S.interface "z" "1" ["zlib.h", "zconf.h"];
   seed <- Seed.build tools;
-  pkg <- S.library seed.stage (Png.recipe (Z.fromStores api p.headers p.library));
+  pkg <- Persist.persist (Png.buildJob seed.stage (Z.fromStores api p.headers p.library));
   pure { default = pkg.drv }
 }

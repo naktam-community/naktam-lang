@@ -1,0 +1,34 @@
+!{ B = "Std/Build.nk", R = "Std/RecordGadt.nk" }
+
+-- Build a logical row by prepending named selections. Keep both constructors
+-- private: a field is an interpretation of an output, never a supplied Ref.
+Fields : List Text -> Type -> Type
+Fields ::= outputs => row => { Views : (Drv -> row) -> Fields outputs row; }
+
+outputs : (names : List Text) -> Fields names (R.Row [] R.End)
+outputs = names => Views (d => R.empty)
+
+field : @{names : List Text} -> @{ks : List Text} -> @{r : Type} -> @{a : Type}
+      -> Fields names (R.Row ks r) -> (label : Text) -> ?{R.Fresh label ks}
+      -> (key : Text) -> ?{Member key names} -> B.ArtifactSpec a
+      -> Fields names (R.Row (listCons label ks) (R.Cell label (Ref a) r))
+field = \{ Views rest => label => key => view =>
+  Views (d => R.insert label (B.select view d key) (rest d)); }
+
+Contract : List Text -> Type -> Type
+Contract ::= names => row => { Layout : (Drv -> row) -> Contract names row; }
+
+contract : @{names : List Text} -> @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "drv" ks}
+         -> Fields names (R.Row ks r)
+         -> Contract names (R.Row (listCons "drv" ks) (R.Cell "drv" Drv r))
+contract = \{ Views fields => Layout (d => R.insert "drv" d (fields d)); }
+
+-- The public interface forgets the physical split. Importing a Drv is an
+-- assumption about the provider, not an inspection of its realized files.
+Producer : @{names : List Text} -> @{row : Type} -> Contract names row -> Type
+Producer = layout => row
+
+assume : @{names : List Text} -> @{row : Type} -> (layout : Contract names row) -> Drv -> Producer layout
+assume = \{ Layout project => project; }
+
+{ Fields, outputs, field, Contract, contract, Producer, assume }

@@ -1,4 +1,4 @@
-!{ Product = "Product.nk",
+!{ Persist = "Std/Persist.nk", Product = "Product.nk",
   Linux = "Linux.nk",
   A = "Std/Operation.nk", S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", C = "Std/C.nk",
   Lib = "Std/Library.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
@@ -88,8 +88,10 @@ ZlibShared = Product.Shared "zlib" "z" "1"
 ZlibStatic = Product.Static "zlib" "z" "1"
 Zlib = { drv : Drv, headers : Ref ZlibHeaders, shared : Ref ZlibShared, static : Ref ZlibStatic }
 
+buildJob : S.Stage Native.host Linux.tools -> Persist.Job Zlib
+buildJob = stage => S.libraryJob stage plan
 build : S.Stage Native.host Linux.tools -> Build Zlib
-build = stage => S.library stage plan
+build = stage => Persist.persist (buildJob stage)
 
 -- Neither a Drv nor a Store proves an ABI. An adapter declares the Linux
 -- interface and maps its fields only to names in the provider manifest.
@@ -100,10 +102,8 @@ staticView = Product.staticView "zlib" "z" "1"
 
 foreign : Interface -> (outputs : List Text) -> (keys : { headers : Text, shared : Text, static : Text })
         -> ?{Requires [keys.headers, keys.shared, keys.static] outputs} -> Drv -> Zlib
-foreign = api => outputs => keys => d => {
-  drv = d, headers = B.select headersView d keys.headers,
-  shared = B.select sharedView d keys.shared, static = B.select staticView d keys.static,
-}
+foreign = api => outputs => keys => d =>
+  Product.assume (Product.bothContract "zlib" "z" "1" headers outputs keys) d
 
 -- A shared-only provider need not pretend to supply an archive. Direct
 -- stores have no producer to export, so expose just the consumer fields.
@@ -112,7 +112,8 @@ split : Interface -> (outputs : List Text) -> (keys : { headers : Text, shared :
       -> ?{Requires [keys.headers, keys.shared] outputs} -> Drv
       -> { drv : Drv, headers : Ref ZlibHeaders, shared : Ref ZlibShared }
 split = api => outputs => keys => d => {
-  drv = d, headers = B.select headersView d keys.headers, shared = B.select sharedView d keys.shared,
+  producer = Product.assume (Product.sharedContract "zlib" "z" "1" headers outputs keys) d;
+  { drv = producer.drv, headers = producer.headers, shared = producer.shared }
 }
 
 fromStores : Interface -> Store -> Store -> SharedInputs
@@ -120,4 +121,4 @@ fromStores = api => dev => runtime => {
   headers = B.provided headersView dev, shared = B.provided sharedView runtime,
 }
 
-{ plan, Zlib, ZlibHeaders, ZlibShared, ZlibStatic, SharedInputs, build, foreign, split, fromStores }
+{ plan, Zlib, ZlibHeaders, ZlibShared, ZlibStatic, SharedInputs, buildJob, build, foreign, split, fromStores }

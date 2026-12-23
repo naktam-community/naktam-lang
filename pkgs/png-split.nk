@@ -1,4 +1,4 @@
-!{ Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk" }
+!{ Persist = "Std/Persist.nk", Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk" }
 
 -- The extra derivation is an external zlib with separate dev/out outputs.
 main = inputs => {
@@ -6,6 +6,6 @@ main = inputs => {
   api = S.interface "z" "1" ["zlib.h", "zconf.h"];
   seed <- Seed.build tools;
   z = Z.split api ["dev", "out"] { headers = "dev", shared = "out" } inputs.zlib;
-  pkg <- S.library seed.stage (Png.recipe { headers = z.headers, shared = z.shared });
+  pkg <- Persist.persist (Png.buildJob seed.stage ({ headers = z.headers, shared = z.shared }));
   pure { default = pkg.drv }
 }

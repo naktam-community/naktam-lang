@@ -1,4 +1,4 @@
-!{ Product = "Product.nk", Perm = "Std/Permission.nk",
+!{ D = "Std/Persist.nk", TProd = "Std/Producer.nk", Product = "Product.nk", Perm = "Std/Permission.nk",
   TC = "Std/Toolchain.nk", ELF = "Std/ELF.nk", Boot = "Bootstrap.nk", Linux = "Linux.nk", Tar = "Std/Archive.nk",
   Export = "CMakeExport.nk", A = "Std/Operation.nk", Runtime = "Runtime.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
@@ -131,15 +131,15 @@ version = \{ Prepared src _ => src.version; }
 
 -- One publication boundary for seeds, programs and libraries. Extraction,
 -- compilation, tests and installation share a contiguous working tree.
-produce : @{tools : List Text} -> Stage Native.host tools -> Text -> @{role : Role} -> @{name : Text}
-        -> NativeSource role name -> Task.Plan A.Operation -> Build Drv
-produce = stage => ldflags => \{ Prepared src extract => steps => {
+prepare : @{row : Type} -> TProd.Contract ["out"] row -> @{tools : List Text} -> Stage Native.host tools -> Text -> @{role : Role} -> @{name : Text}
+        -> NativeSource role name -> Task.Plan A.Operation -> D.Job row
+prepare = layout => stage => ldflags => \{ Prepared src extract => steps => D.defer (u => {
   file = B.fetchurl src.file src.url src.sha256;
   vars = L.append (Linux.environment name ldflags) [Process.Set "src" file.out, Process.Set "pname" name, Process.Set "version" src.version];
   env = B.withBindings (B.environment Perm.build Native.host (search stage)) vars;
   plan = listCons (A.run (extract (Path.storeFile file))) (Task.flatten steps);
-  B.construct env "${name}-${src.version}" (w => B.forEach (A.build w) plan)
-}; }
+  D.workspace layout env "${name}-${src.version}" (w => B.forEach (A.build w) plan)
+}); }
 
 Tool : List Text -> Text -> Type
 Tool = tools => name => { product : Product.Program name, stage : Stage Native.host (listCons name tools) }
@@ -157,9 +157,9 @@ buildTool = engine => source => exe => checks => files => {
   product = ELF.Executable (C.executable exe) (Path.bin Path.output name);
   install = L.append [ELF.install product, ELF.strip kit product] (L.concat (L.map Native.installResource files));
   steps = L.concat [Task.map A.run (C.schedule exe), Task.serial checks, Task.serial install];
-  bind (produce engine "" prepared steps) (drvInput => {
-    bin = Path.render (Path.dir (Path.store drvInput) "bin");
-    pure { product = Product.program name name drvInput, stage = Active (baseRuntime engine) "${bin}:${search engine}" }
+  bind (D.persist (prepare (Product.programContract name name) engine "" prepared steps)) (tool => {
+    bin = Path.render (Path.dir (Path.store tool.drv) "bin");
+    pure { product = tool, stage = Active (baseRuntime engine) "${bin}:${search engine}" }
   })
 }
 
@@ -182,9 +182,14 @@ programSteps : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Lan
 programSteps = engine => spec => L.append (Task.serial spec.prepare)
   (Native.schedule (baseRuntime engine) spec.binaryName spec.executable spec.checks spec.files)
 
+programJob : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Language}
+        -> ProgramPlan name lang -> D.Job (Product.Program name)
+programJob = stage => spec => prepare (Product.programContract name spec.binaryName)
+  stage Linux.rpath spec.src (programSteps stage spec)
+
 program : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Language}
         -> ProgramPlan name lang -> Build (Product.Program name)
-program = stage => spec => B.map (Product.program name spec.binaryName) (produce stage Linux.rpath spec.src (programSteps stage spec))
+program = stage => spec => D.persist (programJob stage spec)
 
 -- These indices drive installation as well as type checking. One interface
 -- determines the linker names and the complete set of installed headers.
@@ -246,9 +251,14 @@ librarySteps = engine => spec => {
   steps
 }
 
+libraryJob : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{abi : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
+        -> LibraryPlan name stem abi headers kind -> D.Job (Product.Library name stem abi headers kind)
+libraryJob = stage => spec => prepare (Product.libraryContract name stem abi headers kind)
+  stage Linux.rpath spec.src (librarySteps stage spec)
+
 library : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @{abi : Text} -> @{headers : List Text} -> @{kind : Lib.Linkage}
         -> LibraryPlan name stem abi headers kind -> Build (Product.Library name stem abi headers kind)
-library = stage => spec => B.map (Product.library name stem abi headers kind) (produce stage Linux.rpath spec.src (librarySteps stage spec))
+library = stage => spec => D.persist (libraryJob stage spec)
 
 build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> @{role : Role} -> @{name : Text} -> Plan role name -> { drv : Drv, root : Ref (Path.Path Path.Store Path.Directory) }
 build = tools => spec => {
@@ -273,7 +283,7 @@ build = tools => spec => {
 }
 
 {
-  program = program, library = library,
+  programJob, libraryJob, program, library,
   Program = Program, Library = Library, link = link,
   TarGz = tarGz, TarXz = tarXz, TarBz2 = tarBz2, TarLz = tarLz,
   Source = Source, release = release, source = source, namedSource = namedSource,

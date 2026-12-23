@@ -852,3 +852,60 @@ main = (\{{ {{ name }} => name; }}) V.row"#
         r#""demo""#
     );
 }
+
+#[test]
+fn producer_contracts_and_unified_persistence_are_checked() {
+    let plain = r#"!{ P = "Std/Persist.nk", B = "Std/Build.nk" }
+main = {
+  message <- P.persist (pure "hello");
+  numbers <- P.persist (pure [1, 2, 3]);
+  pure { message = refStore message, numbers = refStore numbers }
+}"#;
+    let verified =
+        naktam_verify::verify(naktam_db::compile(plain.into(), vec![]).unwrap()).unwrap();
+    let graph = naktam_eval::evaluate(&verified).unwrap();
+    assert!(graph.contains("message"));
+    assert!(graph.contains("numbers"));
+
+    let contract = r#"!{ P = "Std/Producer.nk", B = "Std/Build.nk" }
+layout = {
+  shared = P.field (P.outputs ["out", "dev"]) "shared" "out" B.directory;
+  P.contract (P.field shared "headers" "dev" B.directory)
+}
+main = inputs => {
+  z = P.assume layout inputs.z;
+  pure { default = z.drv, headers = refStore z.headers, shared = refStore z.shared }
+}"#;
+    let verified =
+        naktam_verify::verify(naktam_db::compile(contract.into(), vec!["z".into()]).unwrap())
+            .unwrap();
+    let value = naktam_eval::evaluate(&verified).unwrap();
+    assert!(value.contains("Selected"));
+
+    reject(
+        r#"!{ P = "Std/Producer.nk", B = "Std/Build.nk", Path = "Std/Path.nk" }
+layout = P.contract (P.field (P.outputs ["out"]) "shared" "missing" B.directory)
+main = layout"#,
+        "cannot establish evidence",
+    );
+    let artifact = r#"!{ P = "Std/Persist.nk", B = "Std/Build.nk" }
+main = {
+  job = P.direct B.directory (u => B.pure (B.recipe "one" "test" "builder" []));
+  result <- P.persist job;
+  pure { default = result.drv, artifact = refStore result.product }
+}"#;
+    let verified =
+        naktam_verify::verify(naktam_db::compile(artifact.into(), vec![]).unwrap()).unwrap();
+    let graph = naktam_eval::evaluate(&verified).unwrap();
+    assert_eq!(
+        graph,
+        r#"{ artifact = Selected { drv: Node(0), name: "out" }, default = Node(0) }"#
+    );
+    assert!(graph.contains("Selected"), "{graph}");
+
+    reject(
+        r#"!{ P = "Std/Persist.nk", B = "Std/Build.nk" }
+main = P.persist (B.pure (x => x))"#,
+        "cannot determine the computation type or dictionary",
+    );
+}

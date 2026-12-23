@@ -1,4 +1,4 @@
-!{ Z = "ZlibRecipe.nk", Product = "Product.nk",
+!{ Persist = "Std/Persist.nk", Z = "ZlibRecipe.nk", Product = "Product.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
   A = "Std/Operation.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
@@ -115,11 +115,13 @@ recipe = zlib => {
   }
 }
 
-plan : Z.Zlib -> S.LibraryPlan "libpng" "png16" "16" headers Lib.Shared
+plan : Z.SharedInputs -> S.LibraryPlan "libpng" "png16" "16" headers Lib.Shared
 plan = zlib => recipe { headers = zlib.headers, shared = zlib.shared }
 
 Libpng = Product.Library "libpng" "png16" "16" headers Lib.Shared
+buildJob : S.Stage Native.host Linux.tools -> Z.SharedInputs -> Persist.Job Libpng
+buildJob = stage => zlib => S.libraryJob stage (plan zlib)
 build : S.Stage Native.host Linux.tools -> Z.Zlib -> Build Libpng
-build = stage => zlib => S.library stage (plan zlib)
+build = stage => zlib => S.library stage (plan { headers = zlib.headers, shared = zlib.shared })
 
-{ plan, recipe, build, Libpng }
+{ plan, recipe, buildJob, build, Libpng }
