@@ -1,0 +1,22 @@
+!{ M = "Modules.nk", Lib = "Library.nk", C = "Std/C.nk", L = "Std/List.nk",
+   P = "Std/Persist.nk", Path = "Std/Path.nk", Cmd = "Std/Process.nk",
+   B = "Std/Build.nk", Producer = "Std/Producer.nk" }
+
+-- The physical split is private to this provider.
+layout = Producer.contract (Producer.field
+  (Producer.field (Producer.outputs ["out", "dev"]) "runtime" "out" Lib.shared)
+  "headers" "dev" B.file)
+
+-- One job with two named outputs. Pass the header as data, not shell code.
+main = p => {
+  sources = M.files { a = p.a, b = p.b, c = p.c };
+  objects <- M.compileObjects p.cc sources M.fixed;
+  link <- C.sharedCommand (C.gcc p.cc) (L.map (x => x.object) objects);
+  bash = Path.bin (Path.artifact p.shell) "bash";
+  write = Cmd.command bash ["-ec", "printf '%s' \"$1\" > \"$dev\"", "headers", M.header];
+  lib <- P.persist (P.workspace layout Lib.env "modules" (w => {
+    _ <- Cmd.execute w link [];
+    Cmd.execute w write []
+  }));
+  pure (Lib.exports p.cc p.client lib.headers lib.runtime)
+}

@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 macro_rules! call {
     ($op:ident $(,$x:expr)* $(,)?) => {Expr::Call(Helper::$op,vec![$($x),*])};
 }
+mod identity;
+mod infer;
 fn literal(x: &str) -> Expr {
     Expr::Data(x.as_bytes().to_vec())
 }
@@ -21,14 +23,59 @@ fn lambda(env: Expr, b: Binder, body: Expr) -> Expr {
     let mask = (0..8).fold(0u64, |m, i| m | ((b.discards(i) as u64) << i));
     call!(Lambda, env, Word(b.id.into()), Word(mask), body)
 }
+
+/// Diagnostics for a compiled site, not an enumeration of runtime instances.
+/// These stay outside Program, the image cache key and the store recipe.
+#[derive(Debug)]
+pub struct PersistenceSite {
+    pub job: String,
+    pub result: String,
+    pub execution: PersistenceExecution,
+}
+
+#[derive(Debug)]
+pub enum PersistenceExecution {
+    Worker {
+        slot: usize,
+        explicit: bool,
+        captures: Vec<String>,
+        restores_reader: bool,
+    },
+    Writer,
+    Checked(String),
+}
+
+impl PersistenceSite {
+    fn new(job: &T, result: &T, execution: PersistenceExecution) -> Self {
+        let job = match job.split().0 {
+            T::Const(n) if n == "monadPure" || n == "Std.Build.pure" => "pure".into(),
+            T::Const(n) if n == "monadBind" || n == "bind" => "inline build".into(),
+            head @ (T::Local(..) | T::Const(_)) => head.to_string(),
+            _ => "inline build".into(),
+        };
+        Self {
+            job,
+            result: result.to_string(),
+            execution,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Native {
     program: Program,
+    workers: Vec<Program>,
     pub captures: Vec<Export>,
     pub generator: bool,
+    pub persistence_sites: Vec<PersistenceSite>,
 }
 
 impl Native {
+    pub fn worker_images(&self) -> impl Iterator<Item = Result<Vec<u8>>> + '_ {
+        self.workers
+            .iter()
+            .map(|worker| worker.image(include_bytes!(concat!(env!("OUT_DIR"), "/runtime"))))
+    }
     pub fn payload_writer() -> &'static [u8] {
         include_bytes!(concat!(env!("OUT_DIR"), "/writer"))
     }
@@ -45,6 +92,14 @@ struct Compiler<'a, 'p> {
     arguments: Vec<ContextText>,
     rpc: bool,
     selects: bool,
+    uses_workspace: bool,
+    workers: Option<Vec<Program>>,
+    worker_body: bool,
+    persistence_sites: Vec<PersistenceSite>,
+    // Only the generator needs lexical origins. Only its child uses slots.
+    origins: infer::Origins<'p>,
+    root: Option<&'p T>,
+    slots: BTreeMap<*const T, usize>,
     globals: BTreeMap<String, usize>,
     shared: BTreeMap<*const RefCell<Suspension<'p>>, usize>,
     captures: Vec<Export>,
@@ -58,13 +113,15 @@ pub(super) enum Product {
     Workspace(usize),
 }
 
-pub(super) fn generate<'p>(
-    m: &Machine<'p>,
-    c: &Computation<'p>,
-    product: Product,
-) -> Result<Derivation> {
-    let mut compiler = Compiler {
+fn compiler<'a, 'p>(m: &'a Machine<'p>, product: Product) -> Compiler<'a, 'p> {
+    Compiler {
         machine: m,
+        workers: (product == Product::Exports).then(Vec::new),
+        worker_body: false,
+        persistence_sites: Vec::new(),
+        origins: infer::Origins::default(),
+        root: None,
+        slots: BTreeMap::new(),
         scope: if let Product::Workspace(i) = product {
             Some(i)
         } else {
@@ -74,10 +131,19 @@ pub(super) fn generate<'p>(
         arguments: vec![],
         rpc: product == Product::Exports,
         selects: false,
+        uses_workspace: false,
         globals: BTreeMap::new(),
         shared: BTreeMap::new(),
         captures: vec![],
-    };
+    }
+}
+
+pub(super) fn generate<'p>(
+    m: &Machine<'p>,
+    c: &Computation<'p>,
+    product: Product,
+) -> Result<Derivation> {
+    let mut compiler = compiler(m, product);
     let body = compiler.job(c)?;
     if compiler.selects
         && compiler
@@ -88,17 +154,23 @@ pub(super) fn generate<'p>(
         compiler.rpc = true;
     }
     compiler.functions[0] = body;
+    // Workspace argv must have resolved paths before effects start. Only
+    // pure discovery can suspend to request a selected output later.
+    if product == Product::Exports && !compiler.uses_workspace {
+        compiler.defer_selections(c);
+    }
     let arity = (compiler.captures.len() + compiler.arguments.len()) as u64;
-    let program = Program {
-        product: (arity << 8)
+    let program = identity::program(
+        (arity << 8)
             | match product {
                 Product::Exports => 0,
                 Product::Text => 1,
                 Product::Bytes => 2,
                 Product::Workspace(_) => 3,
             },
-        functions: compiler.functions,
-    };
+        compiler.functions,
+        0,
+    );
     let args = compiler
         .captures
         .iter()
@@ -126,6 +198,8 @@ pub(super) fn generate<'p>(
         published: None,
         native: Some(Native {
             program,
+            workers: compiler.workers.unwrap_or_default(),
+            persistence_sites: compiler.persistence_sites,
             captures: compiler.captures,
             generator: compiler.rpc,
         }),
@@ -141,7 +215,59 @@ pub(super) fn generate<'p>(
     })
 }
 
-impl<'p> Compiler<'_, 'p> {
+impl<'a, 'p> Compiler<'a, 'p> {
+    fn worker_compiler(&self) -> Compiler<'a, 'p> {
+        let mut child = compiler(self.machine, Product::Bytes);
+        child.worker_body = true;
+        child
+    }
+    // Capture already described computations as producers, not requests to
+    // realize every possible result. Keep the initial read frontier eager.
+    fn defer_selections(&mut self, c: &Computation<'p>) {
+        let Some(frontier) = c.frontier() else { return };
+        let reads = frontier.inputs();
+        let mut selections = BTreeMap::new();
+        for (slot, capture) in self.captures.iter_mut().enumerate() {
+            if reads.contains(&&*capture) {
+                continue;
+            }
+            let Export::Selected {
+                drv: Ref::Node(i),
+                name,
+            } = capture
+            else {
+                continue;
+            };
+            let node = &self.machine.nodes[*i];
+            if node.persistence.is_none() || node.native.as_ref().is_some_and(|n| n.generator) {
+                continue;
+            }
+            selections.insert(slot as u64, name.clone());
+            *capture = Export::Drv(Ref::Node(*i));
+        }
+        if selections.is_empty() {
+            return;
+        }
+        // Restore the original selected Store at each use of its argv slot.
+        let mut pending: Vec<_> = self.functions.iter_mut().collect();
+        while let Some(expr) = pending.pop() {
+            if let Expr::Call(Helper::Capture, args) = expr {
+                if let [Word(slot)] = args.as_slice()
+                    && let Some(name) = selections.get(slot)
+                {
+                    let drv = call!(Capture, Word(*slot));
+                    let args = call!(
+                        Push,
+                        call!(Push, call!(Vector), drv),
+                        call!(Text, literal(name))
+                    );
+                    *expr = call!(Host, Word(HostTag::Output as u64), mask(&[]), args);
+                }
+            } else if let Expr::Call(_, args) = expr {
+                pending.extend(args);
+            }
+        }
+    }
     fn object(&mut self, r: Export) -> Expr {
         let slot = self
             .captures
@@ -215,7 +341,25 @@ impl<'p> Compiler<'_, 'p> {
             let id = self.functions.len();
             self.globals.insert(name.into(), id);
             self.functions.push(Word(0));
-            let x = self.value(v)?;
+            // Discovery may already have forced a shared global (e.g. by
+            // decoding a persisted index). Compile the original suspension
+            // in an isolated worker, independent of that evaluation history.
+            // Host operations and replay-authorized specializations are not
+            // Deferred and keep their existing implementations.
+            let x = if self.worker_body
+                && matches!(v.as_ref(), Deferred(_))
+                && let Some(body) = self
+                    .machine
+                    .verified
+                    .and_then(|p| p.definitions().get(name))
+            {
+                let code = self.root_function(body)?;
+                let init = self.functions.len();
+                self.functions.push(call!(Delay, call!(Environment), code));
+                call!(Global, Word(init as u64))
+            } else {
+                self.value(v)?
+            };
             self.functions[id] = x;
             return Ok(call!(Global, Word(id as u64)));
         }
@@ -227,13 +371,90 @@ impl<'p> Compiler<'_, 'p> {
             call!(Unit)
         })
     }
+    // Evaluated closures and pending globals have separate captured environments.
+    fn root_function(&mut self, t: &'p T) -> Result<Expr> {
+        let outer = self.root.replace(t);
+        let result = self.function(t);
+        self.root = outer;
+        result
+    }
     fn function(&mut self, t: &'p T) -> Result<Expr> {
         let body = self.term(t)?;
         let id = self.functions.len();
         self.functions.push(body);
         Ok(Word(id as u64))
     }
+    // Only the checked private adapter is specialized. A worker receives
+    // data, never a closure environment or the generator's argument vector.
+    fn worker(&mut self, args: &'p [T]) -> Result<Option<Expr>> {
+        let [a, wire, function, labels, inputs] = args else {
+            return Ok(None);
+        };
+        if self.workers.is_none() {
+            return Ok(None);
+        }
+        let site = |execution| {
+            let result = T::App(Box::new(T::Const("Ref".into())), vec![a.clone()]);
+            PersistenceSite::new(function, &result, execution)
+        };
+        // Conservative: closed global functions (or their partial applications).
+        // Captured locals, nested graph effects and external references use
+        // the ordinary checked definition instead.
+        if [wire, function]
+            .iter()
+            .any(|t| t.any(&|x| matches!(x, T::Local(..))))
+        {
+            self.persistence_sites
+                .push(site(PersistenceExecution::Checked(
+                    "explicit worker function or codec refers to a local binding".into(),
+                )));
+            return Ok(None);
+        }
+        let mut child = self.worker_compiler();
+        let f = call!(Apply, child.global("#worker.encodeWorker")?, call!(Unit));
+        let f = call!(Apply, f, child.term(wire)?);
+        let f = call!(Apply, f, child.term(function)?);
+        if let Err(reason) = child.check_isolation() {
+            self.persistence_sites
+                .push(site(PersistenceExecution::Checked(reason.to_string())));
+            return Ok(None);
+        }
+        child.functions[0] = f;
+        let workers = self.workers.as_mut().unwrap();
+        let slot = workers.len();
+        workers.push(identity::program(4, child.functions, 0));
+        self.persistence_sites
+            .push(site(PersistenceExecution::Worker {
+                slot,
+                explicit: true,
+                captures: vec!["List Text".into(), "List Store".into()],
+                restores_reader: false,
+            }));
+        let job = call!(
+            Worker,
+            Word(slot as u64),
+            call!(Delay, current(), self.function(labels)?),
+            call!(Delay, current(), self.function(inputs)?)
+        );
+        let wrap = call!(Apply, self.global("#worker.workerResult")?, call!(Unit));
+        let wrap = call!(Apply, wrap, call!(Delay, current(), self.function(wire)?));
+        Ok(Some(call!(Apply, wrap, job)))
+    }
+    fn check_isolation(&self) -> Result<()> {
+        ensure!(
+            !self.rpc,
+            "computation requires graph operations during realization"
+        );
+        ensure!(
+            self.captures.is_empty(),
+            "computation captures an implicit artifact"
+        );
+        Ok(())
+    }
     fn term(&mut self, t: &'p T) -> Result<Expr> {
+        if let Some(&slot) = self.slots.get(&std::ptr::from_ref(t)) {
+            return Ok(call!(Lookup, Expr::Env, Word(slot as u64)));
+        }
         Ok(match t {
             T::Meta(n) | T::Certificate(n) | T::Case(n, _) => match *n {},
             T::Local(i, _) => call!(Lookup, Expr::Env, Word((*i).into())),
@@ -241,6 +462,16 @@ impl<'p> Compiler<'_, 'p> {
             T::Ann(x, _) => self.term(x)?,
             T::Lam(b, _, body) => lambda(current(), *b, self.function(body)?),
             T::App(f, xs) => {
+                if matches!(f.as_ref(), T::Const(n) if n == "Std.Persist.persist")
+                    && let Some(worker) = self.inferred_worker(xs)?
+                {
+                    return Ok(worker);
+                }
+                if matches!(f.as_ref(), T::Const(n) if n == "#worker.compute")
+                    && let Some(worker) = self.worker(xs)?
+                {
+                    return Ok(worker);
+                }
                 let mut f = self.term(f)?;
                 for x in xs {
                     f = call!(Apply, f, call!(Delay, current(), self.function(x)?));
@@ -301,7 +532,7 @@ impl<'p> Compiler<'_, 'p> {
                 let init = match &*cell.try_borrow().context("recursive native capture")? {
                     Suspension::Ready(v) => self.value(v)?,
                     Suspension::Pending(e, t) => {
-                        call!(Delay, self.environment(e, t)?, self.function(t)?)
+                        call!(Delay, self.environment(e, t)?, self.root_function(t)?)
                     }
                 };
                 let id = self.functions.len();
@@ -345,7 +576,7 @@ impl<'p> Compiler<'_, 'p> {
                 r
             }
             Closure(e, b, t) | Discard(e, b, t) => {
-                lambda(self.environment(e, t)?, *b, self.function(t)?)
+                lambda(self.environment(e, t)?, *b, self.root_function(t)?)
             }
             Implicit(x) => call!(Hidden, self.value(x)?),
             Ctor(k, _, args) => call!(
@@ -356,6 +587,7 @@ impl<'p> Compiler<'_, 'p> {
             ),
             Handler(i, args) => self.local(*i, args)?,
             Host(op, slots, args) => {
+                self.uses_workspace |= matches!(op, HostOp::Workspace);
                 self.selects |= matches!(op, HostOp::Output);
                 self.rpc |= matches!(
                     op,

@@ -9,6 +9,23 @@ fn eval(src: &str) -> String {
 }
 
 #[test]
+fn deferred_workspace_keeps_persisted_file_available() {
+    let program = checked(
+        r#"!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
+  Perm = "Std/Permission.nk", T = "Std/Platform.nk" }
+main = p => {
+  file <- store (pure "contents");
+  name <- readText (output p.tool "dev");
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  d <- B.construct env name (w => F.importFile w (P.artifact (refStore file)) (P.file P.work "data"));
+  pure { default = d }
+}"#,
+    );
+    let generator = naktam_eval::graph(&program).unwrap().generator.unwrap();
+    assert!(generator.args.contains(&vec![Part::Output(Ref::Node(0))]));
+}
+
+#[test]
 fn monadic_blocks_require_an_explicit_computation_result() {
     let bad = naktam_db::compile("main = { x <- pure 1; x + 1 }".into(), vec![])
         .and_then(|program| verify(program).map(|_| ()));
@@ -650,6 +667,72 @@ fn install(path: &std::path::Path, native: &naktam_eval::Native) {
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
+fn discovered_worker_uses_plain_codec_and_explicit_arguments() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let src = r#"!{ P = "Std/Persist.nk", L = "Std/List.nk" }
+count : List Text -> List Store -> Build Nat
+count = labels => inputs => pure (L.sum (L.map (x => L.length (utf8Bytes x)) labels))
+main = p => {
+  label <- readText (output p.tool "dev");
+  r <- P.persist (P.worker count [label] []);
+  pure { default = refStore r }
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert!(graph.nodes.is_empty());
+    let native = graph.generator.unwrap().native.unwrap();
+    let mut images = native.worker_images();
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("worker");
+    fs::write(&worker, images.next().unwrap().unwrap()).unwrap();
+    assert!(images.next().is_none());
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+    let ordinary = naktam_nix::lower(&checked(
+        r#"!{ P = "Std/Persist.nk" }
+main = { r <- P.persist (pure 3); pure { default = refStore r } }"#,
+    ))
+    .unwrap();
+    let reference = dir.path().join("ordinary");
+    install(&reference, ordinary.nodes[0].native.as_ref().unwrap());
+    let output = dir.path().join("out");
+    let expected = dir.path().join("expected");
+    assert!(
+        Command::new(worker)
+            .env_clear()
+            .env("out", &output)
+            .env("naktamLabels", "1")
+            .arg("c3a900")
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(reference)
+            .env_clear()
+            .env("out", &expected)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(output).unwrap(), fs::read(expected).unwrap());
+
+    // A locally captured label cannot be silently dropped by closure conversion.
+    let local = src.replace("P.worker count [label]", "P.worker (countWith label) []")
+        .replace("main = p", "countWith : Text -> List Text -> List Store -> Build Nat\ncountWith = x => labels => count [x]\nmain = p");
+    let fallback = naktam_nix::lower(&checked(&local)).unwrap();
+    assert_eq!(
+        fallback
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .count(),
+        0
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
 fn independent_products_agree_in_text_and_native_continuations() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     // The outer pair is a suspended Both. The inner pair is created only
@@ -1055,4 +1138,875 @@ fn mixed_product_slots_survive_native_continuation_capture() {
     }
     assert!(run.status().unwrap().success());
     assert_eq!(fs::read(file("out")).unwrap(), b"source:include:source");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn persistence_site_names_are_not_part_of_producer_identity() {
+    let src = r#"!{ P = "Std/Persist.nk" }
+main = p => {
+  label <- readText (output p.tool "dev");
+  render = source => { text <- readText source; pure "${label}:${text}" };
+  page <- P.persist (render (output p.tool "out"));
+  pure { default = refStore page }
+}"#;
+    let images = |name: &str| {
+        let graph = naktam_nix::lower(&checked(&src.replace("render", name))).unwrap();
+        let generator = graph.generator.unwrap();
+        let native = generator.native.as_ref().unwrap();
+        assert_eq!(native.persistence_sites.len(), 1);
+        assert_eq!(native.persistence_sites[0].job, name);
+        let workers = native
+            .worker_images()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(workers.len(), 1);
+        (
+            serde_json::to_value(&generator).unwrap(),
+            native.image().unwrap(),
+            workers,
+        )
+    };
+    // Avoid dumping binary images if the comparison fails.
+    assert!(images("render") == images("formatPage"));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn residual_images_ignore_unrelated_declarations() {
+    let src = r#"!{ IMPORTS C = "Std/Codec.nk", B = "Std/Build.nk" }
+DECLARATIONS
+main = p => {
+  r <- JOB (readText (output p.tool "dev"));
+  pure { default = refStore r }
+}"#;
+    let image = |imports: &str, declarations: &str, job: &str| {
+        let src = src
+            .replace("IMPORTS", imports)
+            .replace("DECLARATIONS", declarations)
+            .replace("JOB", job);
+        let graph = naktam_eval::graph(&checked(&src)).unwrap();
+        assert_eq!(graph.nodes.len(), 1);
+        assert_eq!(
+            graph.nodes[0].args,
+            [vec![Part::Named {
+                drv: Ref::Input("tool".into()),
+                name: "dev".into(),
+            }]]
+        );
+        graph.nodes[0].native.as_ref().unwrap().image().unwrap()
+    };
+    let baseline = image("", "", "B.persist C.text");
+    for (imports, declarations) in [
+        (r#"I = "Std/Interface.nk", "#, "unused = x => y => x"),
+        (r#"P = "Std/Persist.nk", "#, "unused = x => x"),
+        (
+            "",
+            "unused = x => y => z => { first = x, second = y, third = z }",
+        ),
+    ] {
+        assert!(
+            baseline == image(imports, declarations, "B.persist C.text"),
+            "unused declarations changed a residual builder"
+        );
+    }
+    let changed = image(
+        "",
+        r#"encode = s => B.persist C.text (B.map (x => "${x}!") s)"#,
+        "encode",
+    );
+    assert!(
+        baseline != changed,
+        "changed computation reused the original image"
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn worker_images_ignore_unrelated_imports_and_keep_capture_order() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let jobs = [
+        r#"render : Text -> Text -> Build Text
+render = a => b => pure "${a}:${b}"
+main = p => {
+  a <- readText (output p.tool "dev");
+  b <- readText (output p.tool "out");
+  r <- P.persist (render a b);
+  pure { default = refStore r }
+}"#,
+        r#"render : List Text -> List Store -> Build Text
+render = labels => sources => pure (foldList (x => rest => "${x}:${rest}") "" labels)
+main = p => {
+  a <- readText (output p.tool "dev");
+  r <- P.persist (P.worker render [a] []);
+  pure { default = refStore r }
+}"#,
+    ];
+    for (i, job) in jobs.iter().enumerate() {
+        let images = |extra: &str| {
+            let src = format!("!{{ {extra} P = \"Std/Persist.nk\" }}\n{job}");
+            let graph = naktam_nix::lower(&checked(&src)).unwrap();
+            let native = graph.generator.unwrap().native.unwrap();
+            let mut workers = native.worker_images();
+            let image = workers.next().unwrap().unwrap();
+            assert!(workers.next().is_none());
+            image
+        };
+        let baseline = images("");
+        assert!(
+            baseline == images(r#"I = "Std/Interface.nk", "#),
+            "unused import changed a worker image"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("worker");
+        let out = dir.path().join("out");
+        fs::write(&exe, baseline).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cmd = Command::new(exe);
+        cmd.env_clear().env("out", &out);
+        if i == 0 {
+            // Two text captures in their externally assigned slots 0 and 1.
+            cmd.env("naktamCaptureShape", "7474")
+                .arg("000000000100000041000000000100000042");
+        } else {
+            cmd.env("naktamLabels", "1").arg("41");
+        }
+        assert!(cmd.status().unwrap().success());
+        let decoded = if i == 0 { "A:B" } else { "A:" };
+        let frame = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .flat_map(|b| [*b, 1])
+                .chain([0])
+                .collect::<Vec<_>>()
+        };
+        let expected = [frame(b"NK\x01\x01"), frame(decoded.as_bytes())].concat();
+        assert_eq!(fs::read(out).unwrap(), expected);
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn worker_identity_does_not_depend_on_which_globals_discovery_forced() {
+    let src = r#"!{ P = "Std/Persist.nk" }
+decorate : Text -> Text
+decorate = x => "${x}v"
+render : Text -> Build Text
+render = x => pure (decorate x)
+main = p => {
+  label <- readText (output p.tool KEY);
+  result <- P.persist (render label);
+  pure { default = refStore result }
+}"#;
+    let worker = |key| {
+        let graph = naktam_nix::lower(&checked(&src.replace("KEY", key))).unwrap();
+        let generator = graph.generator.unwrap();
+        let native = generator.native.as_ref().unwrap();
+        let mut images = native.worker_images();
+        let image = images.next().unwrap().unwrap();
+        assert!(images.next().is_none());
+        (generator.args, image)
+    };
+    // Force decorate before reaching the deferred read, or leave it pending.
+    let (forced_args, forced) = worker(r#"(decorate "de")"#);
+    let (pending_args, pending) = worker(r#""dev""#);
+    assert_eq!(forced_args, pending_args);
+    assert!(forced == pending);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_workers_keep_record_captures_and_plain_wire_bytes() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let src = r#"!{ P = "Std/Persist.nk" }
+render : { source : Store, title : Text } -> Build Text
+render = doc => { body <- readText doc.source; pure "${doc.title}:${body}" }
+main = p => {
+  title <- readText (output p.tool "dev");
+  r <- P.persist (render { source = output p.tool "out", title });
+  pure { default = refStore r }
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert!(graph.nodes.is_empty());
+    let native = graph.generator.unwrap().native.unwrap();
+    let images = native
+        .worker_images()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(images.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("worker");
+    fs::write(&worker, &images[0]).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+    let source = dir.path().join("source");
+    fs::write(&source, "body").unwrap();
+    let output = dir.path().join("out");
+    let expected = dir.path().join("expected");
+    let hex = |data: &[u8]| data.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut shape = b"r".to_vec();
+    shape.extend_from_slice(&2u32.to_le_bytes());
+    for (key, tag) in [("source", b's'), ("title", b't')] {
+        shape.extend_from_slice(&(key.len() as u32).to_le_bytes());
+        shape.extend_from_slice(key.as_bytes());
+        shape.push(tag);
+    }
+    let mut data = 0u32.to_le_bytes().to_vec(); // source path index
+    data.extend_from_slice(&0u32.to_le_bytes()); // context-free Text
+    data.extend_from_slice(&3u32.to_le_bytes());
+    data.extend_from_slice("é\0".as_bytes());
+    let result = Command::new(&worker)
+        .env_clear()
+        .env("out", &output)
+        .env("naktamCaptureShape", hex(&shape))
+        .arg(hex(&data))
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let ordinary = naktam_nix::lower(&checked(
+        r#"!{ P = "Std/Persist.nk" }
+main = { r <- P.persist (pure "é\0:body"); pure { default = refStore r } }"#
+            .replace("\\0", "\0")
+            .as_str(),
+    ))
+    .unwrap();
+    let reference = dir.path().join("reference");
+    install(&reference, ordinary.nodes[0].native.as_ref().unwrap());
+    assert!(
+        Command::new(reference)
+            .env_clear()
+            .env("out", &expected)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(output).unwrap(), fs::read(expected).unwrap());
+
+    let conditional = src.replace(
+        "render = doc => { body <- readText doc.source; pure \"${doc.title}:${body}\" }",
+        "render = doc => (\\{ True => readText doc.source; False => pure doc.title; }) True",
+    );
+    let nested = src
+        .replace("title : Text", "title : { inner : Text }")
+        .replace("doc.title", "doc.title.inner")
+        .replace(", title });", ", title = { inner = title } });");
+    for fallback in [conditional, nested] {
+        let graph = naktam_nix::lower(&checked(&fallback)).unwrap();
+        assert_eq!(
+            graph
+                .generator
+                .unwrap()
+                .native
+                .unwrap()
+                .worker_images()
+                .count(),
+            0
+        );
+    }
+    // Only the source crosses the boundary. Demanding title would fail
+    // because the recording client has no such output.
+    let unused = src
+        .replace("pure \"${doc.title}:${body}\"", "pure body")
+        .replace("title : Text", "title : Store")
+        .replace(", title });", r#", title = output p.tool "absent" });"#);
+    let worker = registered_worker(&unused, "body");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"][1], "/nix/store/tool-out");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_workers_respect_codec_choices_and_keep_unsupported_jobs_checked() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let src = r#"!{ P = "Std/Persist.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { encode = x => utf8Bytes "wire" }
+compute : Text -> Build Text
+compute = x => pure "source:${x}"
+main = p => {
+  label <- readText (output p.tool "dev");
+  r <- P.persist @{Build Text} @{Ref Text} ?{P.using codec} (compute label);
+  pure { default = refStore r }
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    let native = graph.generator.unwrap().native.unwrap();
+    let images = native
+        .worker_images()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(images.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("worker");
+    fs::write(&worker, &images[0]).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = dir.path().join("out");
+    let result = Command::new(worker)
+        .env_clear()
+        .env("out", &output)
+        .env("naktamCaptureShape", "74")
+        .arg("000000000100000078")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let reference = naktam_nix::lower(&checked(
+        r#"!{ P = "Std/Persist.nk" }
+main = { r <- P.persist (pure "wire"); pure { default = refStore r } }"#,
+    ))
+    .unwrap();
+    let ordinary = dir.path().join("ordinary");
+    install(&ordinary, reference.nodes[0].native.as_ref().unwrap());
+    let expected = dir.path().join("expected");
+    assert!(
+        Command::new(ordinary)
+            .env_clear()
+            .env("out", &expected)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(output).unwrap(), fs::read(expected).unwrap());
+
+    let discarded = src
+        .replace(
+            "compute : Text -> Build Text",
+            "compute : (Text -> Text) -> Text -> Build Text",
+        )
+        .replace("compute = x =>", "compute = ignored => x =>")
+        .replace("(compute label)", "(compute (x => label) label)");
+    let graph = naktam_nix::lower(&checked(&discarded)).unwrap();
+    assert_eq!(
+        graph
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .count(),
+        1
+    );
+
+    let custom = src
+        .replace(
+            "main = p",
+            "chosen : P.Persistent (Ref Text) (Build Text)\nchosen = P.using codec\nmain = p",
+        )
+        .replace("?{P.using codec}", "?{chosen}");
+    let local = src
+        .replace("r <- P.persist", "f = x => pure label;\n  r <- P.persist")
+        .replace("(compute label)", "(f label)");
+    let nested = src.replace(
+        "compute = x => pure \"source:${x}\"",
+        "compute = x => { r <- P.persist (pure x); pure x }",
+    );
+    assert_eq!(
+        naktam_nix::lower(&checked(&local))
+            .unwrap()
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .count(),
+        1
+    );
+    // A function provided by a bind is a runtime value, not lexical code.
+    let opaque = src
+        .replace("r <- P.persist", "f <- pure compute;\n  r <- P.persist")
+        .replace("(compute label)", "(f label)");
+    // Do not reach back through an evaluator closure into an earlier scope.
+    let earlier = src
+        .replace(
+            "label <-",
+            "before = x => pure (computeText x);\n  label <-",
+        )
+        .replace("main = p", "computeText = (x : Text) => x\nmain = p")
+        .replace("(compute label)", "(before label)");
+    let conditional = src.replace(
+        "(compute label)",
+        r#"((\{ True => readText (output p.tool "absent"); False => pure label; }) False)"#,
+    );
+    let bare = src.replace("(compute label)", "(pure label)");
+    for fallback in [custom, nested, opaque, earlier, conditional, bare] {
+        let graph = naktam_nix::lower(&checked(&fallback)).unwrap();
+        assert_eq!(
+            graph
+                .generator
+                .unwrap()
+                .native
+                .unwrap()
+                .worker_images()
+                .count(),
+            0
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+// Run discovery with a recording RPC client, then execute the worker from
+// exactly the emitted recipe, resolving its first Store argument locally.
+fn registered_worker(src: &str, expected: &str) -> serde_json::Value {
+    registered_worker_with_input(src, b"body", expected)
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn registered_worker_with_input(src: &str, input: &[u8], expected: &str) -> serde_json::Value {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert!(graph.nodes.is_empty());
+    let generator = graph.generator.unwrap();
+    let native = generator.native.as_ref().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    install(&file("builder"), native);
+    let images = native
+        .worker_images()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(images.len(), 1);
+    fs::write(file("worker"), &images[0]).unwrap();
+    fs::set_permissions(file("worker"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(file("input"), "discovered").unwrap();
+    fs::write(file("client"), r#"#!/bin/sh
+IFS= read -r data || :
+case "$3" in
+  derivation) printf '%s\n' "$data" >> recipes; echo /nix/store/00000000000000000000000000000000-generated.drv ;;
+  hash) echo placeholder ;;
+  store) : ;;
+  *) exit 1 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(file("client"), fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = Command::new(file("builder"));
+    command
+        .current_dir(dir.path())
+        .env_clear()
+        .env("naktamClient", file("client"))
+        .env("naktamWriter", "/nix/store/writer")
+        .env("naktamWorker0", "/nix/store/worker")
+        .env("naktamSelect", "default")
+        .env("builder", "/nix/store/builder");
+    for (i, arg) in generator.args.iter().enumerate() {
+        match arg.as_slice() {
+            [Part::Producer(Ref::Input(_))] => {
+                command.arg("/nix/store/tool.drv").env(
+                    format!("naktamRef{i}"),
+                    "/nix/store/tool.drv  out /nix/store/tool-out dev /nix/store/tool-dev",
+                );
+            }
+            [Part::Named { name, .. }] if name == "dev" => {
+                command.arg(file("input"));
+            }
+            _ => panic!("unexpected capture {arg:?}"),
+        }
+    }
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let recipes = fs::read_to_string(file("recipes")).unwrap();
+    let specs = recipes
+        .lines()
+        .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+        .collect::<Vec<_>>();
+    let workers = specs
+        .iter()
+        .filter(|s| s["builder"] == "/nix/store/worker")
+        .collect::<Vec<_>>();
+    assert_eq!(workers.len(), 1, "{specs:?}");
+    let worker = workers[0];
+    fs::write(file("source"), input).unwrap();
+    let mut run = Command::new(file("worker"));
+    run.env_clear().env("out", file("result")).env(
+        "naktamCaptureShape",
+        worker["env"]["naktamCaptureShape"].as_str().unwrap(),
+    );
+    for (i, arg) in worker["args"].as_array().unwrap().iter().enumerate() {
+        if i == 1 {
+            run.arg(file("source"));
+        } else {
+            run.arg(arg.as_str().unwrap());
+        }
+    }
+    let result = run.output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let reference = naktam_nix::lower(&checked(&format!(
+        r#"!{{ P = "Std/Persist.nk" }}
+main = {{ r <- P.persist (pure "{expected}"); pure {{ default = refStore r }} }}"#,
+    )))
+    .unwrap();
+    install(
+        &file("reference"),
+        reference.nodes[0].native.as_ref().unwrap(),
+    );
+    assert!(
+        Command::new(file("reference"))
+            .env_clear()
+            .env("out", file("expected"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        fs::read(file("result")).unwrap(),
+        fs::read(file("expected")).unwrap()
+    );
+    worker.clone()
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_workers_project_the_selected_reference_column_only() {
+    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "selected" }
+book : List { alternative : Ref Text, page : Ref Text, title : Text } -> Build Text
+book = rows => {
+  pages <- B.traverse (row => load row.page) rows;
+  pure (foldList (page => rest => "${page}${rest}") "" pages)
+}
+main = p => {
+  name <- readText (output p.tool "dev");
+  save = title => {
+    page <- pure (B.reference codec (output p.tool "dev"));
+    alternative <- pure (B.reference C.text (output p.tool "missing"));
+    pure { title, page, alternative }
+  };
+  saved <- B.traverse save [name];
+  result <- P.persist (book saved);
+  pure { default = refStore result }
+}"#;
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    let worker = registered_worker_with_input(src, input, "selected");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "6c73");
+    assert_eq!(
+        worker["args"],
+        serde_json::json!(["0100000000000000", "/nix/store/tool-dev"])
+    );
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev"])
+    );
+
+    // Both reads must see the same restored reference, not two copies of
+    // the column or a second projection applied to an already projected Ref.
+    let repeated = src.replace(
+        "load row.page",
+        r#"{ a <- load row.page; b <- load row.page; pure "${a}:${b}" }"#,
+    );
+    let again = registered_worker_with_input(&repeated, input, "selected:selected");
+    assert_eq!(worker["args"], again["args"]);
+    assert_eq!(worker["inputs"], again["inputs"]);
+
+    // Neither a conditional selection nor a second consumer of the complete
+    // rows may be silently rewritten to use only the projected column.
+    let branch = src.replace(
+        "load row.page",
+        r#"(\{ True => load row.page; False => load row.alternative; }) True"#,
+    );
+    let twice = src.replace(
+        "pages <-",
+        "other <- B.traverse (row => load row.alternative) rows; pages <-",
+    );
+    let raw = src.replace(
+        r#"B.reference codec (output p.tool "dev")"#,
+        r#"TextRef (output p.tool "dev")"#,
+    );
+    for fallback in [branch, twice, raw] {
+        let graph = naktam_nix::lower(&checked(&fallback)).unwrap();
+        assert_eq!(
+            graph
+                .generator
+                .unwrap()
+                .native
+                .unwrap()
+                .worker_images()
+                .count(),
+            0
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_ref_inputs_preserve_the_producing_decoder() {
+    // A valid C.text file containing "body". Decoding by type instead of by
+    // provenance would incorrectly return "body" rather than "custom".
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "custom" }
+consume : Ref Text -> Build Text
+consume = r => load r
+main = p => {
+  label <- readText (output p.tool "dev");
+  page <- pure (B.reference codec (output p.tool "dev"));
+  result <- P.persist (consume page);
+  pure { default = refStore result }
+}"#;
+    let worker = registered_worker_with_input(src, input, "custom");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev"])
+    );
+
+    // A captured free reference uses the same slot for both loads. Its
+    // producer is the ordinary writer, not a second computation worker.
+    let bound = src
+        .replace(
+            r#"pure (B.reference codec (output p.tool "dev"))"#,
+            "P.persist @{Build Text} @{Ref Text} ?{P.using codec} (pure label)",
+        )
+        .replace(
+            "consume page",
+            r#"{ a <- load page; b <- load page; pure "${a}:${b}" }"#,
+        );
+    let worker = registered_worker_with_input(&bound, input, "custom:custom");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"].as_array().unwrap().len(), 2);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn reference_readers_follow_higher_order_calls_and_require_agreement() {
+    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "custom" }
+choose : Store -> Text -> Build (Ref Text)
+choose = source => label => (\{
+  True => pure (B.reference codec source);
+  False => pure (B.reference codec source);
+}) (label == "discovered")
+collect : (Text -> Build (Ref Text)) -> Text -> Build (Ref Text)
+collect = get => label => {
+  page <- get label;
+  P.persist (load page)
+}
+main = p => {
+  label <- readText (output p.tool "dev");
+  source = output p.tool "dev";
+  result <- collect (choose source) label;
+  pure { default = refStore result }
+}"#;
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    let worker = registered_worker_with_input(src, input, "custom");
+    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev"])
+    );
+
+    // The same compiled site must work for every caller, not just the
+    // first caller or the branch selected by the fixture's input text.
+    let count = |source: &str| {
+        let graph = naktam_nix::lower(&checked(source)).unwrap();
+        graph
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .count()
+    };
+    let two = src.replace(
+        "pure { default = refStore result }",
+        r#"second <- collect (x => pure (B.reference codec source)) label;
+  pure { default = refStore result, other = refStore second }"#,
+    );
+    assert_eq!(count(&two), 1);
+    for different in [
+        "B.reference C.text source",
+        "TextRef source",
+        "DataRef source decodeUtf8",
+    ] {
+        let branch = src.replace(
+            "False => pure (B.reference codec source)",
+            &format!("False => pure ({different})"),
+        );
+        let caller = two.replace(
+            "x => pure (B.reference codec source)",
+            &format!("x => pure ({different})"),
+        );
+        assert_eq!(count(&branch), 0, "{different}");
+        assert_eq!(count(&caller), 0, "{different}");
+    }
+    let escaped = two.replace("second <- collect", "use = collect; second <- use");
+    assert_eq!(count(&escaped), 0);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_ref_inputs_require_a_known_uniform_wire() {
+    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+consume : List (Ref Text) -> Build Text
+consume = pages => {
+  texts <- B.traverse load pages;
+  pure (foldList (x => xs => "${x}${xs}") "" texts)
+}
+main = p => {
+  label <- readText (output p.tool "dev");
+  source = output p.tool "out";
+  local : C.Codec Text = override C.text { decode = bytes => Just label };
+  save = (x : Text) => pure (REF);
+  pages <- B.traverse save [label, ""];
+  result <- P.persist (consume pages);
+  pure { default = refStore result }
+}"#;
+    for (value, workers) in [
+        ("B.reference C.text source", 1),
+        ("TextRef source", 0),
+        ("ProvidedRef source (s => label)", 0),
+        ("DataRef source decodeUtf8", 0),
+        ("B.reference local source", 0),
+        (
+            r#"(\{ True => TextRef source; False => B.reference C.text source; }) (x == "")"#,
+            0,
+        ),
+    ] {
+        let graph = naktam_nix::lower(&checked(&src.replace("REF", value))).unwrap();
+        let generator = graph.generator.unwrap().native.unwrap();
+        assert_eq!(generator.worker_images().count(), workers, "{value}");
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_worker_registration_preserves_context_and_named_dependencies() {
+    let src = r#"!{ P = "Std/Persist.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { encode = x => utf8Bytes "wire" }
+render : { source : Store, title : Text } -> Build Text
+render = doc => { body <- readText doc.source; pure "${doc.title}:${body}" }
+main = p => {
+  label <- readText (output p.tool "dev");
+  header = output p.tool "dev";
+  result <- P.persist @{Build Text} @{Ref Text} ?{P.using codec} (render {
+    source = output p.tool "out", title = "${label}:${header}\0tail"
+  });
+  pure { default = refStore result, alias = refStore result }
+}"#
+    .replace("\\0", "\0");
+    let worker = registered_worker(&src, "wire");
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev", "out"])
+    );
+    assert_eq!(worker["args"][1], "/nix/store/tool-out");
+    assert_eq!(worker["args"][2], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][3], "discovered:/nix/store/tool-dev");
+    assert_eq!(worker["args"][4], "tail");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_workers_close_lexical_functions_and_inline_jobs() {
+    let src = r#"!{ P = "Std/Persist.nk", B = "Std/Build.nk" }
+main = p => {
+  label <- readText (output p.tool "dev");
+  unused = output p.tool "missing";
+  prefix = "${label}:";
+  decorate = x => "${prefix}${x}:${label}";
+  render = source => { body <- readText source; pure (decorate body) };
+  source = output p.tool "out";
+  ready = { body <- readText source; pure (decorate body) };
+  captured = (ignored : Text) => { body <- readText source; pure (decorate body) };
+  result <- P.persist (JOB);
+  pure { default = refStore result, alias = refStore result }
+}"#;
+    for job in [
+        r#"render (output p.tool "out")"#,
+        "ready",
+        "captured label",
+        r#"B.map (x => decorate x) (readText (output p.tool "out"))"#,
+        r#"{ body <- readText (output p.tool "out"); pure (decorate body) }"#,
+    ] {
+        let worker = registered_worker(&src.replace("JOB", job), "discovered:body:discovered");
+        // One Store and one copy of label, even though both decorate and
+        // prefix use it. The compiler never demands the unused output.
+        assert_eq!(worker["env"]["naktamCaptureShape"], "7374", "{job}");
+        assert_eq!(worker["args"].as_array().unwrap().len(), 2);
+        assert_eq!(worker["args"][1], "/nix/store/tool-out");
+        assert_eq!(
+            worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+            serde_json::json!(["out"])
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn inferred_worker_data_layouts_keep_lists_booleans_and_large_naturals() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let src = r#"!{ P = "Std/Persist.nk", L = "Std/List.nk" }
+count : List Nat -> Bool -> Build Nat
+count = xs => enabled => pure ((\{ True => L.sum (L.map (x => x - x) xs) + L.length xs; False => 0; }) enabled)
+main = p => {
+  label <- readText (output p.tool "dev");
+  r <- P.persist (count [0, 256] (label == "yes"));
+  pure { default = refStore r }
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    let images = graph
+        .generator
+        .unwrap()
+        .native
+        .unwrap()
+        .worker_images()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(images.len(), 1);
+    let dir = tempfile::tempdir().unwrap();
+    let worker = dir.path().join("worker");
+    fs::write(&worker, &images[0]).unwrap();
+    fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut data = 3u32.to_le_bytes().to_vec();
+    for digits in [vec![], vec![0, 1], vec![255; 16]] {
+        data.extend_from_slice(&(digits.len() as u32).to_le_bytes());
+        data.extend(digits);
+    }
+    data.push(1);
+    let hex = data.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let out = dir.path().join("out");
+    assert!(
+        Command::new(worker)
+            .env_clear()
+            .env("out", &out)
+            .env("naktamCaptureShape", "6c6e62")
+            .arg(hex)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let reference = naktam_nix::lower(&checked(
+        r#"!{ P = "Std/Persist.nk" }
+main = { r <- P.persist (pure 3); pure { default = refStore r } }"#,
+    ))
+    .unwrap();
+    let ordinary = dir.path().join("ordinary");
+    install(&ordinary, reference.nodes[0].native.as_ref().unwrap());
+    let expected = dir.path().join("expected");
+    assert!(
+        Command::new(ordinary)
+            .env_clear()
+            .env("out", &expected)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(fs::read(out).unwrap(), fs::read(expected).unwrap());
 }

@@ -276,6 +276,16 @@ impl Linker<'_> {
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.Machine") {
             names.insert("publishImage".into(), "#nix.publishImage".into());
         }
+        if matches!(src, Input::Standard(_)) && namespace == Some("Std.Persist") {
+            for (local, private) in [
+                ("Worker", "Worker"),
+                ("Wire", "Wire"),
+                ("runWorker", "run"),
+                ("computeWorker", "compute"),
+            ] {
+                names.insert(local.into(), format!("#worker.{private}"));
+            }
+        }
         let mut imports = BTreeMap::new();
         for imp in &file.imports {
             let mut span = imp.span.clone();

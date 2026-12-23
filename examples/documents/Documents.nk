@@ -5,16 +5,21 @@ Sources = { a : Store, b : Store, c : Store }
 Document : Type
 Document = { title : Text, source : Store }
 
-select : Sources -> Text -> Build Document
+select : @{a : Type} -> { a : a, b : a, c : a } -> Text -> Build a
 select = sources => title => {
-  named = source => pure { title, source };
   (\{
-    True => named sources.a;
+    True => pure sources.a;
     False => (\{
-      True => named sources.b;
-      False => (\{ True => named sources.c; False => failBuild "unknown document"; }) (title == "C");
+      True => pure sources.b;
+      False => (\{ True => pure sources.c; False => failBuild "unknown document"; }) (title == "C");
     }) (title == "B");
   }) (title == "A")
+}
+
+document : Sources -> Text -> Build Document
+document = sources => title => {
+  source <- select sources title;
+  pure { title, source }
 }
 
 -- One ASCII letter per title, in order, with one optional final LF.
@@ -55,25 +60,37 @@ assemble = names => pages => {
 
 whole : Sources -> List Text -> Build Objects
 whole = sources => names => {
-  docs <- B.traverse (select sources) names;
+  docs <- B.traverse (document sources) names;
   book <- P.persist (B.map (assemble names) (B.traverse render docs));
   pure (Exports [B.exportRef "default" book])
 }
 
 renderOne = doc => P.persist (render doc)
 
-separate : Sources -> List Text -> List ObjectEntry -> Build Objects
-separate = sources => names => extras => {
-  docs <- B.traverse (select sources) names;
-  save = doc => {
-    page <- renderOne doc;
-    pure { title = doc.title, page }
+collect : (Text -> Build (Ref Text)) -> List Text -> List ObjectEntry -> Build Objects
+collect = get => names => extras => {
+  save = title => {
+    page <- get title;
+    pure { title, page }
   };
-  saved <- B.traverse save docs;
+  saved <- B.traverse save names;
   pages = B.traverse (item => load item.page) saved;
   book <- P.persist (B.map (assemble names) pages);
   exports = L.map (item => B.exportRef "document-${item.title}" item.page) saved;
   pure (Exports (listCons (B.exportRef "default" book) (L.append extras exports)))
 }
 
-{ discover, whole, separate }
+separate = (sources : Sources) => collect (title => bind (document sources title) renderOne)
+
+-- The possible computations are known before discovery. Register their
+-- descriptions now; only selected pages will be read by the collection.
+candidates = (sources : Sources) => {
+  a <- renderOne { title = "A", source = sources.a };
+  b <- renderOne { title = "B", source = sources.b };
+  c <- renderOne { title = "C", source = sources.c };
+  pure { a, b, c }
+}
+
+fromPages = (pages : { a : Ref Text, b : Ref Text, c : Ref Text }) => collect (select pages)
+
+{ discover, whole, separate, candidates, fromPages, document, render, assemble }

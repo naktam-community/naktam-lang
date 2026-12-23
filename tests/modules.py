@@ -40,6 +40,9 @@ allow-import-from-derivation = false'''
     def show(drv):
         return json.loads(call('nix', 'derivation', 'show', drv))['derivations'][Path(drv).name]
 
+    def edges(drv):
+        return {k: v['outputs'] for k, v in show(drv)['inputs']['drvs'].items()}
+
     sources = call('nix', 'store', 'add', PROJECT / 'src')
     modules = tmp / 'modules.txt'
     forward = tmp / 'forward.nk'
@@ -60,12 +63,63 @@ allow-import-from-derivation = false'''
         path = call('nix', 'store', 'add', PROJECT / 'src' / (key + '.c'))
         files.append(f'{key.lower()}=store:{path}')
     before = json.loads(call(CLI, 'add', *files))
+    original = files[1:]
     changed = tmp / 'B.c'
     changed.write_text('int module_B(void) { return 123; }')
     files[3] = 'b=store:' + call('nix', 'store', 'add', changed)
     after = json.loads(call(CLI, 'add', *files))
     assert {k for k in before if before[k] != after[k]} == {'object-B', 'default'}
     assert ctypes.CDLL(str(artifact(call(CLI, 'build', *files)))).module_B() == 123
+
+    # Hand the same client two different layouts without translating the
+    # manifest or evaluating a Nix expression. Only B's implementation changes.
+    client = call('nix', 'store', 'add', PROJECT / 'client.c')
+    # Only the shared declaration accompanies the client, not the providers.
+    shutil.copy(PROJECT / 'Library.nk', tmp)
+    shutil.copy(PROJECT / 'client.nk', tmp)
+    for policy, header_key in [('split', 'dev'), ('independent', 'out')]:
+        previous = None
+        for pins, objects, expected in [(original, before, 198), (files[1:], after, 255)]:
+            provider = [PROJECT / f'{policy}.nk', *pins, f'client=store:{client}']
+            if policy == 'split':
+                provider.append(f'shell=store:{BASH}')
+            api = json.loads(call(CLI, 'add', *provider, '--manifest', 'library.lock'))
+            assert api['cc'] == f'store:{CC}' and api['client'] == f'store:{client}'
+            header, key = api['headers'].removeprefix('drv:').split('^')
+            runtime, out = api['runtime'].removeprefix('drv:').split('^')
+            assert key == header_key and out == 'out'
+            assert (header == runtime) == (policy == 'split')
+            assert edges(runtime) == {Path(objects['object-' + k]).name: ['out'] for k in 'ABC'}
+            if policy == 'independent':
+                assert runtime == objects['default']
+
+            consumer = [tmp / 'client.nk', '--inputs', 'library.lock']
+            app = json.loads(call(CLI, 'add', *consumer))
+            assert edges(app['object']) == {Path(header).name: [key]}
+            assert edges(app['default']) == {Path(runtime).name: ['out'], Path(app['object']).name: ['out']}
+            # Execute in the private store, where the ELF's runtime path resolves.
+            result = subprocess.run([CLI, 'build', *consumer, '--output', 'run'], cwd=tmp,
+                                    env=env, text=True, capture_output=True)
+            assert result.returncode == 0, result.stderr
+            assert artifact(result.stdout.strip()).read_text() == f'{expected}\n'
+            select = [CLI, 'build', forward, '--inputs', 'library.lock', '--output']
+            dev = call(*select, 'headers')
+            assert artifact(dev).read_text() == ''.join(f'int module_{k}(void);\n' for k in 'ABC')
+            exe = call(CLI, 'build', *consumer)
+            closure = call('nix', 'path-info', '--recursive', exe).splitlines()
+            assert call(*select, 'runtime') in closure and dev not in closure
+            if previous:
+                old_api, old_app = previous
+                assert api['runtime'] != old_api['runtime'] and app['default'] != old_app['default']
+                assert (api['headers'] == old_api['headers']) == (policy == 'independent')
+                assert (app['object'] == old_app['object']) == (policy == 'independent')
+                if 'NAKTAM_TEST_STORE' not in os.environ:
+                    built = {line.split("'")[1] for line in result.stderr.splitlines()
+                             if line.startswith("building '")}
+                    assert app['default'] in built, result.stderr
+                    assert (app['object'] in built) == (policy == 'split'), result.stderr
+            previous = api, app
+            print('module client:', policy, expected, flush=True)
 
     # General generator registration must need only the explicit RPC client,
     # never a compiler, linker, ldd or source dependency at realization.

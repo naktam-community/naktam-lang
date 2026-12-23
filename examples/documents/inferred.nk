@@ -1,0 +1,21 @@
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
+   C = "Std/Codec.nk", L = "Std/List.nk" }
+
+book : List Text -> List Store -> Build Text
+book = names => inputs => {
+  contents <- B.traverse (s => load (B.reference C.text s)) inputs;
+  pure (D.assemble names contents)
+}
+
+main = p => {
+  names <- D.discover p.collection;
+  save = title => {
+    doc <- D.document { a = p.a, b = p.b, c = p.c } title;
+    result <- P.persist (D.render doc);
+    pure { title, result }
+  };
+  pages <- B.traverse save names;
+  collection <- P.persist (book names (L.map (item => refStore item.result) pages));
+  exports = L.map (item => B.exportRef "document-${item.title}" item.result) pages;
+  pure (Exports (listCons (B.exportRef "default" collection) exports))
+}

@@ -48,6 +48,7 @@ modules!(
     "FunctionalLaws",
     "Functor",
     "Identity",
+    "Interface",
     "KnownMap",
     "Laws",
     "Lens",

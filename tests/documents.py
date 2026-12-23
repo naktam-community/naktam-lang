@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/documents'
+PAGE_WORKERS = ('dynamic', 'inferred', 'closures', 'projected')
+DEFERRED = (*PAGE_WORKERS, 'discovered', 'indexed')
 CLIENT = Path(os.environ.get('NAKTAM_RPC_CLIENT') or Path(shutil.which('nix')).resolve())
 
 
@@ -72,10 +74,24 @@ allow-import-from-derivation = false'''
     baseline = {}
     realized = {}
 
+    # A cold AC request must not even run B's renderer. Give B an input
+    # that fails readText, then request it to validate the negative control.
+    invalid = tmp / 'invalid.txt'
+    invalid.write_bytes(b'\xff')
+    cold = [pin('a', 'cold A'), 'b=store:' + call('nix', 'store', 'add', invalid),
+            pin('c', 'cold C')]
+    for strategy in DEFERRED:
+        project = [PROJECT / f'{strategy}.nk', *cold]
+        book = artifact(call(CLI, 'build', *project, pin('collection', 'AC\n')))
+        assert decode(book) == 'Contents\n- A\n- C\n\n## A\ncold A\n## C\ncold C\n'
+        failed = subprocess.run([CLI, 'build', *project, pin('collection', 'B')],
+                                cwd=tmp, env=env, text=True, capture_output=True)
+        assert failed.returncode and 'invalid UTF-8' in failed.stderr, failed.stderr
+
     def exercise(strategy, case, names, pins, expected, changed):
         built.clear()
         project = [tmp / f'{strategy}.nk', *pins]
-        dynamic = strategy in ('discovered', 'indexed')
+        dynamic = strategy in DEFERRED
         if dynamic:
             project.append(pin('collection', description if names == 'ABC' else names))
         targets = json.loads(call(CLI, 'add', *project, '--manifest', manifest))
@@ -89,6 +105,10 @@ allow-import-from-derivation = false'''
             path = call('nix', 'build', '--no-link', '--print-out-paths', target)
             generated = artifact(path)
             exports = json.loads(call(CLI, 'add', forward, '--inputs', generated, '--manifest', manifest))
+            # Even for predeclared candidates the generator only reads the
+            # index, never the selected page payloads or the finished book.
+            index = exports.get('index', '')[4:-4]
+            assert all('-naktam-exports.drv' in drv or drv == index for drv in built), built
             assert json.loads(call(CLI, 'add', forward, '--inputs', manifest)) == exports
             if case == 'remove B':
                 assert decode(artifact(call(CLI, 'build', *project))) == expected['default']
@@ -103,6 +123,47 @@ allow-import-from-derivation = false'''
         selected = {k: paths[drv] for k, drv in drvs.items()}
         decoded = {k: decode(artifact(path), k == 'index') for k, path in selected.items()}
         assert decoded == expected, (strategy, case, decoded)
+        if dynamic:
+            # Nix resolves the book's floating derivation after building its
+            # page dependencies. Match the actual worker and ordered argv,
+            # not just a name or the (different) registered derivation path.
+            def show(drv):
+                return json.loads(call('nix', 'derivation', 'show', drv))['derivations'][Path(drv).name]
+
+            book = show(drvs['default'])
+            if strategy in ('closures', 'projected', 'discovered', 'indexed'):
+                # Projecting .page must send exactly the same payload as
+                # passing List (Ref Text) directly, without a second title.
+                assert bytes.fromhex(book['env']['naktamCaptureShape']) == b'lslt', book
+                size = len(names).to_bytes(4, 'little')
+                indices = b''.join(i.to_bytes(4, 'little') for i in range(len(names)))
+                titles = b''.join(b'\0' * 4 + (1).to_bytes(4, 'little') + k.encode() for k in names)
+                assert bytes.fromhex(book['args'][0]) == size + indices + size + titles, book
+            pages = [f'document-{k}' for k in names]
+            assert set(book['inputs']['drvs']) == {Path(drvs[k]).name for k in pages}, book
+            for k in names:
+                page = show(drvs[f'document-{k}'])
+                source = pins[ord(k)-ord('A')].split('store:')[1]
+                if strategy == 'closures':
+                    # The local renderer takes one Store and closes over its title.
+                    assert bytes.fromhex(page['env']['naktamCaptureShape']) == b'st', page
+                if strategy not in PAGE_WORKERS:
+                    assert page['args'] == [source], page
+                elif strategy == 'dynamic':
+                    assert page['args'] == [k.encode().hex(), source], page
+                else:
+                    assert page['args'][1:] == [source], page
+                    assert bytes.fromhex(page['args'][0]).endswith(k.encode()), page
+                assert not page['inputs']['drvs'] and 'naktamWrite' not in page['env'], page
+            for i, drv in enumerate(built):
+                if drv not in paths and '-naktam-bytes-v1.drv' in drv:
+                    actual = show(drv)
+                    assert actual['builder'] == book['builder'], actual
+                    if strategy == 'dynamic':
+                        assert actual['args'] == [k.encode().hex() for k in names] + [selected[k] for k in pages], actual
+                    else:
+                        assert actual['args'][1:] == [selected[k] for k in pages], actual
+                    built[i] = drvs['default']
         if case == 'initial':
             baseline[strategy] = drvs, exports, selected
         else:
@@ -149,6 +210,8 @@ allow-import-from-derivation = false'''
         if case == 'render':
             changed.update('document-' + k for k in names)
         exercise('separate', case, names, pins, expected, changed)
+        for strategy in PAGE_WORKERS:
+            exercise(strategy, case, names, pins, expected, changed)
         direct = exercise('discovered', case, names, pins, expected, changed)
         expected['index'] = list(names)
         if names != 'ABC':
@@ -156,7 +219,7 @@ allow-import-from-derivation = false'''
         indexed = exercise('indexed', case, names, pins, expected, changed)
         assert direct == {k: v for k, v in indexed.items() if k != 'index'}
 
-    for strategy in ('discovered', 'indexed'):
+    for strategy in DEFERRED:
         for text, reason in [('', 'empty collection'), ('ABA', 'duplicate document'),
                              ('AD', 'unknown document'), ('A\nB', 'unknown document'),
                              ('ABC\n\n', 'unknown document'), ('é', 'invalid collection')]:

@@ -173,6 +173,10 @@ impl Verified {
     pub fn definitions(&self) -> &BTreeMap<String, Code> {
         &self.core.definitions
     }
+    /// Normalized signatures from successful kernel replay.
+    pub fn definition_types(&self) -> &BTreeMap<String, Code> {
+        &self.core.definition_types
+    }
     /// Input names in the exact order used to check the entry application.
     pub fn input_keys(&self) -> &[String] {
         &self.core.keys
@@ -497,9 +501,12 @@ impl Checker {
         // Dictionary bodies use the same products as source modules, even
         // though their declarations belong to the checked prelude.
         let monad = bundled(include_str!("monad.nk")).expect("monad syntax");
+        let workers =
+            foundation(include_str!("worker.nk"), Some("#worker")).expect("worker syntax");
         *self = self
             .checked_library(&monad)
-            .unwrap_or_else(|e| panic!("invalid checked monad library: {e:#}"));
+            .and_then(|checked| checked.checked_library(&workers))
+            .unwrap_or_else(|e| panic!("invalid checked computation library: {e:#}"));
         self.builtin = false;
     }
     fn assume(&mut self, signatures: &naktam_syntax::File) -> anyhow::Result<()> {

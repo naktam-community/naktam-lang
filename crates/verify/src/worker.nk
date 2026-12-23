@@ -1,0 +1,40 @@
+-- Checked description of an independently persistable data computation.
+-- The thunk keeps its construction suspended until the dictionary runs it.
+Wire : Type -> Type
+Wire = a => { write : a -> List Nat, read : List Nat -> Maybe a }
+
+Worker : Type -> Type
+Worker ::= a => { Pending : (Bool -> Build (Ref a)) -> Worker a; }
+
+run : @{a : Type} -> Worker a -> Build (Ref a)
+run = \{ Pending f => f True; }
+
+encodeWorker : @{a : Type} -> Wire a -> (List Text -> List Store -> Build a)
+             -> List Text -> List Store -> Build (List Nat)
+encodeWorker = wire => f => labels => inputs =>
+  bind (f labels inputs) (value => pure (wire.write value))
+
+workerResult : @{a : Type} -> Wire a -> (Bool -> Build Store) -> Worker a
+workerResult = wire => job => Pending (u => bind (job u) (source => pure (DataRef source wire.read)))
+
+compute : @{a : Type} -> ?{wire : Wire a}
+        -> (List Text -> List Store -> Build a) -> List Text -> List Store -> Worker a
+compute = f => labels => inputs =>
+  workerResult @{a} wire (u => persistBytes (encodeWorker @{a} wire f labels inputs))
+
+-- Ordinary persistence keeps the codec dictionary supplied by the caller.
+encodeValue : @{a : Type} -> Wire a -> Build a -> Build (List Nat)
+encodeValue = wire => job => bind job (value => pure (wire.write value))
+
+
+-- Only for DataRefs whose original wire is known at the worker boundary.
+-- The generator selects stores without loading them. The worker reinstates
+-- the reader, leaving decoding (and its failure behavior) to ordinary load.
+sources : @{a : Type} -> List (Ref a) -> List Store
+sources = refs => foldList (r => rest => listCons (refStore r) rest) [] refs
+
+restore : @{a : Type} -> Wire a -> Store -> Ref a
+restore = wire => source => DataRef source wire.read
+
+restoreList : @{a : Type} -> Wire a -> List Store -> List (Ref a)
+restoreList = wire => stores => foldList (s => rest => listCons (restore wire s) rest) [] stores

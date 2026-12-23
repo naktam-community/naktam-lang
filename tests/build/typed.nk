@@ -1,12 +1,10 @@
-!{ B = "Std/Build.nk", C = "Std/Codec.nk" }
+!{ B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
 
--- Nested user data and UTF-8 strings share a versioned interface. The
--- intermediate is independently importable; the projection is a raw file.
+-- The intermediate is independently importable; the projection is a raw file.
 main = p => {
-  strings = C.list C.text;
   split = x => ["loaded: ", x];
   join = xs => foldList (x => y => "${x}${y}") "" xs;
-  bind (B.persist strings (B.map split (readText p.source))) (r =>
-    bind (store (B.map join (load r))) (s =>
-      pure { default = refStore s, index = refStore r }))
+  index <- I.persist Index.index (B.map split (readText p.source));
+  result <- store (B.map join (I.load index));
+  pure (Exports [B.exportRef "default" result, I.export Index.index index])
 }

@@ -293,6 +293,10 @@ order : L.foldLeft (acc => n => 10 * acc + n) 0 numbers === 123
 order = Refl
 p : L.reverse numbers === [3, 2, 1]
 p = Refl
+shortRight : L.zipWith (x => y => 10 * x + y) numbers [4, 5] === [14, 25]
+shortRight = Refl
+shortLeft : L.zipWith (x => y => 10 * x + y) [4] numbers === [41]
+shortLeft = Refl
 main = [L.sum (L.map Nat.factorial numbers), Nat.pow 2 5,
         M.fromMaybe 8 (L.head (L.filter Nat.isZero numbers)),
         M.fromMaybe 0 (M.map Nat.succ (L.head numbers))]"#;
@@ -1735,14 +1739,14 @@ example = (s : Store) => {{
 main = 0"#
         )
     };
-    check(&src(r#"C.linkShared cc "lib" [obj]"#)).unwrap();
-    for wrong in ["host C.C C.PIC", "arm C.Cxx C.PIC", "arm C.C C.Ordinary"] {
-        reject(
-            &src(&format!(
-                r#"C.linkShared cc "lib" [B.provided (C.objectSpec {wrong}) s]"#
-            )),
-            "Type mismatch",
-        );
+    for link in [r#"C.linkShared cc "lib""#, "C.sharedCommand cc"] {
+        check(&src(&format!("{link} [obj]"))).unwrap();
+        for wrong in ["host C.C C.PIC", "arm C.Cxx C.PIC", "arm C.C C.Ordinary"] {
+            reject(
+                &src(&format!("{link} [B.provided (C.objectSpec {wrong}) s]")),
+                "Type mismatch",
+            );
+        }
     }
     reject(
         &src("bind (C.source C.Cxx s \"A\") (C.compileStoredPIC cc)"),

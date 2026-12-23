@@ -429,6 +429,8 @@ fn data(v: &V, binary: bool) -> Vec<u8> {
     }
 }
 enum Product {
+    InferredWorker,
+    Worker,
     Workspace,
     Exports,
     Text,
@@ -439,6 +441,14 @@ fn main() {
         eprintln!("naktam builder: {failure}");
         std::process::exit(1);
     }));
+    if matches!(product(), Product::InferredWorker) {
+        run_inferred_worker();
+        return;
+    }
+    if matches!(product(), Product::Worker) {
+        run_worker();
+        return;
+    }
     if matches!(product(), Product::Workspace) {
         LIVE.set(true);
     }
@@ -466,6 +476,9 @@ include!("natural.rs");
 #[path = "../../../core/src/objects.rs"]
 mod objects;
 include!("graph.rs");
+include!("worker.rs");
 include!("workspace.rs");
 mod bridge;
 use bridge::{invoke, product};
+
+include!("capture.rs");

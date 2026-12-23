@@ -167,6 +167,60 @@ exports the whole producer. Manifests carry identities, not the
 provider's type declarations. See [the product fixture](tests/build/products.nk)
 and [consumer test](tests/objects.sh).
 
+### Sharing a typed interface between projects
+
+Share a small, checked Naktam module alongside the ordinary manifest.
+[Std.Interface](Std/Interface.nk) connects each manifest key to a reference
+type and a reader. For example, [Library.nk](examples/modules/Library.nk) declares:
+
+```haskell
+shared = C.sharedSpec host C.C
+headers = I.artifact "headers" B.file
+runtime = I.artifact "runtime" shared
+```
+
+`I.export runtime library` checks that `library` is a
+`Ref (C.SharedLibrary host C.C)` and produces a single `ObjectEntry`.
+`I.get Lib.runtime inputs` checks for a `Store` under that key and returns
+the same reference type. Extra manifest entries are fine. Neither operation
+copies a file, allocates a producer, or reads bytes. `I.export` always
+exports `refStore`, including `^out` for a `ProductRef`; use `B.exportDrv`
+and `Producer.assume` instead to exchange a whole derivation.
+
+For data, one declaration chooses both writer and reader. For example,
+[Index.nk](tests/build/Index.nk) exports:
+
+```haskell
+{ index = I.stored "index" (I.Framed (C.list C.text)) }
+```
+
+The [writer](tests/build/typed.nk) calls `I.persist Index.index job` and exports
+the result with `I.export Index.index`. The consumer calls
+`I.load (I.get Index.index p)` to obtain a `List Text`. Forwarding alone needs
+no decoding. See [raw and framed text](docs/computation.md#same-value-different-files)
+for a runnable comparison.
+
+| Declaration | Reference accepted by `I.export` and returned by `I.get` |
+| --- | --- |
+| `I.artifact key view` or `I.data key codec` | `Ref a` (view or decoder only) |
+| `I.stored key I.RawText` | `I.Saved Text I.RawText` |
+| `I.stored key I.RawBytes` | `I.Saved X.Bytes I.RawBytes` |
+| `I.stored key (I.Framed codec)` | `I.Saved a (I.Framed codec)` |
+
+`I.reference` forgets the format to interoperate with existing `Ref` APIs.
+There is no inverse for an arbitrary `Ref a`. Use `I.data` for an existing
+reference when its encoding is already known by convention. The type checker
+compares framed codecs by definitional equality, not just their tags or a
+guess that two different implementations encode the same bytes.
+
+**Trust boundary:** both projects must use the agreed declaration. Verification
+checks their uses against it, not the provenance or contents of a manifest.
+Use a new key such as `index.v2` for an incompatible change. Reusing the same
+key for two unrelated declarations cannot be detected from a lock alone.
+`I.load` checks framed data against its codec; an artifact's layout,
+language and ABI remain provider assumptions. An external Nix project can supply the
+same keys as direct store inputs or named selections without an adapter build.
+
 ### Compiling and linking
 
 [Std.C](Std/C.nk) checks the target, language and relocation mode separately.
@@ -180,6 +234,8 @@ original indices, as in the [mixed local and generated source test](tests/build/
 `C.compileStored` and `C.compileStoredPIC` use the same command
 construction with an independent destination. `C.linkShared` accepts only
 matching persistent PIC objects, never reading the object bytes.
+`C.sharedCommand` checks the same nonempty list and returns the command
+without publishing it, so a workspace can link directly into its `out`.
 
 ```haskell
 !{ B = "Std/Build.nk", C = "Std/C.nk" }
@@ -290,9 +346,13 @@ OS argument and environment size limits still apply.
   stack, TLS, writable state, panic reporting and exit. The linker replaces
   two reserved loads: code at relative `0x1000000` (RX) and data at
   `0x10000000` (R). No load is writable and executable. The first data
-  word stores the product tag in its low byte (exports, text, bytes or
-  workspace, numbered from zero) and argv count above it. Next come 64-bit
-  code offsets indexed by function ID. Entry zero constructs the job.
+  word stores the product tag in its low byte (exports, text, bytes,
+  workspace or explicit worker, numbered from zero) and fixed argv count above it.
+  Explicit workers take variable argv and a `naktamLabels` count. Inferred
+  workers use product tag 5, a `naktamCaptureShape` layout, framed plain data
+  and separate contextual argv entries. The remaining header contains
+  64-bit code offsets indexed by function ID. Entry zero constructs the job
+  or the worker function that accepts the decoded arguments.
   Literal offsets point to a 64-bit byte length followed by raw bytes.
 - [Generated functions](crates/eval/src/residual.rs) take a borrowed environment
   pointer and helper-table pointer in the System V ABI, returning one owned
@@ -314,6 +374,99 @@ OS argument and environment size limits still apply.
   The cache key covers the target and ABI, runtime image, backend source,
   dependency lock and reachable program, not concrete contextual argv values.
 
+### Dynamic data workers
+
+`P.worker f labels inputs` describes a `P.Worker a`, where `P` is
+`Std.Persist` and `f : List Text -> List Store -> Build a`. `P.persist`
+returns `Build (Ref a)` using the same `Plain a` codec as a plain value.
+Keep small, context-free text parameters in `labels` and immutable
+dependencies in `inputs`. Labels are hex-encoded UTF-8 argv entries; OS
+argument limits apply. Store arguments retain their named dependency edges.
+
+In a deferred export continuation, a fully applied call with a top-level
+worker and a closed codec dictionary can compile into a separate native
+image. Registration supplies that image to the generator; the generator
+creates child derivations with concrete arguments. Only the child runs the
+function and encodes its result. Worker functions may read their explicit
+inputs. Functions with local captures, nested construction effects or
+implicit artifact captures use the [checked definition](crates/verify/src/worker.nk)
+instead, as do ordinary static calls. This fallback uses `persistBytes`;
+it does not promise to skip computation during dynamic replay.
+
+### Inferred data workers
+
+The [inferred document example](examples/documents/inferred.nk) uses ordinary
+`P.persist (D.render doc)` and `P.persist (book names inputs)`. In deferred
+exports, fully applied top-level and local functions, let-bound jobs and
+inline `Build` expressions can become independently registered workers.
+The [closure example](examples/documents/closures.nk) puts both functions
+inside discovery. No extra keyword or explicit argument list is required.
+
+[Closure conversion](crates/eval/src/residual/infer/closure.rs) follows the
+checked semicolon bindings reachable from the job. It compiles local helpers
+into the worker and rebuilds their lazy bindings there. Only data crosses the
+process boundary. The compiler gets parameter types from replayed signatures,
+checked ascriptions and `bind` arguments. Repeated uses of a captured local
+share a slot. A direct initial read can take a selected `Store` from discovery;
+selection inside a branch or dependent on a worker parameter is not lifted.
+
+Arguments and captured data may be `Text`, `Nat`, `Bool`, `Store` or lists
+of those types. A function argument can also be a linear record when every
+field is directly projected through canonical Build sequencing, reads and
+text concatenation.
+
+[Selective capture](crates/eval/src/residual/infer/projection.rs) can instead
+pass just one field of a record argument. An initial `B.traverse` can take
+one column of a list of records, including through a let-bound job or
+`B.map`. For example, `B.traverse (item => load item.page) saved` needs only
+the ordered `.page` values. The generator applies the original projection
+using `Std.List.map`; the worker receives the field in place of each record.
+Repeated projections in the callback share that value. The remaining fields
+stay available in discovery without becoming worker inputs. Conditional
+projections, nested projections, partial selections of multiple fields and
+passing the whole row to an opaque consumer retain the checked fallback.
+
+For `Ref a`, the [reader analysis](crates/eval/src/residual/infer/provenance.rs)
+must also recover the original codec. A bind from `P.persist` with a known
+dictionary, `B.persist` or an explicit `B.reference` can supply this evidence.
+The compiler traces the selected field or traversal result back through
+checked bindings and calls, including a selector passed as a function
+argument. It checks both arms of a Boolean match without running its test.
+An explicit `failBuild` supplies no reference. Every successful origin must
+use the same closed wire function and structurally equal arguments. If a
+parameter matters, all reachable uses of its function must supply that
+argument. An escaping function, different codecs, an unsupported origin or
+exhausting the analysis budget keeps the checked fallback.
+
+Discovery passes the selected stores in order, not the selector or its
+environment. The worker restores `DataRef` values using the checked reader
+and leaves reads and validation to `load`. It never chooses a default codec
+from `a`. Raw `TextRef` and artifact views do not qualify. Worker compilation
+uses the original checked bodies of lazy globals, so forcing a helper earlier
+in discovery does not change the worker image.
+
+`P.plain` and `P.using` with closed arguments keep the supplied codec's
+encoder and decoder, including custom codecs. Other dictionaries, opaque
+function values obtained from a bind, helpers outside the compiled
+continuation, unsupported captures and jobs requiring graph RPC retain
+ordinary checked persistence. That fallback may compute during generator
+replay. Passing a bare value with `P.persist (pure x)` still uses the writer;
+static persistence is unchanged.
+
+Captured plain data is framed and hex encoded. Stores and contextual text
+remain separate argv entries so Nix can rewrite selected-output placeholders.
+Embedded NULs in text are represented by explicit framing. Argument-size
+limits still apply. The capture layout is an internal ABI distinct from the
+versioned result codec. Realizing the manifest target runs discovery and
+registers selected workers. Realizing a worker executes its computation.
+
+`naktam inspect` shows the [persistence decisions](docs/computation.md#inspect-the-persistence-decisions)
+made while compiling a deferred generator. These include inferred and
+explicit data workers, payload writers and the reason for a checked fallback.
+Capture types are shown before lowering references to stores. Site names and
+diagnostics belong to neither the native images nor the derivation recipes.
+Static producers keep their existing graph entries and codec descriptions.
+
 ## Dynamic exports and selectors
 
 Runtime graph construction requires a compatible store and Nix client
@@ -333,6 +486,15 @@ Only **descriptions** and pure computation are replayed: writes and processes
 belong to child derivations. A resumed read uses the resolved identity from
 its wait list. A builder failure or an explicit rebuild is not covered by
 this replay guarantee.
+
+An export generator without workspace effects can capture a previously
+described, non-generating data producer by its `.drv` instead of demanding
+its selected output. The continuation restores the selection; a later
+`load` requests that output only if needed. Initial reads still take their
+outputs directly. Workspace continuations retain eager inputs because local
+operations need resolved paths and cannot suspend. See the [document
+example](docs/computation.md#choose-the-boundary) for dynamic selection
+among independently reusable computations.
 
 For ordinary recipes with only direct store inputs the generator registers
 input-addressed outputs, just like static registration. In particular the
@@ -387,6 +549,39 @@ printf 'main : Objects -> Build Objects\nmain = pure\n' > forward.nk
 manifest=$(naktam build forward.nk --inputs targets.lock --output manifest)
 naktam build forward.nk --inputs "$manifest" --output object-A
 ```
+
+### Library and client interchange
+
+From the repository root in the x86-64 Linux development shell, pin the
+three sources separately. `add` registers the provider and writes a manifest;
+it forwards the client source and GCC unchanged because `--inputs` supplies
+the entire input set. Neither is read from the host by the evaluator.
+
+```sh
+cargo build --locked -p naktam-cli
+export PATH="$PWD/target/debug:$PATH"
+dir=examples/modules
+cc=$(dirname "$(dirname "$(command -v gcc)")")
+shell=$(dirname "$(dirname "$(realpath "$(command -v bash)")")")
+provide() {
+  policy=$1; shift
+  naktam add "$dir/$policy.nk" cc=store:"$cc" "$@" \
+    a=store:"$(nix store add "$dir/src/A.c")" b=store:"$(nix store add "$dir/src/B.c")" \
+    c=store:"$(nix store add "$dir/src/C.c")" client=store:"$(nix store add "$dir/client.c")" \
+    --manifest "$policy.lock"
+}
+provide split shell=store:"$shell"
+provide independent
+for policy in split independent; do
+  naktam inspect "$dir/client.nk" --inputs "$policy.lock"
+  cat "$(naktam build "$dir/client.nk" --inputs "$policy.lock" --output run)"  # 198
+done
+```
+
+`default` is the executable, `object` its compiled client object, and `run`
+the captured stdout of a separate execution. See the [reuse comparison](docs/computation.md#does-splitting-the-header-prevent-recompilation)
+for why the client object survives a library implementation edit in only
+one layout.
 
 ## Software catalog
 

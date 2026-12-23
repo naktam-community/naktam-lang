@@ -221,6 +221,9 @@ native = T.Linux T.X86_64
 gcc : Store -> Tool P.Store native C
 gcc = root => ccAt native native (P.bin (P.artifact root) "gcc") defaults
 
+toolSystem : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang -> Text
+toolSystem = \{ ToolAt platform _ => T.system platform; }
+
 -- Store files may be separately named outputs with no filename suffix.
 -- Always choose the frontend explicitly, including for those files.
 Input : P.Root -> Language -> Type
@@ -260,6 +263,12 @@ SharedLibrary ::= target => lang => { SharedAt : Store -> SharedLibrary target l
 objectSpec : (target : T.Platform) -> (lang : Language) -> (mode : Relocation) -> B.ArtifactSpec (ObjectFile target lang mode)
 objectSpec = target => lang => mode => ObjectAt
 
+sharedSpec : (target : T.Platform) -> (lang : Language) -> B.ArtifactSpec (SharedLibrary target lang)
+sharedSpec = target => lang => SharedAt
+
+asLibrary : @{target : T.Platform} -> @{lang : Language} -> SharedLibrary target lang -> Library target
+asLibrary = \{ SharedAt file => library target (P.artifact file); }
+
 compileAt : @{root : P.Root} -> @{target : T.Platform} -> @{lang : Language} -> Tool root target lang
           -> (mode : Relocation) -> @{src : P.Root} -> Input src lang -> Text -> Process.Command root
 compileAt = \{ ToolAt _ (Driver cmd) => mode => \{ InputFile _ path => dest => {
@@ -294,10 +303,9 @@ publishLocal = env => name => job => B.publish (objectSpec target lang mode)
 persistObject : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang
               -> (mode : Relocation) -> Input P.Store lang -> Build (Ref (ObjectFile target lang mode))
 persistObject = cc => mode => input => {
-  host : Tool P.Store target lang -> Text = \{ ToolAt platform _ => T.system platform; };
   label : Input P.Store lang -> Text = \{ InputFile name _ => "compile-${name}"; };
   cmd = compileAt cc mode input (B.destination P.outputFile);
-  B.publish (objectSpec target lang mode) (pure (package (B.process (host cc) (label input) cmd)))
+  B.publish (objectSpec target lang mode) (pure (package (B.process (toolSystem cc) (label input) cmd)))
 }
 
 compileStored : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang
@@ -308,22 +316,29 @@ compileStoredPIC : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store 
                  -> Input P.Store lang -> Build (Ref (ObjectFile target lang PIC))
 compileStoredPIC = cc => persistObject cc PIC
 
-linkShared : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang -> Text
-           -> List (Ref (ObjectFile target lang PIC)) -> Build (Ref (SharedLibrary target lang))
-linkShared = \{ ToolAt platform (Driver driver) => name => refs => {
+-- The same typed link can run directly or inside a multi-output workspace.
+sharedCommand : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang
+              -> List (Ref (ObjectFile target lang PIC)) -> Build (Process.Command P.Store)
+sharedCommand = \{ ToolAt _ (Driver driver) => refs => {
   files = L.map (r => (refStore r).path) refs;
   cmd = Process.command driver.executable (L.append ["-shared", "-o", B.destination P.outputFile] files);
-  (\{ ListNil => failBuild "no objects to link";
-     ListCons _ _ => B.publish SharedAt (pure (package (B.process (T.system platform) name cmd)));
-  }) refs
+  (\{ ListNil => failBuild "no objects to link"; ListCons _ _ => pure cmd; }) refs
 }; }
+
+linkShared : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang -> Text
+           -> List (Ref (ObjectFile target lang PIC)) -> Build (Ref (SharedLibrary target lang))
+linkShared = cc => name => refs => {
+  cmd <- sharedCommand cc refs;
+  B.publish (sharedSpec target lang) (pure (package (B.process (toolSystem cc) name cmd)))
+}
 
 {
   Tool = Tool, search = search, ccAt = ccAt, cxxAt = cxxAt, gcc = gcc,
   selectSource = selectSource, Input = Input, source = source, sourceFile = sourceFile, generated = generated, localSource = localSource,
-  ObjectFile = ObjectFile, objectSpec = objectSpec, SharedLibrary = SharedLibrary,
+  ObjectFile = ObjectFile, objectSpec = objectSpec,
+  SharedLibrary = SharedLibrary, sharedSpec = sharedSpec, asLibrary = asLibrary,
   publishLocal = publishLocal, LocalObject = LocalObject, compileLocal = compileLocal, localPath = localPath,
-  compileStored = compileStored, compileStoredPIC = compileStoredPIC, linkShared = linkShared,
+  compileStored = compileStored, compileStoredPIC = compileStoredPIC, sharedCommand = sharedCommand, linkShared = linkShared,
   Language = Language, C = C, Cxx = Cxx, Frontend = Frontend, Translation = Translation, Binary = Binary,
   CxxStandard = CxxStandard, Cxx17 = Cxx17, GnuCxx17 = GnuCxx17, GnuCxx20 = GnuCxx20,
   CxxOptions = CxxOptions, cxxDefaults = cxxDefaults, CxxCompiler = CxxCompiler,

@@ -498,6 +498,11 @@ fn specification(
         builder = register_image(&native.image()?)?;
         srcs.insert(store_name(&builder).unwrap().into());
         if generator {
+            for (i, image) in native.worker_images().enumerate() {
+                let worker = register_image(&image?)?;
+                srcs.insert(store_name(&worker).unwrap().into());
+                env[format!("naktamWorker{i}")] = json!(worker);
+            }
             let client = native::client()?;
             let writer = register_image(naktam_eval::Native::payload_writer())?;
             srcs.insert(store_name(&writer).unwrap().into());

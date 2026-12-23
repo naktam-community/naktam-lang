@@ -30,15 +30,28 @@ parse = source => {
   (\{ True => pure result.names; False => failBuild "invalid module list"; }) ok
 }
 
-application = cc => (select : Text -> Build (C.Input P.Store C.C)) => names => {
+-- Each source has its own identity. No compilation refers to a parent tree.
+files = (sources : { a : Store, b : Store, c : Store }) => name => (\{
+  True => C.sourceFile C.C name sources.a;
+  False => (\{
+    True => C.sourceFile C.C name sources.b;
+    False => (\{ True => C.sourceFile C.C name sources.c; False => failBuild "unknown module"; }) (name == "C");
+  }) (name == "B");
+}) (name == "A")
+
+compileObjects = cc => (select : Text -> Build (C.Input P.Store C.C)) => names => {
   compiler = C.gcc cc;
   compile = name => {
     src <- select name;
     object <- C.compileStoredPIC compiler src;
     pure { key = name, object = object }
   };
-  objects <- B.traverse compile names;
-  library <- C.linkShared compiler "modules" (L.map (x => x.object) objects);
+  B.traverse compile names
+}
+
+application = cc => select => names => {
+  objects <- compileObjects cc select names;
+  library <- C.linkShared (C.gcc cc) "modules" (L.map (x => x.object) objects);
   pure { library = library, objects = objects }
 }
 
@@ -51,4 +64,9 @@ project = cc => select => modules => {
   pure (Exports (L.append [B.exportRef "default" result.library, B.exportRef "index" index] objects))
 }
 
-{ parse, application, project }
+-- The fixed-source providers derive their public declarations from the
+-- same names as the object list, not from the implementation files.
+fixed = ["A", "B", "C"]
+header = foldList (name => rest => "int module_${name}(void);\n${rest}") "" fixed
+
+{ parse, files, compileObjects, application, project, fixed, header }

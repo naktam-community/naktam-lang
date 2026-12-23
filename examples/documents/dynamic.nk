@@ -1,0 +1,34 @@
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
+   C = "Std/Codec.nk", L = "Std/List.nk" }
+
+single : @{a : Type} -> List a -> Build a
+single = \{
+  ListNil => failBuild "missing page input";
+  ListCons x rest => (\{ ListNil => pure x; ListCons _ _ => failBuild "extra page input"; }) rest;
+}
+
+page : List Text -> List Store -> Build Text
+page = labels => inputs => {
+  title <- single labels;
+  source <- single inputs;
+  D.render { title, source }
+}
+
+book : List Text -> List Store -> Build Text
+book = names => inputs => {
+  contents <- B.traverse (s => load (B.reference C.text s)) inputs;
+  pure (D.assemble names contents)
+}
+
+main = p => {
+  names <- D.discover p.collection;
+  save = title => {
+    doc <- D.document { a = p.a, b = p.b, c = p.c } title;
+    result <- P.persist (P.worker page [title] [doc.source]);
+    pure { title, result }
+  };
+  pages <- B.traverse save names;
+  collection <- P.persist (P.worker book names (L.map (item => refStore item.result) pages));
+  exports = L.map (item => B.exportRef "document-${item.title}" item.result) pages;
+  pure (Exports (listCons (B.exportRef "default" collection) exports))
+}

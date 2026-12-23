@@ -1,0 +1,7 @@
+!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+
+-- Both load as Text. Only the first file is plain UTF-8.
+{
+  raw = I.stored "raw" I.RawText,
+  framed = I.stored "framed" (I.Framed C.text),
+}

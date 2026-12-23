@@ -1,0 +1,15 @@
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk", L = "Std/List.nk" }
+
+main = p => {
+  names <- D.discover p.collection;
+  save = title => {
+    doc <- D.document { a = p.a, b = p.b, c = p.c } title;
+    page <- P.persist (D.render doc);
+    pure { title, page }
+  };
+  saved <- B.traverse save names;
+  pages = B.traverse (item => load item.page) saved;
+  book <- P.persist (B.map (D.assemble names) pages);
+  exports = L.map (item => B.exportRef "document-${item.title}" item.page) saved;
+  pure (Exports (listCons (B.exportRef "default" book) exports))
+}

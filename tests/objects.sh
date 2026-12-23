@@ -118,18 +118,83 @@ cmp text.lock forwarded.lock
 [[ $(cat "$("$cli" build b/main.nk --inputs forwarded.lock)") == 'copy: source: payload' ]]
 echo 'native text persistence passed'
 
+# A shared port chooses the writer and reader. Forwarding its reference
+# does not realize the payload or create a new producer.
+formats=$root/examples/representations
+printf 'Naktam λ\n' > message.txt
+message=$(nix store add message.txt)
+"$cli" add "$formats/write.nk" source="store:$message" --manifest formats.lock >formats.json
+cp "$formats/Fields.nk" "$formats/read.nk" b/
+cat >b/forward.nk <<'NK'
+!{ I = "Std/Interface.nk", F = "Fields.nk" }
+main = p => pure (Exports [I.export F.raw (I.get F.raw p), I.export F.framed (I.get F.framed p)])
+NK
+"$cli" add b/forward.nk --inputs formats.lock --manifest returned.lock >returned.json
+cmp formats.lock returned.lock
+cmp message.txt "$("$cli" build b/read.nk --inputs returned.lock)"
+raw=$("$cli" build b/forward.nk --inputs formats.lock --output raw)
+framed=$("$cli" build b/forward.nk --inputs formats.lock --output framed)
+cmp message.txt "$raw"
+python3 - "$raw" "$framed" <<'PY'
+from pathlib import Path
+import sys
+def frame(b):
+    return b''.join(bytes([x, 1]) for x in b) + b'\0'
+assert Path(sys.argv[2]).read_bytes() == frame(b'NK\x01\x01') + frame(Path(sys.argv[1]).read_bytes())
+PY
+# External identities carry no proof of their contents.
+if "$cli" build b/read.nk raw="store:$raw" framed="store:$raw" 2>error; then exit 1; fi
+grep -q 'invalid persisted data' error
+
+# An unused import must not change the native builder or its derivation.
+cat >b/stable.nk <<'NK'
+!{ C = "Std/Codec.nk", B = "Std/Build.nk" }
+main = p => {
+  r <- B.persist C.text (readText p.source);
+  pure { framed = refStore r }
+}
+NK
+sed '1s/!{/!{ Unused = "Std\/Interface.nk",/' b/stable.nk >b/stable-import.nk
+"$cli" add b/stable.nk source="store:$message" --manifest stable.lock >stable.json
+"$cli" add b/stable-import.nk source="store:$message" --manifest stable-import.lock >stable-import.json
+cmp stable.lock stable-import.lock
+cmp "$framed" "$("$cli" build b/stable-import.nk source="store:$message" --output framed)"
+
+cat >b/bytes.nk <<'NK'
+!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+raw = I.stored "raw" I.RawBytes
+framed = I.stored "framed" (I.Framed C.binary)
+main = p => {
+  encoded <- I.persist framed (I.load (I.get raw p));
+  decoded <- I.persist raw (I.load encoded);
+  pure (Exports [I.export raw decoded, I.export framed encoded])
+}
+NK
+printf '\0\377\001' > binary
+blob=$(nix store add binary)
+cmp binary "$("$cli" build b/bytes.nk raw="store:$blob" --output raw)"
+echo 'representation-aware text and binary interchange passed'
+
 # No experimental Nix features are needed for a typed persistence chain.
 "$cli" add "$root/tests/build/typed.nk" source="store:$src" --manifest typed.lock > typed.json
 [[ $(cat "$("$cli" build b/main.nk --inputs typed.lock)") == 'loaded: payload' ]]
 index=$("$cli" build b/main.nk --inputs typed.lock --output index)
+# A separately loaded consumer shares only the interface module. It needs
+# neither the provider code nor the representation of the persisted index.
+cp "$root/tests/build/Index.nk" b/
 cat >b/main.nk <<'NK'
-!{ B = "Std/Build.nk", C = "Std/Codec.nk" }
+!{ B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
 main = p => {
-  r = B.reference (C.list C.text) p.index;
+  r = I.get Index.index p;
   join = xs => foldList (x => y => "${x}${y}") "" xs;
-  bind (store (B.map join (load r))) (s => pure { default = refStore s })
+  result <- store (B.map join (I.load r));
+  pure (Exports [B.exportRef "default" result, I.export Index.index r])
 }
 NK
+"$cli" add b/main.nk --inputs typed.lock --manifest imported.lock >imported.json
+# Only index is forwarded. The consumer constructs its own default.
+cmp <(grep '^index=' typed.lock) <(grep '^index=' imported.lock)
+[[ $(cat "$("$cli" build b/main.nk --inputs typed.lock)") == 'loaded: payload' ]]
 [[ $(cat "$("$cli" build b/main.nk index="store:$index")") == 'loaded: payload' ]]
 if "$cli" build b/main.nk index="store:$src" 2>error; then exit 1; fi
 grep -q 'invalid persisted data' error

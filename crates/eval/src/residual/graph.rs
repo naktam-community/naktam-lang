@@ -468,6 +468,11 @@ fn readable(a: Artifact) -> String {
     }
     inputs.srcs.insert(base(&var("builder")));
     inputs.srcs.insert(base(&var("naktamWriter")));
+    for (key, path) in &vars {
+        if key.starts_with("naktamWorker") {
+            inputs.srcs.insert(base(path));
+        }
+    }
     inputs
         .srcs
         .insert(base(var("naktamClient").strip_suffix("/bin/nix").unwrap()));

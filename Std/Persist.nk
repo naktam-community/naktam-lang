@@ -25,10 +25,18 @@ binary = { codec = C.binary }
 list : @{a : Type} -> ?{element : Plain a} -> Plain (List a)
 list = { codec = C.list element.codec }
 
+codecWire : @{a : Type} -> C.Codec a -> Wire a
+codecWire = codec => { write = C.encode codec, read = C.decode codec }
 using : @{a : Type} -> C.Codec a -> Persistent (Ref a) (Build a)
 using = codec => Via (B.persist codec)
 plain : @{a : Type} -> ?{data : Plain a} -> Persistent (Ref a) (Build a)
 plain = using data.codec
+
+-- Use exactly the same versioned codec as ordinary plain persistence.
+wire : @{a : Type} -> ?{data : Plain a} -> Wire a
+wire = { write = C.encode data.codec, read = C.decode data.codec }
+workerPersistence : @{a : Type} -> Persistent (Ref a) (Worker a)
+workerPersistence = Via runWorker
 
 -- Keep the description suspended, including package and dependency creation.
 -- No public constructor takes an already published Drv or a row of Refs.
@@ -57,4 +65,5 @@ direct = view => recipe => Prepare (u => B.map (spec => {
 }) (recipe u))
 
 { Persistent, persist, Plain, text, natural, binary, list, using, plain,
+  Worker, worker = computeWorker, wire, workerPersistence,
   Job, artifact, defer, workspace, direct, load = load }

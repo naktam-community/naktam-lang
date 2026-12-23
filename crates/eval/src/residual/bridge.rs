@@ -64,6 +64,8 @@ pub(super) fn product() -> Product {
         1 => Product::Text,
         2 => Product::Bytes,
         3 => Product::Workspace,
+        4 => Product::Worker,
+        5 => Product::InferredWorker,
         _ => unreachable!(),
     }
 }
@@ -256,4 +258,12 @@ extern "C" fn Effect(a: u64, b: u64, c: u64, d: u64) -> u64 {
 }
 extern "C" fn Series(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(series(vecs(a), val(b)))
+}
+extern "C" fn Worker(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    let job = worker(a, val(b), val(c));
+    give(function(move |_| job.clone()))
+}
+
+extern "C" fn InferredWorker(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    give(inferred_worker(a, blob(b).to_vec(), vecs(c)))
 }

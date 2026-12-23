@@ -138,6 +138,12 @@ local selections; validating an external selection requires an explicit store
 command. The legacy `emit` command is restricted to default-output derivation
 graphs; use manifests for interchange.
 
+For [typed interchange](../BUILD.md#sharing-a-typed-interface-between-projects),
+both projects can import one checked module declaring `Std.Interface` fields.
+The producer exports a typed reference and the consumer gets the matching
+reference from its input record. This uses the same `--manifest` and `--inputs`
+commands. A lock carries identities, not executable code or type declarations.
+
 `build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is an object, the evaluator checks its value too. For static results, `graph`, `emit` and unselected `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.
 
 Useful commands from the repository root:
@@ -151,6 +157,10 @@ naktam graph examples/modular.nk           # inspect the graph as JSON
 naktam add examples/main.nk                # register only; print .drv paths as JSON
 naktam build examples/modular.nk --output modular
 ```
+
+For deferred exports, `naktam inspect` also explains [which computations get
+independent workers](computation.md#inspect-the-persistence-decisions) and why
+others keep ordinary checked persistence. No store access is needed.
 
 ## Native workspaces
 

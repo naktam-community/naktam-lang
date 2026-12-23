@@ -70,6 +70,27 @@ The operating-system routines are staged Naktam functions, not package-specific 
 
 The low-level interface is **not memory safe**. Words are 64-bit values with wrapping arithmetic and signed comparisons. Explicit loads, stores and system calls have no bounds, lifetime or effect proofs. The backend validates IR structure, not arbitrary machine program behavior. Use `Std.Build`, `Std.File` and `Std.Process` for checked workspace operations.
 
+### Local names in residual images
+
+The [residual compiler](../crates/eval/src/residual/identity.rs) consistently
+renumbers local environment keys before emitting or caching an image.
+Source binder numbers depend on the linked declarations, so an unused import
+could otherwise change the bytes of an unchanged framed-data builder.
+The renaming covers lambda parameters, environment extension and lookup
+across all functions in one image. It preserves function indexes, constants,
+argument order, erasure masks and dependency selections. Inferred workers
+reserve the slots populated by their external capture decoder before assigning
+new local names.
+
+[Regression tests](../crates/cli/tests/build.rs) compare images with and
+without unused imports, execute explicit and inferred workers, and verify
+that changing the computation still changes the image. The
+[interchange suite](../tests/objects.sh) compares registered derivations too.
+This addresses local-name differences. Rewriting the residual closure
+structure may still produce different images even if the results agree.
+Existing derivations are unchanged; compiling them again with the corrected
+compiler may produce new paths and require a rebuild.
+
 ## Trust boundary and limits
 
 Native execution and the Nix backend use the same verified core; `build` can request a single export. **No external proof assistant, generated verifier source or subprocess is used for checking.** `check`, `types`, `eval`, `graph`, `inspect`, `native` and `emit` do not call Nix. `add` registers derivations without building them.

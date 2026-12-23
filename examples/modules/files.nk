@@ -1,13 +1,3 @@
-!{ Modules = "Modules.nk", C = "Std/C.nk" }
+!{ Modules = "Modules.nk" }
 
--- Each source has its own identity. No compilation refers to a parent tree.
-main = p => {
-  select = name => (\{
-    True => C.sourceFile C.C name p.a;
-    False => (\{
-      True => C.sourceFile C.C name p.b;
-      False => (\{ True => C.sourceFile C.C name p.c; False => failBuild "unknown module"; }) (name == "C");
-    }) (name == "B");
-  }) (name == "A");
-  Modules.project p.cc select (pure ["A", "B", "C"])
-}
+main = p => Modules.project p.cc (Modules.files { a = p.a, b = p.b, c = p.c }) (pure Modules.fixed)

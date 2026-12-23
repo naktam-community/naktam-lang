@@ -1,0 +1,19 @@
+!{ B = "Std/Build.nk", C = "Std/C.nk", I = "Std/Interface.nk", T = "Std/Platform.nk",
+   Perm = "Std/Permission.nk" }
+
+host = T.Linux T.X86_64
+env = B.environment Perm.build host ""
+
+-- Two standalone files. The compiler needs only the header; the linker
+-- needs only the shared object. Neither view reads the file's bytes.
+shared = C.sharedSpec host C.C
+headers = I.artifact "headers" B.file
+runtime = I.artifact "runtime" shared
+
+-- Both providers check their references against the same public fields.
+exports = (cc : Store) => (client : Store) => headerFile => library => Exports [
+  I.export headers headerFile, I.export runtime library,
+  ExportStore "cc" cc, ExportStore "client" client,
+]
+
+{ host, env, shared, headers, runtime, exports }

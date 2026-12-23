@@ -1,0 +1,18 @@
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk", L = "Std/List.nk" }
+
+main = p => {
+  names <- D.discover p.collection;
+  save = title => {
+    doc <- D.document { a = p.a, b = p.b, c = p.c } title;
+    render = source => D.render { title, source };
+    P.persist (render doc.source)
+  };
+  pages <- B.traverse save names;
+  book = inputs => {
+    contents <- B.traverse load inputs;
+    pure (D.assemble names contents)
+  };
+  collection <- P.persist (book pages);
+  exports = L.zipWith (title => B.exportRef "document-${title}") names pages;
+  pure (Exports (listCons (B.exportRef "default" collection) exports))
+}

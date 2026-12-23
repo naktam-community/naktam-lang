@@ -1,0 +1,10 @@
+!{ M = "Modules.nk", Lib = "Library.nk", B = "Std/Build.nk" }
+
+-- A raw C header, not a framed Naktam Text. Its producer needs no objects.
+main = p => {
+  sources = M.files { a = p.a, b = p.b, c = p.c };
+  headers <- store (pure M.header);
+  lib <- M.application p.cc sources M.fixed;
+  file = B.provided B.file (refStore headers);
+  pure (Lib.exports p.cc p.client file lib.library)
+}

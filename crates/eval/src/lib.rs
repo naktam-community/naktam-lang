@@ -10,7 +10,7 @@ mod persist;
 mod product;
 mod residual;
 pub use native::executable;
-pub use residual::Native;
+pub use residual::{Native, PersistenceExecution, PersistenceSite};
 
 use anyhow::{Context, Result, bail, ensure};
 use naktam_core::{
@@ -239,6 +239,7 @@ impl<'p> Value<'p> {
 }
 #[derive(Default)]
 struct Machine<'p> {
+    verified: Option<&'p Verified>,
     demand: bool,
     scope_count: usize,
     active_scope: Option<usize>,
@@ -470,6 +471,7 @@ impl<'p> Machine<'p> {
         })
     }
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
+        self.verified = Some(verified);
         self.layouts = verified.layouts().clone();
         self.install_hosts(verified);
         // Proof and type eliminators are erased. In particular an

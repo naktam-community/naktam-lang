@@ -165,3 +165,17 @@ argument mask, not the record representation or generated machine code.
 Only embedded `Std.Machine` sees this operation. Execution checks the literal
 argument vector against the image arity. Publication neither runs the image
 nor reads or registers store objects and has no conversion rule.
+
+## Replayed types for persistence lowering
+
+`Executable.definition_types` exports normalized signatures for definitions
+from the replayed declaration order. Its entries come from the kernel's
+admitted globals after successful replay. The native persistence compiler
+uses these signatures to describe argument layouts. This export adds no
+host assumption or conversion rule. Diagnostic type strings and proposed
+submission maps remain outside the execution boundary.
+
+Argument marshalling, record demand checks, codec preservation and worker
+isolation remain execution obligations. The native regressions in
+`crates/cli/tests/build.rs` and the private-store document matrix exercise
+this boundary. There is no formal correctness proof of this lowering.

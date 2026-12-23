@@ -9,6 +9,13 @@ head = \{ ListNil => Nothing; ListCons x _ => Just x; }
 map : @{a : Type} -> @{b : Type} -> (a -> b) -> List a -> List b
 map = f => xs => foldList (x => rest => listCons (f x) rest) [] xs
 
+-- Pair elements in order until either list runs out.
+zipWith : @{a : Type} -> @{b : Type} -> @{c : Type} -> (a -> b -> c) -> List a -> List b -> List c
+zipWith = f => xs => foldList (x => (rest : List b -> List c) => \{
+  ListNil => [];
+  ListCons y ys => listCons (f x y) (rest ys);
+}) (ys => []) xs
+
 append : @{a : Type} -> List a -> List a -> List a
 append = xs => ys => foldList listCons ys xs
 
@@ -38,7 +45,7 @@ any : @{a : Type} -> (a -> Bool) -> List a -> Bool
 any = p => xs => foldList (x => b => Bool.or (p x) b) False xs
 
 {
-  length = length, head = head, map = map,
+  length = length, head = head, map = map, zipWith = zipWith,
   append = append, concat = concat, filter = filter,
   foldLeft = foldLeft, reverse = reverse, sum = sum,
   product = product, all = all, any = any,

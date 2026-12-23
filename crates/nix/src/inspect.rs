@@ -1,7 +1,7 @@
 //! Describe only checked references, never paths guessed from literal strings.
 use super::{Edge, Export, Ref, Verified, edge, lower, parts};
 use anyhow::Result;
-use naktam_eval::{ContextText, Part};
+use naktam_eval::{ContextText, Part, PersistenceExecution};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write,
@@ -67,11 +67,44 @@ pub fn inspect(program: &Verified) -> Result<String> {
     };
     for (i, d) in graph.nodes.iter().chain(&graph.generator).enumerate() {
         writeln!(report, "#{i} {} ({})", d.name, d.system)?;
-        if d.native.as_ref().is_some_and(|n| n.generator) {
+        if let Some(native) = &d.native
+            && native.generator
+        {
             writeln!(
                 report,
                 "  native generator (builder-rpc-v0); dependencies determined during realization"
             )?;
+            for site in &native.persistence_sites {
+                writeln!(report, "  persist: {}", site.job)?;
+                writeln!(report, "    result: {}", site.result)?;
+                match &site.execution {
+                    PersistenceExecution::Worker {
+                        slot,
+                        explicit,
+                        captures,
+                        restores_reader,
+                    } => {
+                        let kind = if *explicit { "explicit" } else { "inferred" };
+                        writeln!(report, "    execution: independent worker #{slot} ({kind})")?;
+                        let types = if captures.is_empty() {
+                            "none".into()
+                        } else {
+                            captures.join(", ")
+                        };
+                        writeln!(report, "    captures: {types}")?;
+                        if *restores_reader {
+                            writeln!(report, "    input reader: preserved")?;
+                        }
+                    }
+                    PersistenceExecution::Writer => {
+                        writeln!(report, "    execution: payload writer (pure value)")?;
+                    }
+                    PersistenceExecution::Checked(reason) => {
+                        writeln!(report, "    execution: checked fallback")?;
+                        writeln!(report, "    reason: {reason}")?;
+                    }
+                }
+            }
         }
         if let Some(program) = &d.published {
             writeln!(report, "  native executable: argv {:?}", program.args)?;

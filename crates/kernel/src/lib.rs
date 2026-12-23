@@ -285,6 +285,7 @@ pub struct Executable {
     pub keys: Vec<String>,
     pub stores: Stores,
     pub definitions: BTreeMap<String, Code>,
+    pub definition_types: BTreeMap<String, Code>,
     pub entry: Option<Code>,
     pub entry_type: Option<Code>,
     pub recursors: BTreeMap<String, Recursor>,
@@ -446,7 +447,15 @@ impl Kernel {
             layouts.insert(name.clone(), layout);
         }
         let export = |t: Term| t.into_code().map_err(|msg| Diagnostic::new(None, msg));
+        let definition_types = self
+            .env
+            .state
+            .order
+            .iter()
+            .map(|name| Ok((name.clone(), export(self.env.nf(&self.env.globals[name]))?)))
+            .collect::<Result<_>>()?;
         Ok(Executable {
+            definition_types,
             integers: self.env.integer_operations(),
             list_operations: self.env.state.list_operations,
             erased_prefixes: self.env.state.erased_prefixes,

@@ -1,7 +1,8 @@
 !{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk" }
 
 main = p => {
+  pages <- D.candidates { a = p.a, b = p.b, c = p.c };
   index <- P.persist (D.discover p.collection);
   names <- load index;
-  D.separate { a = p.a, b = p.b, c = p.c } names [B.exportRef "index" index]
+  D.fromPages pages names [B.exportRef "index" index]
 }

@@ -1,0 +1,71 @@
+!{ B = "Std/Build.nk", C = "Std/Codec.nk", R = "Std/RecordGadt.nk", X = "Std/Bytes.nk" }
+
+-- The same manifest key and reference type govern both sides. Via is
+-- private: a port can only recover a reference or forward its identity.
+Port : Text -> Type -> Type
+Port ::= key => ref => { Via : (Store -> ref) -> (ref -> Store) -> Port key ref; }
+
+-- Compatible fields for existing Ref values. A Ref alone does not tell
+-- us which encoder the writer used; use stored for that stronger check.
+Field : Text -> Type -> Type
+Field = key => a => Port key (Ref a)
+
+artifact : @{a : Type} -> (key : Text) -> B.ArtifactSpec a -> Field key a
+artifact = key => view => Via (B.provided view) refStore
+
+data : @{a : Type} -> (key : Text) -> C.Codec a -> Field key a
+data = key => codec => Via (B.reference codec) refStore
+
+-- Require a Store at this key, but allow unrelated manifest entries.
+get : @{key : Text} -> @{ref : Type} -> @{ks : List Text} -> @{r : Type}
+    -> Port key ref -> ?{p : R.Path key Store r} -> R.Row ks r -> ref
+get = \{ Via read _ => row => read (R.getAt key p row); }
+
+-- Always exchange a Store, including ^out for a ProductRef.
+export : @{key : Text} -> @{ref : Type} -> Port key ref -> ref -> ObjectEntry
+export = \{ Via _ identify => x => ExportStore key (identify x); }
+
+-- Index by the codec itself, not just its tag. Two codecs may claim the
+-- same tag without agreeing on how to write or read a value.
+Format : Type -> Type
+Format ::= {
+  RawText : Format Text;
+  RawBytes : Format X.Bytes;
+  Framed : @{a : Type} -> C.Codec a -> Format a;
+}
+
+-- Keep is private. Projection to an ordinary reference is one-way.
+Saved : (a : Type) -> Format a -> Type
+Saved ::= a => format => { Keep : Ref a -> Saved a format; }
+
+reference : @{a : Type} -> @{format : Format a} -> Saved a format -> Ref a
+reference = \{ Keep r => r; }
+
+readAs : @{a : Type} -> Format a -> Store -> Ref a
+readAs = \{
+  RawText => TextRef;
+  RawBytes => s => DataRef s X.fromOctets;
+  Framed codec => B.reference codec;
+}
+writeAs : @{a : Type} -> Format a -> Build a -> Build (Ref a)
+writeAs = \{
+  RawText => store;
+  RawBytes => X.persist;
+  Framed codec => B.persist codec;
+}
+
+-- The key belongs to the port, not the result. Compatible ports can
+-- forward a saved value under another key without persisting it again.
+stored : @{a : Type} -> (key : Text) -> (format : Format a) -> Port key (Saved a format)
+stored = key => format => Via (s => Keep (readAs format s)) (x => refStore (reference x))
+
+persist : @{key : Text} -> @{a : Type} -> @{format : Format a}
+        -> Port key (Saved a format) -> Build a -> Build (Saved a format)
+persist = field => job => B.map Keep (writeAs format job)
+
+loadSaved : @{a : Type} -> @{format : Format a} -> Saved a format -> Build a
+loadSaved = x => load (reference x)
+
+{ Field, Port, artifact, data, get, export, Format, RawText, RawBytes, Framed,
+  Saved, stored, persist, load = loadSaved, reference,
+  Here = R.Here, There = R.There, InLeft = R.InLeft, InRight = R.InRight }

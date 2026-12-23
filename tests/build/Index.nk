@@ -1,0 +1,4 @@
+!{ C = "Std/Codec.nk", I = "Std/Interface.nk" }
+
+-- The port determines both the writer and the imported reference.
+{ index = I.stored "index" (I.Framed (C.list C.text)) }

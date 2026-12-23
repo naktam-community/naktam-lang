@@ -1,6 +1,7 @@
 !{ D = "Documents.nk" }
 
 main = p => {
+  pages <- D.candidates { a = p.a, b = p.b, c = p.c };
   names <- D.discover p.collection;
-  D.separate { a = p.a, b = p.b, c = p.c } names []
+  D.fromPages pages names []
 }

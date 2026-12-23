@@ -6,7 +6,7 @@ macro_rules! helpers {
         Environment, Extend, Vector, Push, List, EmptyMap, MapInsert,
         Hidden, Constructor, Layout, Branch, Eliminate, Transport,
         Host, Arithmetic, Comparison, Capture, Render, Concat,
-        Pure, Failed, Read, Bind, Both, Local, Effect, Series
+        Pure, Failed, Read, Bind, Both, Local, Effect, Series, Worker, InferredWorker
     ); };
 }
 

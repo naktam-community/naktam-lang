@@ -975,11 +975,11 @@ main = p => {
     );
 }
 
-fn graph(path: &str, inputs: &[&str]) -> serde_json::Value {
+fn offline_project(cmd: &str, path: &str, inputs: &[&str]) -> String {
     let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .env("PATH", "")
-        .args(["graph", path])
+        .args([cmd, path])
         .args(inputs)
         .output()
         .unwrap();
@@ -988,7 +988,110 @@ fn graph(path: &str, inputs: &[&str]) -> serde_json::Value {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    serde_json::from_slice(&result.stdout).unwrap()
+    String::from_utf8(result.stdout).unwrap()
+}
+
+fn graph(path: &str, inputs: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&offline_project("graph", path, inputs)).unwrap()
+}
+
+#[test]
+fn inspect_reports_deferred_sites_not_runtime_instances() {
+    let inputs = [
+        "a=store:/nix/store/missing-a",
+        "b=store:/nix/store/missing-b",
+        "c=store:/nix/store/missing-c",
+        "collection=store:/nix/store/missing-collection",
+    ];
+    let inspect = |strategy| {
+        offline_project(
+            "inspect",
+            &format!("examples/documents/{strategy}.nk"),
+            &inputs,
+        )
+    };
+    let report = inspect("closures");
+    assert_eq!(report.matches("  persist: ").count(), 2, "{report}");
+    assert_eq!(report.matches("execution: independent worker").count(), 2);
+    assert_eq!(report.matches("(inferred)").count(), 2);
+    for (job, captures) in [
+        ("book", "List (Ref Text), List Text"),
+        ("render", "Store, Text"),
+    ] {
+        let site = report
+            .split("  persist: ")
+            .find(|s| s.starts_with(job))
+            .unwrap();
+        assert!(site.contains("result: Ref Text"), "{site}");
+        assert!(site.contains(&format!("captures: {captures}\n")), "{site}");
+        assert_eq!(site.contains("input reader: preserved"), job == "book");
+    }
+    let explicit = inspect("dynamic");
+    assert_eq!(explicit.matches("  persist: ").count(), 2, "{explicit}");
+    assert_eq!(explicit.matches("(explicit)").count(), 2);
+    assert_eq!(
+        explicit.matches("captures: List Text, List Store").count(),
+        2
+    );
+
+    let projected = inspect("projected");
+    assert!(
+        projected.contains(
+            "captures: List (Ref Text) via .page, List Text\n    input reader: preserved"
+        ),
+        "{projected}"
+    );
+    assert_eq!(projected.matches("independent worker").count(), 2);
+
+    // The selector passed to collect is a partial application. All successful
+    // branches return pages from the same checked persistence dictionary.
+    for strategy in ["discovered", "indexed"] {
+        let report = inspect(strategy);
+        assert_eq!(report.matches("independent worker").count(), 1, "{report}");
+        assert!(
+            report.contains(
+                "captures: List (Ref Text) via .page, List Text\n    input reader: preserved"
+            ),
+            "{report}"
+        );
+        assert!(!report.contains("checked fallback"), "{report}");
+    }
+}
+
+#[test]
+fn inspect_distinguishes_a_writer_from_failed_worker_isolation() {
+    let src = r#"!{ P = "Std/Persist.nk" }
+copy : Ref Text -> Build Text
+copy = x => load x
+main = p => {
+  label <- readText (output p.tool "dev");
+  raw <- pure (TextRef (output p.tool "out"));
+  page <- P.persist (copy raw);
+  bare <- P.persist (pure label);
+  f <- pure copy;
+  unknown <- P.persist (f raw);
+  chosen = labels => inputs => pure label;
+  explicit <- P.persist (P.worker chosen [label] []);
+  pure { default = refStore page, value = refStore bare, opaque = refStore unknown, local = refStore explicit }
+}"#;
+    let output = run("inspect", src, &["tool"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(report.matches("  persist: ").count(), 4, "{report}");
+    assert_eq!(report.matches("execution: checked fallback").count(), 3);
+    for expected in [
+        "reason: cannot recover a closed reader for Ref Text",
+        "execution: payload writer (pure value)",
+        "reason: cannot capture a runtime function",
+        "reason: explicit worker function or codec refers to a local binding",
+    ] {
+        assert!(report.contains(expected), "{report}");
+    }
+    assert!(!report.contains("independent worker"));
 }
 
 #[test]
@@ -1033,26 +1136,221 @@ fn document_persistence_keeps_only_the_requested_boundaries() {
     }
 
     inputs.push("collection=store:/nix/store/missing-collection");
+    for strategy in ["dynamic", "inferred", "closures", "projected"] {
+        let project = graph(&format!("examples/documents/{strategy}.nk"), &inputs);
+        assert_eq!(project["nodes"], json!([]));
+        assert_eq!(project["outputs"], json!({}));
+        assert_eq!(
+            project["deferred"],
+            json!({"ReadText":{"Store":"collection"}})
+        );
+    }
     let direct = graph("examples/documents/discovered.nk", &inputs);
     let indexed = graph("examples/documents/indexed.nk", &inputs);
     for project in [&direct, &indexed] {
         assert_eq!(project["outputs"], json!({}));
-        assert!(project.get("generator").is_some());
+        let args = project["generator"]["args"].as_array().unwrap();
+        assert_eq!(args.len(), 4);
+        for (i, source) in ["a", "b", "c"].iter().enumerate() {
+            // Discovery only receives a producer. It cannot render a page
+            // itself, or demand every candidate as an output dependency.
+            assert!(args.contains(&json!([{"Producer":{"Node":i}}])));
+            assert_eq!(project["nodes"][i]["args"], json!([[{"Store":source}]]));
+        }
     }
-    assert_eq!(direct["nodes"], json!([]));
+    assert_eq!(direct["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        direct["generator"]["args"][0],
+        json!([{"Store":"collection"}])
+    );
     assert_eq!(
         direct["deferred"],
         json!({"ReadText":{"Store":"collection"}})
     );
-    assert_eq!(indexed["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(indexed["nodes"].as_array().unwrap().len(), 4);
     assert_eq!(
-        indexed["nodes"][0]["args"],
+        indexed["generator"]["args"][0],
+        json!([{"Output":{"Node":3}}])
+    );
+    assert_eq!(
+        indexed["nodes"][3]["args"],
         json!([[{"Store":"collection"}]])
     );
     assert_eq!(
         indexed["deferred"],
-        json!({"ReadBytes":{"Selected":{"drv":{"Node":0},"name":"out"}}})
+        json!({"ReadBytes":{"Selected":{"drv":{"Node":3},"name":"out"}}})
     );
+}
+
+#[test]
+fn shared_fields_check_both_sides_before_registration() {
+    let interface = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+index = I.data "index.v1" (C.list C.text)"#;
+    let forward =
+        format!("{interface}\nmain = p => pure (Exports [I.export index (I.get index p)])");
+    // The identity passes through even across a wide, mixed input record.
+    let out = run(
+        "graph",
+        &forward,
+        &[
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "index.v1=drv:/nix/store/absent.drv^out^dev",
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let g: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(g["nodes"], serde_json::json!([]));
+    assert_eq!(g["outputs"]["index.v1"], g["inputs"]["index.v1"]);
+    assert_eq!(g["outputs"]["index.v1"]["Selected"]["name"], "dev");
+    for wrong in [
+        "index.v2=store:/nix/store/data",
+        "index.v1=drv:/nix/store/x.drv",
+    ] {
+        reject(
+            "add",
+            &forward,
+            &[wrong, "other=store:/nix/store/file"],
+            r#"Path "index.v1" Store"#,
+        );
+    }
+    reject(
+        "add",
+        r#"!{ B = "Std/Build.nk", I = "Std/Interface.nk" }
+headers = I.artifact "headers" B.file
+main = p => pure (Exports [I.export headers (B.provided B.executable p.x)])"#,
+        &["x=store:/nix/store/absent"],
+        "Type mismatch",
+    );
+    reject(
+        "check",
+        &format!(
+            "{interface}\nread : Ref Nat -> Build Nat\nread = load\nmain = p => read (I.get index p)"
+        ),
+        &["index.v1=store:/nix/store/data"],
+        r#"Port "index.v1" (Ref (List Text))"#,
+    );
+}
+
+#[test]
+fn saved_references_require_the_same_representation_not_the_same_key() {
+    let declarations = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+raw = I.stored "plain" I.RawText
+framed = I.stored "encoded" (I.Framed C.text)
+alias = I.stored "copy" (I.Framed C.text)"#;
+    let pins = [
+        "plain=store:/nix/store/absent",
+        "encoded=drv:/nix/store/missing.drv^out^dev",
+    ];
+    let out = run(
+        "graph",
+        &format!(
+            r#"{declarations}
+main = p => {{
+  saved = I.get framed p;
+  pure (Exports [I.export alias saved, ExportStore "legacy" (refStore (I.reference saved))])
+}}"#
+        ),
+        &pins,
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let g: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(g["nodes"], serde_json::json!([]));
+    assert_eq!(g["outputs"]["copy"], g["inputs"]["encoded"]);
+    assert_eq!(g["outputs"]["legacy"], g["inputs"]["encoded"]);
+    assert_eq!(g["outputs"]["copy"]["Selected"]["name"], "dev");
+
+    // Check the writer as well as a consuming project. Neither a bare
+    // Ref Text nor another codec claiming the same tag is sufficient.
+    for body in [
+        r#"main = { r <- I.persist raw (pure "x"); pure (Exports [I.export framed r]) }"#,
+        r#"main = { r <- store (pure "x"); pure (Exports [I.export raw r]) }"#,
+        "main = p => pure (Exports [I.export raw (I.get framed p)])",
+        r#"different = I.stored "other" (I.Framed (override C.text { encode = x => [] }))
+main = p => pure (Exports [I.export different (I.get framed p)])"#,
+        r#"binary = I.stored "binary" (I.Framed C.binary)
+bytes = I.stored "plain" I.RawBytes
+main = p => pure (Exports [I.export binary (I.get bytes p)])"#,
+    ] {
+        reject(
+            "add",
+            &format!("{declarations}\n{body}"),
+            &pins,
+            "Type mismatch",
+        );
+    }
+    reject(
+        "check",
+        &format!("{declarations}\nmain = I.Keep"),
+        &[],
+        "does not export `Keep`",
+    );
+}
+
+#[test]
+fn library_publication_and_client_selection_are_symbolic() {
+    use serde_json::json;
+    let mut pins = vec![
+        "cc=store:/nix/store/cc",
+        "client=store:/nix/store/client.c",
+        "a=store:/nix/store/a",
+        "b=store:/nix/store/b",
+        "c=store:/nix/store/c",
+    ];
+    let separate = graph("examples/modules/independent.nk", &pins);
+    pins.push("shell=store:/nix/store/bash");
+    let split = graph("examples/modules/split.nk", &pins);
+    for (g, key, count) in [(&split, "dev", 4), (&separate, "out", 5)] {
+        let outputs = &g["outputs"];
+        let header = &outputs["headers"]["Selected"];
+        let runtime = &outputs["runtime"]["Selected"];
+        assert_eq!(header["name"], key);
+        assert_eq!(runtime["name"], "out");
+        assert_eq!(header["drv"] == runtime["drv"], key == "dev");
+        assert_eq!(outputs["client"], json!({"Store":"client"}));
+        assert_eq!(outputs["cc"], json!({"Store":"cc"}));
+        assert_eq!(g["nodes"].as_array().unwrap().len(), count);
+        assert!(g.get("deferred").is_none());
+    }
+
+    let app = graph(
+        "examples/modules/client.nk",
+        &[
+            pins[0],
+            pins[1],
+            "headers=drv:/nix/store/modules.drv^dev",
+            "runtime=drv:/nix/store/modules.drv^out",
+        ],
+    );
+    assert_eq!(app["nodes"].as_array().unwrap().len(), 3);
+    let node = |key: &str| &app["nodes"][app["outputs"][key]["Node"].as_u64().unwrap() as usize];
+    let compile = node("object");
+    assert_eq!(compile["args"][1], json!([{"Literal":"-include"}]));
+    assert_eq!(
+        compile["args"][2],
+        json!([{"Named":{"drv":{"Input":"headers"},"name":"dev"}}])
+    );
+    let link = node("default");
+    assert_eq!(
+        link["args"][0],
+        json!([{"Output":app["outputs"]["object"]}])
+    );
+    assert_eq!(link["args"][3], json!([{"Output":{"Input":"runtime"}}]));
+    assert!(app.get("deferred").is_none());
 }
 
 #[test]
