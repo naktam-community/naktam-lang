@@ -439,10 +439,6 @@ fn main() {
         eprintln!("naktam builder: {failure}");
         std::process::exit(1);
     }));
-    if env::var_os("naktamWrite").is_some() {
-        write_payload();
-        return;
-    }
     if matches!(product(), Product::Workspace) {
         LIVE.set(true);
     }

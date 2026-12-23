@@ -29,6 +29,10 @@ pub struct Native {
 }
 
 impl Native {
+    pub fn payload_writer() -> &'static [u8] {
+        include_bytes!(concat!(env!("OUT_DIR"), "/writer"))
+    }
+
     pub fn image(&self) -> Result<Vec<u8>> {
         self.program
             .image(include_bytes!(concat!(env!("OUT_DIR"), "/runtime")))

@@ -316,7 +316,11 @@ fn node(a: &[V]) -> V {
     ))
 }
 fn payload(name: &str, args: Vec<String>, mode: &str, mut inputs: Inputs) -> Artifact {
-    let builder = var("builder");
+    // A replayed workspace need not have the writer in its closure.
+    if let Some(a) = replayed() {
+        return a;
+    }
+    let builder = var("naktamWriter");
     inputs.srcs.insert(base(&builder));
     inputs.add(
         name.into(),
@@ -351,28 +355,6 @@ fn store_value(name: &str, value: &V, binary: bool) -> Artifact {
         );
     }
     writer(name, data(value, binary), inputs)
-}
-fn write_payload() {
-    if var("naktamWrite") == "context" {
-        fs::write(
-            var("out"),
-            env::args().skip(1).collect::<Vec<_>>().join("\0"),
-        )
-        .unwrap();
-        return;
-    }
-    if var("naktamWrite") == "select" {
-        std::os::unix::fs::symlink(env::args().nth(1).unwrap(), var("out")).unwrap();
-        return;
-    }
-    let mut file = fs::File::create(var("out")).unwrap();
-    for arg in env::args().skip(1) {
-        let chunk: Vec<_> = (0..arg.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&arg[i..i + 2], 16).unwrap())
-            .collect();
-        file.write_all(&chunk).unwrap();
-    }
 }
 fn persist(m: V, binary: bool) -> V {
     Job(Rc::new(move || {
@@ -485,6 +467,7 @@ fn readable(a: Artifact) -> String {
         inputs.srcs.insert(base(old.split_once(' ').unwrap().1));
     }
     inputs.srcs.insert(base(&var("builder")));
+    inputs.srcs.insert(base(&var("naktamWriter")));
     inputs
         .srcs
         .insert(base(var("naktamClient").strip_suffix("/bin/nix").unwrap()));

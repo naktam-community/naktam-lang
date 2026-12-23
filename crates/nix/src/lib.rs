@@ -499,6 +499,9 @@ fn specification(
         srcs.insert(store_name(&builder).unwrap().into());
         if generator {
             let client = native::client()?;
+            let writer = register_image(naktam_eval::Native::payload_writer())?;
+            srcs.insert(store_name(&writer).unwrap().into());
+            env["naktamWriter"] = json!(writer);
             srcs.insert(
                 store_name(client.strip_suffix("/bin/nix").unwrap())
                     .unwrap()

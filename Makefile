@@ -34,6 +34,7 @@ test-dynamic: all
 	python3 tests/dynamic.py
 	python3 tests/dynamic.py --rpc
 	python3 tests/modules.py
+	python3 tests/documents.py
 
 .PHONY: native-independence compiler-equivalence
 native-independence: all

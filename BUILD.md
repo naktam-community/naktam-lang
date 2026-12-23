@@ -1,5 +1,8 @@
 # Build: constructing and realizing objects
 
+Start with [computation and explicit persistence](docs/computation.md) for
+a document pipeline that compares different persistence boundaries.
+
 A construction program has the interface `Objects -> Build Objects`.
 `Build a` describes how to obtain a value. `Ref a` identifies a stored
 artifact with a checked interpretation. Neither is a path string.
@@ -339,6 +342,12 @@ calculate dependent hashes. It uses floating outputs for dependent recipes
 and RPC payloads; compare link inputs and behavior, not link identities,
 across backends.
 
+RPC payloads use a [standalone writer](crates/eval/src/residual/writer.rs)
+built alongside the runtime. Generators and their resumptions declare this
+executable as an input. The writer needs the payload and any contextual
+edges, not the generator's program. Reusing its output does not imply that
+the generator skipped the pure computation of the payload.
+
 - `add` on a deferred collection returns a `manifest` target. Realizing
   it produces the actual sorted object manifest, **not** the artifacts it
   names. Use this for interchange of the original producer identities.
@@ -409,8 +418,8 @@ producers at equal dependency depths, not a command execution schedule.
   bootstrap inputs. It checks all 15 products from a forwarded manifest
   and checks installed files, propagation and absence of a runtime edge
   from libdeflate to its test-only zlib dependency.
-- `make test-dynamic` runs the [nested and RPC probes](tests/dynamic.py)
-  and [language acceptance suite](tests/modules.py) on a provisioned
+- `make test-dynamic` runs the [nested and RPC probes](tests/dynamic.py),
+  [module suite](tests/modules.py) and [document reuse matrix](tests/documents.py) on a provisioned
   Linux x86-64 runner. With a prepopulated **private** store, set
   `NAKTAM_TEST_STORE` to its root. Otherwise the suite copies the GCC,
   Bash and Nix client closures to a temporary private store.

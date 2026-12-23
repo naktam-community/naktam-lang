@@ -1,0 +1,6 @@
+!{ D = "Documents.nk" }
+
+main = p => {
+  names <- D.discover p.collection;
+  D.separate { a = p.a, b = p.b, c = p.c } names []
+}

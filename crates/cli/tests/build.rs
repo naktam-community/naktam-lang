@@ -974,6 +974,7 @@ esac
     run.current_dir(dir.path())
         .env_clear()
         .env("naktamClient", file("client"))
+        .env("naktamWriter", "/nix/store/writer")
         .env("naktamSelect", "default")
         .env("builder", "/nix/store/builder");
     for (i, arg) in generator.args.iter().enumerate() {

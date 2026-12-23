@@ -1,0 +1,79 @@
+!{ B = "Std/Build.nk", P = "Std/Persist.nk", L = "Std/List.nk", Task = "Std/Task.nk" }
+
+Sources : Type
+Sources = { a : Store, b : Store, c : Store }
+Document : Type
+Document = { title : Text, source : Store }
+
+select : Sources -> Text -> Build Document
+select = sources => title => {
+  named = source => pure { title, source };
+  (\{
+    True => named sources.a;
+    False => (\{
+      True => named sources.b;
+      False => (\{ True => named sources.c; False => failBuild "unknown document"; }) (title == "C");
+    }) (title == "B");
+  }) (title == "A")
+}
+
+-- One ASCII letter per title, in order, with one optional final LF.
+parse : Text -> Build (List Text)
+parse = text => {
+  step : Nat -> Build (List Text) -> Build (List Text) = byte => rest => {
+    names <- rest;
+    (\{
+      Just name => pure (listCons name names);
+      Nothing => failBuild "invalid collection";
+    }) (decodeUtf8 [byte])
+  };
+  bytes = L.reverse (utf8Bytes text);
+  trimmed = (\{ ListNil => []; ListCons b rest => (\{ True => rest; False => bytes; }) (b == 10); }) bytes;
+  names <- foldList step (pure []) (L.reverse trimmed);
+  (\{
+    ListNil => failBuild "empty collection";
+    ListCons _ _ => (\{ True => pure names; False => failBuild "duplicate document"; }) (Task.distinct names);
+  }) names
+}
+
+discover = source => bind (readText source) parse
+
+render : Document -> Build Text
+render = doc => {
+  body <- readText doc.source;
+  pure "## ${doc.title}\n${body}\n"
+}
+
+index : List Text -> Text
+index = names => foldList (name => rest => "- ${name}\n${rest}") "" names
+
+assemble : List Text -> List Text -> Text
+assemble = names => pages => {
+  body = foldList (page => rest => "${page}${rest}") "" pages;
+  "Contents\n${index names}\n${body}"
+}
+
+whole : Sources -> List Text -> Build Objects
+whole = sources => names => {
+  docs <- B.traverse (select sources) names;
+  book <- P.persist (B.map (assemble names) (B.traverse render docs));
+  pure (Exports [B.exportRef "default" book])
+}
+
+renderOne = doc => P.persist (render doc)
+
+separate : Sources -> List Text -> List ObjectEntry -> Build Objects
+separate = sources => names => extras => {
+  docs <- B.traverse (select sources) names;
+  save = doc => {
+    page <- renderOne doc;
+    pure { title = doc.title, page }
+  };
+  saved <- B.traverse save docs;
+  pages = B.traverse (item => load item.page) saved;
+  book <- P.persist (B.map (assemble names) pages);
+  exports = L.map (item => B.exportRef "document-${item.title}" item.page) saved;
+  pure (Exports (listCons (B.exportRef "default" book) (L.append extras exports)))
+}
+
+{ discover, whole, separate }

@@ -975,24 +975,89 @@ main = p => {
     );
 }
 
+fn graph(path: &str, inputs: &[&str]) -> serde_json::Value {
+    let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .env("PATH", "")
+        .args(["graph", path])
+        .args(inputs)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn document_persistence_keeps_only_the_requested_boundaries() {
+    use serde_json::{Value, json};
+    // These files don't exist. Even graph evaluation of the deferred variants
+    // can use only their symbolic shapes, not their bytes or any store tools.
+    let mut inputs = vec![
+        "a=store:/nix/store/missing-a",
+        "b=store:/nix/store/missing-b",
+        "c=store:/nix/store/missing-c",
+    ];
+    let whole = graph("examples/documents/whole.nk", &inputs);
+    assert!(whole.get("deferred").is_none());
+    assert_eq!(whole["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(whole["outputs"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        whole["nodes"][0]["args"],
+        json!([[{"Store":"a"}], [{"Store":"b"}], [{"Store":"c"}]])
+    );
+
+    let separate = graph("examples/documents/separate.nk", &inputs);
+    assert!(separate.get("deferred").is_none());
+    assert_eq!(separate["nodes"].as_array().unwrap().len(), 4);
+    assert_eq!(separate["outputs"].as_object().unwrap().len(), 4);
+    let selected = |key: &str| {
+        let edge = &separate["outputs"][key]["Selected"];
+        assert_eq!(edge["name"], "out");
+        &edge["drv"]
+    };
+    let producer = |drv: &Value| &separate["nodes"][drv["Node"].as_u64().unwrap() as usize];
+    let book = producer(selected("default"));
+    assert_eq!(book["args"].as_array().unwrap().len(), 3);
+    for (i, title) in ["A", "B", "C"].iter().enumerate() {
+        let page = selected(&format!("document-{title}"));
+        // Three distinct sources; the load and export share each selection.
+        assert_eq!(
+            producer(page)["args"],
+            json!([[{"Store": title.to_lowercase()}]])
+        );
+        assert_eq!(book["args"][i], json!([{"Output":page}]));
+    }
+
+    inputs.push("collection=store:/nix/store/missing-collection");
+    let direct = graph("examples/documents/discovered.nk", &inputs);
+    let indexed = graph("examples/documents/indexed.nk", &inputs);
+    for project in [&direct, &indexed] {
+        assert_eq!(project["outputs"], json!({}));
+        assert!(project.get("generator").is_some());
+    }
+    assert_eq!(direct["nodes"], json!([]));
+    assert_eq!(
+        direct["deferred"],
+        json!({"ReadText":{"Store":"collection"}})
+    );
+    assert_eq!(indexed["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        indexed["nodes"][0]["args"],
+        json!([[{"Store":"collection"}]])
+    );
+    assert_eq!(
+        indexed["deferred"],
+        json!({"ReadBytes":{"Selected":{"drv":{"Node":0},"name":"out"}}})
+    );
+}
+
 #[test]
 fn unified_software_graphs_need_no_store_or_toolchain() {
     use serde_json::Value;
-    let graph = |path: &str, inputs: &[&str]| -> Value {
-        let result = Command::new(env!("CARGO_BIN_EXE_naktam"))
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .env("PATH", "")
-            .args(["graph", path])
-            .args(inputs)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        serde_json::from_slice(&result.stdout).unwrap()
-    };
     let mut inputs = vec!["cc=store:/nix/store/cc", "sources=store:/nix/store/src"];
     let known = graph("examples/modules/static.nk", &inputs);
     assert!(known.get("generator").is_none());

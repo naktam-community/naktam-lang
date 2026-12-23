@@ -1,0 +1,7 @@
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk" }
+
+main = p => {
+  index <- P.persist (D.discover p.collection);
+  names <- load index;
+  D.separate { a = p.a, b = p.b, c = p.c } names [B.exportRef "index" index]
+}

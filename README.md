@@ -1,9 +1,9 @@
 # Naktam
 
-Naktam is a pure, dependently typed language for constructing software.
-A program describes what to build from immutable inputs. You can check its
-types and inspect its dependencies without a Nix store, then ask Nix to
-realize an output.
+Naktam is a pure, dependently typed language for computation with explicit
+persistence. Compose functions over immutable inputs and choose which
+results deserve their own identities. You can check types and inspect
+dependencies without a Nix store, then ask Nix to realize an output.
 
 For example, this construction exports a text file as `default`:
 
@@ -19,6 +19,10 @@ main = inputs => {
 describes a computation, not an instruction to execute it immediately.
 Passing a reference to another construction preserves its identity, including
 which output of a producer was selected. The same [block syntax](docs/language.md#monadic-bindings) works with `Maybe` and user-defined computations.
+
+The [computation guide](docs/computation.md) shows how to edit one document
+and reuse the other rendered pages. [Compiling and linking C modules](examples/modules/Modules.nk)
+uses the same model for software construction.
 
 ## Get started
 
@@ -74,6 +78,7 @@ To explore a larger project without building it, run
 
 | Topic | Start here |
 | --- | --- |
+| Computation | [Values, persistence and reuse in a document pipeline](docs/computation.md) |
 | CLI and examples | [Inputs, manifests, named outputs and workspaces](docs/usage.md) |
 | Writing constructions | [Build, typed references, files and processes](BUILD.md) |
 | Language | [Grammar, types, evidence and modules](docs/language.md) · [Standard library](docs/language.md#standard-library) |
