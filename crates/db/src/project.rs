@@ -293,7 +293,8 @@ impl Linker<'_> {
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.RecordGadt") {
             names.extend(naktam_verify::product_bindings());
         }
-        if matches!(src, Input::Standard(_)) && namespace == Some("Std.Scope") {
+        if matches!(src, Input::Standard(_)) && matches!(namespace, Some("Std.Scope" | "Std.Bytes"))
+        {
             names.insert("workspaceBuild".into(), "#nix.workspace".into());
         }
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.Machine") {

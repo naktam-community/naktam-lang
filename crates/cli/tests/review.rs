@@ -13,6 +13,21 @@ fn compare(a: &str, b: &str, pins: &str) -> Value {
 }
 
 #[test]
+fn changing_a_member_path_changes_the_frontier_without_a_new_store() {
+    let src = include_str!("../../../tests/build/member.nk");
+    let report = compare(
+        src,
+        &src.replace("data.bin", "other.bin"),
+        "tree=drv:/nix/store/tool.drv^dev",
+    );
+    assert_eq!(report["inputs"], json!({}));
+    assert_eq!(
+        report["deferred"]["frontier"]["difference"],
+        json!({"field":"member.path", "before":"include/data.bin", "after":"include/other.bin"})
+    );
+}
+
+#[test]
 fn catalog_distinguishes_redirecting_one_edge_from_rebuilding_a_shared_producer() {
     let report = |file| read(Path::new(ROOT), &["diff", "pkgs", file, "--json"]);
     let local = report("pkgs/local.nk");

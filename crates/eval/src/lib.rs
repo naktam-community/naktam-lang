@@ -422,6 +422,16 @@ impl<'p> Machine<'p> {
                 }
             }
             T::Lam(binder, _, body) => Closure(env.clone(), *binder, body),
+            T::App(_, _) if let Some((root, parts)) = workspace::member_read(t) => {
+                let Object(root) = self.eval(env, root)? else {
+                    bail!("expected member root")
+                };
+                let Seq(parts) = self.eval(env, parts)? else {
+                    bail!("expected member components")
+                };
+                let parts = parts.iter().map(Value::plain).collect::<Result<_>>()?;
+                Build(Rc::new(Computation::ReadMember(root, parts)))
+            }
             T::App(f, xs) => {
                 let mut value = self.eval(env, f)?;
                 for x in xs {

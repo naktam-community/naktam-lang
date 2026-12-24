@@ -232,6 +232,9 @@ extern "C" fn Failed(a: u64, b: u64, c: u64, d: u64) -> u64 {
 extern "C" fn Read(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(read(val(a), b != 0))
 }
+extern "C" fn ReadMember(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    give(member(val(a), val(b)))
+}
 extern "C" fn Bind(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(bind(val(a), val(b)))
 }
@@ -242,7 +245,7 @@ extern "C" fn Local(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(local(vecs(a)))
 }
 extern "C" fn Effect(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    give(V::Job(Rc::new(move || {
+    give(immediate(move || {
         ARGS.with(|argv| {
             let start = b as usize;
             let middle = start + (c as u32 as usize);
@@ -254,7 +257,7 @@ extern "C" fn Effect(a: u64, b: u64, c: u64, d: u64) -> u64 {
                 blob(d),
             ))
         })
-    })))
+    }))
 }
 extern "C" fn Series(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(series(vecs(a), val(b)))

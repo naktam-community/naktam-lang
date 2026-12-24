@@ -175,6 +175,10 @@ impl Recipe {
         match f {
             Frontier::ReadText(e) => self.link("readText".into(), e.into()),
             Frontier::ReadBytes(e) => self.link("readBytes".into(), e.into()),
+            Frontier::ReadMember { root, parts } => {
+                self.link("readMember".into(), root.into());
+                self.value("member.path", parts.join("/"));
+            }
             Frontier::Independent(fs) => {
                 self.value("independent", fs.len());
                 for child in fs {

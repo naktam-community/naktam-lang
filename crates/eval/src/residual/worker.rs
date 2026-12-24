@@ -2,7 +2,7 @@
 // by immutable paths. Only the latter carry typed dependency edges and are
 // subject to Nix path rewriting. No file is opened in the generator.
 fn worker(slot: u64, labels: V, sources: V) -> V {
-    Job(Rc::new(move || {
+    immediate(move || {
         if let Some(drv) = replayed() {
             return Object(drv.select("out".into()));
         }
@@ -28,7 +28,7 @@ fn worker(slot: u64, labels: V, sources: V) -> V {
             true,
         );
         Object(drv.select("out".into()))
-    }))
+    })
 }
 
 fn run_worker() {

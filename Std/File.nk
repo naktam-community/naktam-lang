@@ -29,7 +29,8 @@ rewrite = w => edit => {
 {
   toolLink = S.toolLink, sameFile = S.sameFile, checkLine = S.checkLine,
   rewrite = rewrite, script = S.script, library = S.library, link = S.link, files = S.files,
-  readText = readText, readBytes = X.read, readLocal = S.read, writeText = S.write, writeBytes = S.binary,
+  readText = readText, readBytes = X.read, readMember = X.readMember, readLocal = S.read,
+  writeText = S.write, writeBytes = S.binary,
   outputText = S.writeOutput, outputBytes = S.binaryOutput, mkdir = S.mkdir, directory = S.directory,
   importFile = S.importFile, copy = S.copy, install = S.install, executable = S.executable,
   Edit = Edit, MakeDir = MakeDir, Write = Write, Replace = Replace,

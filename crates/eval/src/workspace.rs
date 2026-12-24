@@ -2,6 +2,63 @@
 //! capture suspends the continuation, not the enclosing workspace.
 use super::*;
 
+// Fuse only the replayed, private handler call from Std.Bytes.memberOctets.
+// The temporary workspace has no other operations and its only use is a
+// read of out. Any other shape keeps ordinary workspace semantics.
+pub(super) fn member_read(term: &T) -> Option<(&T, &T)> {
+    let ("monadBind", [T::Const(m), T::Const(dict), _, _, job, T::Lam(d, _, result)]) =
+        term.named()
+    else {
+        return None;
+    };
+    if m != "Build" || dict != "buildMonad" {
+        return None;
+    }
+    let ("readBytes", [selection]) = result.named() else {
+        return None;
+    };
+    let ("output", [T::Local(id, _), T::Text(key)]) = selection.named() else {
+        return None;
+    };
+    let (
+        "#nix.workspace",
+        [
+            T::Text(name),
+            T::Text(system),
+            T::List(outputs),
+            T::Text(search),
+            T::Text(kind),
+            T::Lam(handler, _, body),
+        ],
+    ) = job.named()
+    else {
+        return None;
+    };
+    if *id != d.id
+        || key != "out"
+        || name != "read-member"
+        || system != "x86_64-linux"
+        || !matches!(&outputs[..], [T::Text(k)] if k == "out")
+        || !search.is_empty()
+        || kind != "bytes"
+    {
+        return None;
+    }
+    let (T::Local(h, _), [T::Text(op), args, T::Ann(env, _), T::Ann(data, _)]) = body.split()
+    else {
+        return None;
+    };
+    let ("listCons", [_, path, parts @ T::Local(p, _)]) = args.named() else {
+        return None;
+    };
+    let ("#nix.render", [root @ T::Local(r, _)]) = path.named() else {
+        return None;
+    };
+    let empty = |t: &T| matches!(t, T::List(items) if items.is_empty());
+    (*h == handler.id && r != h && p != h && op == "member" && empty(env) && empty(data))
+        .then_some((root, parts))
+}
+
 #[derive(Debug, Serialize)]
 pub struct Description {
     pub result: String,
@@ -100,14 +157,14 @@ impl<'p> Machine<'p> {
                         arguments: texts(xs)?,
                         bindings: texts(vars)?,
                     });
-                    if matches!(op.as_str(), "capture" | "read") {
+                    if matches!(op.as_str(), "capture" | "read" | "member") {
                         deferred = true;
                         break;
                     }
                     code.push(args.clone());
                     Seq(Rc::default())
                 }
-                ReadText(_) | ReadBytes(_) => {
+                ReadText(_) | ReadBytes(_) | ReadMember(..) => {
                     bail!("load dependencies before opening a workspace; publish local state first")
                 }
                 Both(..) => {

@@ -693,6 +693,85 @@ main = p => {
 }
 
 #[test]
+fn member_reads_retain_the_directory_selection_and_path() {
+    let src =
+        include_str!("../../../tests/build/member.nk").replace("p.tree", "(output p.tool \"dev\")");
+    let g = naktam_nix::lower(&checked(&src)).unwrap();
+    assert!(g.nodes.is_empty() && g.outputs.is_empty());
+    let root = Ref::Input("tool".into());
+    assert_eq!(
+        g.deferred,
+        Some(Frontier::ReadMember {
+            root: Export::Selected {
+                drv: root.clone(),
+                name: "dev".into()
+            },
+            parts: vec!["include".into(), "data.bin".into()],
+        })
+    );
+    assert_eq!(
+        g.generator.unwrap().args,
+        [vec![Part::Named {
+            drv: root,
+            name: "dev".into()
+        }]]
+    );
+    for parts in [
+        "[]",
+        r#"[""]"#,
+        r#"["."]"#,
+        r#"["x", ".."]"#,
+        r#"["a/b"]"#,
+        r#"["/tmp"]"#,
+    ] {
+        let invalid = src.replace(r#"["include", "data.bin"]"#, parts);
+        let err = naktam_nix::lower(&checked(&invalid)).unwrap_err();
+        assert!(err.to_string().contains("member"), "{parts}: {err:#}");
+    }
+    let contextual = src.replace(r#""data.bin""#, "p.tool.out");
+    let err = naktam_nix::lower(&checked(&contextual)).unwrap_err();
+    assert!(format!("{err:#}").contains("context-free"), "{err:#}");
+}
+
+#[test]
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn persisted_member_job_needs_only_the_selected_directory() {
+    use std::{fs, process::Command};
+    let src = r#"!{ X = "Std/Bytes.nk" }
+main = p => {
+  saved <- X.persist (X.readMember (output p.tool "dev") ["include", "data.bin"]);
+  pure { default = refStore saved }
+}"#;
+    let g = naktam_nix::lower(&checked(src)).unwrap();
+    assert!(g.generator.is_none());
+    let [node] = g.nodes.as_slice() else {
+        panic!("expected one writer")
+    };
+    assert_eq!(
+        node.args,
+        [vec![Part::Named {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }]]
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |s: &str| tmp.path().join(s);
+    install(&file("writer"), node.native.as_ref().unwrap());
+    fs::create_dir_all(file("dev/include")).unwrap();
+    for data in [&[][..], &[0xff, 0, 0x80]] {
+        fs::write(file("dev/include/data.bin"), data).unwrap();
+        let result = Command::new(file("writer"))
+            .env("out", file("output"))
+            .arg(file("dev"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(fs::read(file("output")).unwrap(), data);
+        fs::remove_file(file("output")).unwrap();
+    }
+}
+
+#[test]
 fn workspace_sequencing_and_lifetime() {
     let defs = r#"!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
         T = "Std/Platform.nk", Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
@@ -718,6 +797,7 @@ main = p => bind (B.construct env "example" (w => {
     assert_eq!(ops, ["write", "run", "write"]);
     for body in [
         "B.then write (readText (output p.tool \"out\"))",
+        "B.then write (F.readMember (output p.tool \"dev\") [\"x\"])",
         "B.construct env \"foreign\" (other => write)",
         "persistBytes (B.then write (pure []))",
     ] {

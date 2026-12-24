@@ -1,4 +1,4 @@
-!{ L = "Std/List.nk" }
+!{ L = "Std/List.nk", P = "Std/Path.nk" }
 
 -- Ordinary values. Keep the unchecked constructor private, unlike the
 -- symbolic address/length pairs in Std.Buffer.
@@ -37,9 +37,27 @@ decode = x => decodeUtf8 (toOctets x)
 read : Store -> Build Bytes
 read = src => bind (readBytes src) (xs => pure (Packed xs))
 
+-- This temporary file never escapes. The compiler can fuse this exact
+-- workspace/read pair into a read on the original directory selection.
+memberOctets : Store -> List Text -> Build (List Nat)
+memberOctets = root => parts => bind
+  (workspaceBuild "read-member" "x86_64-linux" ["out"] "" "bytes"
+    (handle => handle "member" (listCons root.path parts) [] []))
+  (d => readBytes (output d "out"))
+
+-- A member is a read, not a Store. Keep names separate from its root.
+readMember : Store -> List Text -> Build Bytes
+readMember = root => parts => (\{
+  ListNil => failBuild "empty member path";
+  ListCons _ _ => (\{
+    True => bind (memberOctets root parts) (xs => pure (Packed xs));
+    False => failBuild "invalid member component";
+  }) (L.all P.component parts);
+}) parts
+
 persist : Build Bytes -> Build (Ref Bytes)
 persist = job => bind (persistBytes (bind job (b => pure (toOctets b)))) (s => pure (DataRef s fromOctets))
 
 { Bytes = Bytes, empty = Packed [], length = length, append = append, slice = slice,
   fromOctets = fromOctets, toOctets = toOctets, encodeUtf8 = encode, decodeUtf8 = decode,
-  read = read, persist = persist }
+  read = read, readMember = readMember, persist = persist }

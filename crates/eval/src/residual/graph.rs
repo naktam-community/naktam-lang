@@ -362,14 +362,16 @@ fn store_value(name: &str, value: &V, binary: bool) -> Artifact {
     payload(name, content, inputs)
 }
 fn persist(m: V, binary: bool) -> V {
-    Job(Rc::new(move || {
-        let value = run(&m);
+    Job(Rc::new(move |pending| {
+        let value = force(&step_job(&m, pending)?);
         let name = if binary {
             "naktam-bytes-v1"
         } else {
             "naktam-text-v1"
         };
-        Object(store_value(name, &value, binary).select("out".into()))
+        Some(Object(
+            store_value(name, &value, binary).select("out".into()),
+        ))
     }))
 }
 fn publish(v: V) {
@@ -436,13 +438,11 @@ fn publish(v: V) {
     submit(result);
 }
 
-// A new value edge cannot be opened in this sandbox. Submit another native
-// generator with the additional edge and make the selector depend on its
-// derived result. The deterministic native prefix is replayed with memoized
-// input identities. Nothing on the client resumes or polls the computation.
-fn readable(a: Artifact) -> String {
+// A new value edge cannot be opened in this sandbox. Record it without
+// running the dependent continuation or stopping independent siblings.
+fn readable(a: Artifact, pending: &mut Pending) -> Option<String> {
     if a.ready {
-        return a.file();
+        return Some(a.file());
     }
     assert!(
         !LIVE.get(),
@@ -454,10 +454,18 @@ fn readable(a: Artifact) -> String {
         let (id, path) = previous.split_once(' ').unwrap();
         if key == id {
             USED_WAITS.set(USED_WAITS.get().max(n + 1));
-            return path.into();
+            return Some(path.into());
         }
         n += 1;
     }
+    pending.push(a);
+    None
+}
+
+// Replay the prefix in one native generator with all newly demanded edges.
+// Keep the original wait order: workspaces capture a prefix of this list.
+fn resume(pending: Pending) -> ! {
+    assert!(!pending.is_empty());
     let mut inputs = Inputs::default();
     let mut vars: BTreeMap<_, _> = env::vars()
         .filter(|(k, _)| k.starts_with("naktam"))
@@ -467,9 +475,10 @@ fn readable(a: Artifact) -> String {
     for p in args.iter().map(String::as_str) {
         inputs.srcs.insert(base(p));
     }
-    for i in 0..n {
-        let old = var(&format!("naktamWait{i}"));
+    let mut n = 0;
+    while let Some(old) = vars.get(&format!("naktamWait{n}")) {
         inputs.srcs.insert(base(old.split_once(' ').unwrap().1));
+        n += 1;
     }
     inputs.srcs.insert(base(&var("builder")));
     inputs.srcs.insert(base(&var("naktamWriter")));
@@ -481,8 +490,15 @@ fn readable(a: Artifact) -> String {
     inputs
         .srcs
         .insert(base(var("naktamClient").strip_suffix("/bin/nix").unwrap()));
-    let path = inputs.string(&render(Object(a)));
-    vars.insert(format!("naktamWait{n}"), format!("{key} {path}"));
+    let mut seen = BTreeSet::new();
+    for a in pending {
+        let key = a.identity();
+        if seen.insert(key.clone()) {
+            let path = inputs.string(&render(Object(a)));
+            vars.insert(format!("naktamWait{n}"), format!("{key} {path}"));
+            n += 1;
+        }
+    }
     let next = inputs.add(
         var("name"),
         "x86_64-linux".into(),

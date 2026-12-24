@@ -904,11 +904,16 @@ codecs need not be injective, canonical, or inverses. The versioned envelope
 and standard codecs are checked library functions, not conversion rules.
 
 The private `#nix.workspace` interface accepts no recipe attribute record.
-The embedded `Std.Scope` module supplies its callback; workspace code cannot
-name that primitive or the capability constructor. The callback can return
-only octets and the boundary only a producer. Tool permissions and path roots
-are checked in the library; scope validation and publication are runtime
-obligations. There is no additional conversion or proof rule.
+Only the embedded `Std.Scope` and `Std.Bytes` modules can name it; user
+workspace code cannot name that primitive or the capability constructor.
+The callback can return only octets and the boundary only a producer.
+`Std.Bytes` uses a private single-operation callback followed by a read of
+its output. The evaluator and native compiler can fuse this checked pair
+into a member read on the original `Store`. The library checks relative
+names; the builder must enforce directory and regular-file checks without
+following symlinks. Tool permissions and path roots are checked in the
+library; scope validation and publication are runtime obligations. There is
+no additional conversion or proof rule.
 
 The [native compiler](../eval/src/residual.rs) closes over replayed code,
 masks and captured values, not syntax or concrete input paths. Its embedded

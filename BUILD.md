@@ -110,6 +110,20 @@ Projecting `values.tool` *after* collection would still request the read.
 Like `both`, collection is not a promise of parallel execution, caching or
 persistence. A failed job fails the collection.
 
+When the names themselves are discovered, use [Std.Task](Std/Task.nk) to
+group a nonempty list of jobs. For example, given a first filename, the
+remaining names and a `snapshot : Text -> Build a` function:
+
+```haskell
+plan = Task.parallelBy (name => name) first rest;
+stages <- Task.sequence (Task.map snapshot plan);
+pure (Task.flatten stages)
+```
+
+Distinct names form one independent group. Duplicate names fall back to
+serial stages. `Task.serial (listCons first rest)` always uses separate
+stages. Both preserve result order; neither chooses what `snapshot` stores.
+
 ### Bytes, local files and commands
 
 [Std.Bytes](Std/Bytes.nk) has an ordinary `Bytes` type with `empty`, `length`,
@@ -127,6 +141,24 @@ input. With `data <- X.read source; saved <- X.persist (pure data);` the
 generator reads the input first. Equal bytes from different sources can
 then share the same writer. Publish `source` separately if the consumer
 also needs provenance. Neither form reads the file during graph inspection.
+
+To [read inside a directory](tests/build/member.nk), pass the directory's
+`Store` and a nonempty list of relative names, not a rendered path:
+
+```haskell
+bytes <- X.readMember (output p.tool "dev") ["include", "data.bin"];
+saved <- X.persist (pure bytes);
+```
+
+`X.readMember` (also `F.readMember`) returns `Build X.Bytes`. Its graph
+shows a `ReadMember` request on `dev`, not a producer for `data.bin`.
+Names must be context-free [path components](Std/Path.nk): no empty names,
+`.` or `..`, slash or NUL. At realization the root and intermediate entries
+must be directories and the leaf a regular file. Symlinks are not followed.
+Reading an available tree needs no generator restart. [Two independent
+reads of a new tree](tests/build/member-tree.nk) share one request for its
+output. A change anywhere in the tree invalidates the
+read. Persisting **after** the read allows unchanged bytes to share a writer.
 
 A workspace supplies a platform, search path and [permissions](Std/Permission.nk).
 This project imports a file and checks it with a declared `test` executable.
@@ -573,14 +605,26 @@ need builder RPC.
 
 The [RPC builder](crates/eval/src/residual/graph.rs) registers separate
 children, builds the JSON dependency tree from typed references and uses
-Nix downstream placeholders for unknown output paths. When a continuation
-needs bytes from a new child, it submits another generator with that edge.
-The native prefix runs again with the additional resolved input. It never
+Nix downstream placeholders for unknown output paths. When a read needs an
+unavailable output, `bind` stops before its dependent continuation, but
+`independent` also steps the sibling. One new generator requests all the
+outputs discovered in this pass. Repeated requests for the same selection
+share an edge; `dev` and `out` of the same producer remain distinct. In the
+[batch example](tests/build/batch.nk), two text reads and a byte read need
+one resumption. Loading the newly stored combination needs a second one.
+
+The native prefix runs again with the additional resolved inputs. It never
 opens a newly registered `.drv` or asks the host to resume evaluation.
 Only **descriptions** and pure computation are replayed: writes and processes
 belong to child derivations. A resumed read uses the resolved identity from
 its wait list. A builder failure or an explicit rebuild is not covered by
 this replay guarantee.
+
+A workspace callback replays the producers described before it, in order.
+If an earlier branch is blocked, it could still insert producers into that
+sequence. The generator postpones scheduling the workspace until that prefix
+is known. In particular, grouping reads does not make independent workspace
+effects run concurrently or cause them to run again on each resumption.
 
 An export generator without workspace effects can capture a previously
 described, non-generating data producer by its `.drv` instead of demanding

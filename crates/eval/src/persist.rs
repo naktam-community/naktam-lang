@@ -44,7 +44,7 @@ impl<'p> Machine<'p> {
             Pure(x) => Ok(x.clone()),
             Failed(msg) => bail!("build failed: {msg}"),
             Local(..) | Sequence(..) => bail!("workspace effect outside workspace"),
-            ReadBytes(_) => bail!("requires byte lowering"),
+            ReadBytes(_) | ReadMember(..) => bail!("requires byte lowering"),
             ReadText(r) => {
                 let arg = self.host(HostOp::Render, &[Object(r.clone())])?;
                 let slot = inputs.len();

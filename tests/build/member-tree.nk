@@ -1,0 +1,18 @@
+!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
+   T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
+
+-- This tree does not exist at the initial frontier. Both members must
+-- wait for the same directory output, not two newly registered files.
+main = p => {
+  name <- readText p.input;
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  tree <- B.workspace env name P.Directory (w => {
+    _ <- F.directory w P.output;
+    _ <- F.outputText w (P.file P.output "a") "first";
+    F.outputText w (P.file P.output "b") "second"
+  });
+  read = key => X.readMember (refStore tree) [key];
+  pair <- independent (read "b") (read "a");
+  saved <- X.persist (pure (X.append pair.first pair.second));
+  pure { default = refStore saved }
+}

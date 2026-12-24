@@ -328,6 +328,13 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 self.object(r.clone()),
                 Word(matches!(c, ReadBytes(_)) as u64)
             ),
+            ReadMember(root, parts) => {
+                let mut names = call!(Vector);
+                for part in parts {
+                    names = call!(Push, names, call!(Text, literal(part)));
+                }
+                call!(ReadMember, self.object(root.clone()), call!(List, names))
+            }
             Bind(a, b) => call!(Bind, self.job(a)?, self.value(b)?),
             Both(a, b) => call!(Both, self.job(a)?, self.job(b)?),
         })
@@ -468,6 +475,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
             T::Ann(x, _) => self.term(x)?,
             T::Lam(b, _, body) => lambda(current(), *b, self.function(body)?),
             T::App(f, xs) => {
+                if let Some((root, parts)) = workspace::member_read(t) {
+                    return Ok(call!(ReadMember, self.term(root)?, self.term(parts)?));
+                }
                 if matches!(f.as_ref(), T::Const(n) if n == "Std.Persist.persist" || n == "Std.Interface.persist")
                     && let T::Const(name) = f.as_ref()
                     && let Some(worker) =

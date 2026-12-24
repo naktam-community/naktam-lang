@@ -171,7 +171,7 @@ fn inferred_worker(slot: u64, shapes: Vec<u8>, captures: Vec<V>) -> V {
     function(move |_| {
         let shapes = shapes.clone();
         let captures = captures.clone();
-        Job(Rc::new(move || {
+        immediate(move || {
             if let Some(drv) = replayed() {
                 return Object(drv.select("out".into()));
             }
@@ -208,7 +208,7 @@ fn inferred_worker(slot: u64, shapes: Vec<u8>, captures: Vec<V>) -> V {
                     )
                     .select("out".into()),
             )
-        }))
+        })
     })
 }
 fn run_inferred_worker() {

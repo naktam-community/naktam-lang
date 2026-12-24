@@ -1,0 +1,20 @@
+-- The names and paths only become available after the initial read.
+-- Read dev twice, in different formats, and out once. A subsequent load
+-- of the combined value must wait for the first group to finish.
+main = p => {
+  name <- readText p.input;
+  pair = drv {
+    name = name, system = "x86_64-linux", builder = p.builder.path, outputs = ["out", "dev"],
+    args = ["/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9", "/02qcpld1y6xhs5gz9bchpxaw0xdhmsp5dv88lh25r2ss44kh8dxz"],
+  };
+  dev = output pair "dev";
+  job = {
+    values <- independent (readText dev) (independent (readText (output pair "out")) (readBytes dev));
+    last = (\{ Nothing => ""; Just s => s; }) (decodeUtf8 values.second.second);
+    pure "${values.first}${values.second.first}${last}"
+  };
+  saved <- store job;
+  text <- load saved;
+  result <- store (pure "combined:${text}");
+  pure { default = refStore result }
+}

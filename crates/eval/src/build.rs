@@ -10,6 +10,7 @@ pub(super) enum Computation<'p> {
     Failed(String),
     ReadText(Export),
     ReadBytes(Export),
+    ReadMember(Export, Vec<String>),
     Bind(Rc<Self>, Value<'p>),
     Both(Rc<Self>, Rc<Self>),
 }
@@ -20,12 +21,14 @@ pub(super) enum Computation<'p> {
 pub enum Frontier {
     ReadText(Export),
     ReadBytes(Export),
+    ReadMember { root: Export, parts: Vec<String> },
     Independent(Vec<Frontier>),
 }
 impl Frontier {
     pub fn inputs(&self) -> Vec<&Export> {
         match self {
             Self::ReadText(r) | Self::ReadBytes(r) => vec![r],
+            Self::ReadMember { root, .. } => vec![root],
             Self::Independent(children) => children.iter().flat_map(Self::inputs).collect(),
         }
     }
@@ -36,6 +39,10 @@ impl Computation<'_> {
             Self::Local(..) | Self::Sequence(..) => None,
             Self::Pure(_) | Self::Failed(_) => None,
             Self::ReadBytes(r) => Some(Frontier::ReadBytes(r.clone())),
+            Self::ReadMember(root, parts) => Some(Frontier::ReadMember {
+                root: root.clone(),
+                parts: parts.clone(),
+            }),
             Self::ReadText(r) => Some(Frontier::ReadText(r.clone())),
             Self::Bind(first, _) => first.frontier(),
             Self::Both(a, b) => Some(Frontier::Independent(

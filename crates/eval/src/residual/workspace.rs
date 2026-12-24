@@ -5,11 +5,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 fn series(prefix: Vec<V>, tail: V) -> V {
-    Job(Rc::new(move || {
+    Job(Rc::new(move |pending| {
         for op in &prefix {
-            run(op);
+            force(&step_job(op, pending)?);
         }
-        run(&tail)
+        Some(force(&step_job(&tail, pending)?))
     }))
 }
 fn local(args: Vec<V>) -> V {
@@ -20,7 +20,7 @@ fn local(args: Vec<V>) -> V {
             local(xs)
         });
     }
-    Job(Rc::new(move || {
+    immediate(move || {
         let resolve = |x: &V| {
             let Text(s, refs) = force(x) else {
                 panic!("expected workspace text")
@@ -40,7 +40,7 @@ fn local(args: Vec<V>) -> V {
         let vars = items(&args[2]).iter().map(resolve).collect::<Vec<_>>();
         let data = octets(&args[3]).expect("invalid workspace octet");
         bytes(&perform(&plain(&args[0]), &xs, &vars, &data))
-    }))
+    })
 }
 // Resolve writable paths lexically, rejecting parent traversal and symlink
 // components (including a destination planted by an earlier command).
@@ -81,6 +81,30 @@ fn immutable(path: &str) -> &Path {
         "expected immutable input"
     );
     p
+}
+// The root comes from a declared immutable input. Check each component
+// before descending: even a symlink to another store object is not a member.
+fn read_member(root: &Path, parts: &[String]) -> Vec<u8> {
+    assert!(!parts.is_empty(), "empty member path");
+    let mut file = root.to_owned();
+    for part in parts {
+        assert!(
+            !matches!(part.as_str(), "" | "." | "..") && !part.contains(['/', '\0']),
+            "invalid member component"
+        );
+        assert!(
+            fs::symlink_metadata(&file).is_ok_and(|m| m.is_dir()),
+            "expected member directory: {}",
+            file.display()
+        );
+        file.push(part);
+    }
+    assert!(
+        fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()),
+        "expected regular member file: {}",
+        file.display()
+    );
+    fs::read(&file).unwrap_or_else(|e| panic!("cannot read {}: {e}", file.display()))
 }
 fn perform(op: &str, xs: &[String], vars: &[String], data: &[u8]) -> Vec<u8> {
     match (op, xs) {
@@ -128,6 +152,7 @@ fn perform(op: &str, xs: &[String], vars: &[String], data: &[u8]) -> Vec<u8> {
             "provider mismatch: {file}"
         ),
         ("read", [path]) => return fs::read(checked_path(path)).unwrap(),
+        ("member", [root, parts @ ..]) => return read_member(immutable(root), parts),
         ("write", [path, text]) => fs::write(destination(path), text).unwrap(),
         ("binary", [path]) => fs::write(destination(path), data).unwrap(),
         ("mkdir", [path]) => fs::create_dir_all(checked_path(path)).unwrap(),
@@ -236,9 +261,15 @@ fn remember(a: Artifact) -> Artifact {
     a
 }
 fn dynamic_workspace(args: Vec<V>) -> V {
-    Job(Rc::new(move || {
+    Job(Rc::new(move |pending| {
+        // A workspace replays a positional prefix of producer identities.
+        // A blocked sibling may still add producers to that prefix. Do not
+        // schedule effects under an incomplete (and hence unstable) key.
+        if !pending.is_empty() {
+            return None;
+        }
         if let Some(a) = replayed() {
-            return Object(a);
+            return Some(Object(a));
         }
         assert_eq!(plain(&args[1]), "x86_64-linux");
         if env::var_os("naktamProduct").is_some() {
@@ -285,7 +316,7 @@ fn dynamic_workspace(args: Vec<V>) -> V {
             names.iter().all(|key| !key.starts_with("naktam")),
             "reserved workspace output name"
         );
-        Object(inputs.add(
+        Some(Object(inputs.add(
             plain(&args[0]),
             plain(&args[1]),
             var("builder"),
@@ -294,6 +325,6 @@ fn dynamic_workspace(args: Vec<V>) -> V {
             names,
             None,
             true,
-        ))
+        )))
     }))
 }

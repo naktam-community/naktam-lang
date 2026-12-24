@@ -84,6 +84,52 @@ allow-import-from-derivation = false'''
     assert save('first', large[:-1] + b'\0') != saved
     print('binary snapshots: empty, invalid UTF-8, large and changed bytes', flush=True)
 
+    # A member is read from the tree, never exported as a synthetic Store.
+    # Compare its writer with the byte-for-byte standalone file above.
+    tree = tmp / 'members'
+    sub = tree / 'include'
+    sub.mkdir(parents=True)
+    file = sub / 'data.bin'
+    file.write_bytes(large)
+    member = fixtures / 'member.nk'
+
+    def tree_pin():
+        return 'tree=store:' + call('nix', 'store', 'add', tree)
+
+    pin = tree_pin()
+    call(CLI, 'add', member, pin, '--manifest', 'targets.lock')
+    path = call(CLI, 'build', forward, '--inputs', 'targets.lock', '--output', 'manifest')
+    manifest = store / path.lstrip('/')
+    assert not manifest.is_symlink()
+    assert json.loads(call(CLI, 'add', forward, '--inputs', manifest)) == {'default': saved}
+    other = tmp / 'other.nk'
+    other.write_text(member.read_text().replace('data.bin', 'absent.bin'))
+
+    def reject_member(entry, reason, *args):
+        result = subprocess.run([CLI, 'build', entry, tree_pin(), *args], cwd=tmp, env=env,
+                                capture_output=True, text=True)
+        assert result.returncode and reason in result.stderr, result.stderr
+
+    reject_member(other, 'expected regular member file')
+    # A name discovered after the first request must pass the same checks.
+    dynamic = tmp / 'dynamic-member.nk'
+    dynamic.write_text(member.read_text().replace('bytes <-', 'name <- readText p.name; bytes <-')
+                       .replace('["include", "data.bin"]', '[name]'))
+    name = tmp / 'name'
+    name.write_text('include/data.bin')
+    reject_member(dynamic, 'invalid member component', 'name=store:' + call('nix', 'store', 'add', name))
+    name.write_text('include')
+    reject_member(dynamic, 'expected regular member file', 'name=store:' + call('nix', 'store', 'add', name))
+    file.rename(sub / 'real')
+    file.symlink_to('real')
+    reject_member(member, 'expected regular member file')
+    file.unlink()
+    (sub / 'real').rename(file)
+    sub.rename(tree / 'dir')
+    sub.symlink_to('dir')
+    reject_member(member, 'expected member directory')
+    print('member: nested binary read, shared writer, missing file and symlink rejection', flush=True)
+
     copy = tmp / 'copy.nk'
     copy.write_text('main = p => bind (store (readText p.manifest)) (r => pure { default = refStore r })\n')
     static = [PROJECT / 'static.nk', f'cc=store:{CC}', f'sources=store:{sources}']
@@ -233,6 +279,39 @@ allow-import-from-derivation = false'''
     builder = call('nix', 'store', 'add', tmp / 'dual')
     modules.write_text('pair')
     src = call('nix', 'store', 'add', modules)
+    # Each resumption wraps the final manifest in one selector symlink.
+    # Count these even on a warm store, not the number of builders executed.
+    def first_resume(entry, count, expected, *args):
+        batch = json.loads(call(CLI, 'add', fixtures / entry, f'input=store:{src}',
+                                *args, '--manifest', 'batch.lock'))
+        path = call(CLI, 'build', forward, '--inputs', 'batch.lock', '--output', 'manifest')
+        manifest = store / path.lstrip('/')
+        for _ in range(count):
+            assert manifest.is_symlink(), manifest
+            manifest = store / os.readlink(manifest).lstrip('/')
+        assert not manifest.is_symlink(), 'independent reads resumed separately'
+        assert artifact(call(CLI, 'build', forward, '--inputs', manifest)).read_text() == expected
+        root = batch['manifest'].removeprefix('drv:').removesuffix('^out')
+        selector = call('nix', 'build', '--no-link', '--print-out-paths', root)
+        child, = edges(selector)
+        return show('/nix/store/' + child)
+
+    resumed = first_resume('member-tree.nk', 1, 'secondfirst')
+    producer, = resumed['inputs']['drvs']
+    assert producer.endswith('-pair.drv')
+    assert [v.split()[0] for k, v in resumed['env'].items() if k.startswith('naktamWait')] == [
+        f'drv:/nix/store/{producer}^out']
+    print('member: two reads from a newly discovered tree shared one wait', flush=True)
+
+    # Inspect the already-realized first selector. Repeated dev reads
+    # share one wait, not the slot for the other output of the same drv.
+    resumed = first_resume('batch.nk', 2, 'combined:BAB', f'builder=store:{builder}')
+    producer, = resumed['inputs']['drvs']
+    assert resumed['inputs']['drvs'][producer]['outputs'] == ['dev', 'out']
+    waits = [v.split()[0] for k, v in resumed['env'].items() if k.startswith('naktamWait')]
+    assert sorted(waits) == [f'drv:/nix/store/{producer}^{key}' for key in ('dev', 'out')]
+    print('dynamic continuation: named batch and dependent read in two resumptions', flush=True)
+
     for name, expected, extra in [('named', 'header:B', [f'builder=store:{builder}']),
                                   ('nested', 'pairpair', [])]:
         result = call(CLI, 'build', fixtures / f'{name}.nk', f'input=store:{src}', *extra)
@@ -240,15 +319,15 @@ allow-import-from-derivation = false'''
         print('dynamic continuation:', name, expected, flush=True)
 
     # Use a fresh input so the first run cannot hit cached effects. The
-    # second result depends on the first; the generator restarts twice.
+    # second result depends on the first; the sibling is independent.
     modules.write_text(tmp.name)
     src = call('nix', 'store', 'add', modules)
     effects = subprocess.run([CLI, 'build', fixtures / 'effects.nk', f'input=store:{src}',
                               f'shell=store:{BASH}'], cwd=tmp,
                              env=env, text=True, capture_output=True)
     assert effects.returncode == 0, effects.stderr
-    assert artifact(effects.stdout.strip()).read_text() == '!!' + tmp.name
-    for name in ('first-effect', 'second-effect'):
+    assert artifact(effects.stdout.strip()).read_text() == f'!!{tmp.name}!{tmp.name}'
+    for name in ('first-effect', 'second-effect', 'sibling-effect'):
         assert sum(line.startswith('building ') and f'-{name}.drv' in line
                    for line in effects.stderr.splitlines()) == 1, effects.stderr
 

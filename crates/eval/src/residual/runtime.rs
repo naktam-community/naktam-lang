@@ -11,6 +11,10 @@ use std::{
 
 type Env = BTreeMap<u32, V>;
 type Code = u64;
+// None suspends a branch. Only independent siblings can keep stepping;
+// the outer run submits their combined read frontier once.
+type Pending = Vec<Artifact>;
+type Step = dyn Fn(&mut Pending) -> Option<V>;
 #[derive(Clone)]
 enum V {
     Unit,
@@ -26,7 +30,7 @@ enum V {
     Octets(Rc<Vec<u8>>),
     Text(String, Vec<Artifact>),
     Object(Artifact),
-    Job(Rc<dyn Fn() -> V>),
+    Job(Rc<Step>),
 }
 use V::*;
 fn delayed(e: &Env, f: Code) -> V {
@@ -330,47 +334,67 @@ fn octets(v: &V) -> Option<Vec<u8>> {
     }
 }
 fn run(m: &V) -> V {
-    force(&step_job(m))
+    let mut pending = Pending::new();
+    match step_job(m, &mut pending) {
+        Some(value) => force(&value),
+        None => resume(pending),
+    }
 }
 // Bind keeps a pure payload suspended until the continuation needs it.
-fn step_job(m: &V) -> V {
+fn step_job(m: &V, pending: &mut Pending) -> Option<V> {
     let Job(f) = force(m) else {
         panic!("expected Build")
     };
-    f()
+    f(pending)
+}
+fn immediate(f: impl Fn() -> V + 'static) -> V {
+    Job(Rc::new(move |_| Some(f())))
 }
 fn pure(x: V) -> V {
-    Job(Rc::new(move || x.clone()))
+    immediate(move || x.clone())
 }
 fn failed(msg: &str) -> V {
     let s = msg.to_string();
-    Job(Rc::new(move || panic!("build failed: {s}")))
+    immediate(move || panic!("build failed: {s}"))
 }
 fn read(v: V, binary: bool) -> V {
-    Job(Rc::new(move || {
-        let path = readable(artifact(&v));
+    Job(Rc::new(move |pending| {
+        let path = readable(artifact(&v), pending)?;
         let data = fs::read(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
-        if binary {
+        Some(if binary {
             Octets(Rc::new(data))
         } else {
             text(std::str::from_utf8(&data).expect("invalid UTF-8"))
-        }
+        })
+    }))
+}
+fn member(root: V, parts: V) -> V {
+    let parts = items(&parts).iter().map(plain).collect::<Vec<_>>();
+    Job(Rc::new(move |pending| {
+        assert!(!LIVE.get(), "load dependencies before opening a workspace");
+        let path = readable(artifact(&root), pending)?;
+        Some(Octets(Rc::new(read_member(Path::new(&path), &parts))))
     }))
 }
 fn bind(m: V, k: V) -> V {
-    Job(Rc::new(move || step_job(&apply(k.clone(), step_job(&m)))))
+    Job(Rc::new(move |pending| {
+        let value = step_job(&m, pending)?;
+        step_job(&apply(k.clone(), value), pending)
+    }))
 }
 fn both(a: V, b: V) -> V {
-    Job(Rc::new(move || {
-        // Step both requests, but leave any pure payloads suspended.
-        product::pair(
-            step_job(&a),
-            step_job(&b),
+    Job(Rc::new(move |pending| {
+        // Do not short-circuit on a blocked left branch, or force pure fields.
+        let left = step_job(&a, pending);
+        let right = step_job(&b, pending);
+        Some(product::pair(
+            left?,
+            right?,
             Tag,
             |x| Hidden(Rc::new(x)),
             text,
             Unit,
-        )
+        ))
     }))
 }
 include!("../../../native/src/abi.rs");

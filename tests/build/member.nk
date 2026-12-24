@@ -1,0 +1,6 @@
+!{ X = "Std/Bytes.nk" }
+main = p => {
+  bytes <- X.readMember p.tree ["include", "data.bin"];
+  saved <- X.persist (pure bytes);
+  pure { default = refStore saved }
+}

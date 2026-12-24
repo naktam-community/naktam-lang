@@ -1,8 +1,8 @@
 !{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
    Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
 
--- Discovery resumes twice. Each completed process is an immutable child,
--- not an instruction in the replayed generator.
+-- A blocked left branch can still add producers to the workspace replay
+-- prefix. The independent sibling must not run under a temporary identity.
 main = p => {
   caps = Perm.build;
   bash = P.bin (P.artifact p.shell) "bash";
@@ -13,6 +13,10 @@ main = p => {
     bind (B.workspaceBytes env name (w => B.then (F.writeBytes w file data)
       (Cmd.capture w cmd [Cmd.Set "LABEL" "!"]))) load
   };
-  job = bind (F.readBytes p.input) (bytes => bind (echo "first-effect" bytes) (echo "second-effect"));
+  job = bind (F.readBytes p.input) (bytes => {
+    left = bind (echo "first-effect" bytes) (echo "second-effect");
+    pair <- independent left (echo "sibling-effect" bytes);
+    pure (X.append pair.first pair.second)
+  });
   bind (X.persist job) (result => pure { default = refStore result })
 }
