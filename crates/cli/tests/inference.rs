@@ -364,3 +364,37 @@ main = r.data 4"#;
         "Type mismatch",
     );
 }
+
+#[test]
+fn nested_function_applications_in_record_laws_keep_distinct_binders() {
+    let src = r#"wrap : (Bool -> Bool) -> Bool -> Bool
+wrap = f => x => f x
+R : (Bool -> Bool) -> Type
+R = f => { law : wrap (wrap (wrap f)) === wrap f, other : Bool }
+make : (f : Bool -> Bool) -> R f
+make = f => { law = Refl, other = False }
+get : (f : Bool -> Bool) -> R f -> Bool
+get = f => r => r.other
+main = get (x => x) (make (x => x))"#;
+    assert_eq!(eval(src), "False");
+    reject(
+        &src.replace("=== wrap f", "=== f"),
+        "cannot establish evidence",
+    );
+    reject(&src.replace("r.other", "r.law"), "Type mismatch");
+}
+
+#[test]
+fn nested_product_binders_survive_projection_and_override() {
+    let src = r#"Delay : Type -> Type
+Delay = a => Nat -> a
+R : Type
+R = { callback : Delay (Delay Bool), other : Bool }
+get : R -> Bool
+get = r => r.other
+change : R -> R
+change = r => override r { other = False }
+main = get (change { callback = x => y => True, other = True })"#;
+    assert_eq!(eval(src), "False");
+    reject(&src.replace("other = False", "other = 0"), "Type mismatch");
+}

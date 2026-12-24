@@ -41,6 +41,6 @@ laws = I => X => eta => {
 
 -- Conversely, the left identity field alone supplies the required eta.
 etaFromLaws : (I : Type) -> (X : I -> Type) -> C.CatLaws I (Hom I X) (ops I X) -> ArrowEta I X
-etaFromLaws = I => X => l => C.idLeft I (Hom I X) (C.make I (Hom I X) (ops I X) l)
+etaFromLaws = I => X => l => l.idLeft
 
 { Hom, ops, left, right, assoc, ArrowEta, laws, etaFromLaws }
