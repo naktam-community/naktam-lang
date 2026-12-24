@@ -128,6 +128,9 @@ impl Bundle {
         bindings
     }
     pub fn render(&self, d: &Diagnostic) -> String {
+        self.render_with_detail(d, false)
+    }
+    fn render_with_detail(&self, d: &Diagnostic, verbose: bool) -> String {
         let mut local = d.clone();
         let file = if let Some(span) = &d.span {
             let (f, s) = self.locate(span);
@@ -136,18 +139,21 @@ impl Bundle {
         } else {
             &self.files[0]
         };
-        local.render(&file.path, &file.text)
+        local.render_with_detail(&file.path, &file.text, verbose)
     }
     pub fn verify(&self) -> anyhow::Result<Verified> {
+        self.verify_with_diagnostics(false)
+    }
+    pub fn verify_with_diagnostics(&self, verbose: bool) -> anyhow::Result<Verified> {
         self.program
             .clone()
             .map_err(anyhow::Error::new)
-            .and_then(naktam_verify::verify)
+            .and_then(|p| naktam_verify::verify_with_diagnostics(p, verbose))
             .map_err(|e| {
                 anyhow::Error::msg(
                     naktam_verify::diagnostics(e)
                         .iter()
-                        .map(|d| self.render(d))
+                        .map(|d| self.render_with_detail(d, verbose))
                         .collect::<Vec<_>>()
                         .join("\n"),
                 )

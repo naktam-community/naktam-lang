@@ -9,6 +9,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
+  check --verbose [FILE] [KEY ...]      Show full diagnostics and expanded types
   graph|inspect [FILE] [KEY ...]       Print JSON graph or readable dependencies
   emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
   add [FILE] [KEY=OBJECT ...] [--output NAME]
@@ -51,8 +52,18 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = args.peekable();
+    let mut verbose = false;
     if cmd == "check" {
-        args.next_if(|a| a == "--reduced");
+        let mut reduced = false;
+        while let Some(flag) = args.next_if(|a| matches!(a.as_str(), "--reduced" | "--verbose")) {
+            let seen = if flag == "--verbose" {
+                &mut verbose
+            } else {
+                &mut reduced
+            };
+            ensure!(!*seen, "duplicate {flag}");
+            *seen = true;
+        }
     }
     let file = match cmd.as_str() {
         "lock" => None,
@@ -123,7 +134,7 @@ fn main() -> Result<()> {
     root.update_inputs(&mut db, &inputs);
     ws.load(&mut db, &file, &Default::default());
     let bundle = naktam_db::link(&db, ws, root);
-    let verified = bundle.verify()?;
+    let verified = bundle.verify_with_diagnostics(verbose)?;
     match &*cmd {
         "check" => {}
         "types" => {

@@ -126,9 +126,25 @@ f = \{ Leaf t => f (Leaf t); Node x y => f x; }"#,
 }
 
 #[test]
+fn embedded_matches_cannot_inspect_proofs_or_use_them_as_data() {
+    reject(
+        r"bad : (p : Prop) -> p -> Bool
+bad = p => h => (\{ True => False; False => True; }) h",
+        "not a constructor of p",
+    );
+    reject(
+        r"Dec : Prop -> Type
+Dec ::= p => { Yes : p -> Dec p; No : Dec p; }
+bad : (p : Prop) -> Dec p -> Nat
+bad = p => d => (\{ Yes h => h; No => 0; }) d",
+        "Type mismatch: expected Nat, found p",
+    );
+}
+
+#[test]
 fn constructor_fields_cannot_encode_a_small_universe() {
     let reject_large = |src: &str| {
-        reject(src, "residual pattern");
+        reject(src, "cannot lower matching lambda in `decode`");
     };
     let src = r"Box ::= { Pack : Type -> Box; }
 decode : Box -> Type

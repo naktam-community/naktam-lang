@@ -199,6 +199,46 @@ In expressions, bare braces denote records or blocks, including a single-field
 record used as a function domain. A `?{...}` argument no longer skips `@{...}`
 parameters: supply those first or leave the whole group to inference.
 
+#### Inferring a predicate under a binder
+
+An expected type can determine a whole predicate, not just the type of a
+witness. For example, encode propositional existence with a continuation:
+
+```haskell
+Exists : @{a : Type} -> (a -> Prop) -> Prop
+Exists = p => (r : Prop) -> ((x : a) -> p x -> r) -> r
+
+exists : @{a : Type} -> @{p : a -> Prop} -> (x : a) -> p x -> Exists p
+exists = x => h => r => k => k x h
+
+three : Exists @{Nat} (n => n === 3)
+three = exists 3 Refl
+```
+
+Comparing the two `Exists` types introduces a fresh `x : Nat` on both
+sides. The missing `p` must satisfy `p x` equal to `x === 3` for **every**
+`x`, so the checker can supply `x => x === 3`. It then checks `Refl` at
+`3 === 3`. Changing the witness to `4` fails. The same comparison works
+when the dependent function type comes from an argument instead of the
+expected result.
+
+This inference rule is limited to a hidden predicate with one ordinary
+argument. The argument must be a variable introduced by comparing the two
+function types. The proposed body must have no unknowns and must not
+capture any other variable outside the predicate's scope. Knowing only
+`p 3`, or `p n` at a particular local `n`, does not determine `p`. Supply
+`exists @{Nat} @{n => n === 3} 3 Refl` when there is no expected type.
+
+Inference does not change conversion. Transparent aliases and ordinary
+definitions, including imported ones, can reduce when comparing types;
+record and `Sigma` projections compute when the product is known. A
+sealed interface does not expose its implementation for unfolding. Neither
+unbounded unfolding nor function eta is assumed. In particular, `q` and
+`x => q x` need not be interchangeable as arguments to a type family.
+When comparing deferred arguments, a direct predicate parameter of a
+known data family takes precedence over a pointwise constraint from a
+callback. Replay still checks all arguments in source order.
+
 ### Scoped computational dictionaries
 
 A dictionary is a checked value of a named interface. The interface can be a record or a user-defined inductive type.
@@ -859,6 +899,21 @@ Vec ::= a => {
 With `Vec ::= { ... }` instead, both arguments would be indices and each constructor would need to bind its own `a`. This changes which arguments the generated recursion and induction rules can vary over.
 
 Each data declaration exposes three eliminators, with handlers in constructor order. The fold is a checked constant-motive adapter over the recursor. `foldTree` replaces recursive children with their folded results. `recTree` takes a type-valued motive and `inductTree` takes a proposition-valued motive; their handlers receive original fields followed by one recursive result per recursive field. The scrutinee comes last. For indexed families the motive also takes the indices. Inspect the inferred signatures with `naktam types FILE`.
+
+A matching lambda inside another expression can itself return a proof.
+The checker chooses the eliminator for the **match's result**, not the
+enclosing definition. For example, this [decision procedure](../tests/decision-proofs.nk)
+inspects a data tag and returns a proof of a local proposition `p`:
+
+```haskell
+applied : (p : Prop) -> Dec p -> ((p -> Void) -> Void) -> p
+applied = p => d => nn => (\{ Yes h => h; No nh => nn nh p; }) d
+```
+
+Here `Dec p` is data in `Type`, with `p` a fixed parameter. This does not
+permit pattern matching on a proof to recover computational data. For
+families with a varying index, a direct matching lambda can abstract the
+index and dependent arguments that an embedded match cannot generalize.
 
 `Nat` and `List` have the same rules. Their generated folds are called `iterNat` and `iterList` so the ordinary prelude functions `foldNat` and `foldList` can keep their existing argument conventions. `iterNat base step n` passes only the previous result to `step`; `foldNat` also passes the predecessor. `iterList` takes the empty case first, whereas `foldList` takes the step first. Use `recList` when the step needs the original tail as well as its result.
 

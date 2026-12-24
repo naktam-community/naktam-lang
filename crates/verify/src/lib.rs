@@ -249,14 +249,21 @@ struct Checker {
     state: State,
     globals: BTreeMap<String, Binding>,
     locals: Vec<Binding>,
+    // Preserve local predicate arities for match lowering after judge pops
+    // the lexical context, including unannotated block bindings.
+    local_predicates: BTreeMap<Id, usize>,
     simplified_text_lists: RefCell<BTreeMap<String, Term>>,
     solutions: BTreeMap<Id, Term>,
     small: BTreeSet<Id>,
     collect_info: bool,
+    verbose_diagnostics: bool,
+    implicit_origins: BTreeMap<Id, (String, Term)>,
     deferred_info: Vec<(usize, Term)>,
     pending: Vec<evidence::Obligation>,
     dictionaries: dictionary::Scope,
     constructors_inferred: BTreeSet<Id>,
+    predicate_metas: BTreeSet<Id>,
+    comparison_binders: Vec<Id>,
     proof_terms: BTreeMap<Id, Term>,
     hints: Hints,
     scopes: BTreeMap<Id, Id>,
@@ -285,7 +292,11 @@ impl Checker {
         if dictionary::unary(ty) {
             self.constructors_inferred.insert(id);
         }
-        if self.nf(ty) == c("Type") {
+        let ty = self.nf(ty);
+        if matches!(&ty, Pi(Mode::Explicit, _, _, _, range) if **range == c("Prop")) {
+            self.predicate_metas.insert(id);
+        }
+        if ty == c("Type") {
             self.small.insert(id);
         }
         Meta(id)
@@ -357,6 +368,11 @@ impl Checker {
             && let Some(s) = &span
         {
             self.record(s.clone(), &ty, span.clone());
+        }
+        if let Local(id, _) = &value
+            && let Some(arity) = lower::predicate_arity(&ty)
+        {
+            self.local_predicates.insert(*id, arity);
         }
         let role = if evidence || self.predicate(&self.nf(&ty)) {
             Role::Hypothesis
@@ -667,15 +683,25 @@ impl Checker {
         }
         Ok(templates)
     }
-    fn run(p: &Program, collect_info: bool) -> (Analysis, Option<naktam_kernel::Executable>) {
+    fn run(
+        p: &Program,
+        collect_info: bool,
+        verbose: bool,
+    ) -> (Analysis, Option<naktam_kernel::Executable>) {
         let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
         s.collect_info = collect_info;
+        s.verbose_diagnostics = verbose;
         s.elaborate(p);
         if s.report.errors.is_empty() {
             match kernel.recheck(&s.submission(p)) {
                 Ok(core) => return (s.report, Some(core)),
                 Err(d) => s.report.errors.push(d),
+            }
+        }
+        if !verbose {
+            for error in &mut s.report.errors {
+                error.limit();
             }
         }
         (s.report, None)
@@ -698,11 +724,11 @@ impl Checker {
             }
             self.dictionaries.enter(item, p);
             let before = self.report.errors.len();
-            let result = self.item(item, &inputs, &p.keys);
-            if result.is_ok() {
+            let result = self.item(item, &inputs, &p.keys).and_then(|()| {
                 self.finish_proofs();
-                self.expand_item(&item.kind);
-            } else {
+                self.expand_item(&item.kind)
+            });
+            if result.is_err() {
                 // An interrupted application can leave Refl waiting for
                 // arguments. Don't obscure the actual type error with metas.
                 self.pending.clear();
@@ -711,8 +737,11 @@ impl Checker {
             // the expanded terms can be used by later declarations.
             self.dictionaries.reset();
             self.constructors_inferred.clear();
+            self.predicate_metas.clear();
+            self.implicit_origins.clear();
             self.proof_terms.clear();
             self.locals.clear();
+            self.local_predicates.clear();
             self.let_values.clear();
             if let Err(mut d) = result {
                 if d.span.is_none() {
@@ -805,9 +834,14 @@ impl Checker {
                     return Err(self.error(e, "a local escapes the checked definition"));
                 }
                 if v.metas() || ty.metas() {
+                    let mut details = self.implicit_details(&[&v, &ty]);
+                    if details.is_empty() {
+                        details.push_str("; add a signature or local annotation");
+                    }
+                    let shown = self.diagnostic_term(&ty);
                     return Err(self.error(
                         e,
-                        format!("ambiguous implicit argument in {n} : {ty}; add a signature or local annotation"),
+                        format!("ambiguous implicit argument in {n} : {shown}{details}"),
                     ));
                 }
                 let decreasing = v
@@ -909,12 +943,16 @@ pub fn prelude_names() -> Vec<String> {
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p, true).0
+    Checker::run(p, true, false).0
 }
 /// Replay user declarations without recursive applications, pattern
 /// judgments, certificates or theorem-directed conversion. No retry.
 pub fn verify(program: Program) -> anyhow::Result<Verified> {
-    let (report, core) = Checker::run(&program, false);
+    verify_with_diagnostics(program, false)
+}
+/// The detail level affects error rendering only, never replay.
+pub fn verify_with_diagnostics(program: Program, verbose: bool) -> anyhow::Result<Verified> {
+    let (report, core) = Checker::run(&program, false, verbose);
     Ok(Verified {
         program,
         core: core.ok_or(diagnostics::Errors(report.errors))?,

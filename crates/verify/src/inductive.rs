@@ -91,6 +91,7 @@ impl Checker {
                 return Err(err(format!("ambiguous constructor {ctor}")));
             }
             let ty = self.lower_type(self.expanded_proofs(&ty, false).unwrap_or(ty));
+            self.require_lowered(ctor, expr, &ty)?;
             let (mut fields, result) = peel(self.nf(&ty));
             for (j, (_, _, x, _)) in fields.iter_mut().enumerate() {
                 if x.is_empty() {

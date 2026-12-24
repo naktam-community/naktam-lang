@@ -103,18 +103,6 @@ impl Checker {
     pub(super) fn check(&mut self, e: &Expr, ty: &Term) -> Result<Term> {
         self.judge(e, Some(ty)).map(|j| j.0)
     }
-    pub(super) fn mismatch(&self, e: &Expr, expected: &Term, actual: &Term) -> Diagnostic {
-        let (want, got) = (self.nf(expected), self.nf(actual));
-        if let (("=", [a, ..]), ("=", [b, ..])) = (want.named(), got.named())
-            && !self.defeq(a, b)
-        {
-            return self.error(
-                e,
-                format!("Type mismatch: expected equality over ({a}), found equality over ({b})"),
-            );
-        }
-        self.error(e, format!("Type mismatch: expected {want}, found {got}"))
-    }
     fn source_name<'a>(&self, e: &'a Expr, global: &'a str) -> &'a str {
         e.local_candidate
             .as_deref()
@@ -140,7 +128,7 @@ impl Checker {
                 self.simplify(t)
             }
         });
-        let result = self.infer(e, expected.as_ref());
+        let result = self.infer(e, expected.as_ref(), original);
         self.locals.truncate(mark);
         let (mut v, mut ty) = result?;
         if expected
@@ -166,7 +154,7 @@ impl Checker {
         if let Some(want) = &expected
             && !self.unify(&ty, want)
         {
-            return Err(self.mismatch(e, want, &ty));
+            return Err(self.mismatch(e, original.unwrap_or(want), &ty));
         }
         let mut ty = self.zonk(&ty);
         if !witnessed
@@ -338,7 +326,12 @@ impl Checker {
         self.dictionaries.local(id);
         Ok(Mode::Implicit)
     }
-    fn infer(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
+    fn infer(
+        &mut self,
+        e: &Expr,
+        expected: Option<&Term>,
+        original: Option<&Term>,
+    ) -> Result<Judgment> {
         if let Some(Pi(mode @ (Mode::Implicit | Mode::Evidence), i, n, a, b)) = expected
             && !matches!(e.kind, E::Lambda(Mode::Implicit | Mode::Evidence, ..))
         {
@@ -406,7 +399,7 @@ impl Checker {
                 let id = self.require_refl(goal, e)?;
                 (Certificate(id), goal.clone())
             }
-            E::Var(_) | E::App(..) => return self.application(e, expected),
+            E::Var(_) | E::App(..) => return self.application(e, expected, original),
             E::Pi(mode, name, a, b) => {
                 let (ty, sort) = self.family_type(a)?;
                 let sort = self.nf(&sort);
@@ -622,7 +615,7 @@ impl Checker {
             }
         };
         let mut ty = expose_hidden(self, ty);
-        while let Pi(mode @ (Mode::Implicit | Mode::Evidence), i, _, a, b) = ty {
+        while let Pi(mode @ (Mode::Implicit | Mode::Evidence), i, name, a, b) = ty {
             // A specialization such as `first @{Nat}` can be bound and
             // reused polymorphically. An ordinary argument or expected
             // monomorphic type resumes insertion instead.
@@ -639,7 +632,14 @@ impl Checker {
                     self.check(value, &a)?
                 }
             } else if self.source_mode(&mode, i) == Mode::Implicit {
-                self.implicit(&a)
+                let arg = self.implicit(&a);
+                if let Meta(id) = arg
+                    && !self.builtin
+                    && !name.is_empty()
+                {
+                    self.implicit_origins.insert(id, (name, *a));
+                }
+                arg
             } else {
                 self.evidence_argument(&a, call)
             };
@@ -675,15 +675,31 @@ impl Checker {
         // Check data before callbacks so `map (x => x.name) records` has
         // a concrete domain. No binder or evidence from one argument is in
         // scope in any other argument.
-        for arg in args.iter_mut() {
-            if let Argument::Later(e, ty) = arg
-                && !matches!(e.kind, E::Lambda(..) | E::Match(_) | E::Hole)
-                && !matches!(&spine(e).0.kind, E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none())
-            {
-                *arg = Argument::Ready(self.check_argument(e, ty)?);
+        // A direct family parameter also takes precedence over a pointwise
+        // constraint from a callback: q and (x => q x) need not convert.
+        for direct in [true, false] {
+            if direct && self.predicate_metas.is_empty() {
+                continue;
+            }
+            for arg in args.iter_mut() {
+                if let Argument::Later(e, ty) = arg
+                    && (!direct || self.has_predicate_parameter(ty))
+                    && !matches!(e.kind, E::Lambda(..) | E::Match(_) | E::Hole)
+                    && !matches!(&spine(e).0.kind, E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none())
+                {
+                    *arg = Argument::Ready(self.check_argument(e, ty)?);
+                }
             }
         }
         Ok(())
+    }
+
+    fn has_predicate_parameter(&self, ty: &Term) -> bool {
+        let (family, params) = ty.named();
+        self.families.contains_key(family)
+            && params
+                .iter()
+                .any(|t| matches!(t, Meta(i) if self.predicate_metas.contains(i)))
     }
     fn finish_arguments(&mut self, mut head: Term, args: &mut Vec<Argument<'_>>) -> Result<Term> {
         self.check_data(args)?;
@@ -765,7 +781,12 @@ impl Checker {
         }
         Ok((term, result))
     }
-    fn application(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
+    fn application(
+        &mut self,
+        e: &Expr,
+        expected: Option<&Term>,
+        original: Option<&Term>,
+    ) -> Result<Judgment> {
         let (f, args) = spine(e);
         let mut call = Arguments {
             rest: &args,
@@ -872,13 +893,14 @@ impl Checker {
             (Const(n), [_, divisor, ..]) if n == "divide" => *divisor,
             _ => e,
         };
-        self.apply_arguments(site, expected, function, call)
+        self.apply_arguments(site, expected, original, function, call)
     }
 
     fn apply_arguments(
         &mut self,
         e: &Expr,
         expected: Option<&Term>,
+        original: Option<&Term>,
         (mut head, mut ty): Judgment,
         mut call: Arguments<'_>,
     ) -> Result<Judgment> {
@@ -938,7 +960,19 @@ impl Checker {
         if let Some(want) = expected
             && ty.metas()
         {
-            self.guide_result(&self.zonk(&ty), &self.zonk(want));
+            let result = self.zonk(&ty);
+            let want = self.zonk(want);
+            self.guide_result(&result, &want);
+            // A transparent encoding can hide the binder that determines a
+            // predicate. Expose that telescope before checking proof arguments.
+            if !self.predicate_metas.is_empty()
+                && !matches!(result, Pi(..))
+                && result.any(&|v| matches!(v, Meta(i) if self.predicate_metas.contains(i)))
+                && let exposed @ Pi(..) = self.expose_alias(&result)
+                && let target @ Pi(..) = self.expose_alias(&want)
+            {
+                self.guide_result(&exposed, &target);
+            }
         }
         let value = self.finish_arguments(head, &mut plan)?;
         self.infer_indexed_result(&ty, &call.indexed)?;
@@ -946,13 +980,16 @@ impl Checker {
             && !renders_store(&ty, want)
             && !self.unify(&ty, want)
         {
-            return Err(self.mismatch(e, want, &ty));
+            return Err(self.mismatch(e, original.unwrap_or(want), &ty));
         }
         self.discharge(&call, e)?;
         Ok((value, ty))
     }
 
     fn guide_result(&mut self, result: &Term, want: &Term) {
+        if self.infer_predicate(result, want) {
+            return;
+        }
         if self.constructor_application(result) && !matches!(want, Meta(_)) {
             self.unify(result, want);
             return;
@@ -977,8 +1014,7 @@ impl Checker {
                 }
                 // Preserve typed arguments even under a dependent callback.
                 // The fresh rigid is outside every existing meta's scope.
-                let (b, y) = self.open_both(*i, b, *j, y);
-                self.guide_result(&b, &y);
+                self.compare_ranges(*i, b, *j, y, Self::guide_result);
             }
             _ => (),
         }
