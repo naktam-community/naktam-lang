@@ -16,6 +16,10 @@
           NK_STATIC = "${pkgs.glibc.static}/lib";
           packages = with pkgs; [ cargo rustc rustfmt nix python3 ];
         };
+        rpc = pkgs.mkShell {
+          NK_STATIC = "${pkgs.glibc.static}/lib";
+          packages = with pkgs; [ cargo rustc rustfmt python3 nixVersions.nix_2_36 ];
+        };
         # Supply real input derivations for the CLI walkthrough, not flake references.
         demo = pkgs.mkShellNoCC {
           packages = [ self.packages.${system}.default ];
