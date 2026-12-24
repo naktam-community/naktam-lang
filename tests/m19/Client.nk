@@ -1,0 +1,43 @@
+!{ Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", A = "M16/RationalApart.nk",
+   RF = "M17/RationalField.nk", R = "Rational.nk", D = "Std/Decidable.nk" }
+
+-- Inverting twice removes the common offset in the numerator, not the
+-- common factor in the fraction: (3 - 1)/4 becomes (2 - 0)/4.
+half : Q.Rat
+half = Q.Frac (Z.Diff 3 1) 4 Refl
+
+negativeThird : Q.Rat
+negativeThird = Q.Frac (Z.Diff 0 1) 3 Refl
+
+halfApart : A.Apart half A.zero
+halfApart = eq => D.succNotZero 1 (cong (n => n - 1) eq)
+
+thirdApart : A.Apart negativeThird A.zero
+thirdApart = eq => D.succNotZero 0 (sym eq)
+
+productApart : A.Apart (Q.mul half negativeThird) A.zero
+productApart = R.laws.mulApart half negativeThird halfApart thirdApart
+
+left : A.Apart half A.zero
+left = R.laws.apartMulLeft half negativeThird productApart
+
+right : A.Apart negativeThird A.zero
+right = R.laws.apartMulRight half negativeThird productApart
+
+reciprocalApart : A.Apart (RF.totalInverse negativeThird) A.zero
+reciprocalApart = R.laws.invApart negativeThird right
+
+roundTrip : Q.Same (RF.totalInverse (RF.totalInverse half)) half
+roundTrip = R.invInv half left
+
+apart : Q.Rat -> Bool
+apart = x => D.isYes @{A.Apart x A.zero} (A.apartDecision x A.zero)
+
+offsetZero : Q.Rat
+offsetZero = Q.Frac (Z.Diff 2 2) 3 Refl
+
+main : List Bool
+main = [apart RF.one, apart (Q.mul half negativeThird),
+  apart (Q.mul half offsetZero), apart (Q.mul offsetZero negativeThird),
+  apart (RF.totalInverse negativeThird),
+  D.isYes (Q.decide (RF.totalInverse (RF.totalInverse half)) half)]

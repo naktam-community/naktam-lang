@@ -1,0 +1,20 @@
+!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "M17/RationalField.nk",
+   L = "M18/ApartLaws.nk", D = "Std/Decidable.nk", P = "Algebra/RationalMul.nk",
+   C = "Algebra/Consequences.nk", R = "Algebra/RationalRing.nk", S = "Setoids/Setoid.nk",
+   M = "Multiplicative.nk" }
+
+oneApartZero : A.Apart RF.one A.zero
+oneApartZero = D.succNotZero 0
+
+mulZero : (x : Q.Rat) -> Q.Same (Q.mul x A.zero) A.zero
+mulZero = C.mulZero Q.Same (S.laws Q.rationals) Q.add A.zero Q.negate Q.mul RF.one R.ring
+
+laws : M.Laws Q.Same Q.mul RF.one A.zero RF.totalInverse
+laws = M.derive Q.rationals Q.mul RF.one A.zero RF.totalInverse P.product mulZero oneApartZero L.inverseLaw
+
+-- Keep the named endpoints when specializing the nested inverse at a
+-- concrete fraction; the projected record type has already unfolded them.
+invInv : (x : Q.Rat) -> A.Apart x A.zero -> Q.Same (RF.totalInverse (RF.totalInverse x)) x
+invInv = laws.invInv
+
+{ laws, invInv }
