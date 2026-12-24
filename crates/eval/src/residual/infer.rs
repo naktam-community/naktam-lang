@@ -51,7 +51,7 @@ fn shape(ty: &T, out: &mut Vec<u8>, record: bool) -> Option<()> {
 fn parameters<'p>(
     plan: &mut Plan<'p>,
     scope: &Scope<'p>,
-    mut ty: &T,
+    mut ty: &'p T,
     mut body: &'p T,
     arguments: &'p [T],
 ) -> Result<Vec<Option<usize>>> {
@@ -148,23 +148,35 @@ impl<'p> Compiler<'_, 'p> {
         Ok((plan, program))
     }
 
-    pub(super) fn inferred_worker(&mut self, args: &'p [T]) -> Result<Option<Expr>> {
-        let [ty, result, dictionary, job] = args else {
-            return Ok(None);
-        };
+    pub(super) fn inferred_worker(&mut self, name: &str, args: &'p [T]) -> Result<Option<Expr>> {
         if self.workers.is_none() {
             return Ok(None);
         }
-        let site = |execution| PersistenceSite::new(job, result, execution);
-        let Some(wire) = Wire::dictionary(dictionary) else {
-            // P.worker is reported at #worker.compute, not a second time at
-            // its wrapper. Artifact jobs don't go through data persistence.
-            if matches!(ty.named(), ("Build", [_])) {
-                self.persistence_sites
-                    .push(site(PersistenceExecution::Checked(
-                        "expected P.plain or P.using with a closed codec dictionary".into(),
-                    )));
+        let (job, result, wire, saved) = match (name, args) {
+            ("Std.Persist.persist", [ty, result, dictionary, job]) => {
+                let wire = Wire::dictionary(dictionary);
+                if wire.is_none() && !matches!(ty.named(), ("Build", [_])) {
+                    return Ok(None);
+                }
+                (job, result.to_string(), wire, None)
             }
+            ("Std.Interface.persist", [_, ty, format, _, job]) => (
+                job,
+                format!("Std.Interface.Saved ({ty}) ({format})"),
+                Wire::closed("Std.Interface.wire", &args[1..3]),
+                Some(&args[1..3]),
+            ),
+            _ => return Ok(None),
+        };
+        let site = |execution| PersistenceSite::new(job, &result, execution);
+        let Some(wire) = wire else {
+            let reason = if saved.is_some() {
+                "expected a closed persistence format"
+            } else {
+                "expected P.plain or P.using with a closed codec dictionary"
+            };
+            self.persistence_sites
+                .push(site(PersistenceExecution::Checked(reason.into())));
             return Ok(None);
         };
         // A bare pure value already has a writer. Do not introduce a new
@@ -223,6 +235,14 @@ impl<'p> Compiler<'_, 'p> {
             Expr::Data(plan.shapes),
             values
         );
+        // Checked adapters preserve both the exact reader and the Saved index.
+        if let Some(args) = saved {
+            let mut wrap = self.global("Std.Interface.workerResult")?;
+            for arg in args {
+                wrap = call!(Apply, wrap, call!(Delay, current(), self.function(arg)?));
+            }
+            return Ok(Some(call!(Apply, wrap, job)));
+        }
         // The checked adapter provides exactly the caller's decoder.
         let wrap = call!(Apply, self.global("#worker.workerResult")?, call!(Unit));
         let wrap = call!(Apply, wrap, wire.compile(self)?);

@@ -31,7 +31,9 @@ impl<'p> Origins<'p> {
         if self.0.is_empty() {
             let readers = Rc::new(provenance::Readers::new(program));
             for (name, body) in program.ordered_definitions() {
-                if body.references_global("Std.Persist.persist") {
+                if body.references_global("Std.Persist.persist")
+                    || body.references_global("Std.Interface.persist")
+                {
                     self.visit(
                         body,
                         program.definition_types().get(name),
@@ -69,7 +71,8 @@ impl<'p> Origins<'p> {
                 scope.locals.remove(&b.id);
             }
             _ => match t.named() {
-                ("Std.Persist.persist", [_, _, _, job]) => {
+                ("Std.Persist.persist", [_, _, _, job])
+                | ("Std.Interface.persist", [_, _, _, _, job]) => {
                     self.0.insert(job, scope.clone());
                     t.children(|x| self.visit(x, None, scope));
                 }
@@ -112,7 +115,7 @@ impl<'p> Plan<'p> {
     pub(super) fn argument(
         &mut self,
         t: &'p T,
-        ty: &T,
+        ty: &'p T,
         record: bool,
         scope: &Scope<'p>,
     ) -> Result<usize> {
@@ -122,6 +125,16 @@ impl<'p> Plan<'p> {
             return Ok(slot);
         }
         let reader = match ty.named() {
+            ("Std.Interface.Saved", [_, _]) => Some(
+                Reader::saved(ty, false)
+                    .with_context(|| format!("cannot recover a closed format for {ty}"))?,
+            ),
+            ("List", [element]) if matches!(element.named(), ("Std.Interface.Saved", [_, _])) => {
+                Some(
+                    Reader::saved(element, true)
+                        .with_context(|| format!("cannot recover a closed format for {ty}"))?,
+                )
+            }
             ("Ref", [_]) => Some(
                 Reader::infer(t, false, scope)
                     .with_context(|| format!("cannot recover a closed reader for {ty}"))?,
@@ -209,7 +222,9 @@ impl<'p> Plan<'p> {
         // Store in discovery. Do not hoist selections out of branches, other
         // lambdas or later reads that might depend on a worker-local result.
         if let Some(source) = external_input(job, scope) {
-            let slot = self.argument(source, &T::Const("Store".into()), false, scope)?;
+            static STORE: std::sync::LazyLock<T> =
+                std::sync::LazyLock::new(|| T::Const("Store".into()));
+            let slot = self.argument(source, &STORE, false, scope)?;
             self.slots.insert(source, slot);
         }
         self.visit(job, root, scope)?;

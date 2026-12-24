@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/documents'
-PAGE_WORKERS = ('dynamic', 'inferred', 'closures', 'projected')
+PAGE_WORKERS = ('dynamic', 'inferred', 'closures', 'projected', 'interface')
 DEFERRED = (*PAGE_WORKERS, 'discovered', 'indexed')
 CLIENT = Path(os.environ.get('NAKTAM_RPC_CLIENT') or Path(shutil.which('nix')).resolve())
 
@@ -88,6 +88,12 @@ allow-import-from-derivation = false'''
                                 cwd=tmp, env=env, text=True, capture_output=True)
         assert failed.returncode and 'invalid UTF-8' in failed.stderr, failed.stderr
 
+    consumer = tmp / 'consumer'
+    consumer.mkdir()
+    interface_manifest = consumer / 'inputs.lock'
+    for name in ('Interface.nk', 'consume.nk'):
+        shutil.copyfile(PROJECT / name, consumer / name)
+
     def exercise(strategy, case, names, pins, expected, changed):
         built.clear()
         project = [tmp / f'{strategy}.nk', *pins]
@@ -123,6 +129,23 @@ allow-import-from-derivation = false'''
         selected = {k: paths[drv] for k, drv in drvs.items()}
         decoded = {k: decode(artifact(path), k == 'index') for k, path in selected.items()}
         assert decoded == expected, (strategy, case, decoded)
+        if strategy == 'interface':
+            # Only the shared interface, consumer program and identity manifest
+            # are available in this directory. Extra fields stay unselected.
+            before = len(built)
+            shutil.copyfile(manifest, interface_manifest)
+            consumer_targets = json.loads(call(CLI, 'add', consumer / 'consume.nk', '--inputs', interface_manifest))
+            extra = consumer / 'extra.lock'
+            extra.write_text(interface_manifest.read_text() + 'unrelated=store:' + selected['document-A'] + '\n')
+            assert json.loads(call(CLI, 'add', consumer / 'consume.nk', '--inputs', extra)) == consumer_targets
+            consumer_drv = consumer_targets['default'].removeprefix('drv:').removesuffix('^out')
+            spec = json.loads(call('nix', 'derivation', 'show', consumer_drv))['derivations'][Path(consumer_drv).name]
+            assert set(spec['inputs']['drvs']) == {Path(drvs['default']).name}, spec
+            consumed = artifact(call(CLI, 'build', consumer / 'consume.nk', '--inputs', interface_manifest))
+            assert decode(consumed) == expected['default']
+            if case in ('unchanged', 'restore B'):
+                assert len(built) == before, built[before:]
+            del built[before:]
         if dynamic:
             # Nix resolves the book's floating derivation after building its
             # page dependencies. Match the actual worker and ordered argv,
@@ -218,6 +241,17 @@ allow-import-from-derivation = false'''
             changed.add('index')
         indexed = exercise('indexed', case, names, pins, expected, changed)
         assert direct == {k: v for k, v in indexed.items() if k != 'index'}
+
+    # Importing an identity checks the declared shape without reading bytes.
+    # The consumer rejects a malformed framed value only when it is loaded.
+    malformed = consumer / 'malformed.lock'
+    lines = interface_manifest.read_text().splitlines()
+    bad = pin('default', 'not a framed value')
+    malformed.write_text('\n'.join(bad if line.startswith('default=') else line for line in lines) + '\n')
+    call(CLI, 'add', consumer / 'consume.nk', '--inputs', malformed)
+    failed = subprocess.run([CLI, 'build', consumer / 'consume.nk', '--inputs', malformed],
+                            cwd=tmp, env=env, text=True, capture_output=True)
+    assert failed.returncode and 'invalid persisted data' in failed.stderr, failed.stderr
 
     for strategy in DEFERRED:
         for text, reason in [('', 'empty collection'), ('ABA', 'duplicate document'),

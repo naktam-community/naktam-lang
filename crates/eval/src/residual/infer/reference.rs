@@ -9,6 +9,34 @@ pub(super) struct Wire<'p> {
     args: &'p [T],
 }
 
+// Normalized codec arguments can contain their own lambdas. Only free locals
+// require a generator environment that cannot cross this boundary.
+fn closed(t: &T, bound: &mut Vec<Id>) -> bool {
+    match t {
+        T::Local(id, _) => bound.contains(id),
+        T::Lam(b, _, body) => {
+            bound.push(b.id);
+            let result = closed(body, bound);
+            bound.pop();
+            result
+        }
+        T::Pi(_, id, _, domain, range) => {
+            if !closed(domain, bound) {
+                return false;
+            }
+            bound.push(*id);
+            let result = closed(range, bound);
+            bound.pop();
+            result
+        }
+        _ => {
+            let mut result = true;
+            t.children(|child| result &= closed(child, bound));
+            result
+        }
+    }
+}
+
 impl<'p> Wire<'p> {
     pub(super) fn dictionary(d: &'p T) -> Option<Self> {
         match d.named() {
@@ -19,10 +47,7 @@ impl<'p> Wire<'p> {
     }
 
     pub(super) fn closed(function: &'static str, args: &'p [T]) -> Option<Self> {
-        if args
-            .iter()
-            .any(|arg| arg.any(&|t| matches!(t, T::Local(..))))
-        {
+        if !args.iter().all(|arg| closed(arg, &mut vec![])) {
             return None;
         }
         Some(Self { function, args })
@@ -62,9 +87,22 @@ pub(super) fn resolve<'p>(mut t: &'p T, scope: &Scope<'p>) -> &'p T {
 pub(super) struct Reader<'p> {
     list: bool,
     wire: Wire<'p>,
+    saved: bool,
 }
 
 impl<'p> Reader<'p> {
+    // Saved's private constructor fixes its actual reader in the checked type.
+    pub(super) fn saved(ty: &'p T, list: bool) -> Option<Self> {
+        let ("Std.Interface.Saved", args @ [_, _]) = ty.named() else {
+            return None;
+        };
+        Some(Self {
+            list,
+            wire: Wire::closed("Std.Interface.wire", args)?,
+            saved: true,
+        })
+    }
+
     pub(super) fn infer(t: &'p T, list: bool, scope: &Scope<'p>) -> Option<Self> {
         Self::from_source(t, list, None, scope)
     }
@@ -76,7 +114,11 @@ impl<'p> Reader<'p> {
         scope: &Scope<'p>,
     ) -> Option<Self> {
         let wire = scope.readers.infer(t, list, field)?;
-        Some(Self { list, wire })
+        Some(Self {
+            list,
+            wire,
+            saved: false,
+        })
     }
 
     pub(super) fn layout(&self) -> &'static [u8] {
@@ -84,15 +126,32 @@ impl<'p> Reader<'p> {
     }
 
     pub(super) fn sources(&self, c: &mut Compiler<'_, 'p>, value: Expr) -> Result<Expr> {
-        let f = if self.list {
-            "#worker.sources"
-        } else {
-            "refStore"
+        let f = match (self.saved, self.list) {
+            (true, true) => "Std.Interface.savedStores",
+            (true, false) => "Std.Interface.savedStore",
+            (false, true) => "#worker.sources",
+            (false, false) => "refStore",
         };
-        Ok(call!(Apply, call!(Apply, c.global(f)?, call!(Unit)), value))
+        let mut source = call!(Apply, c.global(f)?, call!(Unit));
+        if self.saved {
+            source = call!(Apply, source, call!(Unit));
+        }
+        Ok(call!(Apply, source, value))
     }
 
     fn restore(&self, c: &mut Compiler<'_, 'p>, value: Expr) -> Result<Expr> {
+        if self.saved {
+            let f = if self.list {
+                "Std.Interface.restoreSavedList"
+            } else {
+                "Std.Interface.restoreSaved"
+            };
+            let mut restore = c.global(f)?;
+            for arg in self.wire.args {
+                restore = call!(Apply, restore, call!(Delay, current(), c.function(arg)?));
+            }
+            return Ok(call!(Apply, restore, value));
+        }
         let f = if self.list {
             "#worker.restoreList"
         } else {

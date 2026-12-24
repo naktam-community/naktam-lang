@@ -46,7 +46,7 @@ pub enum PersistenceExecution {
 }
 
 impl PersistenceSite {
-    fn new(job: &T, result: &T, execution: PersistenceExecution) -> Self {
+    fn new(job: &T, result: impl ToString, execution: PersistenceExecution) -> Self {
         let job = match job.split().0 {
             T::Const(n) if n == "monadPure" || n == "Std.Build.pure" => "pure".into(),
             T::Const(n) if n == "monadBind" || n == "bind" => "inline build".into(),
@@ -462,8 +462,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
             T::Ann(x, _) => self.term(x)?,
             T::Lam(b, _, body) => lambda(current(), *b, self.function(body)?),
             T::App(f, xs) => {
-                if matches!(f.as_ref(), T::Const(n) if n == "Std.Persist.persist")
-                    && let Some(worker) = self.inferred_worker(xs)?
+                if matches!(f.as_ref(), T::Const(n) if n == "Std.Persist.persist" || n == "Std.Interface.persist")
+                    && let T::Const(name) = f.as_ref()
+                    && let Some(worker) = self.inferred_worker(name, xs)?
                 {
                     return Ok(worker);
                 }

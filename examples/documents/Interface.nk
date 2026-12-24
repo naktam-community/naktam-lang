@@ -1,0 +1,7 @@
+!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+
+-- Producer and consumer agree on both the loaded type and the stored format.
+{
+  page = title => I.stored "document-${title}" (I.Framed C.text),
+  book = I.stored "default" (I.Framed C.text),
+}

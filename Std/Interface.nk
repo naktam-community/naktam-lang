@@ -54,6 +54,25 @@ writeAs = \{
   Framed codec => B.persist codec;
 }
 
+-- Checked adapters shared with independent computation workers. Formats fix
+-- both the bytes written and the reader reinstated at a worker boundary.
+wire : @{a : Type} -> Format a -> { write : a -> List Nat, read : List Nat -> Maybe a }
+wire = \{
+  RawText => { write = utf8Bytes, read = decodeUtf8 };
+  RawBytes => { write = X.toOctets, read = X.fromOctets };
+  Framed codec => { write = C.encode codec, read = C.decode codec };
+}
+restoreSaved : @{a : Type} -> (format : Format a) -> Store -> Saved a format
+restoreSaved = format => source => Keep (readAs format source)
+restoreSavedList : @{a : Type} -> (format : Format a) -> List Store -> List (Saved a format)
+restoreSavedList = format => sources => foldList (s => rest => listCons (restoreSaved format s) rest) [] sources
+savedStore : @{a : Type} -> @{format : Format a} -> Saved a format -> Store
+savedStore = value => refStore (reference value)
+savedStores : @{a : Type} -> @{format : Format a} -> List (Saved a format) -> List Store
+savedStores = values => foldList (v => rest => listCons (savedStore v) rest) [] values
+workerResult : @{a : Type} -> (format : Format a) -> (Bool -> Build Store) -> Build (Saved a format)
+workerResult = format => job => B.map (restoreSaved format) (job True)
+
 -- The key belongs to the port, not the result. Compatible ports can
 -- forward a saved value under another key without persisting it again.
 stored : @{a : Type} -> (key : Text) -> (format : Format a) -> Port key (Saved a format)

@@ -240,6 +240,57 @@ the deferred continuation. It does not serialize arbitrary functions. When
 it cannot recover a safe set of inputs, it keeps ordinary checked persistence,
 which can compute during discovery. See [the supported subset](../BUILD.md#inferred-data-workers).
 
+## Representation-aware workers
+
+The [interface variant](../examples/documents/interface.nk) combines dynamic
+selection with a shared representation declaration in
+[Interface.nk](../examples/documents/Interface.nk). Its page and collection
+results have type `I.Saved Text (I.Framed C.text)`.
+
+```haskell
+result <- I.persist (F.page title) (D.render doc);
+```
+
+The generator discovers titles, selects each source and registers independent
+page workers. Each worker reads its own source and writes the declared
+framed representation. The collection function accepts the saved values
+directly and runs `B.traverse I.load pages` inside its worker. Only ordered
+store selections and the discovered titles cross that boundary. The checked
+adapters restore the representation carried by each `Saved` type.
+
+The [consumer](../examples/documents/consume.nk) needs only its own program,
+the shared interface module and an exported identity manifest.
+
+```haskell
+source = I.get F.book p;
+result <- I.persist F.book (I.load source);
+pure (Exports [I.export F.book result])
+```
+
+Its producer depends on the selected collection output. Other manifest
+entries remain unselected. The manifest carries identities and the shared
+declaration supplies the expected interpretation. Importing it does not
+validate file contents. Malformed framed data fails when `I.load` runs.
+
+The same worker path supports `RawText`, `RawBytes` and `Framed codec`.
+Saved values can be captured individually, as lists, or through the existing
+single-field record projections. A closed format can contain functions with
+bound parameters. A format that captures runtime data, or an unsupported
+computation, keeps the checked execution path. Ordinary static calls and bare
+`pure` values retain their existing persistence behavior.
+
+The [document suite](../tests/documents.py) runs this variant through the same
+source edits, reordering, removal, restoration and formatting changes as the
+other strategies. It also consumes each manifest from a separate directory,
+checks that only the collection is a consumer dependency and verifies delayed
+failure for a malformed imported value. The
+[offline regression](../crates/cli/tests/build.rs) initially produced zero
+worker images for a deferred `I.persist` computation. It now produces one.
+The execution tests compare worker bytes with ordinary persistence, preserve
+named output dependencies and custom decoders, and check NUL and non-UTF-8
+binary octets without a Nix process. Text and binary worker images remain
+unchanged when an unused module is imported.
+
 ## Inspect the persistence decisions
 
 To see where work will run, supply symbolic inputs from the repository root.

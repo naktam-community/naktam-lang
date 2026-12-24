@@ -1,0 +1,7 @@
+!{ F = "Interface.nk", I = "Std/Interface.nk" }
+
+main = p => {
+  source = I.get F.book p;
+  result <- I.persist F.book (I.load source);
+  pure (Exports [I.export F.book result])
+}

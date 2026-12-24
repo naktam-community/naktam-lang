@@ -445,6 +445,20 @@ from `a`. Raw `TextRef` and artifact views do not qualify. Worker compilation
 uses the original checked bodies of lazy globals, so forcing a helper earlier
 in discovery does not change the worker image.
 
+`I.persist port job` from `Std.Interface` also participates in worker inference
+when its format is closed. Checked library adapters provide the exact writer
+and reconstruct `Saved a format` results. A `Saved` capture carries its reader
+in its checked format index, so it can cross as one selected Store, a list of
+Stores or an existing single-field projection. This includes imported values
+and raw text and binary formats. The adapters restore `TextRef` for raw text,
+preserving its UTF-8 failure behavior. Reads remain inside the worker.
+
+See the [interface document project](examples/documents/interface.nk) and its
+[separate consumer](examples/documents/consume.nk). Their shared declaration
+fixes the expected representation. It supplies no proof of imported file
+contents. Codecs may contain bound function parameters. Formats with free
+runtime variables retain the checked fallback.
+
 `P.plain` and `P.using` with closed arguments keep the supplied codec's
 encoder and decoder, including custom codecs. Other dictionaries, opaque
 function values obtained from a bind, helpers outside the compiled

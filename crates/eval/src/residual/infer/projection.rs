@@ -29,7 +29,9 @@ fn demanded<'p>(t: &'p T, id: Id, keys: &mut BTreeMap<&'p str, Vec<&'p T>>) -> b
         && t.any(&|t| matches!(t, T::Local(i, _) if *i == id))
     {
         let allowed = match t.named() {
-            ("readText" | "readBytes" | "#cmp.concat", [_]) | ("load", [_, _]) => true,
+            ("readText" | "readBytes" | "#cmp.concat", [_])
+            | ("load", [_, _])
+            | ("Std.Interface.loadSaved", [_, _, _]) => true,
             ("monadBind", [T::Const(m), T::Const(d), _, _, _, _])
             | ("monadPure", [T::Const(m), T::Const(d), _, _]) => m == "Build" && d == "buildMonad",
             _ => false,
@@ -94,7 +96,7 @@ impl<'p> Plan<'p> {
     pub(super) fn project_parameter(
         &mut self,
         arg: &'p T,
-        domain: &T,
+        domain: &'p T,
         binder: Binder,
         body: &'p T,
         scope: &Scope<'p>,
@@ -180,9 +182,13 @@ impl<'p> Plan<'p> {
         let ("#product.first", [_, ty, _, _]) = field.named() else {
             bail!("unsupported projection .{key}");
         };
-        let reader = if matches!(ty.named(), ("Ref", [_])) {
-            let reader = Reader::from_source(term, list, Some(key), scope)
-                .with_context(|| format!("cannot recover a closed reader for .{key} : {ty}"))?;
+        let reader = if matches!(ty.named(), ("Ref", [_]) | ("Std.Interface.Saved", [_, _])) {
+            let reader = if matches!(ty.named(), ("Std.Interface.Saved", [_, _])) {
+                Reader::saved(ty, list)
+            } else {
+                Reader::from_source(term, list, Some(key), scope)
+            }
+            .with_context(|| format!("cannot recover a closed reader for .{key} : {ty}"))?;
             self.shapes.extend_from_slice(reader.layout());
             Some(reader)
         } else {

@@ -1558,6 +1558,15 @@ fn registered_worker(src: &str, expected: &str) -> serde_json::Value {
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn registered_worker_with_input(src: &str, input: &[u8], expected: &str) -> serde_json::Value {
+    let reference = format!(
+        r#"!{{ P = "Std/Persist.nk" }}
+main = {{ r <- P.persist (pure "{expected}"); pure {{ default = refStore r }} }}"#,
+    );
+    registered_worker_with_reference(src, input, &reference)
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn registered_worker_with_reference(src: &str, input: &[u8], reference: &str) -> serde_json::Value {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     let graph = naktam_nix::lower(&checked(src)).unwrap();
     assert!(graph.nodes.is_empty());
@@ -1570,7 +1579,7 @@ fn registered_worker_with_input(src: &str, input: &[u8], expected: &str) -> serd
         .worker_images()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(images.len(), 1);
+    assert_eq!(images.len(), 1, "{:?}", native.persistence_sites);
     fs::write(file("worker"), &images[0]).unwrap();
     fs::set_permissions(file("worker"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(file("input"), "discovered").unwrap();
@@ -1643,23 +1652,23 @@ esac
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let reference = naktam_nix::lower(&checked(&format!(
-        r#"!{{ P = "Std/Persist.nk" }}
-main = {{ r <- P.persist (pure "{expected}"); pure {{ default = refStore r }} }}"#,
-    )))
-    .unwrap();
-    install(
-        &file("reference"),
-        reference.nodes[0].native.as_ref().unwrap(),
-    );
-    assert!(
-        Command::new(file("reference"))
-            .env_clear()
-            .env("out", file("expected"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    let reference = naktam_nix::lower(&checked(reference)).unwrap();
+    if let Some(native) = &reference.nodes[0].native {
+        install(&file("reference"), native);
+    } else {
+        fs::write(
+            file("reference"),
+            reference.nodes[0].image.as_ref().unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(file("reference"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut reference_command = Command::new(file("reference"));
+    reference_command.env_clear().env("out", file("expected"));
+    if reference.nodes[0].native.is_none() {
+        reference_command.arg(file("expected"));
+    }
+    assert!(reference_command.status().unwrap().success());
     assert_eq!(
         fs::read(file("result")).unwrap(),
         fs::read(file("expected")).unwrap()
@@ -2009,4 +2018,286 @@ main = { r <- P.persist (pure 3); pure { default = refStore r } }"#,
             .success()
     );
     assert_eq!(fs::read(out).unwrap(), fs::read(expected).unwrap());
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn interface_persistence_infers_independent_workers() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+compute : Text -> Build Text
+compute = label => pure "value:${label}"
+main = p => {
+  label <- readText (output p.tool "dev");
+  result <- I.persist (I.stored "default" (I.Framed C.text)) (compute label);
+  pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
+}"#;
+    let binary = src
+        .replace("!{ I =", "!{ X = \"Std/Bytes.nk\", I =")
+        .replace(
+            "compute : Text -> Build Text",
+            "compute : Text -> Build X.Bytes",
+        )
+        .replace("pure \"value:${label}\"", "pure (X.encodeUtf8 label)")
+        .replace("I.Framed C.text", "I.Framed C.binary");
+    for source in [src.to_owned(), binary] {
+        let images = |source: &str| {
+            let graph = naktam_nix::lower(&checked(source)).unwrap();
+            graph
+                .generator
+                .unwrap()
+                .native
+                .unwrap()
+                .worker_images()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let baseline = images(&source);
+        assert_eq!(
+            baseline.len(),
+            1,
+            "representation-aware persistence should retain independent computation"
+        );
+        let unrelated = source.replace("!{", "!{ Unused = \"Std/Config.nk\",");
+        assert!(
+            baseline == images(&unrelated),
+            "unused import changed an interface worker image"
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn interface_workers_preserve_representation_bytes_and_named_inputs() {
+    for (format, ty, read, value) in [
+        ("I.RawText", "Text", "readText source", "\"é\0body\""),
+        ("I.Framed C.text", "Text", "readText source", "\"é\0body\""),
+        ("I.Framed codec", "Text", "readText source", "\"é\0body\""),
+        ("I.RawBytes", "X.Bytes", "X.read source", "bytes"),
+        ("I.Framed C.binary", "X.Bytes", "X.read source", "bytes"),
+    ] {
+        let header = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk" }
+codec : C.Codec Text
+codec = override C.text { encode = text => utf8Bytes "custom" }
+bytes : X.Bytes
+bytes = (\{ Just value => value; Nothing => X.empty; }) (X.fromOctets [0, 255, 1])
+"#;
+        let src = format!(
+            r#"{header}
+compute : Store -> Build {ty}
+compute = source => {read}
+main = p => {{
+  label <- readText (output p.tool "dev");
+  result <- I.persist (I.stored "default" ({format})) (compute (output p.tool "dev"));
+  pure (Exports [I.export (I.stored "default" ({format})) result])
+}}"#
+        );
+        let reference = format!(
+            r#"{header}
+main = {{
+  result <- I.persist (I.stored "default" ({format})) (pure ({value}));
+  pure (Exports [I.export (I.stored "default" ({format})) result])
+}}"#
+        );
+        let input: &[u8] = if ty == "Text" {
+            "é\0body".as_bytes()
+        } else {
+            &[0, 255, 1]
+        };
+        let saved = src
+            .replace("compute : Store", &format!("compute : I.Saved {ty} ({format})"))
+            .replace(&format!("compute = source => {read}"), "compute = saved => I.load saved")
+            .replace(
+                "(compute (output p.tool \"dev\"))",
+                &format!(r#"(compute (I.get (I.stored "page" ({format})) {{ page = output p.tool "dev" }}))"#),
+            );
+        let frame = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .flat_map(|byte| [*byte, 1])
+                .chain([0])
+                .collect::<Vec<_>>()
+        };
+        let stored = if format.starts_with("I.Framed") {
+            let mut bytes = frame(&[b'N', b'K', 1, if ty == "Text" { 1 } else { 3 }]);
+            bytes.extend(frame(input));
+            bytes
+        } else {
+            input.to_vec()
+        };
+        for (source, bytes) in [(&src, input), (&saved, stored.as_slice())] {
+            let worker = registered_worker_with_reference(source, bytes, &reference);
+            assert_eq!(worker["env"]["naktamCaptureShape"], "73", "{format}");
+            assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+            assert_eq!(
+                worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+                serde_json::json!(["dev"])
+            );
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn interface_saved_inputs_restore_the_checked_format() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "custom" }
+consume : I.Saved Text (I.Framed codec) -> Build Text
+consume = saved => I.load saved
+main = p => {
+  label <- readText (output p.tool "dev");
+  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output p.tool "dev" });
+  result <- I.persist (I.stored "default" (I.Framed C.text)) (consume saved);
+  pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
+}"#;
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    let worker = registered_worker_with_input(src, input, "custom");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    let lexical = src.replace(
+        "(consume saved)",
+        "{ a <- I.load saved; b <- I.load saved; pure \"${a}:${b}\" }",
+    );
+    let worker = registered_worker_with_input(&lexical, input, "custom:custom");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"].as_array().unwrap().len(), 2);
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn interface_saved_lists_and_projected_fields_select_only_their_stores() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", B = "Std/Build.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "selected" }
+consume : List (I.Saved Text (I.Framed codec)) -> Build Text
+consume = refs => {
+  values <- B.traverse I.load refs;
+  pure (foldList (value => rest => "${value}${rest}") "" values)
+}
+main = p => {
+  label <- readText (output p.tool "dev");
+  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output p.tool "dev" });
+  result <- I.persist (I.stored "default" (I.Framed C.text)) (consume [saved]);
+  pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
+}"#;
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    for source in [
+        src.to_owned(),
+        src.replace(
+            "List (I.Saved Text (I.Framed codec))",
+            "List { ignored : Store, page : I.Saved Text (I.Framed codec) }",
+        )
+        .replace(
+            "B.traverse I.load refs",
+            "B.traverse (row => I.load row.page) refs",
+        )
+        .replace(
+            "(consume [saved])",
+            "(consume [{ ignored = output p.tool \"absent\", page = saved }])",
+        ),
+    ] {
+        let worker = registered_worker_with_input(&source, input, "selected");
+        assert_eq!(worker["env"]["naktamCaptureShape"], "6c73");
+        assert_eq!(worker["args"].as_array().unwrap().len(), 2);
+        assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+        assert_eq!(
+            worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+            serde_json::json!(["dev"])
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn interface_workers_keep_loading_errors_in_the_worker() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    for (format, input, error) in [
+        ("I.RawText", &b"\xff"[..], "invalid UTF-8"),
+        (
+            "I.Framed C.text",
+            &b"not a frame"[..],
+            "invalid persisted data",
+        ),
+    ] {
+        let src = format!(
+            r#"!{{ I = "Std/Interface.nk", C = "Std/Codec.nk" }}
+consume : I.Saved Text ({format}) -> Build Text
+consume = saved => I.load saved
+main = p => {{
+  label <- readText (output p.tool "dev");
+  saved <- pure (I.get (I.stored "page" ({format})) {{ page = output p.tool "dev" }});
+  result <- I.persist (I.stored "default" (I.Framed C.text)) (consume saved);
+  pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
+}}"#
+        );
+        let graph = naktam_nix::lower(&checked(&src)).unwrap();
+        let native = graph.generator.unwrap().native.unwrap();
+        let images = native
+            .worker_images()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        let dir = tempfile::tempdir().unwrap();
+        let worker = dir.path().join("worker");
+        let source = dir.path().join("source");
+        fs::write(&worker, &images[0]).unwrap();
+        fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(&source, input).unwrap();
+        let result = Command::new(worker)
+            .env_clear()
+            .env("out", dir.path().join("result"))
+            .env("naktamCaptureShape", "73")
+            .arg("00000000")
+            .arg(source)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(error),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[test]
+fn interface_persistence_keeps_runtime_formats_and_functions_checked() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+compute : Text -> Build Text
+compute = label => pure "value:${label}"
+main = p => {
+  label <- readText (output p.tool "dev");
+  format <- pure (I.Framed C.text);
+  result <- I.persist (I.stored "default" format) (compute label);
+  pure (Exports [I.export (I.stored "default" format) result])
+}"#;
+    let function = src
+        .replace(
+            "format <- pure (I.Framed C.text);",
+            "format = I.Framed C.text;\n  f <- pure compute;",
+        )
+        .replace("(compute label)", "(f label)");
+    let writer = src
+        .replace(
+            "format <- pure (I.Framed C.text);",
+            "format = I.Framed C.text;",
+        )
+        .replace("(compute label)", "(pure label)");
+    let captured_codec = src.replace(
+        "format <- pure (I.Framed C.text);",
+        "format = I.Framed (override C.text { encode = value => utf8Bytes label });",
+    );
+    for source in [src.to_owned(), function, writer, captured_codec] {
+        let graph = naktam_nix::lower(&checked(&source)).unwrap();
+        assert_eq!(
+            graph
+                .generator
+                .unwrap()
+                .native
+                .unwrap()
+                .worker_images()
+                .count(),
+            0
+        );
+    }
 }
