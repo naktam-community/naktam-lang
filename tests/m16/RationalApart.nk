@@ -1,0 +1,32 @@
+!{ Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", D = "Std/Decidable.nk",
+   L = "Std/Logic.nk", A = "Mathlib/Apartness.nk" }
+
+zero : Q.Rat
+zero = Q.whole (Z.Diff 0 0)
+
+Apart : Q.Rat -> Q.Rat -> Prop
+Apart = x => y => L.Not (Q.Same x y)
+
+irrefl : (x : Q.Rat) -> L.Not (Apart x x)
+irrefl = x => h => h (Q.refl x)
+
+apartSym : (x : Q.Rat) -> (y : Q.Rat) -> Apart x y -> Apart y x
+apartSym = x => y => h => hyx => h (Q.reverse y x hyx)
+
+cotrans : (x : Q.Rat) -> (y : Q.Rat) -> (z : Q.Rat) -> Apart x z
+        -> L.Or (Apart x y) (Apart y z)
+cotrans = x => y => z => xz => \{
+  D.Yes xy => L.right (yz => xz (Q.chain x y z xy yz));
+  D.No nxy => L.left nxy;
+} (Q.decide x y)
+
+laws : A.ApartnessLaws Apart
+laws = { irrefl = irrefl, sym = apartSym, cotrans = cotrans }
+
+apartDecision : (x : Q.Rat) -> (y : Q.Rat) -> D.Dec (Apart x y)
+apartDecision = x => y => \{
+  D.Yes eq => D.No (h => h eq);
+  D.No neq => D.Yes neq;
+} (Q.decide x y)
+
+{ zero, Apart, irrefl, sym, cotrans, laws, apartDecision }

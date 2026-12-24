@@ -73,6 +73,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   external field interface](MATHLIB-M15.md). Confirm that equivalent raw
   fraction representatives are not definitionally equal, so constructive
   field laws must stay phrased through the rational setoid.
+- **M16: Rational apartness.** [Add a positive apartness relation](MATHLIB-M16.md)
+  for rationals using the existing equality decision. Keep apartness and
+  computational nonzero witnesses distinct rather than eliminating Prop into
+  data.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
