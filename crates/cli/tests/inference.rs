@@ -311,3 +311,39 @@ bad = f => g => use f g",
         "Type mismatch",
     );
 }
+
+#[test]
+fn pair_construction_exposes_aliases_without_guessing_a_family() {
+    let src = r#"Both : Type -> Type
+Both = a => Sigma a (x => a)
+Alias : Type -> Type
+Alias = a => Both a
+Same : Type -> Type
+Same = a => Sigma a (x => x === x)
+make : (a : Type) -> a -> a -> Alias a
+make = a => x => y => Pair x y
+main = {
+  p : Both Bool = Pair True False;
+  q : Same Nat = certify 3;
+  { flag = snd p, value = snd (make Nat 0 (fst q)) }
+}"#;
+    assert_eq!(eval(src), "{ flag = False, value = 3 }");
+    reject(
+        &src.replace("Pair True False", "Pair True 0"),
+        "expected Bool",
+    );
+    reject(&src.replace("certify 3", "Pair 3 False"), "Type mismatch");
+    reject(
+        &src.replace("Pair True False", "certify True"),
+        "proposition-valued family",
+    );
+    reject("main = Pair 1 2", "pair needs an expected Sigma type");
+    reject(
+        "F : Type -> Type\nF = a => List a\nx : F Nat\nx = Pair 1 2",
+        "expected a dependent pair",
+    );
+    reject(
+        "F : Type -> Type\nF = a => Sigma Nat (n => n === 0)\nx : F Bool\nx = Pair 1 Refl",
+        "cannot establish evidence",
+    );
+}

@@ -1,5 +1,4 @@
 !{
-  { Ops, Laws } = "Group.nk",
   { xor, xorLaws, xnor, xnorLaws } = "Boolean.nk",
   B = "Bundled.nk", E = "Explicit.nk", S = "Scoped.nk",
   A = "Automatic.nk", P = "Properties.nk", H = "Hom.nk",
@@ -10,7 +9,7 @@
 unpack : @{a : Type} -> (g : B.Group a) -> (x : a) -> (fst g).inv ((fst g).inv x) === x
 unpack = g => S.involutive (fst g) ?{snd g}
 
-packed : Sigma (Ops Bool) (o => Laws o)
+packed : B.Group Bool
 packed = Pair xor xorLaws
 
 bundled : (x : Bool) -> xor.inv (xor.inv x) === x

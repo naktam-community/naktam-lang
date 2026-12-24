@@ -11,7 +11,7 @@ laws : @{a : Type} -> (s : Setoid a) -> R.Equivalence (relation s)
 laws = s => snd s
 
 make : @{a : Type} -> (r : a -> a -> Prop) -> R.Equivalence r -> Setoid a
-make = r => proof => { pair : Sigma (a -> a -> Prop) (q => R.Equivalence q) = Pair r proof; pair }
+make = r => proof => Pair r proof
 
 reflexive : @{a : Type} -> (s : Setoid a) -> R.Reflexive (relation s)
 reflexive = s => L.first (L.first (laws s))

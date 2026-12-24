@@ -21,10 +21,7 @@ Topology : (X : Type) -> Type
 Topology = X => Sigma ((X -> Prop) -> Prop) (isOpen => TopologyLaws X isOpen)
 
 make : (X : Type) -> (o : (X -> Prop) -> Prop) -> TopologyLaws X o -> Topology X
-make = X => o => laws => {
-  t : Sigma ((X -> Prop) -> Prop) (p => TopologyLaws X p) = Pair o laws;
-  t
-}
+make = X => o => laws => Pair o laws
 
 isOpen : (X : Type) -> (t : Topology X) -> (X -> Prop) -> Prop
 isOpen = X => t => u => (fst t) u

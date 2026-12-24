@@ -28,6 +28,9 @@ use : True === True
 use = example''', ()
     yield 'WrongLaws', both + 'bad = S.involutive xor ?{xnorLaws} True', (
         'Type mismatch', 'Boolean.xor', 'Boolean.xnor')
+    yield 'WrongPair', '''!{ B = "Bundled.nk", { xor, xnorLaws } = "Boolean.nk" }
+bad : B.Group Bool
+bad = Pair xor xnorLaws''', ('Type mismatch', 'Boolean.xor', 'Boolean.xnor')
     yield 'Missing', '''!{ { Ops, Laws } = "Group.nk", S = "Scoped.nk" }
 wrong : @{a : Type} -> (o : Ops a) -> (p : Ops a) -> ?{Laws p}
       -> (x : a) -> o.inv (o.inv x) === x

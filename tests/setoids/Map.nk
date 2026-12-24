@@ -14,10 +14,7 @@ respectful = f => snd f
 
 make : @{a : Type} -> @{b : Type} -> (s : S.Setoid a) -> (t : S.Setoid b)
      -> (f : a -> b) -> Q.Respectful (S.relation s) (S.relation t) f -> Map s t
-make = s => t => f => proof => {
-  v : Sigma (a -> b) (g => Q.Respectful (S.relation s) (S.relation t) g) = Pair f proof;
-  v
-}
+make = s => t => f => proof => Pair f proof
 
 identity : @{a : Type} -> (s : S.Setoid a) -> Map s s
 identity = s => make s s (x => x) (Q.idRespectful (S.relation s))
