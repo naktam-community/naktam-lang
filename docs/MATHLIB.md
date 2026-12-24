@@ -47,6 +47,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
 - **M8: Elaboration.** [Construct pairs through aliases and preserve record
   proof layouts](MATHLIB-M8.md). Keep binder identities distinct when
   embedding reduced field types in constructors and projections.
+- **M9: Library layout and tooling.** [Check external source dependencies
+  and nested modules](MATHLIB-M9.md) with shared CLI and editor resolution.
+  Preserve sibling imports, bundled `Std/`, declaration identity, cycle
+  detection, dictionary visibility and independent replay.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -54,11 +58,7 @@ See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 the baseline; obtain a different reproducer before changing imported
 unfolding behavior.
 
-## Later checkpoints
-
-| Stage | Experiment and acceptance condition |
-|---|---|
-| M9 | Investigate library layout and tooling, starting with external dependency checks. Preserve sibling and `Std/` imports, canonical identities, cycle detection, CLI/LSP agreement and replay. |
+## Measurement policy
 
 Keep M5–M7 library-only. Compare simplified fixtures separately from the
 unchanged corpus. Measure hidden applications, positional projections,
