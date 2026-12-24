@@ -30,6 +30,41 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   and explain unresolved constraints and rejected dictionaries. Bound
   default diagnostics, with [full CLI detail](usage.md#read-a-checker-error)
   on request. See the [stress measurements](MATHLIB-BASELINE.md#m3-comparison).
+- **M4: Algebra without new semantics.** [Compare five ways to write the
+  same group proofs](MATHLIB-ALGEBRA.md). Prefer explicit operations and
+  scoped laws for these theorems. Keep rows independent and reserve `Sigma`
+  for transporting a value with its laws. No dependent record extension.
+- **M5: Reusable laws.** [Compose properties explicitly](MATHLIB-LAWS.md)
+  across operations and compare signatures, dictionary ambiguity and
+  checking costs without special inheritance.
+- **M6: Setoids without quotient semantics.** [Define equivalence relations
+  and respectful maps](MATHLIB-SETOIDS.md) with existing `Sigma` and `Prop`
+  abstractions. Start with a parity client; M10 reuses these abstractions
+  for integers and rationals.
+- **M7: Topology and parameterized categories.** [Separate pointwise proofs
+  from stronger equality](MATHLIB-M7.md). Characterize identity continuity
+  and the identity laws for indexed function spaces with local premises.
+- **M8: Elaboration.** [Construct pairs through aliases and preserve record
+  proof layouts](MATHLIB-M8.md). Keep binder identities distinct when
+  embedding reduced field types in constructors and projections.
+- **M9: Library layout and tooling.** [Check external source dependencies
+  and nested modules](MATHLIB-M9.md) with shared CLI and editor resolution.
+  Preserve sibling imports, bundled `Std/`, declaration identity, cycle
+  detection, dictionary visibility and independent replay.
+- **M10: Constructive numbers.** [Build integers and positive-denominator
+  fractions](MATHLIB-M10.md) as setoids. Decide their relations and prove
+  that negation, addition and multiplication respect them without primitive
+  quotients or canonical representatives.
+- **M11: Setoid algebra.** [Prove commutative ring laws](MATHLIB-M11.md)
+  for both M10 constructions. Reuse cancellation, inverse uniqueness,
+  involution, right distributivity and multiplication by zero across them.
+- **M12: Bounded replay.** [Check the six equivalent M11 forms](MATHLIB-M12.md)
+  without spending unfolding fuel on suspended lambdas or failed branch
+  selection. Keep the existing limits, equations and independent replay.
+- **M13: Constructive field operations.** [Add reciprocal and division](MATHLIB-M13.md)
+  to the rational setoid using indexed nonzero data, a generic inverse
+  uniqueness argument and explicit respectfulness proofs. Do not eliminate a
+  proposition-level nonzero refutation into a computational rational.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -37,24 +72,16 @@ See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 the baseline; obtain a different reproducer before changing imported
 unfolding behavior.
 
-## Later checkpoints
+## Measurement policy
 
-| Stage | Experiment and acceptance condition |
-|---|---|
-| M4 | Prototype small named dependent products as checked `Sigma` telescopes. Preserve canonical independent rows. Earlier labels scope over later types; check literals in dependency order. Reject forward references, cycles and row updates on dependent layouts. Require projections through aliases and imports before adoption. Stop for review if representation cannot preserve names safely. |
-| M5 | Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |
-| M6 | Exercise dictionary inheritance, multiple operations, ambiguity and cycle bounds. Keep scoped selection and explicit alternatives; no new instance syntax. |
-| M7 | Add explicit project roots and hierarchical paths, preserving sibling and `Std/` imports. Check canonical identities, cycles, CLI/LSP agreement and cache invalidation without bypassing replay. |
-
-Try M4 on a group, topology, homomorphism, parameterized category and a
-length-indexed buffer. Compare simplified fixtures separately from the
-unchanged corpus. Measure hidden applications, positional projections,
+Keep M5–M7 and M10–M11 library-only. Compare simplified fixtures separately
+from the unchanged corpus. Measure hidden applications, positional projections,
 wrapper usage, diagnostic size, check time and peak RSS. Investigate
 repeatable slowdowns above 10% with comparable builds and machine load.
 
 ## Trust boundary and release gates
 
-Keep M0–M6 free of new trusted rules, primitives and signatures. Review
+Keep these experiments free of new trusted rules, primitives and signatures. Review
 function eta, proof irrelevance and universe formation **separately**;
 none follows from the `Dec` example. Evaluate computational well-founded
 recursion, funext, quotients and proof-producing automation only against
@@ -68,8 +95,8 @@ model changes, affected proofs, Rust acceptance and rejection tests,
 cross-checks and explicit review before integration. The Lean reference
 checker is not a soundness proof for the entire Rust implementation.
 
-Run `make test`, `make kernel-boundary` and the probes at each checkpoint;
-run `nix develop .#formal -c make verify` for the full suite. Before
+Run `make test`, `make kernel-boundary` and the [probes](MATHLIB-BASELINE.md)
+at each checkpoint; run `nix develop .#formal -c make verify` for the full suite. Before
 upstream integration also exercise native independence, compiler equivalence
 and dynamic builds on their provisioned runners. Keep negative tests for
 invalid evidence, ill-typed terms, malformed submissions and universe leaks.

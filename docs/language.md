@@ -152,6 +152,10 @@ main = {
 - `==` computes a `Bool`; `===` forms an equality proposition. The [comparison library](../crates/verify/src/comparators.nk) defines comparison of naturals, text, booleans, `Maybe` values and lists. `!=` uses [checked negation](../crates/verify/src/compare.nk). Two plain texts compare equal when each is a prefix of the other. Lists of different lengths compare unequal without comparing elements.
 - `Refl` checks definitional equality. The elaborator can also replace it with a checked arithmetic proof, for example for `n + (n - n) === n`. `evidence` also considers local hypotheses, natural-number comparisons and positivity, concrete list membership, package requirements and record label freshness. Solving is bounded and conservative. Unsupported or unresolved obligations are errors, not axioms.
 - `Sigma Nat (n => n > 0)` describes a dependent pair. `certify 7` constructs one when that type is expected. `Pair`, `fst` and `snd` support general dependent pairs. The [pair declaration and projections](../crates/verify/src/pairs.nk) and [certification function](../crates/verify/src/certify.nk) are checked Naktam code. See [tests/pairs.nk](../tests/pairs.nk) for examples with data and proofs in either field.
+  The expected type for `Pair` or `certify` can be a transparent alias:
+  given `Both = a => Sigma a (x => a)`, `Pair True False` checks against
+  `Both Bool`. The constructor still needs an expected type; it does not
+  guess a dependent family from the two components.
 - Blocks use semicolons, bind in order and end in an expression. Comma-separated records are nonrecursive. For [generic records](#records-as-indexed-products), import `Std/Record.nk` or `Std/RecordGadt.nk`; see [tests/schemas.nk](../tests/schemas.nk).
 
 The [order library](../crates/verify/src/order.nk) supplies checked Naktam proofs. For example, proving `5 > 2` uses `NatSucc ((5 - 2) - 1) === 5 - 2`. To prove `x * y > 0`, the checker applies the product theorem to proofs of `x > 0` and `y > 0`. It can also derive `x <= y` from `x < y` or `x === y`, but not the converse. See [tests/order.nk](../tests/order.nk).
@@ -1319,7 +1323,14 @@ available to search, regardless of name selection. Use `_` for an
 instance-only import. **Migration:** replace an old `_ = "Lib.nk"` open
 import with `{...} = "Lib.nk"` to keep its unqualified names.
 
-- Paths are literal sibling filenames such as `"Totals.nk"` or bundled paths such as `"Std/List.nk"`. The stem must be an identifier. Imports are transitive and must be acyclic. The prelude is implicit.
+- Paths are literal `.nk` filenames. `"Totals.nk"` names a sibling;
+  `"Algebra/Group/Basic.nk"` descends from the importing file's directory
+  unless `Algebra` is a [configured library](usage.md#use-a-local-source-library).
+  `"Std/List.nk"` always uses the bundled source. Each directory and filename
+  stem starts with an ASCII letter or `_` and continues with ASCII letters,
+  digits or `_`. Absolute paths, empty components, `.` and `..`, escapes and
+  interpolation are not module paths. Imports are transitive and must be
+  acyclic. The prelude is implicit.
 - Each selected name must be exported, even when it is discarded with `= _`. Unqualified imports cannot conflict with each other or with local top-level declarations. Import patterns select names, not runtime values: they do not test constructors or unpack nested values.
 - Start the final record at column one on its own line. Indent a record argument when continuing an application on a new line. Export fields do not bind names for one another. A file without an export record is private by default.
 - Direct references preserve declaration identity, including types, constructors, generated eliminators and proofs. List each public name explicitly, as in [Std/Vec.nk](../Std/Vec.nk). Inline expressions are checked like ordinary definitions. The executable entry point is still a top-level `main`.
@@ -1416,7 +1427,7 @@ main = pkgs => { default = Build.runCommand pkgs "x86_64-linux" "hello" "echo he
 
 ### Publishing a wrapper
 
-Run the compiler on the entry file. It follows sibling imports and loads the bundled standard library itself. From the repository root:
+Run the compiler on the entry file. It follows source imports and loads the bundled standard library itself. From the repository root:
 
 ```sh
 naktam emit examples/main.nk > examples/main.nix

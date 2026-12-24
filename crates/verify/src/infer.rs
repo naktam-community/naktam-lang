@@ -798,7 +798,9 @@ impl Checker {
             E::Var(n) if matches!(n.as_str(), "Pair" | "certify") && self.find(n).is_none() => {
                 let pair =
                     expected.ok_or_else(|| self.error(e, "pair needs an expected Sigma type"))?;
-                self.pair_operation(n, pair, e)?
+                // A unary alias can be retained as a constructor for inference.
+                // Expose its Sigma head for overload selection, not unification.
+                self.pair_operation(n, &self.expose_alias(pair), e)?
             }
             E::Var(n)
                 if matches!(n.as_str(), "fst" | "snd")

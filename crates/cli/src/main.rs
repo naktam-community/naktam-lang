@@ -17,6 +17,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   std [Std.MODULE]                      List or print bundled modules
 
 FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
+--library NAME=DIR maps NAME/ imports to a local source directory (repeatable).
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
 Recursive selectors use drv:/nix/store/….drv^out^NAME (manifest v3).
@@ -29,6 +30,15 @@ fn write_manifest(path: &Path, text: &str) -> Result<()> {
     tmp.persist(path)
         .with_context(|| format!("cannot replace {}", path.display()))?;
     Ok(())
+}
+
+fn library(libraries: &mut naktam_db::Libraries, arg: Option<String>) -> Result<()> {
+    let (name, dir) = arg
+        .as_deref()
+        .and_then(|s| s.split_once('='))
+        .filter(|(_, dir)| !dir.is_empty())
+        .context("expected --library NAME=DIR")?;
+    libraries.add(name, Path::new(dir))
 }
 
 fn main() -> Result<()> {
@@ -53,9 +63,15 @@ fn main() -> Result<()> {
     }
     let mut args = args.peekable();
     let mut verbose = false;
-    if cmd == "check" {
-        let mut reduced = false;
-        while let Some(flag) = args.next_if(|a| matches!(a.as_str(), "--reduced" | "--verbose")) {
+    let mut libraries = naktam_db::Libraries::default();
+    let mut reduced = false;
+    while let Some(flag) = args.next_if(|a| {
+        (cmd != "lock" && a == "--library")
+            || (cmd == "check" && matches!(a.as_str(), "--reduced" | "--verbose"))
+    }) {
+        if flag == "--library" {
+            library(&mut libraries, args.next())?;
+        } else {
             let seen = if flag == "--verbose" {
                 &mut verbose
             } else {
@@ -77,6 +93,10 @@ fn main() -> Result<()> {
     let mut manifest = None;
     let mut source = None;
     while let Some(input) = args.next() {
+        if cmd != "lock" && input == "--library" {
+            library(&mut libraries, args.next())?;
+            continue;
+        }
         if matches!(cmd.as_str(), "build" | "native" | "add") && input == "--output" {
             ensure!(output.is_none(), "duplicate --output");
             output = Some(args.next().context("expected --output NAME")?);
@@ -128,8 +148,22 @@ fn main() -> Result<()> {
     if inputs.is_empty() && source.is_none() {
         inputs = lock::read(Path::new(&file))?;
     }
+    // A library source may also be reachable relative to the entry. Use
+    // the same absolute directory key without following a symlinked leaf.
+    let file = if libraries.is_empty() {
+        file
+    } else {
+        let path = std::path::absolute(file)?;
+        path.parent()
+            .context("missing entry directory")?
+            .canonicalize()?
+            .join(path.file_name().context("missing entry filename")?)
+            .to_str()
+            .context("entry path must be UTF-8")?
+            .to_owned()
+    };
     let mut db = naktam_db::Database::default();
-    let ws = naktam_db::Workspace::new(&db, BTreeMap::new());
+    let ws = naktam_db::Workspace::with_libraries(&mut db, libraries);
     let root = ws.put(&mut db, file.clone(), text, vec![]);
     root.update_inputs(&mut db, &inputs);
     ws.load(&mut db, &file, &Default::default());

@@ -1,0 +1,20 @@
+!{ A = "Std/Algebra.nk" }
+
+-- Group exactly the premises needed for splitting an ordered fold.
+Split : @{a : Type} -> A.Monoid a -> Type
+Split = m => {
+  left : A.LeftIdentity m.combine m.empty,
+  assoc : A.Associative m.combine
+}
+
+Laws : @{a : Type} -> A.Monoid a -> Type
+Laws = m => { split : Split m, right : A.RightIdentity m.combine m.empty }
+
+-- A constructor for commutative examples, not an extra field of Laws.
+commutative : @{a : Type} -> (m : A.Monoid a) -> Split m -> A.Commutative m.combine -> Laws m
+commutative = m => s => comm => {
+  split = s,
+  right = A.rightFromLeft m.combine m.empty comm s.left
+}
+
+{ Split, Laws, commutative }

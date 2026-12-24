@@ -1,0 +1,12 @@
+!{ D = "Algebra/Double.nk", H = "Mathlib/GroupHom.nk",
+   G = "Mathlib/GroupTheory.nk", B = "Std/Bool.nk" }
+
+-- GroupHom imports GroupTheory by its sibling name. All three routes
+-- must use the same group, operations and law dictionary.
+identity : H.HomLaws Bool Bool G.boolXorGroup G.boolXorGroup (x => x)
+identity = H.homIdLaws Bool G.boolXorGroup
+
+involution : (x : Bool) -> G.inverse G.boolXorGroup (G.inverse G.boolXorGroup x) === x
+involution = D.double G.boolXorGroup
+
+main = B.not (G.inverse G.boolXorGroup False)

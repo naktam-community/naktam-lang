@@ -1,0 +1,23 @@
+!{ Z = "Numbers/Integer.nk", K = "Numbers/Scale.nk", Q = "Numbers/Rational.nk",
+   B = "Addition.nk", N = "Std/NatLaws.nk", E = "Std/Equality.nk" }
+
+-- Compare the data, not the witnesses of positivity.
+parts : @{x : Z.Int} -> @{y : Z.Int} -> @{a : Nat} -> @{b : Nat}
+     -> x === y -> a === b -> Z.Same (Z.scale b x) (Z.scale a y)
+parts = nums => dens => B.related (E.cong2 Z.scale (sym dens) nums)
+
+aligned : (x : Q.Rat) -> (y : Q.Rat) -> Q.num x === Q.num y -> Q.den x === Q.den y -> Q.Same x y
+aligned = x => y => nums => dens => parts nums dens
+
+-- The right fraction may have an extra common factor. It is already a
+-- valid fraction, so this direction needs no cancellation premise.
+scaled : @{y : Z.Int} -> @{b : Nat} -> (x : Z.Int) -> (a : Nat) -> (k : Nat)
+      -> Z.scale k x === y -> a * k === b -> Z.Same (Z.scale b x) (Z.scale a y)
+scaled = x => a => k => nums => dens => B.related
+  (trans (cong (n => Z.scale n x) (sym dens))
+    (trans (sym (K.compose a k x)) (cong (Z.scale a) nums)))
+
+scaleOne : (x : Z.Int) -> Z.scale 1 x === x
+scaleOne = \{ Z.Diff p n => E.cong2 Z.Diff (N.productLeft p) (N.productLeft n); }
+
+{ parts, aligned, scaled, scaleOne }

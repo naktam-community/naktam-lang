@@ -1,0 +1,97 @@
+-- Keep object and hom families as explicit parameters. No field of sort Type
+-- is placed in an ordinary record.
+CatOps : (obj : Type) -> (hom : obj -> obj -> Type) -> Type
+CatOps = obj => hom => {
+  id : (x : obj) -> hom x x,
+  comp : (x : obj) -> (y : obj) -> (z : obj)
+      -> hom y z -> hom x y -> hom x z
+}
+
+CatLaws : (obj : Type) -> (hom : obj -> obj -> Type) -> CatOps obj hom -> Type
+CatLaws = obj => hom => \{ {...} => {
+  idLeft : (x : obj) -> (y : obj) -> (f : hom x y)
+        -> comp x y y (id y) f === f,
+  idRight : (x : obj) -> (y : obj) -> (f : hom x y)
+         -> comp x x y f (id x) === f,
+  assoc : (w : obj) -> (x : obj) -> (y : obj) -> (z : obj)
+       -> (f : hom y z) -> (g : hom x y) -> (h : hom w x)
+       -> comp w x z (comp x y z f g) h === comp w y z f (comp w x y g h)
+}; }
+
+Category : (obj : Type) -> (obj -> obj -> Type) -> Type
+Category = obj => hom => Sigma (CatOps obj hom) (o => CatLaws obj hom o)
+
+make : (obj : Type) -> (hom : obj -> obj -> Type)
+    -> (ops : CatOps obj hom) -> CatLaws obj hom ops -> Category obj hom
+make = obj => hom => ops => laws => Pair ops laws
+
+catId : (obj : Type) -> (hom : obj -> obj -> Type)
+     -> (c : Category obj hom) -> (x : obj) -> hom x x
+catId = obj => hom => c => x => (fst c).id x
+
+catComp : (obj : Type) -> (hom : obj -> obj -> Type)
+       -> (c : Category obj hom) -> (x : obj) -> (y : obj) -> (z : obj)
+       -> hom y z -> hom x y -> hom x z
+catComp = obj => hom => c => x => y => z => f => g => (fst c).comp x y z f g
+
+idLeft : (obj : Type) -> (hom : obj -> obj -> Type) -> (c : Category obj hom)
+       -> (x : obj) -> (y : obj) -> (f : hom x y)
+       -> catComp obj hom c x y y (catId obj hom c y) f === f
+idLeft = obj => hom => c => x => y => f => (snd c).idLeft x y f
+
+idRight : (obj : Type) -> (hom : obj -> obj -> Type) -> (c : Category obj hom)
+        -> (x : obj) -> (y : obj) -> (f : hom x y)
+        -> catComp obj hom c x x y f (catId obj hom c x) === f
+idRight = obj => hom => c => x => y => f => (snd c).idRight x y f
+
+assoc : (obj : Type) -> (hom : obj -> obj -> Type) -> (c : Category obj hom)
+      -> (w : obj) -> (x : obj) -> (y : obj) -> (z : obj)
+      -> (f : hom y z) -> (g : hom x y) -> (h : hom w x)
+      -> catComp obj hom c w x z (catComp obj hom c x y z f g) h
+         === catComp obj hom c w y z f (catComp obj hom c w x y g h)
+assoc = obj => hom => c => w => x => y => z => f => g => h => (snd c).assoc w x y z f g h
+
+FunctorLaws : (A : Type) -> (B : Type)
+           -> (homA : A -> A -> Type) -> (homB : B -> B -> Type)
+           -> (cA : Category A homA) -> (cB : Category B homB)
+           -> (obj : A -> B)
+           -> (map : (x : A) -> (y : A) -> homA x y -> homB (obj x) (obj y))
+           -> Type
+FunctorLaws = A => B => homA => homB => cA => cB => obj => map => {
+  idLaw : (x : A) -> map x x (catId A homA cA x) === catId B homB cB (obj x),
+  compLaw : (x : A) -> (y : A) -> (z : A)
+         -> (f : homA y z) -> (g : homA x y)
+         -> map x z (catComp A homA cA x y z f g)
+            === catComp B homB cB (obj x) (obj y) (obj z)
+                 (map y z f) (map x y g)
+}
+
+identityFunctorLaws : (A : Type) -> (homA : A -> A -> Type) -> (c : Category A homA)
+                   -> FunctorLaws A A homA homA c c (x => x) (x => y => f => f)
+identityFunctorLaws = A => homA => c => {
+  idLaw = x => Refl,
+  compLaw = x => y => z => f => g => Refl
+}
+
+composeFunctorLaws : (A : Type) -> (B : Type) -> (C : Type)
+                   -> (homA : A -> A -> Type) -> (homB : B -> B -> Type)
+                   -> (homC : C -> C -> Type)
+                   -> (cA : Category A homA) -> (cB : Category B homB) -> (cC : Category C homC)
+                   -> (fObj : A -> B)
+                   -> (fMap : (x : A) -> (y : A) -> homA x y -> homB (fObj x) (fObj y))
+                   -> (gObj : B -> C)
+                   -> (gMap : (x : B) -> (y : B) -> homB x y -> homC (gObj x) (gObj y))
+                   -> FunctorLaws A B homA homB cA cB fObj fMap
+                   -> FunctorLaws B C homB homC cB cC gObj gMap
+                   -> FunctorLaws A C homA homC cA cC (x => gObj (fObj x))
+                      (x => y => h => gMap (fObj x) (fObj y) (fMap x y h))
+composeFunctorLaws = A => B => C => homA => homB => homC => cA => cB => cC
+  => fObj => fMap => gObj => gMap => ff => gg => {
+  idLaw = x => trans (cong (gMap (fObj x) (fObj x)) (ff.idLaw x)) (gg.idLaw (fObj x)),
+  compLaw = x => y => z => f => g =>
+    trans (cong (gMap (fObj x) (fObj z)) (ff.compLaw x y z f g))
+      (gg.compLaw (fObj x) (fObj y) (fObj z) (fMap y z f) (fMap x y g))
+}
+
+{ CatOps, CatLaws, Category, make, catId, catComp, idLeft, idRight, assoc,
+  FunctorLaws, identityFunctorLaws, composeFunctorLaws }

@@ -1,0 +1,33 @@
+!{ { Ops, Laws } = "Group.nk", { cancel, unique } = "Scoped.nk" }
+
+-- Preserving multiplication says nothing about the rest of the group laws.
+Preserves : @{a : Type} -> @{b : Type} -> Ops a -> Ops b -> (a -> b) -> Prop
+Preserves = @{a} => @{b} => g => h => f =>
+  (x : a) -> (y : a) -> f (g.mul x y) === h.mul (f x) (f y)
+
+identity : @{a : Type} -> (g : Ops a) -> Preserves g g (x => x)
+identity = g => x => y => Refl
+
+compose : @{a : Type} -> @{b : Type} -> @{c : Type}
+        -> (g : Ops a) -> (h : Ops b) -> (k : Ops c) -> (f : a -> b) -> (j : b -> c)
+        -> Preserves g h f -> Preserves h k j -> Preserves g k (x => j (f x))
+compose = g => h => k => f => j => hf => hj => x => y =>
+  trans (cong j (hf x y)) (hj (f x) (f y))
+
+mapUnit : @{a : Type} -> @{b : Type} -> (g : Ops a) -> (h : Ops b)
+        -> ?{source : Laws g} -> ?{target : Laws h}
+        -> (f : a -> b) -> Preserves g h f -> f g.one === h.one
+mapUnit = g => h => f => hf =>
+  cancel h (f g.one) (f g.one) h.one
+    (trans (sym (hf g.one g.one))
+      (trans (cong f (source.leftId g.one)) (sym (target.rightId (f g.one)))))
+
+mapInv : @{a : Type} -> @{b : Type} -> (g : Ops a) -> (h : Ops b)
+       -> ?{source : Laws g} -> ?{target : Laws h}
+       -> (f : a -> b) -> Preserves g h f -> (x : a) -> f (g.inv x) === h.inv (f x)
+mapInv = g => h => f => hf => x =>
+  unique h (f x) (f (g.inv x))
+    (trans (sym (hf x (g.inv x)))
+      (trans (cong f (source.rightInv x)) (mapUnit g h f hf)))
+
+{ Preserves, identity, compose, mapUnit, mapInv }

@@ -1,0 +1,34 @@
+!{ S = "Setoid.nk", Q = "Respectful.nk", M = "Map.nk", C = "Concrete.nk",
+   N = "Std/Nat.nk", B = "Std/Bool.nk" }
+
+parityMap : M.Map C.ParitySetoid C.BoolSetoid
+parityMap = M.make C.ParitySetoid C.BoolSetoid N.even C.parityObservation
+
+notMap : M.Map C.BoolSetoid C.BoolSetoid
+notMap = M.make C.BoolSetoid C.BoolSetoid B.not C.notRespectful
+
+composed : M.Map C.ParitySetoid C.BoolSetoid
+composed = M.compose C.ParitySetoid C.BoolSetoid C.BoolSetoid parityMap notMap
+
+composedPointwise : Q.Pointwise (S.relation C.BoolSetoid)
+  (M.to @{Nat} @{Bool} @{C.ParitySetoid} @{C.BoolSetoid} composed) (x => B.not (N.even x))
+composedPointwise = x => Refl
+
+identityMap : M.Map C.ParitySetoid C.ParitySetoid
+identityMap = M.identity C.ParitySetoid
+
+
+parityReflexive : (x : Nat) -> S.relation C.ParitySetoid x x
+parityReflexive = S.reflexive C.ParitySetoid
+
+paritySymmetric : (x : Nat) -> (y : Nat) -> S.relation C.ParitySetoid x y
+                -> S.relation C.ParitySetoid y x
+paritySymmetric = S.symmetric C.ParitySetoid
+
+parityTransitive : (x : Nat) -> (y : Nat) -> (z : Nat)
+                 -> S.relation C.ParitySetoid x y -> S.relation C.ParitySetoid y z
+                 -> S.relation C.ParitySetoid x z
+parityTransitive = S.transitive C.ParitySetoid
+
+{ parityMap, notMap, composed, composedPointwise, identityMap,
+  parityReflexive, paritySymmetric, parityTransitive }

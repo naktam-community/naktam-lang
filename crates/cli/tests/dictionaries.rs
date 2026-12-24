@@ -950,3 +950,43 @@ main = P.persist (B.pure (x => x))"#,
         "cannot determine the computation type or dictionary",
     );
 }
+
+#[test]
+fn nested_dictionary_visibility_uses_the_declaring_directory() {
+    let mut db = Database::default();
+    let ws = Workspace::new(&db, Default::default());
+    ws.put(
+        &mut db,
+        "Math/Eq.nk".into(),
+        format!("{INTERFACE}{{ Equal, same }}"),
+        vec![],
+    );
+    ws.put(
+        &mut db,
+        "Math/Impl.nk".into(),
+        format!("!{{ {{ Equal }} = \"Eq.nk\" }}\n{DEFAULT}{{ nat }}"),
+        vec![],
+    );
+    ws.put(
+        &mut db,
+        "Math/Use.nk".into(),
+        "!{ E = \"Eq.nk\", _ = \"Impl.nk\" }\nok = E.same 2 2\n{ ok }".into(),
+        vec![],
+    );
+    let root = ws.put(
+        &mut db,
+        "main.nk".into(),
+        "!{ U = \"Math/Use.nk\" }\nmain = U.ok".into(),
+        vec![],
+    );
+    assert_eq!(
+        naktam_eval::evaluate(&link(&db, ws, root).verify_reduced().unwrap()).unwrap(),
+        "True"
+    );
+    root.edit(
+        &mut db,
+        "!{ U = \"Math/Use.nk\", E = \"Math/Eq.nk\" }\nmain = E.same 2 2".into(),
+    );
+    let err = link(&db, ws, root).verify().unwrap_err();
+    assert!(err.to_string().contains("no implementation"), "{err}");
+}

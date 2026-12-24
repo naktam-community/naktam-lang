@@ -119,5 +119,13 @@ The [soundness regression suite](../crates/cli/tests/soundness.rs) pairs invalid
 
 - There is no general tactic engine, unbounded conversion or complete inference. Explicit signatures or motive annotations may be needed. Equality and evidence are deliberately distinct from runtime comparison.
 - Inductives support direct, strictly positive recursive fields with uniform parameters. Mutual recursion, higher-order recursive fields, and general well-founded recursion are not supported. Index refinement is conservative. A match that binds a large field (such as an existential `Type`) must have a small result; a type index already determined by the scrutinee introduces no such binding. Naturals and lists retain `foldNat`, `foldList`, `inductNat` and `inductList`.
-- Outside the bundled `Std.*` namespace, modules are sibling files, not a package registry. Incremental checks are cached per importing root, not per expression. References cover open projects and their imported files. Incomplete documents use best-effort completion.
+- Outside bundled `Std.*`, the [source resolver](../crates/db/src/libraries.rs)
+  uses importer-relative module paths and explicit local library roots, not
+  a package registry. The library map is a workspace input. Discovery reads
+  files or uses open buffers; linking resolves the same paths without I/O.
+  A module's qualified names come from its path relative to the configured
+  library root or entry directory, not the first importer's spelling.
+  Incremental checks are cached per importing root, not per expression.
+  References cover open projects and their imported files. Incomplete
+  documents use best-effort completion.
 - Interpolation does not support nested braces. The Nix backend targets `/nix/store`. Static builds support input-addressed and single flat SHA-256 fixed outputs. Generated graphs use content-addressed derivations and require [additional Nix features](../BUILD.md#dynamic-exports-and-selectors). Treat fixed-output builders as trusted code: they can have network access.

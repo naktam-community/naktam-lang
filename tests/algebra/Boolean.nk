@@ -1,0 +1,40 @@
+!{ { Ops, Laws } = "Group.nk", B = "Std/Bool.nk" }
+
+-- Two groups on the same carrier, with different operations and units.
+xor : Ops Bool
+xor = { mul = B.xor, one = False, inv = x => x }
+
+xorLaws : Laws xor
+xorLaws = {
+  assoc = \{
+    True => \{
+      True => \{ True => Refl; False => Refl; };
+      False => \{ True => Refl; False => Refl; };
+    };
+    False => y => z => Refl;
+  },
+  leftId = x => Refl,
+  rightId = \{ True => Refl; False => Refl; },
+  leftInv = \{ True => Refl; False => Refl; },
+  rightInv = \{ True => Refl; False => Refl; }
+}
+
+xnor : Ops Bool
+xnor = { mul = x => y => B.xor (B.not x) y, one = True, inv = x => x }
+
+xnorLaws : Laws xnor
+xnorLaws = {
+  assoc = \{
+    True => y => z => Refl;
+    False => \{
+      True => \{ True => Refl; False => Refl; };
+      False => \{ True => Refl; False => Refl; };
+    };
+  },
+  leftId = x => Refl,
+  rightId = \{ True => Refl; False => Refl; },
+  leftInv = \{ True => Refl; False => Refl; },
+  rightInv = \{ True => Refl; False => Refl; }
+}
+
+{ xor, xorLaws, xnor, xnorLaws }

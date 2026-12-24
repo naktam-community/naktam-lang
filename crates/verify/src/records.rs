@@ -112,6 +112,53 @@ impl Checker {
         Ok((v, self.nf(&t)))
     }
 
+    // Record constructors and projections embed the layout as ordinary
+    // arguments. Reduction can nest two copies of one definition's binder
+    // (e.g. wrap (wrap f)). Give just the shadowing copy a fresh identity
+    // before emitting it. A product scopes its range, never its domain.
+    fn freshen_layout(&self, mut ty: Term) -> Term {
+        fn visit(env: &Checker, t: &mut Term, bound: &mut Vec<Id>) {
+            if let Pi(_, _, _, domain, _) = t {
+                visit(env, domain, bound);
+            }
+            match t {
+                Lam(id, name, body) | Pi(_, id, name, _, body) => {
+                    if *id != 0 && bound.contains(id) {
+                        let fresh = env.id();
+                        **body = env.subst(body, *id, &Local(fresh, name.clone()));
+                        *id = fresh;
+                    }
+                    bound.push(*id);
+                    visit(env, body, bound);
+                    bound.pop();
+                }
+                App(f, xs) => {
+                    visit(env, f, bound);
+                    for x in xs {
+                        visit(env, x, bound);
+                    }
+                }
+                Ann(x, a) => {
+                    visit(env, x, bound);
+                    visit(env, a, bound);
+                }
+                List(xs) => {
+                    for x in xs {
+                        visit(env, x, bound);
+                    }
+                }
+                Case(_, arms) => {
+                    for (_, x) in arms {
+                        visit(env, x, bound);
+                    }
+                }
+                Local(..) | Const(_) | Meta(_) | Certificate(_) | Nat(_) | Text(_) => (),
+            }
+        }
+        visit(self, &mut ty, &mut Vec::new());
+        ty
+    }
+
     pub(super) fn record_expr(
         &mut self,
         is_type: bool,
@@ -127,6 +174,7 @@ impl Checker {
             } else {
                 let want = expected.and_then(|row| Self::gadt_field_type(row, k));
                 let (v, ty) = self.judge(x, want)?;
+                let ty = self.freshen_layout(ty);
                 values.insert(k.clone(), Self::callback(v, &ty));
                 ty
             };
@@ -144,28 +192,29 @@ impl Checker {
 
     // A proposition is not a Type. Select a proof cell without resizing it.
     // Replay checks the proposed constructor at the original field type.
-    fn proof_field(&self, mut ty: &Term) -> bool {
+    fn proof_field(&self, field: &Term) -> bool {
+        let mut ty = field;
         while let Pi(_, _, _, _, body) = ty {
             ty = body;
         }
         let (Local(i, _), args) = ty.split() else {
             return self.predicate(ty);
         };
-        let Some(binding) = self
-            .locals
+        // A predicate can be bound by this field's own telescope, as in
+        // (p : Prop) -> p or (p : Nat -> Prop) -> p 0 -> p 0. Those binders
+        // are no longer in locals by the time the row is assembled.
+        let mut scope = field;
+        while let Pi(_, j, _, domain, body) = scope {
+            if i == j {
+                return lower::predicate_arity(domain) == Some(args.len());
+            }
+            scope = body;
+        }
+        self.locals
             .iter()
             .find(|b| matches!(&b.value,Local(j,_) if j==i))
-        else {
-            return false;
-        };
-        let mut result = &binding.ty;
-        for _ in args {
-            let Pi(_, _, _, _, body) = result else {
-                return false;
-            };
-            result = body;
-        }
-        result == &c("Prop")
+            .and_then(|b| lower::predicate_arity(&b.ty))
+            == Some(args.len())
     }
 
     // Both indices come from the same ordered map. Splitting wide rows
@@ -194,7 +243,7 @@ impl Checker {
     // A builder may construct the outer specification in a different
     // order. Repack only that product, never the environment inside it.
     pub(super) fn adapter_product(&self, value: Term, ty: Term) -> Option<Judgment> {
-        let (id, fields) = self.product_fields(&ty)?;
+        let (id, fields) = self.product_fields(&self.freshen_layout(ty))?;
         let (values, types): (Fields, Fields) = fields
             .into_iter()
             .map(|(k, (v, t))| ((k.clone(), v), (k, t)))
@@ -211,6 +260,7 @@ impl Checker {
         patch: &Expr,
         key: Option<String>,
     ) -> Result<Judgment> {
+        let left = (left.0, self.freshen_layout(left.1));
         let Some((id, mut entries)) = self.product_fields(&left.1) else {
             return Err(self.error(site, "expected a concrete record"));
         };
@@ -228,7 +278,7 @@ impl Checker {
             out
         } else {
             let (v, t) = self.judge(patch, None)?;
-            let Some((id, fields)) = self.product_fields(&self.nf(&t)) else {
+            let Some((id, fields)) = self.product_fields(&self.freshen_layout(self.nf(&t))) else {
                 return Err(self.error(patch, "expected a concrete override record"));
             };
             right = Some((id, v));
@@ -248,6 +298,7 @@ impl Checker {
                     format!("override must preserve field `{k}` and its type"),
                 ));
             }
+            let t = self.freshen_layout(t);
             entries.insert(k, (Self::callback(v, &t), t));
         }
         let (values, types): (Fields, Fields) = entries
@@ -336,7 +387,7 @@ impl Checker {
             return None;
         }
         let (params, result) = inductive::peel(t.clone());
-        let shape = self.nf(&result);
+        let shape = self.freshen_layout(self.nf(&result));
         let method = Self::gadt_field_type(&shape, k)?;
         let first = params
             .iter()
@@ -554,6 +605,7 @@ impl Checker {
         let ty = self.nf(&t);
         match ty.named() {
             (GADT_ROW, _) if Self::gadt_field_type(&ty, k).is_some() => {
+                let ty = self.freshen_layout(ty);
                 Self::product_read(v, &ty, k)
                     .ok_or_else(|| self.error(e, format!("missing field `{k}` in {ty}")))
             }

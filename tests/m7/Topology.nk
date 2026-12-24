@@ -1,0 +1,90 @@
+!{ L = "Std/Logic.nk" }
+
+BigUnion : (X : Type) -> ((X -> Prop) -> Prop) -> X -> Prop
+BigUnion = X => U => x =>
+  (r : Prop) -> ((v : X -> Prop) -> L.And (U v) (v x) -> r) -> r
+
+-- Topology closure laws do not force a global function extensionality rule.
+TopologyLaws : (X : Type) -> ((X -> Prop) -> Prop) -> Type
+TopologyLaws = X => isOpen => {
+  univ : isOpen (x => 0 === 0),
+  empty : isOpen (x => L.Void),
+  inter : (u : X -> Prop) -> (v : X -> Prop)
+       -> isOpen u -> isOpen v
+       -> isOpen (x => L.And (u x) (v x)),
+  union : (U : (X -> Prop) -> Prop)
+       -> ((v : X -> Prop) -> U v -> isOpen v)
+       -> isOpen (BigUnion X U)
+}
+
+Topology : (X : Type) -> Type
+Topology = X => Sigma ((X -> Prop) -> Prop) (isOpen => TopologyLaws X isOpen)
+
+make : (X : Type) -> (o : (X -> Prop) -> Prop) -> TopologyLaws X o -> Topology X
+make = X => o => laws => Pair o laws
+
+isOpen : (X : Type) -> (t : Topology X) -> (X -> Prop) -> Prop
+isOpen = X => t => u => (fst t) u
+
+topLaws : (X : Type) -> (t : Topology X) -> TopologyLaws X (fst t)
+topLaws = X => t => snd t
+
+OpenExt : (X : Type) -> (t : Topology X) -> Prop
+OpenExt = X => t =>
+  (u : X -> Prop) -> (v : X -> Prop)
+  -> ((x : X) -> L.Iff (u x) (v x))
+  -> isOpen X t u -> isOpen X t v
+
+Continuous : (X : Type) -> (Y : Type)
+          -> Topology X -> Topology Y -> (X -> Y) -> Prop
+Continuous = X => Y => sx => sy => f =>
+  (u : Y -> Prop) -> isOpen Y sy u -> isOpen X sx (x => u (f x))
+
+-- Identity continuity needs only closure under this particular expansion.
+OpenEta : (X : Type) -> Topology X -> Prop
+OpenEta = X => t => (u : X -> Prop) -> isOpen X t u -> isOpen X t (x => u x)
+
+openEta : (X : Type) -> (t : Topology X) -> OpenExt X t -> OpenEta X t
+openEta = X => t => ext => u => ext u (x => u x) (x => L.iff (h => h) (h => h))
+
+continuousId : (X : Type) -> (t : Topology X) -> OpenEta X t
+            -> Continuous X X t t (x => x)
+continuousId = X => t => eta => eta
+
+idOpenEta : (X : Type) -> (t : Topology X) -> Continuous X X t t (x => x)
+         -> OpenEta X t
+idOpenEta = X => t => cont => cont
+
+-- Transport continuity without equating functions or predicates.
+continuousCong : (X : Type) -> (Y : Type) -> (sx : Topology X) -> (sy : Topology Y)
+              -> (f : X -> Y) -> (g : X -> Y) -> OpenExt X sx
+              -> ((x : X) -> f x === g x) -> Continuous X Y sx sy f -> Continuous X Y sx sy g
+continuousCong = X => Y => sx => sy => f => g => ext => eq => hf => u => hu =>
+  ext (x => u (f x)) (x => u (g x))
+    (x => L.iff (h => rewrite u (eq x) h) (h => rewrite u (sym (eq x)) h)) (hf u hu)
+
+continuousComp : (X : Type) -> (Y : Type) -> (Z : Type)
+              -> (sx : Topology X) -> (sy : Topology Y) -> (sz : Topology Z)
+              -> (f : X -> Y) -> (g : Y -> Z)
+              -> Continuous X Y sx sy f -> Continuous Y Z sy sz g
+              -> Continuous X Z sx sz (x => g (f x))
+continuousComp = X => Y => Z => sx => sy => sz => f => g => hf => hg =>
+  u => hzu => hf (y => u (g y)) (hg u hzu)
+
+discreteTopology : (X : Type) -> Topology X
+discreteTopology = X => make X (u => 0 === 0) {
+  univ = Refl, empty = Refl,
+  inter = u => v => hu => hv => Refl,
+  union = U => hU => Refl
+}
+
+discreteExt : (X : Type) -> OpenExt X (discreteTopology X)
+discreteExt = X => u => v => iff => hu => Refl
+
+discreteContinuous : (X : Type) -> (Y : Type) -> (sy : Topology Y) -> (f : X -> Y)
+                   -> Continuous X Y (discreteTopology X) sy f
+discreteContinuous = X => Y => sy => f => u => hu => Refl
+
+{ BigUnion, TopologyLaws, Topology, make, isOpen, topLaws, OpenExt, OpenEta, openEta,
+  Continuous, continuousId, idOpenEta, continuousCong, continuousComp,
+  discreteTopology, discreteExt, discreteContinuous }

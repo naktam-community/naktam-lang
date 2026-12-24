@@ -1,4 +1,6 @@
+mod libraries;
 pub mod lock;
+pub use libraries::{Libraries, local_path};
 mod project;
 mod stdlib;
 use naktam_core::{Diagnostic, Program};
@@ -51,7 +53,14 @@ pub fn parse(db: &dyn salsa::Database, src: Source) -> Result<naktam_syntax::Fil
 }
 #[salsa::tracked(returns(ref))]
 pub fn analyze(db: &dyn salsa::Database, src: Source) -> Result<Program, Diagnostic> {
-    project::bundle(db, &Default::default(), "<input>", src).program
+    project::bundle(
+        db,
+        &Default::default(),
+        &Libraries::default(),
+        "<input>",
+        src,
+    )
+    .program
 }
 pub fn compile(text: String, keys: Vec<String>) -> anyhow::Result<Program> {
     let db = Database::default();

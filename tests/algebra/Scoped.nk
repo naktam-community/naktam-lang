@@ -1,0 +1,25 @@
+!{ { Ops, Laws } = "Group.nk" }
+
+-- Choose the operation; ask only for laws about that operation.
+simplify : @{a : Type} -> (o : Ops a) -> ?{Laws o} -> (x : a) -> (y : a)
+         -> o.mul (o.inv x) (o.mul x y) === y
+simplify = o => ?{{...}} => x => y =>
+  trans (sym (assoc (o.inv x) x y))
+    (trans (cong (w => o.mul w y) (leftInv x)) (leftId y))
+
+cancel : @{a : Type} -> (o : Ops a) -> ?{Laws o} -> (x : a) -> (y : a) -> (z : a)
+       -> o.mul x y === o.mul x z -> y === z
+cancel = o => x => y => z => h =>
+  trans (sym (simplify o x y))
+    (trans (cong (w => o.mul (o.inv x) w) h) (simplify o x z))
+
+unique : @{a : Type} -> (o : Ops a) -> ?{Laws o} -> (x : a) -> (y : a)
+       -> o.mul x y === o.one -> y === o.inv x
+unique = o => ?{{ rightInv }} => x => y => h =>
+  cancel o x y (o.inv x) (trans h (sym (rightInv x)))
+
+involutive : @{a : Type} -> (o : Ops a) -> ?{Laws o} -> (x : a)
+           -> o.inv (o.inv x) === x
+involutive = o => ?{{ leftInv }} => x => sym (unique o (o.inv x) x (leftInv x))
+
+{ simplify, cancel, unique, involutive }

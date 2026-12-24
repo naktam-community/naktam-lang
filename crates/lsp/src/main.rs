@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use lsp_server::{Connection, Message, Notification, Response};
 use naktam_core::Span;
 use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Mode, Pattern, Program, spine};
@@ -639,7 +639,8 @@ impl Server {
         for (uri, doc) in &mut self.docs {
             let mut lock_error = None;
             if self.keys.is_none()
-                && let Some(path) = uri.strip_prefix("file://")
+                && uri.starts_with("file://")
+                && let Some(path) = naktam_db::local_path(uri)
             {
                 match naktam_db::lock::read(path.as_ref()) {
                     Ok(inputs) => doc.src.update_inputs(&mut self.db, &inputs),
@@ -814,6 +815,16 @@ impl Server {
             "textDocument/completion" => {
                 let prefix =
                     text[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                if let Some(before) = prefix.strip_suffix('"')
+                    && import_path_position(&naktam_syntax::tokens(before))
+                {
+                    return json!(
+                        std::iter::once("Std")
+                            .chain(self.ws.libraries(&self.db).names())
+                            .map(|name| json!({"label":format!("{name}/")}))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 if let Some(before) = prefix.strip_suffix("\"Std/")
                     && let tokens = naktam_syntax::tokens(before)
                     && import_path_position(&tokens)
@@ -867,7 +878,8 @@ impl Server {
                         let mut scratch = text.to_owned();
                         scratch.remove(left.len());
                         let mut db = Database::default();
-                        let ws = Workspace::new(&db, Default::default());
+                        let ws =
+                            Workspace::with_libraries(&mut db, self.ws.libraries(&self.db).clone());
                         for (path, src) in self.ws.sources(&self.db) {
                             if path != uri {
                                 ws.put(&mut db, path.clone(), src.text(&self.db).clone(), vec![]);
@@ -916,6 +928,24 @@ fn labels<'a>(items: impl Iterator<Item = &'a String>) -> Value {
             .collect::<Vec<_>>()
     )
 }
+fn libraries(options: &Value) -> Result<naktam_db::Libraries> {
+    let mut roots = naktam_db::Libraries::default();
+    if let Some(value) = options.get("libraries") {
+        for (name, dir) in value
+            .as_object()
+            .context("libraries must map names to directories")?
+        {
+            let path = std::path::Path::new(dir.as_str().context("expected a library directory")?);
+            ensure!(
+                path.is_absolute(),
+                "library `{name}` needs an absolute path"
+            );
+            roots.add(name, path)?;
+        }
+    }
+    Ok(roots)
+}
+
 fn main() -> Result<()> {
     let (conn, io) = Connection::stdio();
     let init=conn.initialize(json!({"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".","?","/"]},
@@ -923,8 +953,8 @@ fn main() -> Result<()> {
         "semanticTokensProvider":{"legend":{"tokenTypes":TOKEN_TYPES,"tokenModifiers":[]},"full":true}}))?;
     let keys =
         serde_json::from_value(init["initializationOptions"]["inputs"].clone()).unwrap_or_default();
-    let db = Database::default();
-    let ws = Workspace::new(&db, Default::default());
+    let mut db = Database::default();
+    let ws = Workspace::with_libraries(&mut db, libraries(&init["initializationOptions"])?);
     let mut server = Server {
         db,
         ws,
@@ -1027,6 +1057,102 @@ mod tests {
     fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
         checked_scope(text, at, p, &Analysis::default())
     }
+    #[test]
+    fn library_buffers_navigation_diagnostics_and_scratch_completion_agree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("math proofs");
+        std::fs::create_dir_all(dir.join("Group")).unwrap();
+        let file = dir.join("Group/Basic.nk");
+        std::fs::write(&file, "n = 0\n{ n }").unwrap();
+        let uri = format!("file://{}/main.nk", tmp.path().display());
+        let dep = format!(
+            "file://{}/math%20proofs/Group/Basic.nk",
+            tmp.path().display()
+        );
+        let mut db = Database::default();
+        let roots = libraries(&json!({"libraries":{"Math":dir}})).unwrap();
+        let ws = Workspace::with_libraries(&mut db, roots);
+        let text = "!{ B = \"Math/Group/Basic.nk\" }\nmain = B.n + 1";
+        let src = ws.put(&mut db, uri.clone(), text.into(), vec![]);
+        let doc = |src| Document {
+            src,
+            version: json!(1),
+            last: None,
+            published: None,
+        };
+        let mut server = Server {
+            db,
+            ws,
+            docs: BTreeMap::from([(uri.clone(), doc(src))]),
+            keys: None,
+        };
+        let (conn, _client) = Connection::memory();
+        server.refresh(&conn).unwrap();
+        let request =
+            |server: &Server, method: &str, at| {
+                server.request(method,
+            &json!({"textDocument":{"uri":uri},"position":position(src.text(&server.db), at)}))
+            };
+        let def = request(
+            &server,
+            "textDocument/definition",
+            text.find("B.n").unwrap() + 2,
+        );
+        assert_eq!(def["uri"], dep);
+        assert_eq!(def["range"]["start"], json!({"line":0, "character":0}));
+        let open = ws.put(
+            &mut server.db,
+            dep.clone(),
+            "n = True\n{ n }".into(),
+            vec![],
+        );
+        server.docs.insert(dep.clone(), doc(open));
+        server.refresh(&conn).unwrap();
+        assert!(!check_project(&server.db, ws, src).errors.is_empty());
+        open.edit(&mut server.db, "n = 3\nunsaved = 4\n{ n, unsaved }".into());
+        server.refresh(&conn).unwrap();
+        link(&server.db, ws, src).verify_reduced().unwrap();
+        let unfinished = text.split_once("B.n").unwrap().0.to_owned() + "B.";
+        src.edit(&mut server.db, unfinished.clone());
+        let items = request(&server, "textDocument/completion", unfinished.len());
+        assert!(
+            items
+                .as_array()
+                .unwrap()
+                .contains(&json!({"label":"unsaved"})),
+            "{items}"
+        );
+        let items = request(
+            &server,
+            "textDocument/completion",
+            text.find("Math").unwrap(),
+        );
+        assert!(
+            items
+                .as_array()
+                .unwrap()
+                .contains(&json!({"label":"Math/"}))
+        );
+        src.edit(&mut server.db, text.into());
+        server.docs.remove(&dep);
+        ws.remove(&mut server.db, &dep);
+        std::fs::write(&file, "n : Nat\nn = False\n{ n }").unwrap();
+        server.refresh(&conn).unwrap();
+        let error = &server.docs[&uri].published.as_ref().unwrap()["diagnostics"][0];
+        assert!(
+            error["message"].as_str().unwrap().contains("Basic.nk:2:5"),
+            "{error}"
+        );
+        assert_eq!(error["range"]["start"], json!({"line":0, "character":7}));
+        std::fs::remove_file(&file).unwrap();
+        server.refresh(&conn).unwrap();
+        assert!(
+            check_project(&server.db, ws, src).errors[0]
+                .message
+                .contains("missing module")
+        );
+    }
+
     #[test]
     fn qualified_operators_share_editor_references() {
         let mut db = Database::default();

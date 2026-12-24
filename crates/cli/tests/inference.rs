@@ -311,3 +311,90 @@ bad = f => g => use f g",
         "Type mismatch",
     );
 }
+
+#[test]
+fn pair_construction_exposes_aliases_without_guessing_a_family() {
+    let src = r#"Both : Type -> Type
+Both = a => Sigma a (x => a)
+Alias : Type -> Type
+Alias = a => Both a
+Same : Type -> Type
+Same = a => Sigma a (x => x === x)
+make : (a : Type) -> a -> a -> Alias a
+make = a => x => y => Pair x y
+main = {
+  p : Both Bool = Pair True False;
+  q : Same Nat = certify 3;
+  { flag = snd p, value = snd (make Nat 0 (fst q)) }
+}"#;
+    assert_eq!(eval(src), "{ flag = False, value = 3 }");
+    reject(
+        &src.replace("Pair True False", "Pair True 0"),
+        "expected Bool",
+    );
+    reject(&src.replace("certify 3", "Pair 3 False"), "Type mismatch");
+    reject(
+        &src.replace("Pair True False", "certify True"),
+        "proposition-valued family",
+    );
+    reject("main = Pair 1 2", "pair needs an expected Sigma type");
+    reject(
+        "F : Type -> Type\nF = a => List a\nx : F Nat\nx = Pair 1 2",
+        "expected a dependent pair",
+    );
+    reject(
+        "F : Type -> Type\nF = a => Sigma Nat (n => n === 0)\nx : F Bool\nx = Pair 1 Refl",
+        "cannot establish evidence",
+    );
+}
+
+#[test]
+fn record_proof_fields_recognize_predicates_bound_by_the_field_itself() {
+    let src = r#"Void : Prop
+Void = (p : Prop) -> p
+R : Type
+R = { empty : Void -> Void, at : (p : Nat -> Prop) -> p 0 -> p 0, data : Nat -> Nat }
+r : R
+r = { empty = h => h, at = p => h => h, data = n => n }
+main = r.data 4"#;
+    assert_eq!(eval(src), "4");
+    reject(&src.replace("p => h => h", "p => h => 0"), "Type mismatch");
+    reject(
+        &src.replace("empty = h => h", "empty = h => True"),
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn nested_function_applications_in_record_laws_keep_distinct_binders() {
+    let src = r#"wrap : (Bool -> Bool) -> Bool -> Bool
+wrap = f => x => f x
+R : (Bool -> Bool) -> Type
+R = f => { law : wrap (wrap (wrap f)) === wrap f, other : Bool }
+make : (f : Bool -> Bool) -> R f
+make = f => { law = Refl, other = False }
+get : (f : Bool -> Bool) -> R f -> Bool
+get = f => r => r.other
+main = get (x => x) (make (x => x))"#;
+    assert_eq!(eval(src), "False");
+    reject(
+        &src.replace("=== wrap f", "=== f"),
+        "cannot establish evidence",
+    );
+    reject(&src.replace("r.other", "r.law"), "Type mismatch");
+}
+
+#[test]
+fn nested_product_binders_survive_projection_and_override() {
+    let src = r#"Delay : Type -> Type
+Delay = a => Nat -> a
+R : Type
+R = { callback : Delay (Delay Bool), other : Bool }
+get : R -> Bool
+get = r => r.other
+change : R -> R
+change = r => override r { other = False }
+main = get (change { callback = x => y => True, other = True })"#;
+    assert_eq!(eval(src), "False");
+    reject(&src.replace("other = False", "other = 0"), "Type mismatch");
+}

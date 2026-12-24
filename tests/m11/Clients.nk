@@ -1,0 +1,35 @@
+!{ S = "Setoids/Setoid.nk", Z = "Numbers/Integer.nk", Q = "Numbers/Rational.nk",
+   C = "Numbers/Congruence.nk", B = "Addition.nk", I = "IntegerRing.nk", A = "RationalSum.nk",
+   P = "RationalMul.nk", R = "RationalRing.nk", G = "Consequences.nk" }
+
+integerCancel : (x : Z.Int) -> (y : Z.Int) -> (z : Z.Int)
+             -> Z.Same (Z.add y x) (Z.add z x) -> Z.Same y z
+integerCancel = G.cancel Z.Same (S.laws Z.integers) Z.add B.zero Z.negate I.ring.group
+
+integerInvolutive : (x : Z.Int) -> Z.Same (Z.negate (Z.negate x)) x
+integerInvolutive = G.involutive Z.Same (S.laws Z.integers) Z.add B.zero Z.negate B.group
+
+integerZero : (x : Z.Int) -> Z.Same (Z.mul x B.zero) B.zero
+integerZero = G.mulZero (S.relation Z.integers) (S.laws Z.integers) Z.add B.zero Z.negate Z.mul I.one I.ring
+
+integerRight : (x : Z.Int) -> (y : Z.Int) -> (z : Z.Int)
+            -> Z.Same (Z.mul (Z.add x y) z) (Z.add (Z.mul x z) (Z.mul y z))
+integerRight = G.rightDistribute Z.Same (S.laws Z.integers) Z.add Z.mul
+  (x => y => B.related (Z.mulComm x y)) (x => y => z => B.related (I.distribute x y z)) Z.addRespect
+
+rationalCancel : (x : Q.Rat) -> (y : Q.Rat) -> (z : Q.Rat)
+              -> Q.Same (Q.add y x) (Q.add z x) -> Q.Same y z
+rationalCancel = G.cancel (S.relation Q.rationals) (S.laws Q.rationals) Q.add A.zero Q.negate A.group
+
+rationalInvolutive : (x : Q.Rat) -> Q.Same (Q.negate (Q.negate x)) x
+rationalInvolutive = G.involutive Q.Same (S.laws Q.rationals) Q.add A.zero Q.negate A.group
+
+rationalZero : (x : Q.Rat) -> Q.Same (Q.mul x A.zero) A.zero
+rationalZero = G.mulZero Q.Same (S.laws Q.rationals) Q.add A.zero Q.negate Q.mul P.one R.ring
+
+rationalRight : (x : Q.Rat) -> (y : Q.Rat) -> (z : Q.Rat)
+             -> Q.Same (Q.mul (Q.add x y) z) (Q.add (Q.mul x z) (Q.mul y z))
+rationalRight = G.rightDistribute Q.Same (S.laws Q.rationals) Q.add Q.mul P.comm R.distribute C.addRespect
+
+{ integerCancel, integerInvolutive, integerZero, integerRight,
+  rationalCancel, rationalInvolutive, rationalZero, rationalRight }

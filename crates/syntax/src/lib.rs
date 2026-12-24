@@ -194,6 +194,10 @@ pub fn binding_name(s: &str) -> bool {
 fn ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
+/// One literal directory or filename stem, never an operator or a path.
+pub fn module_component(s: &str) -> bool {
+    ident(s) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
 fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
     let mut ts = vec![];
     let mut i = 0;
@@ -378,8 +382,8 @@ impl<'a> Parser<'a> {
                     self.pattern_name()?
                 };
                 self.need("=")?;
-                // File discovery is static: only a sibling or a bundled Std
-                // source, never an expression, interpolation or arbitrary path.
+                // Static components give each path one dotted spelling. Never
+                // accept absolute paths, traversal, escapes or interpolation.
                 let path = self
                     .peek()
                     .strip_prefix('"')
@@ -387,10 +391,10 @@ impl<'a> Parser<'a> {
                 let Some(path) = path else {
                     bail!("expected a quoted .nk module path")
                 };
-                let stem = path.strip_prefix("Std/").unwrap_or(path);
                 ensure!(
-                    ident(stem) && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                    "expected a sibling or Std/ module path"
+                    path.split('/').all(module_component)
+                        && !path.strip_prefix("Std/").is_some_and(|s| s.contains('/')),
+                    "expected a relative module path with identifier components or Std/NAME.nk"
                 );
                 let name = path.replace('/', ".");
                 let span = self.token_span();
@@ -1065,6 +1069,22 @@ mod tests {
         assert_eq!(ctors.len(), 2);
         for (name, ty) in ctors {
             assert_eq!(&src[ty.binding.clone().unwrap()], name);
+        }
+    }
+    #[test]
+    fn module_paths_have_one_static_spelling() {
+        let src = r#"!{ B = "Algebra/Group/Basic_2.nk" }"#;
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        assert_eq!(file.imports[0].name, "Algebra.Group.Basic_2");
+        for path in [
+            "/A", "A/", "A//B", "A/./B", "A/../B", "A.B", "A/1B", "A/B-C", "A\\B", "A/${x}",
+            "Std/A/B", "A/%2F/B",
+        ] {
+            assert!(
+                parse(&format!(r#"!{{ B = "{path}.nk" }}"#)).is_err(),
+                "{path}"
+            );
         }
     }
     #[test]

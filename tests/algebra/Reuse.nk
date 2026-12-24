@@ -1,0 +1,19 @@
+!{ A = "Std/Algebra.nk", N = "Std/NatLaws.nk", L = "Std/ListLaws.nk", X = "Std/List.nk" }
+
+-- One theorem is enough to derive right identity for all commutative operations.
+right : @{a : Type} -> (m : A.Monoid a) -> A.Commutative m.combine
+      -> A.LeftIdentity m.combine m.empty -> A.RightIdentity m.combine m.empty
+right = m => comm => left => A.rightFromLeft m.combine m.empty comm left
+
+sumRight : A.RightIdentity A.sum.combine A.sum.empty
+sumRight = right A.sum N.sumCommutative N.sumLeft
+
+productRight : A.RightIdentity A.product.combine A.product.empty
+productRight = right A.product N.productCommutative N.productLeft
+
+
+-- List append is not commutative, so it keeps its independently proved law.
+appendRight : @{a : Type} -> (xs : List a) -> X.append xs [] === xs
+appendRight = L.appendRight
+
+{ right, sumRight, productRight, appendRight }

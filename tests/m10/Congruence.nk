@@ -1,0 +1,47 @@
+!{ Q = "Rational.nk", Z = "Integer.nk", K = "Scale.nk", E = "Std/Equality.nk",
+   M = "Setoids/Respectful.nk" }
+
+-- Distribute the opposite denominator b*d over the two factors.
+product : (b : Nat) -> (d : Nat) -> (x : Z.Int) -> (y : Z.Int)
+       -> Z.scale (b * d) (Z.mul x y) === Z.mul (Z.scale b x) (Z.scale d y)
+product = b => d => x => y => trans (sym (K.compose b d (Z.mul x y)))
+  (trans (cong (Z.scale b) (K.mulRight d x y)) (K.mul b x (Z.scale d y)))
+
+mulRespect : M.Respectful2 Q.Same Q.Same Q.Same Q.mul
+mulRespect = x => u => y => v => hx => hy =>
+  Z.move (sym (product (Q.den u) (Q.den v) (Q.num x) (Q.num y)))
+    (sym (product (Q.den x) (Q.den y) (Q.num u) (Q.num v)))
+    (Z.mulRespect (Z.scale (Q.den u) (Q.num x)) (Z.scale (Q.den x) (Q.num u))
+      (Z.scale (Q.den v) (Q.num y)) (Z.scale (Q.den y) (Q.num v)) hx hy)
+
+-- For x/a + y/c, expose b*x and d*y so we can use the input proofs.
+sum : (a : Nat) -> (b : Nat) -> (c : Nat) -> (d : Nat) -> (x : Z.Int) -> (y : Z.Int)
+   -> Z.scale (b * d) (Z.add (Z.scale c x) (Z.scale a y))
+      === Z.add (Z.scale d (Z.scale c (Z.scale b x))) (Z.scale b (Z.scale a (Z.scale d y)))
+sum = a => b => c => d => x => y => trans (K.add (b * d) (Z.scale c x) (Z.scale a y))
+  (E.cong2 Z.add
+    (trans (sym (K.compose b d (Z.scale c x)))
+      (trans (K.swap b d (Z.scale c x)) (cong (Z.scale d) (K.swap b c x))))
+    (trans (sym (K.compose b d (Z.scale a y))) (cong (Z.scale b) (K.swap d a y))))
+
+both : (k : Nat) -> (l : Nat) -> (x : Z.Int) -> (y : Z.Int) -> Z.Same x y
+    -> Z.Same (Z.scale k (Z.scale l x)) (Z.scale l (Z.scale k y))
+both = k => l => x => y => h => Z.move (E.refl (Z.scale k (Z.scale l x))) (K.swap k l y)
+  (Z.scaleRespect k (Z.scale l x) (Z.scale l y) (Z.scaleRespect l x y h))
+
+plus : (a : Nat) -> (b : Nat) -> (c : Nat) -> (d : Nat)
+    -> (x : Z.Int) -> (u : Z.Int) -> (y : Z.Int) -> (v : Z.Int)
+    -> Z.Same (Z.scale b x) (Z.scale a u) -> Z.Same (Z.scale d y) (Z.scale c v)
+    -> Z.Same (Z.scale (b * d) (Z.add (Z.scale c x) (Z.scale a y)))
+              (Z.scale (a * c) (Z.add (Z.scale d u) (Z.scale b v)))
+plus = a => b => c => d => x => u => y => v => hx => hy =>
+  Z.move (sym (sum a b c d x y)) (sym (sum b a d c u v))
+    (Z.addRespect (Z.scale d (Z.scale c (Z.scale b x))) (Z.scale c (Z.scale d (Z.scale a u)))
+      (Z.scale b (Z.scale a (Z.scale d y))) (Z.scale a (Z.scale b (Z.scale c v)))
+      (both d c (Z.scale b x) (Z.scale a u) hx) (both b a (Z.scale d y) (Z.scale c v) hy))
+
+addRespect : M.Respectful2 Q.Same Q.Same Q.Same Q.add
+addRespect = x => u => y => v => plus (Q.den x) (Q.den u) (Q.den y) (Q.den v)
+  (Q.num x) (Q.num u) (Q.num y) (Q.num v)
+
+{ mulRespect, addRespect }

@@ -4,14 +4,24 @@ use super::*;
 use naktam_core::{ExprKind::Var, ItemKind, Span};
 use naktam_elab::resolve::{Exports, Resolver, declarations, shift};
 use naktam_verify::{Analysis, Verified};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+const MAX_IMPORT_DEPTH: usize = 128;
 
 #[salsa::input]
 pub struct Workspace {
     #[returns(ref)]
     pub sources: BTreeMap<String, Source>,
+    #[default]
+    #[returns(ref)]
+    pub libraries: Libraries,
 }
 impl Workspace {
+    pub fn with_libraries(db: &mut Database, libraries: Libraries) -> Self {
+        let ws = Self::new(db, BTreeMap::new());
+        ws.set_libraries(db).to(libraries);
+        ws
+    }
     pub fn put(self, db: &mut Database, path: String, text: String, keys: Vec<String>) -> Source {
         if let Some(&src) = self.sources(db).get(&path) {
             if src.text(db) != &text {
@@ -33,10 +43,12 @@ impl Workspace {
     }
     /// Refresh transitive dependencies, respecting unsaved editor buffers.
     pub fn load(self, db: &mut Database, root: &str, open: &BTreeSet<String>) {
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![root.to_string()];
-        while let Some(path) = stack.pop() {
-            if !seen.insert(path.clone()) {
+        // Visit the shortest route first and bound discovery as well as
+        // linking: directory aliases can otherwise generate unbounded paths.
+        let mut seen = BTreeSet::from([root.to_string()]);
+        let mut queue = VecDeque::from([(root.to_string(), 1)]);
+        while let Some((path, depth)) = queue.pop_front() {
+            if depth >= MAX_IMPORT_DEPTH {
                 continue;
             }
             let Some(&src) = self.sources(db).get(&path) else {
@@ -47,12 +59,14 @@ impl Workspace {
                 if import.name.starts_with("Std.") {
                     continue;
                 }
-                let dep = sibling(&path, &import.name);
-                if !open.contains(&dep) && !seen.contains(&dep) {
-                    let disk = dep.strip_prefix("file://").unwrap_or(&dep);
-                    if disk.contains("://") {
+                let dep = self.libraries(db).resolve(&path, &import.name);
+                if !seen.insert(dep.clone()) {
+                    continue;
+                }
+                if !open.contains(&dep) {
+                    let Some(disk) = local_path(&dep) else {
                         continue;
-                    }
+                    };
                     match std::fs::read_to_string(disk) {
                         Ok(text) => {
                             self.put(db, dep.clone(), text, vec![]);
@@ -63,14 +77,10 @@ impl Workspace {
                         }
                     }
                 }
-                stack.push(dep);
+                queue.push_back((dep, depth + 1));
             }
         }
     }
-}
-fn sibling(path: &str, name: &str) -> String {
-    let base = path.rfind('/').map_or("", |i| &path[..=i]);
-    format!("{base}{name}.nk")
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
@@ -181,18 +191,20 @@ pub fn link(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Bundle {
         .find(|(_, v)| **v == src)
         .expect("root in workspace")
         .0;
-    bundle(db, map, path, src)
+    bundle(db, map, ws.libraries(db), path, src)
 }
 
 pub(super) fn bundle(
     db: &dyn salsa::Database,
     map: &BTreeMap<String, Source>,
+    libraries: &Libraries,
     path: &str,
     src: Source,
 ) -> Bundle {
     let mut linker = Linker {
         db,
         map,
+        libraries,
         files: vec![],
         visiting: BTreeSet::new(),
         exports: BTreeMap::new(),
@@ -232,6 +244,7 @@ enum Input {
 struct Linker<'a> {
     db: &'a dyn salsa::Database,
     map: &'a BTreeMap<String, Source>,
+    libraries: &'a Libraries,
     files: Vec<Unit>,
     visiting: BTreeSet<String>,
     exports: BTreeMap<String, Exports>,
@@ -249,7 +262,7 @@ impl Linker<'_> {
         namespace: Option<&str>,
         at: Option<Span>,
     ) -> Result<(), Diagnostic> {
-        if !self.visiting.insert(path.into()) || self.visiting.len() > 128 {
+        if !self.visiting.insert(path.into()) || self.visiting.len() > MAX_IMPORT_DEPTH {
             return Err(Diagnostic::new(at, "cyclic or excessively deep import"));
         }
         let base = self.files.last().map_or(0, |f| f.base + f.text.len() + 1);
@@ -296,14 +309,18 @@ impl Linker<'_> {
         for imp in &file.imports {
             let mut span = imp.span.clone();
             shift(&mut span, base);
-            let (dep, source) = if imp.name.starts_with("Std.") {
+            let (dep, source, module_name) = if imp.name.starts_with("Std.") {
                 let module = standard_module(&imp.name).ok_or_else(|| {
                     Diagnostic::new(
                         span.clone(),
                         format!("unknown standard module `{}`", imp.name),
                     )
                 })?;
-                (module.uri.into(), Input::Standard(module.source))
+                (
+                    module.uri.into(),
+                    Input::Standard(module.source),
+                    imp.name.clone(),
+                )
             } else {
                 if matches!(src, Input::Standard(_)) {
                     return Err(Diagnostic::new(
@@ -311,20 +328,32 @@ impl Linker<'_> {
                         "standard modules cannot import workspace files",
                     ));
                 }
-                let dep = sibling(path, &imp.name);
+                let dep = self.libraries.resolve(path, &imp.name);
+                let name = self
+                    .libraries
+                    .namespace(&self.files[0].path, &dep)
+                    .ok_or_else(|| {
+                        Diagnostic::new(
+                            span.clone(),
+                            format!("invalid library module path `{dep}`"),
+                        )
+                    })?;
+                if self.visiting.len() >= MAX_IMPORT_DEPTH && !self.exports.contains_key(&dep) {
+                    return Err(Diagnostic::new(span, "cyclic or excessively deep import"));
+                }
                 let source = *self.map.get(&dep).ok_or_else(|| {
                     Diagnostic::new(
                         span.clone(),
                         format!("missing module `{}` ({dep})", imp.name),
                     )
                 })?;
-                (dep, Input::Workspace(source))
+                (dep, Input::Workspace(source), name)
             };
             if !self.exports.contains_key(&dep) {
                 self.visit(
                     &dep,
                     source,
-                    Some(&imp.name),
+                    Some(&module_name),
                     at.clone().or(Some(span.clone())),
                 )?;
             }
@@ -449,6 +478,56 @@ impl Linker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nested_imports_deduplicate_siblings_but_not_unrelated_stems() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        let root = ws.put(
+            &mut db,
+            "client/Main.nk".into(),
+            r#"!{ G = "Math/Group.nk", B = "Math/Basic.nk", O = "Other/Basic.nk" }
+same : B.Token
+same = G.value
+main = B.read same + O.n"#
+                .into(),
+            vec![],
+        );
+        let basic = ws.put(
+            &mut db,
+            "client/Math/Basic.nk".into(),
+            r#"Token ::= { Mark : Token; }
+read : Token -> Nat
+read = \{ Mark => 1; }
+{ Token, Mark, read }"#
+                .into(),
+            vec![],
+        );
+        ws.put(
+            &mut db,
+            "client/Math/Group.nk".into(),
+            "!{ B = \"Basic.nk\" }\n{ value = B.Mark }".into(),
+            vec![],
+        );
+        ws.put(
+            &mut db,
+            "client/Other/Basic.nk".into(),
+            "n = 2\n{ n }".into(),
+            vec![],
+        );
+        let linked = link(&db, ws, root);
+        linked.verify_reduced().unwrap();
+        assert_eq!(linked.files.len(), 4);
+        let direct = &linked.program.as_ref().unwrap().dictionary_imports;
+        assert!(direct["Math.Group"].contains("Math.Basic.Mark"));
+        assert!(direct[""].contains("Other.Basic.n"));
+        basic.edit(&mut db, "!{ G = \"Group.nk\" }\n{ value = G.value }".into());
+        assert!(
+            check_project(&db, ws, root).errors[0]
+                .message
+                .contains("cyclic")
+        );
+    }
+
     #[test]
     fn infix_and_prefix_select_the_same_reexport() {
         let mut db = Database::default();
