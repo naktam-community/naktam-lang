@@ -40,7 +40,28 @@ bitProduct = Refl
 bitNegate : C.negate N.bits [True,False] === [True,False]
 bitNegate = Refl
 
+composeStep : @{a : Type} -> (d : N.Semiring a) -> (c : a) -> (cs : List a) -> (ds : List a)
+    -> C.compose d (listCons c cs) ds === C.add d [c] (C.multiply d (C.compose d cs ds) ds)
+composeStep = d => c => cs => ds => Refl
+
+composeEmpty : @{a : Type} -> (d : N.Semiring a) -> (ds : List a) -> C.compose d [] ds === []
+composeEmpty = d => ds => Refl
+
+composeConstant : @{a : Type} -> (d : N.Semiring a) -> (c : a) -> (ds : List a)
+    -> C.compose d [c] ds === [c]
+composeConstant = d => c => ds => Refl
+
+emptyInner : C.compose N.nat [1,2,3] [] === [1]
+emptyInner = Refl
+
+squareShift : C.compose N.nat [0,0,1] [1,1] === [1,2,1]
+squareShift = Refl
+
+bitSquareShift : C.compose N.bits.semiring [False,False,True] [True,True] === [True,False,True]
+bitSquareShift = Refl
+
 main = { addLeft = C.add N.nat [1] [2,3,4], addRight = C.add N.nat [2,3,4] [1],
+  composed = C.compose N.nat [1,2,3] [2,1], reversed = C.compose N.nat [2,1] [1,2,3],
   product = C.multiply N.nat [1,2,3] [4,5], scaled = C.scale N.nat 2 [1,2,3],
   emptyLeft = C.multiply N.nat [] [1,2], emptyRight = C.multiply N.nat [1,2] [],
   trailingZero = C.multiply N.nat [1,0] [1,0], bits = C.multiply N.bits.semiring [True,True] [True,True],

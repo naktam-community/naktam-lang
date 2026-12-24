@@ -13,7 +13,7 @@ collections, algebraic operations, and verified numeric interfaces remain in
 
 | Module | Purpose |
 |---|---|
-| `Std/Polynomial.nk` | Ascending coefficient-list addition, scaling, negation, and multiplication |
+| `Std/Polynomial.nk` | Ascending coefficient-list addition, scaling, negation, multiplication, and composition |
 | `Std/Setoid.nk` | An explicit equivalence relation and its laws |
 | `Std/Respectful.nk` | Unary and binary congruence and composition |
 | `Std/SetoidMap.nk` | Functions packaged with their respectfulness proofs |
@@ -22,6 +22,11 @@ collections, algebraic operations, and verified numeric interfaces remain in
 | `Std/IntegerScale.nk` | Scaling laws for integer representations |
 | `Std/Rational.nk` | Positive-denominator fractions, arithmetic, and decidable setoid equality |
 | `Std/RationalLaws.nk` | Addition and multiplication respect rational equality |
+
+`Std.Polynomial.compose d outer inner` substitutes `inner` into `outer`.
+The Horner step adds `[c]` to the product of the accumulated list and `inner`.
+The evaluation theorem in Mathlib assumes a commutative ring. For example,
+composing `[1,2,3]` with `[2,1]` over `Std.Numeric.nat` yields `[17,14,3]`.
 
 Integer and rational representations are noncanonical. Use their `Same`
 relations for mathematical equality. Raw equality retains representation

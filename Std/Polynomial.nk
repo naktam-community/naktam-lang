@@ -22,4 +22,10 @@ multiply : @{a : Type} -> N.Semiring a -> List a -> List a -> List a
 multiply = d => cs => ds => foldList
   (c => rest => add d (scale d c ds) (listCons d.additive.empty rest)) [] cs
 
-{ add, scale, negate, multiply }
+-- Substitute inner into outer by Horner steps over coefficient lists.
+-- Put the accumulator first so a constant outer list stays a singleton.
+compose : @{a : Type} -> N.Semiring a -> List a -> List a -> List a
+compose = d => outer => inner => foldList
+  (c => rest => add d [c] (multiply d rest inner)) [] outer
+
+{ add, scale, negate, multiply, compose }

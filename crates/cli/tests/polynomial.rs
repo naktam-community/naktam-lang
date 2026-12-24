@@ -44,7 +44,7 @@ fn embedded_polynomial_computation_checks_outside_the_checkout() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "{ addLeft = [3, 3, 4], addRight = [3, 3, 4], bits = [True, False, True], emptyLeft = [], emptyRight = [0, 0], product = [4, 13, 22, 15], scaled = [2, 4, 6], trailingZero = [1, 0, 0], value = 55 }\n"
+        "{ addLeft = [3, 3, 4], addRight = [3, 3, 4], bits = [True, False, True], composed = [17, 14, 3], emptyLeft = [], emptyRight = [0, 0], product = [4, 13, 22, 15], reversed = [3, 2, 3], scaled = [2, 4, 6], trailingZero = [1, 0, 0], value = 55 }\n"
     );
 }
 
@@ -74,5 +74,15 @@ fn polynomial_operations_reject_mismatched_carriers() {
         r#"!{ C = "Std/Polynomial.nk", N = "Std/Numeric.nk" }
 bad = C.add N.nat [True] [False]"#,
         &["Type mismatch", "expected Nat", "found Bool"],
+    );
+}
+
+#[test]
+fn polynomial_composition_rejects_reversed_arguments() {
+    reject(
+        r#"!{ C = "Std/Polynomial.nk", N = "Std/Numeric.nk" }
+bad : C.compose N.nat [1,2,3] [2,1] === [3,2,3]
+bad = Refl"#,
+        &["cannot establish evidence", "[17, 14, 3] = [3, 2, 3]"],
     );
 }
