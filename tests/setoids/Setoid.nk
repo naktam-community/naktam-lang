@@ -1,0 +1,26 @@
+!{ R = "Std/Relation.nk", L = "Std/Logic.nk" }
+
+-- A setoid is a carrier plus an equivalence relation on that carrier.
+Setoid : Type -> Type
+Setoid = a => Sigma (a -> a -> Prop) (r => R.Equivalence r)
+
+relation : @{a : Type} -> Setoid a -> a -> a -> Prop
+relation = s => fst s
+
+laws : @{a : Type} -> (s : Setoid a) -> R.Equivalence (relation s)
+laws = s => snd s
+
+make : @{a : Type} -> (r : a -> a -> Prop) -> R.Equivalence r -> Setoid a
+make = r => proof => { pair : Sigma (a -> a -> Prop) (q => R.Equivalence q) = Pair r proof; pair }
+
+reflexive : @{a : Type} -> (s : Setoid a) -> R.Reflexive (relation s)
+reflexive = s => L.first (L.first (laws s))
+
+transitive : @{a : Type} -> (s : Setoid a) -> R.Transitive (relation s)
+transitive = s => L.second (L.first (laws s))
+
+symmetric : @{a : Type} -> (s : Setoid a) -> R.Symmetric (relation s)
+symmetric = s => L.second (laws s)
+
+{ Setoid = Setoid, relation = relation, laws = laws, make = make,
+  reflexive = reflexive, transitive = transitive, symmetric = symmetric }

@@ -1,0 +1,41 @@
+!{ S = "Setoid.nk", R = "Std/Relation.nk", L = "Std/Logic.nk" }
+
+Respectful : @{a : Type} -> @{b : Type}
+           -> (r : a -> a -> Prop) -> (s : b -> b -> Prop) -> (f : a -> b) -> Prop
+Respectful = r => s => f => (x : a) -> (y : a) -> r x y -> s (f x) (f y)
+
+Respectful2 : @{a : Type} -> @{b : Type} -> @{c : Type}
+            -> (r : a -> a -> Prop) -> (s : b -> b -> Prop) -> (t : c -> c -> Prop)
+            -> (f : a -> b -> c) -> Prop
+Respectful2 = r => s => t => f =>
+  (x : a) -> (x2 : a) -> (y : b) -> (y2 : b)
+  -> r x x2 -> s y y2 -> t (f x y) (f x2 y2)
+
+Pointwise : @{a : Type} -> @{b : Type}
+          -> (r : b -> b -> Prop) -> (f : a -> b) -> (g : a -> b) -> Prop
+Pointwise = r => f => g => (x : a) -> r (f x) (g x)
+
+idRespectful : @{a : Type} -> (r : a -> a -> Prop) -> Respectful r r (x => x)
+idRespectful = r => x => y => h => h
+
+composeRespectful : @{a : Type} -> @{b : Type} -> @{c : Type}
+                 -> (r : a -> a -> Prop) -> (s : b -> b -> Prop) -> (t : c -> c -> Prop)
+                 -> (f : a -> b) -> (g : b -> c)
+                 -> Respectful r s f -> Respectful s t g -> Respectful r t (x => g (f x))
+composeRespectful = r => s => t => f => g => hf => hg => x => y => h => hg (f x) (f y) (hf x y h)
+
+respectful2Left : @{a : Type} -> @{b : Type} -> @{c : Type}
+                -> (r : a -> a -> Prop) -> (s : b -> b -> Prop) -> (t : c -> c -> Prop)
+                -> (f : a -> b -> c) -> Respectful2 r s t f
+                -> (y : b) -> s y y -> Respectful r t (x => f x y)
+respectful2Left = r => s => t => f => h => y => hy => x => x2 => hxx => h x x2 y y hxx hy
+
+respectful2Right : @{a : Type} -> @{b : Type} -> @{c : Type}
+                 -> (r : a -> a -> Prop) -> (s : b -> b -> Prop) -> (t : c -> c -> Prop)
+                 -> (f : a -> b -> c) -> Respectful2 r s t f
+                 -> (x : a) -> r x x -> Respectful s t (y => f x y)
+respectful2Right = r => s => t => f => h => x => hx => y => y2 => hyy => h x x y y2 hx hyy
+
+{ Respectful = Respectful, Respectful2 = Respectful2, Pointwise = Pointwise,
+  idRespectful = idRespectful, composeRespectful = composeRespectful,
+  respectful2Left = respectful2Left, respectful2Right = respectful2Right }
