@@ -76,6 +76,42 @@ naktam check --reduced --verbose FILE
 
 Both commands run the same reduced replay and remain silent on success.
 
+## Use a local source library
+
+A nested path like `"Algebra/Double.nk"` is relative to the importing file.
+To use a separate checkout, assign a directory to a prefix with
+`--library NAME=DIR`. For example, with `naktam-mathlib` beside this
+repository, the [example client](../tests/m9/Client.nk) imports
+`"Mathlib/GroupTheory.nk"` without copying files:
+
+```sh
+naktam check --reduced tests/m9/Client.nk --library Mathlib=../naktam-mathlib
+naktam eval tests/m9/Client.nk --library Mathlib=../naktam-mathlib  # True
+```
+
+- Relative directories on the command line start at the working directory.
+  Repeat the flag for disjoint libraries. Names are single module components;
+  `Std` is reserved. Missing directories, duplicate names and overlapping
+  library roots are errors.
+- A configured prefix applies throughout the import graph and takes priority
+  over a local directory of the same name. There is no fallback if a module
+  is missing. `"Mathlib.nk"` still names a sibling. Inside `GroupTheory.nk`,
+  `"Logic.nk"` still names its own sibling.
+- The flag supplies source files, not construction inputs. It neither changes
+  `naktam.lock` nor downloads, pins or executes dependencies. Pin the checkout
+  separately if reproducibility matters. All imported declarations are checked,
+  including private and unused ones.
+
+For `naktam-lsp`, send the same names with **absolute directory paths**
+in the client's initialization parameters:
+
+```json
+{"initializationOptions":{"libraries":{"Mathlib":"/work/naktam-mathlib"}}}
+```
+
+Open dependency buffers take priority over disk. Use
+`workspace/didChangeWatchedFiles` to notify the server about external edits.
+
 ## Build the pinned examples
 
 The [greeting project](../examples/main.nk) uses Bash and GNU Hello. The

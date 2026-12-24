@@ -1315,7 +1315,14 @@ available to search, regardless of name selection. Use `_` for an
 instance-only import. **Migration:** replace an old `_ = "Lib.nk"` open
 import with `{...} = "Lib.nk"` to keep its unqualified names.
 
-- Paths are literal sibling filenames such as `"Totals.nk"` or bundled paths such as `"Std/List.nk"`. The stem must be an identifier. Imports are transitive and must be acyclic. The prelude is implicit.
+- Paths are literal `.nk` filenames. `"Totals.nk"` names a sibling;
+  `"Algebra/Group/Basic.nk"` descends from the importing file's directory
+  unless `Algebra` is a [configured library](usage.md#use-a-local-source-library).
+  `"Std/List.nk"` always uses the bundled source. Each directory and filename
+  stem starts with an ASCII letter or `_` and continues with ASCII letters,
+  digits or `_`. Absolute paths, empty components, `.` and `..`, escapes and
+  interpolation are not module paths. Imports are transitive and must be
+  acyclic. The prelude is implicit.
 - Each selected name must be exported, even when it is discarded with `= _`. Unqualified imports cannot conflict with each other or with local top-level declarations. Import patterns select names, not runtime values: they do not test constructors or unpack nested values.
 - Start the final record at column one on its own line. Indent a record argument when continuing an application on a new line. Export fields do not bind names for one another. A file without an export record is private by default.
 - Direct references preserve declaration identity, including types, constructors, generated eliminators and proofs. List each public name explicitly, as in [Std/Vec.nk](../Std/Vec.nk). Inline expressions are checked like ordinary definitions. The executable entry point is still a top-level `main`.
@@ -1412,7 +1419,7 @@ main = pkgs => { default = Build.runCommand pkgs "x86_64-linux" "hello" "echo he
 
 ### Publishing a wrapper
 
-Run the compiler on the entry file. It follows sibling imports and loads the bundled standard library itself. From the repository root:
+Run the compiler on the entry file. It follows source imports and loads the bundled standard library itself. From the repository root:
 
 ```sh
 naktam emit examples/main.nk > examples/main.nix
