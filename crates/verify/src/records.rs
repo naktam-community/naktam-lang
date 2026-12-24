@@ -144,28 +144,29 @@ impl Checker {
 
     // A proposition is not a Type. Select a proof cell without resizing it.
     // Replay checks the proposed constructor at the original field type.
-    fn proof_field(&self, mut ty: &Term) -> bool {
+    fn proof_field(&self, field: &Term) -> bool {
+        let mut ty = field;
         while let Pi(_, _, _, _, body) = ty {
             ty = body;
         }
         let (Local(i, _), args) = ty.split() else {
             return self.predicate(ty);
         };
-        let Some(binding) = self
-            .locals
+        // A predicate can be bound by this field's own telescope, as in
+        // (p : Prop) -> p or (p : Nat -> Prop) -> p 0 -> p 0. Those binders
+        // are no longer in locals by the time the row is assembled.
+        let mut scope = field;
+        while let Pi(_, j, _, domain, body) = scope {
+            if i == j {
+                return lower::predicate_arity(domain) == Some(args.len());
+            }
+            scope = body;
+        }
+        self.locals
             .iter()
             .find(|b| matches!(&b.value,Local(j,_) if j==i))
-        else {
-            return false;
-        };
-        let mut result = &binding.ty;
-        for _ in args {
-            let Pi(_, _, _, _, body) = result else {
-                return false;
-            };
-            result = body;
-        }
-        result == &c("Prop")
+            .and_then(|b| lower::predicate_arity(&b.ty))
+            == Some(args.len())
     }
 
     // Both indices come from the same ordered map. Splitting wide rows

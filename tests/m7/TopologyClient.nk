@@ -13,14 +13,8 @@ upUnion : (U : (Bool -> Prop) -> Prop) -> ((v : Bool -> Prop) -> U v -> up v)
 upUnion = U => hU => h => r => k => h r (v => hv =>
   k v (L.both (L.first hv) (hU v (L.first hv) (L.second hv))))
 
-upEmpty : up (x => L.Void)
-upEmpty = h => h
-
-upUniv : up (x => 0 === 0)
-upUniv = h => h
-
 laws : T.TopologyLaws Bool up
-laws = { univ = upUniv, empty = upEmpty, inter = upInter, union = upUnion }
+laws = { univ = h => h, empty = h => h, inter = upInter, union = upUnion }
 
 space : T.Topology Bool
 space = T.make Bool up laws

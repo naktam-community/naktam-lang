@@ -347,3 +347,20 @@ main = {
         "cannot establish evidence",
     );
 }
+
+#[test]
+fn record_proof_fields_recognize_predicates_bound_by_the_field_itself() {
+    let src = r#"Void : Prop
+Void = (p : Prop) -> p
+R : Type
+R = { empty : Void -> Void, at : (p : Nat -> Prop) -> p 0 -> p 0, data : Nat -> Nat }
+r : R
+r = { empty = h => h, at = p => h => h, data = n => n }
+main = r.data 4"#;
+    assert_eq!(eval(src), "4");
+    reject(&src.replace("p => h => h", "p => h => 0"), "Type mismatch");
+    reject(
+        &src.replace("empty = h => h", "empty = h => True"),
+        "Type mismatch",
+    );
+}
