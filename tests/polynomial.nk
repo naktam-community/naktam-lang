@@ -1,0 +1,47 @@
+!{ C = "Std/Polynomial.nk", N = "Std/Numeric.nk", B = "Std/List.nk" }
+
+addEmptyLeft : @{a : Type} -> (d : N.Semiring a) -> (cs : List a) -> C.add d [] cs === cs
+addEmptyLeft = d => cs => Refl
+
+addCons : @{a : Type} -> (d : N.Semiring a) -> (c : a) -> (cs : List a) -> (b : a) -> (bs : List a)
+    -> C.add d (listCons c cs) (listCons b bs) === listCons (d.additive.combine c b) (C.add d cs bs)
+addCons = d => c => cs => b => bs => Refl
+
+scaleCons : @{a : Type} -> (d : N.Semiring a) -> (k : a) -> (c : a) -> (cs : List a)
+    -> C.scale d k (listCons c cs) === listCons (d.multiplicative.combine k c) (C.scale d k cs)
+scaleCons = d => k => c => cs => Refl
+
+multiplyCons : @{a : Type} -> (d : N.Semiring a) -> (c : a) -> (cs : List a) -> (ds : List a)
+    -> C.multiply d (listCons c cs) ds
+       === C.add d (C.scale d c ds) (listCons d.additive.empty (C.multiply d cs ds))
+multiplyCons = d => c => cs => ds => Refl
+
+paddedLeft : C.add N.nat [1] [2,3,4] === [3,3,4]
+paddedLeft = Refl
+
+paddedRight : C.add N.nat [2,3,4] [1] === [3,3,4]
+paddedRight = Refl
+
+convolution : C.multiply N.nat [1,2,3] [4,5] === [4,13,22,15]
+convolution = Refl
+
+trailingZero : C.multiply N.nat [1,0] [1,0] === [1,0,0]
+trailingZero = Refl
+
+emptyProductLeft : C.multiply N.nat [] [1,2] === []
+emptyProductLeft = Refl
+
+emptyProductRight : C.multiply N.nat [1,2] [] === [0,0]
+emptyProductRight = Refl
+
+bitProduct : C.multiply N.bits.semiring [True,True] [True,True] === [True,False,True]
+bitProduct = Refl
+
+bitNegate : C.negate N.bits [True,False] === [True,False]
+bitNegate = Refl
+
+main = { addLeft = C.add N.nat [1] [2,3,4], addRight = C.add N.nat [2,3,4] [1],
+  product = C.multiply N.nat [1,2,3] [4,5], scaled = C.scale N.nat 2 [1,2,3],
+  emptyLeft = C.multiply N.nat [] [1,2], emptyRight = C.multiply N.nat [1,2] [],
+  trailingZero = C.multiply N.nat [1,0] [1,0], bits = C.multiply N.bits.semiring [True,True] [True,True],
+  value = N.polynomial @{Nat} ?{N.nat} (C.multiply N.nat [1,2] [3,4]) 2 }

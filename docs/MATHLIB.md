@@ -13,6 +13,7 @@ collections, algebraic operations, and verified numeric interfaces remain in
 
 | Module | Purpose |
 |---|---|
+| `Std/Polynomial.nk` | Ascending coefficient-list addition, scaling, negation, and multiplication |
 | `Std/Setoid.nk` | An explicit equivalence relation and its laws |
 | `Std/Respectful.nk` | Unary and binary congruence and composition |
 | `Std/SetoidMap.nk` | Functions packaged with their respectfulness proofs |

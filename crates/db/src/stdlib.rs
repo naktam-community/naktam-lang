@@ -82,6 +82,7 @@ modules!(
     "Persist",
     "Permutation",
     "Platform",
+    "Polynomial",
     "Process",
     "Producer",
     "Scope",

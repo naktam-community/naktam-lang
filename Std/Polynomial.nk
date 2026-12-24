@@ -1,0 +1,25 @@
+!{ N = "Std/Numeric.nk", B = "Std/List.nk" }
+
+-- Ascending coefficients. Unmatched tails are retained during addition.
+add : @{a : Type} -> N.Semiring a -> List a -> List a -> List a
+add = d => \{
+  ListNil => ys => ys;
+  ListCons c cs => \{
+    ListNil => listCons c cs;
+    ListCons b bs => listCons (d.additive.combine c b) (add d cs bs);
+  };
+}
+
+scale : @{a : Type} -> N.Semiring a -> a -> List a -> List a
+scale = d => k => B.map (d.multiplicative.combine k)
+
+negate : @{a : Type} -> N.Ring a -> List a -> List a
+negate = d => B.map d.negate
+
+-- Convolution through a coefficient, a shifted tail, and padded addition.
+-- Preserve trailing zeros. The empty list represents the zero polynomial.
+multiply : @{a : Type} -> N.Semiring a -> List a -> List a -> List a
+multiply = d => cs => ds => foldList
+  (c => rest => add d (scale d c ds) (listCons d.additive.empty rest)) [] cs
+
+{ add, scale, negate, multiply }
