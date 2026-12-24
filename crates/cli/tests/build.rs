@@ -1567,9 +1567,31 @@ main = {{ r <- P.persist (pure "{expected}"); pure {{ default = refStore r }} }}
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn registered_worker_with_reference(src: &str, input: &[u8], reference: &str) -> serde_json::Value {
+    registered_verified_worker_with_reference(&checked(src), input, reference)
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn registered_verified_worker_with_input(
+    program: &Verified,
+    input: &[u8],
+    expected: &str,
+) -> serde_json::Value {
+    let reference = format!(
+        r#"!{{ P = "Std/Persist.nk" }}
+main = {{ r <- P.persist (pure "{expected}"); pure {{ default = refStore r }} }}"#,
+    );
+    registered_verified_worker_with_reference(program, input, &reference)
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn registered_verified_worker_with_reference(
+    program: &Verified,
+    input: &[u8],
+    reference: &str,
+) -> serde_json::Value {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let graph = naktam_nix::lower(&checked(src)).unwrap();
-    assert!(graph.nodes.is_empty(), "nodes: {:?}", graph.nodes);
+    let graph = naktam_nix::lower(program).unwrap();
+    assert!(graph.nodes.is_empty());
     let generator = graph.generator.unwrap();
     let native = generator.native.as_ref().unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -2664,5 +2686,110 @@ main = p => {
     assert!(
         direct == images("save"),
         "one invocation changed another's worker"
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn imported_forwarding_helper_preserves_custom_reader_provenance() {
+    let mut db = naktam_db::Database::default();
+    let ws = naktam_db::Workspace::new(&db, Default::default());
+    ws.put(
+        &mut db,
+        "ReaderHelper.nk".into(),
+        r#"!{ B = "Std/Build.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "custom" }
+reference : Store -> Build (Ref Text)
+reference = source => pure (B.reference codec source)
+plainReference : Store -> Build (Ref Text)
+plainReference = source => pure (B.reference C.text source)
+{ reference, plainReference }"#
+            .into(),
+        vec![],
+    );
+    let root = ws.put(
+        &mut db,
+        "Main.nk".into(),
+        r#"!{ H = "ReaderHelper.nk", P = "Std/Persist.nk" }
+consume : Ref Text -> Build Text
+consume = page => load page
+main = p => {
+  label <- readText (output p.tool "dev");
+  page <- H.reference (output p.tool "dev");
+  result <- P.persist (consume page);
+  pure { default = refStore result }
+}"#
+        .into(),
+        vec!["tool".into()],
+    );
+    let program = naktam_db::link(&db, ws, root).verify().unwrap();
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    let worker = registered_verified_worker_with_input(&program, input, "custom");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev"])
+    );
+
+    let matching = r#"!{ H = "ReaderHelper.nk", P = "Std/Persist.nk" }
+consume : Ref Text -> Build Text
+consume = page => load page
+main = p => {
+  label <- readText (output p.tool "dev");
+  source = output p.tool "dev";
+  page <- (\{ True => H.reference source; False => H.reference source; }) (label == "discovered");
+  result <- P.persist (consume page);
+  pure { default = refStore result }
+}"#;
+    let matching = ws.put(
+        &mut db,
+        "Matching.nk".into(),
+        matching.into(),
+        vec!["tool".into()],
+    );
+    let matching = naktam_db::link(&db, ws, matching).verify().unwrap();
+    assert_eq!(
+        naktam_nix::lower(&matching)
+            .unwrap()
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .count(),
+        1,
+        "matching imported reader paths should preserve the worker"
+    );
+
+    let conflicting = r#"!{ H = "ReaderHelper.nk", P = "Std/Persist.nk" }
+consume : Ref Text -> Build Text
+consume = page => load page
+main = p => {
+  label <- readText (output p.tool "dev");
+  source = output p.tool "dev";
+  page <- (\{ True => H.reference source; False => H.plainReference source; }) (label == "discovered");
+  result <- P.persist (consume page);
+  pure { default = refStore result }
+}"#;
+    let conflicting = ws.put(
+        &mut db,
+        "Conflict.nk".into(),
+        conflicting.into(),
+        vec!["tool".into()],
+    );
+    let conflicting = naktam_db::link(&db, ws, conflicting).verify().unwrap();
+    assert_eq!(
+        naktam_nix::lower(&conflicting)
+            .unwrap()
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .count(),
+        0,
+        "imported reader paths with different decoders must retain checked execution"
     );
 }
