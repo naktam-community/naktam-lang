@@ -1,0 +1,52 @@
+!{
+  { Ops, Laws } = "Group.nk",
+  { xor, xorLaws, xnor, xnorLaws } = "Boolean.nk",
+  B = "Bundled.nk", E = "Explicit.nk", S = "Scoped.nk",
+  A = "Automatic.nk", P = "Properties.nk", H = "Hom.nk",
+  { not } = "Std/Bool.nk"
+}
+
+-- A bundled value can be consumed by an unbundled theorem at the boundary.
+unpack : @{a : Type} -> (g : B.Group a) -> (x : a) -> (fst g).inv ((fst g).inv x) === x
+unpack = g => S.involutive (fst g) ?{snd g}
+
+packed : Sigma (Ops Bool) (o => Laws o)
+packed = Pair xor xorLaws
+
+bundled : (x : Bool) -> xor.inv (xor.inv x) === x
+bundled = B.involutive packed
+
+explicit : (x : Bool) -> xor.inv (xor.inv x) === x
+explicit = E.involutive xor xorLaws
+
+scoped : (x : Bool) -> xor.inv (xor.inv x) === x
+scoped = S.involutive xor
+
+automatic : (x : Bool) -> xor.inv (xor.inv x) === x
+automatic = A.involutive @{Bool} ?{xor}
+
+properties : (x : Bool) -> xor.inv (xor.inv x) === x
+properties = P.involutive xor xorLaws.assoc xorLaws.leftId xorLaws.leftInv xorLaws.rightInv
+
+-- Both implementations are visible. The operation determines the laws.
+xorCancel : (x : Bool) -> (y : Bool) -> (z : Bool) -> xor.mul x y === xor.mul x z -> y === z
+xorCancel = S.cancel xor
+
+xnorCancel : (x : Bool) -> (y : Bool) -> (z : Bool) -> xnor.mul x y === xnor.mul x z -> y === z
+xnorCancel = S.cancel xnor
+
+-- A non-identity homomorphism between different groups on Bool.
+flip : H.Preserves xor xnor not
+flip = \{
+  True => \{ True => Refl; False => Refl; };
+  False => y => Refl;
+}
+
+flipUnit : not xor.one === xnor.one
+flipUnit = H.mapUnit xor xnor not flip
+
+flipInv : (x : Bool) -> not (xor.inv x) === xnor.inv (not x)
+flipInv = H.mapInv xor xnor not flip
+
+flipAfterId : H.Preserves xor xnor (x => not x)
+flipAfterId = H.compose xor xor xnor (x => x) not (H.identity xor) flip

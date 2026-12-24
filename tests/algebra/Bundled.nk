@@ -1,0 +1,37 @@
+!{ { Ops, Laws } = "Group.nk" }
+
+-- Pack once; name the three operations used in statements.
+Group : Type -> Type
+Group = a => Sigma (Ops a) (o => Laws o)
+
+mul : @{a : Type} -> Group a -> a -> a -> a
+mul = g => (fst g).mul
+
+inv : @{a : Type} -> Group a -> a -> a
+inv = g => (fst g).inv
+
+one : @{a : Type} -> Group a -> a
+one = g => (fst g).one
+
+simplify : @{a : Type} -> (g : Group a) -> (x : a) -> (y : a)
+         -> mul g (inv g x) (mul g x y) === y
+simplify = g => x => y =>
+  trans (sym ((snd g).assoc (inv g x) x y))
+    (trans (cong (w => mul g w y) ((snd g).leftInv x)) ((snd g).leftId y))
+
+cancel : @{a : Type} -> (g : Group a) -> (x : a) -> (y : a) -> (z : a)
+       -> mul g x y === mul g x z -> y === z
+cancel = g => x => y => z => h =>
+  trans (sym (simplify g x y))
+    (trans (cong (w => mul g (inv g x) w) h) (simplify g x z))
+
+unique : @{a : Type} -> (g : Group a) -> (x : a) -> (y : a)
+       -> mul g x y === one g -> y === inv g x
+unique = g => x => y => h =>
+  cancel g x y (inv g x) (trans h (sym ((snd g).rightInv x)))
+
+involutive : @{a : Type} -> (g : Group a) -> (x : a)
+           -> inv g (inv g x) === x
+involutive = g => x => sym (unique g (inv g x) x ((snd g).leftInv x))
+
+{ Group, simplify, cancel, unique, involutive }

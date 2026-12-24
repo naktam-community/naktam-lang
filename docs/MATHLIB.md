@@ -30,6 +30,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   and explain unresolved constraints and rejected dictionaries. Bound
   default diagnostics, with [full CLI detail](usage.md#read-a-checker-error)
   on request. See the [stress measurements](MATHLIB-BASELINE.md#m3-comparison).
+- **M4: Algebra without new semantics.** [Compare five ways to write the
+  same group proofs](MATHLIB-ALGEBRA.md). Prefer explicit operations and
+  scoped laws for these theorems. Keep rows independent and reserve `Sigma`
+  for transporting a value with its laws. No dependent record extension.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -41,20 +45,20 @@ unfolding behavior.
 
 | Stage | Experiment and acceptance condition |
 |---|---|
-| M4 | Prototype small named dependent products as checked `Sigma` telescopes. Preserve canonical independent rows. Earlier labels scope over later types; check literals in dependency order. Reject forward references, cycles and row updates on dependent layouts. Require projections through aliases and imports before adoption. Stop for review if representation cannot preserve names safely. |
-| M5 | Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |
-| M6 | Exercise dictionary inheritance, multiple operations, ambiguity and cycle bounds. Keep scoped selection and explicit alternatives; no new instance syntax. |
-| M7 | Add explicit project roots and hierarchical paths, preserving sibling and `Std/` imports. Check canonical identities, cycles, CLI/LSP agreement and cache invalidation without bypassing replay. |
+| M5 | Reuse individual properties across algebraic operations. Compose law records explicitly and compare signatures, dictionary ambiguity and checking costs. No special inheritance. |
+| M6 | Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |
+| M7 | Apply the same discipline to topology and parameterized categories. Separate pointwise statements from those needing stronger equality. |
+| M8 | Minimize remaining elaboration defects, starting with `Pair` against an alias. Require positive and negative controls before proposing a fix. |
+| M9 | Investigate library layout and tooling, starting with external dependency checks. Preserve sibling and `Std/` imports, canonical identities, cycle detection, CLI/LSP agreement and replay. |
 
-Try M4 on a group, topology, homomorphism, parameterized category and a
-length-indexed buffer. Compare simplified fixtures separately from the
+Keep M5–M7 library-only. Compare simplified fixtures separately from the
 unchanged corpus. Measure hidden applications, positional projections,
 wrapper usage, diagnostic size, check time and peak RSS. Investigate
 repeatable slowdowns above 10% with comparable builds and machine load.
 
 ## Trust boundary and release gates
 
-Keep M0–M6 free of new trusted rules, primitives and signatures. Review
+Keep these experiments free of new trusted rules, primitives and signatures. Review
 function eta, proof irrelevance and universe formation **separately**;
 none follows from the `Dec` example. Evaluate computational well-founded
 recursion, funext, quotients and proof-producing automation only against
@@ -68,8 +72,8 @@ model changes, affected proofs, Rust acceptance and rejection tests,
 cross-checks and explicit review before integration. The Lean reference
 checker is not a soundness proof for the entire Rust implementation.
 
-Run `make test`, `make kernel-boundary` and the probes at each checkpoint;
-run `nix develop .#formal -c make verify` for the full suite. Before
+Run `make test`, `make kernel-boundary` and the [probes](MATHLIB-BASELINE.md)
+at each checkpoint; run `nix develop .#formal -c make verify` for the full suite. Before
 upstream integration also exercise native independence, compiler equivalence
 and dynamic builds on their provisioned runners. Keep negative tests for
 invalid evidence, ill-typed terms, malformed submissions and universe leaks.
