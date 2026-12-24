@@ -1,0 +1,75 @@
+!{ R = "Std/Relation.nk", M = "Setoids/Respectful.nk", L = "Laws.nk", S = "Setoids/Setoid.nk" }
+
+-- Ordinary cong cannot transport a setoid proof. Use respect and reflexivity
+-- on the argument that is held fixed.
+simplify : @{a : Type} -> (rel : a -> a -> Prop) -> R.Equivalence rel
+        -> (op : a -> a -> a) -> (e : a) -> (inv : a -> a)
+        -> L.Abelian rel op e inv -> (x : a) -> (y : a)
+        -> rel (op (op y x) (inv x)) y
+simplify = rel => laws => op => e => inv => g => x => y => {
+  s = S.make rel laws;
+  S.transitive s (op (op y x) (inv x)) (op y (op x (inv x))) y (g.sum.assoc y x (inv x))
+    (S.transitive s (op y (op x (inv x))) (op y e) y
+      (g.sum.respect y y (op x (inv x)) e (S.reflexive s y) (g.inverse x)) (g.sum.unit y))
+}
+
+cancel : @{a : Type} -> (rel : a -> a -> Prop) -> R.Equivalence rel
+      -> (op : a -> a -> a) -> (e : a) -> (inv : a -> a)
+      -> L.Abelian rel op e inv -> (x : a) -> (y : a) -> (z : a)
+      -> rel (op y x) (op z x) -> rel y z
+cancel = rel => laws => op => e => inv => g => x => y => z => h => {
+  s = S.make rel laws;
+  S.transitive s y (op (op y x) (inv x)) z
+    (S.symmetric s (op (op y x) (inv x)) y (simplify rel laws op e inv g x y))
+    (S.transitive s (op (op y x) (inv x)) (op (op z x) (inv x)) z
+      (g.sum.respect (op y x) (op z x) (inv x) (inv x) h (S.reflexive s (inv x)))
+      (simplify rel laws op e inv g x z))
+}
+
+unique : @{a : Type} -> (rel : a -> a -> Prop) -> R.Equivalence rel
+      -> (op : a -> a -> a) -> (e : a) -> (inv : a -> a)
+      -> L.Abelian rel op e inv -> (x : a) -> (y : a)
+      -> rel (op y x) e -> rel y (inv x)
+unique = rel => laws => op => e => inv => g => x => y => h => {
+  s = S.make rel laws;
+  cancel rel laws op e inv g x y (inv x)
+    (S.transitive s (op y x) e (op (inv x) x) h
+      (S.symmetric s (op (inv x) x) e (L.leftInverse s op e inv g.sum.comm g.inverse x)))
+}
+
+involutive : @{a : Type} -> (rel : a -> a -> Prop) -> R.Equivalence rel
+          -> (op : a -> a -> a) -> (e : a) -> (inv : a -> a)
+          -> L.Abelian rel op e inv -> (x : a) -> rel (inv (inv x)) x
+involutive = rel => laws => op => e => inv => g => x =>
+  S.symmetric (S.make rel laws) x (inv (inv x)) (unique rel laws op e inv g (inv x) x (g.inverse x))
+
+rightDistribute : @{a : Type} -> (rel : a -> a -> Prop) -> R.Equivalence rel
+               -> (add : a -> a -> a) -> (mul : a -> a -> a)
+               -> L.Commutative rel mul -> L.Distributes rel add mul
+               -> M.Respectful2 rel rel rel add
+               -> (x : a) -> (y : a) -> (z : a)
+               -> rel (mul (add x y) z) (add (mul x z) (mul y z))
+rightDistribute = rel => laws => add => mul => comm => dist => respect => x => y => z => {
+  s = S.make rel laws;
+  S.transitive s (mul (add x y) z) (mul z (add x y)) (add (mul x z) (mul y z)) (comm (add x y) z)
+    (S.transitive s (mul z (add x y)) (add (mul z x) (mul z y)) (add (mul x z) (mul y z))
+      (dist z x y) (respect (mul z x) (mul x z) (mul z y) (mul y z) (comm z x) (comm z y)))
+}
+
+-- x*0 + x*0 ~ x*(0+0) ~ x*0 ~ 0 + x*0. Cancel the shared summand.
+mulZero : @{a : Type} -> (rel : a -> a -> Prop) -> R.Equivalence rel
+       -> (add : a -> a -> a) -> (zero : a) -> (neg : a -> a)
+       -> (mul : a -> a -> a) -> (one : a) -> L.CommRing rel add zero neg mul one
+       -> (x : a) -> rel (mul x zero) zero
+mulZero = rel => laws => add => zero => neg => mul => one => r => x => {
+  s = S.make rel laws;
+  t = mul x zero;
+  cancel rel laws add zero neg r.group t t zero
+    (S.transitive s (add t t) (mul x (add zero zero)) (add zero t)
+      (S.symmetric s (mul x (add zero zero)) (add t t) (r.distribute x zero zero))
+      (S.transitive s (mul x (add zero zero)) t (add zero t)
+        (r.product.respect x x (add zero zero) zero (S.reflexive s x) (r.group.sum.unit zero))
+        (S.symmetric s (add zero t) t (L.leftUnit s add zero r.group.sum.comm r.group.sum.unit t))))
+}
+
+{ simplify, cancel, unique, involutive, rightDistribute, mulZero }

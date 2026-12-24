@@ -1,0 +1,34 @@
+!{ Z = "Numbers/Integer.nk", K = "Numbers/Scale.nk", Q = "Numbers/Rational.nk",
+   I = "IntegerRing.nk", F = "Fractions.nk", L = "Laws.nk", A = "RationalSum.nk", P = "RationalMul.nk",
+   N = "Std/NatLaws.nk", E = "Std/Equality.nk" }
+
+-- In (x/a)*(y/b) + (x/a)*(z/c), the common denominator has one more
+-- factor of a than in (x/a)*(y/b + z/c). Account for it on both sides.
+denominator : (a : Nat) -> (b : Nat) -> (c : Nat) -> a * (b * c) * a === a * b * (a * c)
+denominator = a => b => c => trans (cong (n => n * a) (sym (N.productAssociative a b c)))
+  (trans (N.productAssociative (a * b) c a) (cong (n => a * b * n) (N.productCommutative c a)))
+
+term : (a : Nat) -> (c : Nat) -> (x : Z.Int) -> (y : Z.Int)
+    -> Z.scale a (Z.mul x (Z.scale c y)) === Z.scale (a * c) (Z.mul x y)
+term = a => c => x => y => trans (cong (Z.scale a) (sym (K.mulRight c x y)))
+  (K.compose a c (Z.mul x y))
+
+numerator : (a : Nat) -> (b : Nat) -> (c : Nat) -> (x : Z.Int) -> (y : Z.Int) -> (z : Z.Int)
+         -> Z.scale a (Z.mul x (Z.add (Z.scale c y) (Z.scale b z)))
+            === Z.add (Z.scale (a * c) (Z.mul x y)) (Z.scale (a * b) (Z.mul x z))
+numerator = a => b => c => x => y => z =>
+  trans (cong (Z.scale a) (I.distribute x (Z.scale c y) (Z.scale b z)))
+    (trans (K.add a (Z.mul x (Z.scale c y)) (Z.mul x (Z.scale b z)))
+      (E.cong2 Z.add (term a c x y) (term a b x z)))
+
+distribute : L.Distributes Q.Same Q.add Q.mul
+distribute = x => y => z => F.scaled
+  (Z.mul (Q.num x) (Z.add (Z.scale (Q.den z) (Q.num y)) (Z.scale (Q.den y) (Q.num z))))
+  (Q.den x * (Q.den y * Q.den z)) (Q.den x)
+  (numerator (Q.den x) (Q.den y) (Q.den z) (Q.num x) (Q.num y) (Q.num z))
+  (denominator (Q.den x) (Q.den y) (Q.den z))
+
+ring : L.CommRing Q.Same Q.add A.zero Q.negate Q.mul P.one
+ring = L.ring Q.Same Q.add A.zero Q.negate Q.mul P.one A.group P.product distribute
+
+{ distribute, ring }

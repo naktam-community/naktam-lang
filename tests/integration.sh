@@ -20,6 +20,7 @@ NAKTAM="$cli" python3 tests/algebra.py
 NAKTAM="$cli" python3 tests/setoids.py
 NAKTAM="$cli" python3 tests/m7.py
 NAKTAM="$cli" python3 tests/m10.py
+NAKTAM="$cli" python3 tests/m11.py
 if "$cli" check --compat tests/families.nk 2> "$tmp/error"; then exit 1; fi
 grep -q -- "invalid input: --compat" "$tmp/error"
 

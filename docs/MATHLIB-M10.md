@@ -11,6 +11,7 @@ The six modules are ordinary Naktam. They import the existing setoid
 modules through [M9's library mapping](MATHLIB-M9.md). No normalization,
 primitive quotient, proof irrelevance or new checker rule is needed. This
 is not a proof of all the ring or field laws, nor a division algorithm.
+[M11](MATHLIB-M11.md) builds commutative ring proofs on these operations.
 
 ## What is equal?
 

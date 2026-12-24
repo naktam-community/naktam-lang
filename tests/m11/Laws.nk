@@ -1,0 +1,72 @@
+!{ M = "Setoids/Respectful.nk", S = "Setoids/Setoid.nk" }
+
+Associative : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> Prop
+Associative = @{a} => r => op => (x : a) -> (y : a) -> (z : a) -> r (op (op x y) z) (op x (op y z))
+
+Commutative : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> Prop
+Commutative = @{a} => r => op => (x : a) -> (y : a) -> r (op x y) (op y x)
+
+RightIdentity : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> a -> Prop
+RightIdentity = @{a} => r => op => e => (x : a) -> r (op x e) x
+
+RightInverse : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> a -> (a -> a) -> Prop
+RightInverse = @{a} => r => op => e => inv => (x : a) -> r (op x (inv x)) e
+
+Distributes : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> (a -> a -> a) -> Prop
+Distributes = @{a} => r => add => mul => (x : a) -> (y : a) -> (z : a) ->
+  r (mul x (add y z)) (add (mul x y) (mul x z))
+
+-- Index every law by the same relation and the operations it mentions.
+CommMonoid : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> a -> Type
+CommMonoid = r => op => e => {
+  respect : M.Respectful2 r r r op,
+  assoc : Associative r op,
+  comm : Commutative r op,
+  unit : RightIdentity r op e
+}
+
+Abelian : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> a -> (a -> a) -> Type
+Abelian = r => op => e => inv => {
+  sum : CommMonoid r op e,
+  negate : M.Respectful r r inv,
+  inverse : RightInverse r op e inv
+}
+
+CommRing : @{a : Type} -> (a -> a -> Prop) -> (a -> a -> a) -> a -> (a -> a)
+        -> (a -> a -> a) -> a -> Type
+CommRing = r => add => zero => neg => mul => one => {
+  group : Abelian r add zero neg,
+  product : CommMonoid r mul one,
+  distribute : Distributes r add mul
+}
+
+monoid : @{a : Type} -> (r : a -> a -> Prop) -> (op : a -> a -> a) -> (e : a)
+      -> M.Respectful2 r r r op -> Associative r op -> Commutative r op -> RightIdentity r op e
+      -> CommMonoid r op e
+monoid = r => op => e => respect => assoc => comm => unit => { respect, assoc, comm, unit }
+
+abelian : @{a : Type} -> (r : a -> a -> Prop) -> (op : a -> a -> a) -> (e : a) -> (inv : a -> a)
+       -> CommMonoid r op e -> M.Respectful r r inv -> RightInverse r op e inv -> Abelian r op e inv
+abelian = r => op => e => inv => sum => negate => inverse => { sum, negate, inverse }
+
+ring : @{a : Type} -> (r : a -> a -> Prop) -> (add : a -> a -> a) -> (zero : a) -> (neg : a -> a)
+    -> (mul : a -> a -> a) -> (one : a) -> Abelian r add zero neg -> CommMonoid r mul one
+    -> Distributes r add mul -> CommRing r add zero neg mul one
+ring = r => add => zero => neg => mul => one => group => product => distribute =>
+  { group, product, distribute }
+
+-- A left law needs only commutativity and the corresponding right law.
+leftUnit : @{a : Type} -> (s : S.Setoid a) -> (op : a -> a -> a) -> (e : a)
+        -> Commutative (S.relation s) op -> RightIdentity (S.relation s) op e
+        -> (x : a) -> S.relation s (op e x) x
+leftUnit = s => op => e => comm => unit => x =>
+  S.transitive s (op e x) (op x e) x (comm e x) (unit x)
+
+leftInverse : @{a : Type} -> (s : S.Setoid a) -> (op : a -> a -> a) -> (e : a) -> (inv : a -> a)
+           -> Commutative (S.relation s) op -> RightInverse (S.relation s) op e inv
+           -> (x : a) -> S.relation s (op (inv x) x) e
+leftInverse = s => op => e => inv => comm => inverse => x =>
+  S.transitive s (op (inv x) x) (op x (inv x)) e (comm (inv x) x) (inverse x)
+
+{ Associative, Commutative, RightIdentity, RightInverse, Distributes, CommMonoid, Abelian, CommRing,
+  monoid, abelian, ring, leftUnit, leftInverse }
