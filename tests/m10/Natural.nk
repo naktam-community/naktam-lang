@@ -1,0 +1,57 @@
+!{ N = "Std/NatLaws.nk", D = "Std/Decidable.nk", L = "Std/Logic.nk" }
+
+pred : Nat -> Nat
+pred = \{ NatZero => 0; NatSucc n => n; }
+
+-- Undo a shared summand by peeling successors on the right.
+cancelAdd : (k : Nat) -> (x : Nat) -> (y : Nat) -> x + k === y + k -> x === y
+cancelAdd = \{
+  NatZero => x => y => h => h;
+  NatSucc k => x => y => h => cancelAdd k x y (cong pred h);
+}
+
+-- Strip one whole block from both products. A nonempty block cannot
+-- disappear in the two cases where just one factor is zero.
+cancelBlock : (k : Nat) -> (x : Nat) -> (y : Nat)
+           -> NatSucc k * x === NatSucc k * y -> x === y
+cancelBlock = k => \{
+  NatZero => \{
+    NatZero => h => Refl;
+    NatSucc y => h => D.succNotZero (NatSucc k * y + k) (sym h) (0 === NatSucc y);
+  };
+  NatSucc x => \{
+    NatZero => h => D.succNotZero (NatSucc k * x + k) h (NatSucc x === 0);
+    NatSucc y => h => cong NatSucc (cancelBlock k x y
+      (cancelAdd (NatSucc k) (NatSucc k * x) (NatSucc k * y) h));
+  };
+}
+
+-- Unlike the surface order constraint, this predicate exposes the zero case.
+Positive : Nat -> Prop
+Positive = \{ NatZero => L.Void; NatSucc k => 0 === 0; }
+
+cancelMul : (k : Nat) -> Positive k -> (x : Nat) -> (y : Nat) -> k * x === k * y -> x === y
+cancelMul = \{
+  NatZero => impossible => x => y => h => impossible (x === y);
+  NatSucc k => positive => cancelBlock k;
+}
+
+positiveProduct : (x : Nat) -> (y : Nat) -> Positive x -> Positive y -> Positive (x * y)
+positiveProduct = \{
+  NatZero => y => hx => hy => hx (Positive (0 * y));
+  NatSucc x => \{
+    NatZero => hx => hy => hy;
+    NatSucc y => hx => hy => Refl;
+  };
+}
+
+swap : (a : Nat) -> (b : Nat) -> (c : Nat) -> a + b + c === a + c + b
+swap = a => b => c => trans (N.sumAssociative a b c)
+  (trans (cong (n => a + n) (N.sumCommutative b c)) (sym (N.sumAssociative a c b)))
+
+shuffle : (a : Nat) -> (b : Nat) -> (c : Nat) -> (d : Nat)
+       -> a + b + (c + d) === a + c + (b + d)
+shuffle = a => b => c => d => trans (sym (N.sumAssociative (a + b) c d))
+  (trans (cong (n => n + d) (swap a b c)) (N.sumAssociative (a + c) b d))
+
+{ cancelAdd, Positive, cancelMul, positiveProduct, swap, shuffle }

@@ -1,13 +1,10 @@
 """Check the M7 topology and category fixtures in both replay modes."""
 import argparse
 from pathlib import Path
-import re
 from shutil import copyfile
-from statistics import median
 from tempfile import TemporaryDirectory
 
-from algebra import measure
-from mathlib import check
+from mathlib import benchmark, replay
 
 HERE = Path(__file__).resolve().with_name('m7')
 MODULES = ('Topology', 'TopologyClient', 'Category', 'CategoryClient', 'Functions')
@@ -39,16 +36,6 @@ bad = I => H => o => p => laws => C.make I H o laws''', (
         'Type mismatch', 'CatLaws I H o', 'CatLaws I H p')
 
 
-def replay(path, expected=()):
-    for flags in ((), ('--reduced',)):
-        result = check(path, *flags)
-        if result.returncode != int(bool(expected)) or not all(
-                text.encode() in result.stderr for text in expected):
-            raise SystemExit(f'{path.name} {flags}: expected {expected or "success"}\n'
-                             + result.stderr.decode(errors='replace'))
-    print(path.stem, f'rejected ({len(result.stderr)} bytes)' if expected else 'accepted')
-
-
 def run(tmp):
     for name in MODULES:
         copyfile(HERE / f'{name}.nk', tmp / f'{name}.nk')
@@ -60,17 +47,6 @@ def run(tmp):
         replay(path, expected)
 
 
-def benchmark(runs):
-    print('module hidden-apps fst snd proof-fields proof-projections median-ms peak-KiB')
-    for name in MODULES:
-        path = HERE / f'{name}.nk'
-        source = re.sub(r'--.*', '', path.read_text())
-        counts = [len(re.findall(pattern, source)) for pattern in (
-            r'@\{[^{}:]*\}(?!\s*=>)', r'\bfst\b', r'\bsnd\b', r'\{\s*proof\s*=', r'\.proof\b')]
-        times, peaks = zip(*(measure(path) for _ in range(runs)))
-        print(name, *counts, f'{median(times):.1f}', max(peaks))
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runs', type=int, default=0, help='also measure N reduced checks per module')
@@ -80,4 +56,4 @@ if __name__ == '__main__':
     with TemporaryDirectory() as directory:
         run(Path(directory))
     if args.runs:
-        benchmark(args.runs)
+        benchmark(HERE, MODULES, args.runs)

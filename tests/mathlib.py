@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import resource
+from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -87,6 +88,37 @@ main = choose''', 'ambiguous implementation'
 
 def check(path, *flags):
     return subprocess.run([CLI, 'check', *flags, path.name], cwd=path.parent, capture_output=True)
+
+
+def replay(path, expected=(), *, libraries=()):
+    for flags in ((), ('--reduced',)):
+        result = check(path, *flags, *libraries)
+        if result.returncode != int(bool(expected)) or not all(
+                text.encode() in result.stderr for text in expected):
+            raise SystemExit(f'{path.name} {flags}: expected {expected or "success"}\n'
+                             + result.stderr.decode(errors='replace'))
+    print(path.stem, f'rejected ({len(result.stderr)} bytes)' if expected else 'accepted')
+
+
+def measure_reduced(path, *flags):
+    # wait4 reports just this child, not the largest compiler run so far.
+    start = time.perf_counter()
+    pid = os.posix_spawn(CLI, [CLI, 'check', '--reduced', *flags, path], os.environ)
+    _, status, usage = os.wait4(pid, 0)
+    if os.waitstatus_to_exitcode(status):
+        raise SystemExit(f'{path.name} failed reduced replay')
+    return (time.perf_counter() - start) * 1000, usage.ru_maxrss
+
+
+def benchmark(directory, modules, runs, *, libraries=()):
+    print('module hidden-apps fst snd proof-fields proof-projections median-ms peak-KiB')
+    for name in modules:
+        path = directory / f'{name}.nk'
+        source = re.sub(r'--.*', '', path.read_text())
+        counts = [len(re.findall(pattern, source)) for pattern in (
+            r'@\{[^{}:]*\}(?!\s*=>)', r'\bfst\b', r'\bsnd\b', r'\{\s*proof\s*=', r'\.proof\b')]
+        times, peaks = zip(*(measure_reduced(path, *libraries) for _ in range(runs)))
+        print(name, *counts, f'{median(times):.1f}', max(peaks))
 
 
 def run_probes(directory, baseline):

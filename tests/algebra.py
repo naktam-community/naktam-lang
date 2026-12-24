@@ -1,14 +1,12 @@
 """Check the M4 algebra clients and compare the five proof modules on Linux."""
 import argparse
-import os
 from pathlib import Path
 import re
 from shutil import copyfile
 from statistics import median
 from tempfile import TemporaryDirectory
-import time
 
-from mathlib import CLI, check
+from mathlib import measure_reduced, replay
 
 HERE = Path(__file__).resolve().with_name('algebra')
 STYLES = ('Bundled', 'Explicit', 'Scoped', 'Automatic', 'Properties')
@@ -52,23 +50,7 @@ def check_clients(tmp):
         path = tmp / (name + '.nk')
         if source is not None:
             path.write_text(source + '\n')
-        for flags in ((), ('--reduced',)):
-            result = check(path, *flags)
-            if result.returncode != int(bool(expected)) or not all(
-                    text.encode() in result.stderr for text in expected):
-                raise SystemExit(f'{name} {flags}: expected {expected or "success"}\n'
-                                 + result.stderr.decode(errors='replace'))
-        print(name, f'rejected ({len(result.stderr)} bytes)' if expected else 'accepted')
-
-
-def measure(path):
-    # wait4 reports just this child, not the largest compiler run so far.
-    start = time.perf_counter()
-    pid = os.posix_spawn(CLI, [CLI, 'check', '--reduced', path], os.environ)
-    _, status, usage = os.wait4(pid, 0)
-    if os.waitstatus_to_exitcode(status):
-        raise SystemExit(f'{path.name} failed reduced replay')
-    return (time.perf_counter() - start) * 1000, usage.ru_maxrss
+        replay(path, expected)
 
 
 def compare(runs):
@@ -76,7 +58,7 @@ def compare(runs):
     for i in range(runs):
         offset = i % len(STYLES)
         for name in STYLES[offset:] + STYLES[:offset]:
-            samples[name].append(measure(HERE / (name + '.nk')))
+            samples[name].append(measure_reduced(HERE / (name + '.nk')))
     print('style lines chars helpers fst/snd median-ms peak-KiB')
     for name, results in samples.items():
         source = re.sub(r'--.*', '', (HERE / (name + '.nk')).read_text())

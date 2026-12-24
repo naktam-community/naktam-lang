@@ -39,8 +39,8 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   checking costs without special inheritance.
 - **M6: Setoids without quotient semantics.** [Define equivalence relations
   and respectful maps](MATHLIB-SETOIDS.md) with existing `Sigma` and `Prop`
-  abstractions. Representative integer and rational constructions without
-  primitive quotients remain follow-up examples beyond the parity client.
+  abstractions. Start with a parity client; M10 reuses these abstractions
+  for integers and rationals.
 - **M7: Topology and parameterized categories.** [Separate pointwise proofs
   from stronger equality](MATHLIB-M7.md). Characterize identity continuity
   and the identity laws for indexed function spaces with local premises.
@@ -51,6 +51,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   and nested modules](MATHLIB-M9.md) with shared CLI and editor resolution.
   Preserve sibling imports, bundled `Std/`, declaration identity, cycle
   detection, dictionary visibility and independent replay.
+- **M10: Constructive numbers.** [Build integers and positive-denominator
+  fractions](MATHLIB-M10.md) as setoids. Decide their relations and prove
+  that negation, addition and multiplication respect them without primitive
+  quotients or canonical representatives.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -60,7 +64,7 @@ unfolding behavior.
 
 ## Measurement policy
 
-Keep M5–M7 library-only. Compare simplified fixtures separately from the
+Keep M5–M7 and M10 library-only. Compare simplified fixtures separately from the
 unchanged corpus. Measure hidden applications, positional projections,
 wrapper usage, diagnostic size, check time and peak RSS. Investigate
 repeatable slowdowns above 10% with comparable builds and machine load.
