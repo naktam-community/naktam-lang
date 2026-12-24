@@ -1,0 +1,18 @@
+!{ S = "Setoids/Setoid.nk", Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", F = "Inverse.nk", L = "Field.nk",
+   A = "Algebra/RationalSum.nk", P = "Algebra/RationalMul.nk", R = "Algebra/RationalRing.nk" }
+
+zero : Q.Rat
+zero = A.zero
+
+one : Q.Rat
+one = P.one
+
+field : L.Field Q.Same Q.add zero Q.negate Q.mul one F.Nonzero F.inverse
+field = L.make Q.Same (S.laws Q.rationals) Q.add zero Q.negate Q.mul one F.Nonzero F.inverse R.ring F.inverseLaw F.divisionRespect
+-- field = { ring = R.ring,
+
+
+ratio : Q.Rat -> (y : Q.Rat) -> F.Nonzero y -> Q.Rat
+ratio = L.ratio F.Nonzero Q.mul F.inverse
+
+{ zero, one, field, ratio }

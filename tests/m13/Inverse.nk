@@ -1,0 +1,70 @@
+!{ S = "Setoids/Setoid.nk", Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", A = "Numbers/Natural.nk", D = "Std/Decidable.nk",
+   M = "Magnitude.nk", P = "Products.nk", G = "Field.nk", R = "Algebra/RationalMul.nk",
+   C = "Numbers/Congruence.nk", I = "Algebra/IntegerRing.nk", N = "Std/NatLaws.nk", E = "Std/Equality.nk" }
+
+zero : Z.Int
+zero = Z.Diff 0 0
+
+Nonzero : Q.Rat -> Type
+Nonzero ::= x => {
+  Positive : (m : Nat) -> A.Positive m -> Z.Same (Q.num x) (Z.Diff m 0) -> Nonzero x;
+  Negative : (m : Nat) -> A.Positive m -> Z.Same (Q.num x) (Z.Diff 0 m) -> Nonzero x;
+}
+
+ZeroDecision : Q.Rat -> Type
+ZeroDecision ::= x => {
+  IsZero : Q.Same x (Q.whole zero) -> ZeroDecision x;
+  IsNonzero : Nonzero x -> ZeroDecision x;
+}
+
+scaleOne : (x : Z.Int) -> Z.scale 1 x === x
+scaleOne = \{ Z.Diff p n => E.cong2 Z.Diff (N.productLeft p) (N.productLeft n); }
+
+numZero : (d : Nat) -> Z.scale d zero === zero
+numZero = d => E.cong2 Z.Diff (N.zeroMul d) (N.zeroMul d)
+
+zeroFromNum : (x : Q.Rat) -> Z.Same (Q.num x) zero -> Q.Same x (Q.whole zero)
+zeroFromNum = x => h => Z.move @{Q.num x} @{Z.scale 1 (Q.num x)} @{zero} @{Z.scale (Q.den x) zero}
+  (sym (scaleOne (Q.num x))) (sym (numZero (Q.den x))) h
+
+decideNonzero : (x : Q.Rat) -> ZeroDecision x
+decideNonzero = \{ Q.Frac (Z.Diff p n) d hd =>
+  \{ M.Zero h => IsZero (zeroFromNum (Q.Frac (Z.Diff p n) d hd) h);
+     M.Plus m hm h => IsNonzero (Positive @{Q.Frac (Z.Diff p n) d hd} m hm h);
+     M.Minus m hm h => IsNonzero (Negative @{Q.Frac (Z.Diff p n) d hd} m hm h);
+  } (M.magnitude p n);
+}
+
+inverse : (x : Q.Rat) -> Nonzero x -> Q.Rat
+inverse = x => \{
+  Positive m hm h => Q.Frac (Z.Diff (Q.den x) 0) m hm;
+  Negative m hm h => Q.Frac (Z.Diff 0 (Q.den x)) m hm;
+}
+
+inverseLaw : (x : Q.Rat) -> (nz : Nonzero x) -> Q.Same (Q.mul x (inverse x nz)) (Q.whole I.one)
+inverseLaw = x => \{
+  Positive m hm h => P.product (Q.num x) (Z.Diff m 0) (Z.Diff (Q.den x) 0) (Q.den x * m)
+    h (P.positive m (Q.den x));
+  Negative m hm h => P.product (Q.num x) (Z.Diff 0 m) (Z.Diff 0 (Q.den x)) (Q.den x * m)
+    h (P.negative m (Q.den x));
+}
+
+division : (x : Q.Rat) -> (y : Q.Rat) -> Nonzero y -> Q.Rat
+division = x => y => nz => Q.mul x (inverse y nz)
+
+inverseRespect : (x : Q.Rat) -> (y : Q.Rat) -> Q.Same x y
+               -> (nx : Nonzero x) -> (ny : Nonzero y) -> Q.Same (inverse x nx) (inverse y ny)
+inverseRespect = x => y => xy => nx => ny =>
+  G.inverseUnique Q.rationals Q.mul (Q.whole I.one) C.mulRespect R.product.assoc R.product.comm R.product.unit
+    x (inverse x nx) (inverseLaw x nx) (inverse x nx) (inverse y ny) (inverseLaw x nx)
+    (S.transitive Q.rationals (Q.mul x (inverse y ny)) (Q.mul y (inverse y ny)) (Q.whole I.one)
+      (C.mulRespect x y (inverse y ny) (inverse y ny) xy (Q.refl (inverse y ny))) (inverseLaw y ny))
+
+divisionRespect : (x : Q.Rat) -> (u : Q.Rat) -> (y : Q.Rat) -> (v : Q.Rat)
+               -> Q.Same x u -> Q.Same y v -> (ny : Nonzero y) -> (nv : Nonzero v)
+               -> Q.Same (division x y ny) (division u v nv)
+divisionRespect = x => u => y => v => xu => yv => ny => nv =>
+  C.mulRespect x u (inverse y ny) (inverse v nv) xu (inverseRespect y v yv ny nv)
+
+{ zero, Nonzero, Positive, Negative, ZeroDecision, IsZero, IsNonzero, decideNonzero,
+  zeroFromNum, inverse, inverseLaw, division, inverseRespect, divisionRespect }

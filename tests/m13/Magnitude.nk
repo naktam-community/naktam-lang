@@ -1,0 +1,22 @@
+!{ Z = "Numbers/Integer.nk", A = "Numbers/Natural.nk" }
+
+Magnitude : Nat -> Nat -> Type
+Magnitude ::= p => n => {
+  Zero : Z.Same (Z.Diff p n) (Z.Diff 0 0) -> Magnitude p n;
+  Plus : (m : Nat) -> A.Positive m -> Z.Same (Z.Diff p n) (Z.Diff m 0) -> Magnitude p n;
+  Minus : (m : Nat) -> A.Positive m -> Z.Same (Z.Diff p n) (Z.Diff 0 m) -> Magnitude p n;
+}
+
+magnitude : (p : Nat) -> (n : Nat) -> Magnitude p n
+magnitude = \{
+  NatZero => \{ NatZero => Zero (Z.refl (Z.Diff 0 0)); NatSucc n => Minus (NatSucc n) Refl (Z.refl (Z.Diff 0 (NatSucc n))); };
+  NatSucc p => \{ NatZero => Plus (NatSucc p) Refl (Z.refl (Z.Diff (NatSucc p) 0));
+    NatSucc n => \{
+      Zero h => Zero (Z.chain (Z.Diff (NatSucc p) (NatSucc n)) (Z.Diff p n) (Z.Diff 0 0) (Z.shift p n 1) h);
+      Plus m hm h => Plus m hm (Z.chain (Z.Diff (NatSucc p) (NatSucc n)) (Z.Diff p n) (Z.Diff m 0) (Z.shift p n 1) h);
+      Minus m hm h => Minus m hm (Z.chain (Z.Diff (NatSucc p) (NatSucc n)) (Z.Diff p n) (Z.Diff 0 m) (Z.shift p n 1) h);
+    } (magnitude p n);
+  };
+}
+
+{ Magnitude, Zero, Plus, Minus, magnitude }
