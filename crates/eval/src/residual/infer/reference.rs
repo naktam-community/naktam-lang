@@ -6,12 +6,12 @@ use closure::Origin;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Wire<'p> {
     function: &'static str,
-    args: &'p [T],
+    args: [&'p T; 2],
 }
 
 // Normalized codec arguments can contain their own lambdas. Only free locals
 // require a generator environment that cannot cross this boundary.
-fn closed(t: &T, bound: &mut Vec<Id>) -> bool {
+pub(super) fn closed(t: &T, bound: &mut Vec<Id>) -> bool {
     match t {
         T::Local(id, _) => bound.contains(id),
         T::Lam(b, _, body) => {
@@ -47,6 +47,11 @@ impl<'p> Wire<'p> {
     }
 
     pub(super) fn closed(function: &'static str, args: &'p [T]) -> Option<Self> {
+        let [a, b] = args else { return None };
+        Self::from_terms(function, [a, b])
+    }
+
+    pub(super) fn from_terms(function: &'static str, args: [&'p T; 2]) -> Option<Self> {
         if !args.iter().all(|arg| closed(arg, &mut vec![])) {
             return None;
         }

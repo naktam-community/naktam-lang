@@ -1443,3 +1443,70 @@ main = p => {
         assert!(report.contains(expected), "{report}");
     }
 }
+
+#[test]
+fn inspect_reports_checked_forwarding_wrappers_without_store_access() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+field = I.stored "default" (I.Framed C.text)
+compute : Text -> Build Text
+compute = label => pure "value:${label}"
+save : Build Text -> Build (I.Saved Text (I.Framed C.text))
+save = job => I.persist field job
+again : Build Text -> Build (I.Saved Text (I.Framed C.text))
+again = save
+main = p => {
+  label <- readText (output p.tool "dev");
+  result <- again (compute label);
+  pure (Exports [I.export field result])
+}"#;
+    let output = run("inspect", src, &["tool"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        report.contains("persist: compute (via again -> save)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("execution: independent worker #0 (inferred)"),
+        "{report}"
+    );
+    assert!(!report.contains("checked fallback"), "{report}");
+
+    let unsupported = src
+        .replace(
+            "compute : Text -> Build Text",
+            "compute : (Text -> Text) -> Build Text",
+        )
+        .replace(
+            "compute = label => pure \"value:${label}\"",
+            "compute = f => pure (f \"value\")",
+        )
+        .replace(
+            "result <-",
+            "f <- pure ((value : Text) => value);\n  result <-",
+        )
+        .replace("(compute label)", "(compute f)");
+    let output = run("inspect", &unsupported, &["tool"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        report.contains("persist: compute (via again -> save)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("reason: cannot capture a runtime function"),
+        "{report}"
+    );
+    assert!(
+        !report.contains("execution: independent worker"),
+        "{report}"
+    );
+}

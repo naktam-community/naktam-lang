@@ -1,0 +1,8 @@
+!{ I = "Std/Interface.nk" }
+
+-- An ordinary checked helper can forward a job and its agreed representation.
+save : @{key : Text} -> @{a : Type} -> @{format : I.Format a}
+     -> I.Port key (I.Saved a format) -> Build a -> Build (I.Saved a format)
+save = field => job => I.persist field job
+
+{ save }

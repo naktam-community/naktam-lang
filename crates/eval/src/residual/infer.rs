@@ -4,6 +4,7 @@ mod closure;
 mod projection;
 mod provenance;
 mod reference;
+mod wrapper;
 pub(super) use closure::Origins;
 use closure::{Plan, Scope};
 use reference::Wire;
@@ -148,7 +149,31 @@ impl<'p> Compiler<'_, 'p> {
         Ok((plan, program))
     }
 
-    pub(super) fn inferred_worker(&mut self, name: &str, args: &'p [T]) -> Result<Option<Expr>> {
+    pub(super) fn forwarding_worker(&mut self, call: &'p T) -> Result<Option<Expr>> {
+        if self.workers.is_none() {
+            return Ok(None);
+        }
+        let Some(program) = self.machine.verified else {
+            return Ok(None);
+        };
+        let (head, args) = call.split();
+        let scope = if matches!(head, T::Local(..)) {
+            self.origins.scope(program, call).cloned()
+        } else {
+            None
+        };
+        let Some(call) = wrapper::resolve(program, head, args, scope.as_ref()) else {
+            return Ok(None);
+        };
+        self.inferred_worker(call.name, &call.args, &call.via)
+    }
+
+    pub(super) fn inferred_worker(
+        &mut self,
+        name: &str,
+        args: &[&'p T],
+        via: &[String],
+    ) -> Result<Option<Expr>> {
         if self.workers.is_none() {
             return Ok(None);
         }
@@ -158,17 +183,23 @@ impl<'p> Compiler<'_, 'p> {
                 if wire.is_none() && !matches!(ty.named(), ("Build", [_])) {
                     return Ok(None);
                 }
-                (job, result.to_string(), wire, None)
+                (*job, result.to_string(), wire, None)
             }
             ("Std.Interface.persist", [_, ty, format, _, job]) => (
-                job,
+                *job,
                 format!("Std.Interface.Saved ({ty}) ({format})"),
-                Wire::closed("Std.Interface.wire", &args[1..3]),
-                Some(&args[1..3]),
+                Wire::from_terms("Std.Interface.wire", [ty, format]),
+                Some([*ty, *format]),
             ),
             _ => return Ok(None),
         };
-        let site = |execution| PersistenceSite::new(job, &result, execution);
+        let site = |execution| {
+            let mut site = PersistenceSite::new(job, &result, execution);
+            if !via.is_empty() {
+                site.job = format!("{} (via {})", site.job, via.join(" -> "));
+            }
+            site
+        };
         let Some(wire) = wire else {
             let reason = if saved.is_some() {
                 "expected a closed persistence format"

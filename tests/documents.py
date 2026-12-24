@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/documents'
-PAGE_WORKERS = ('dynamic', 'inferred', 'closures', 'projected', 'interface')
+PAGE_WORKERS = ('dynamic', 'inferred', 'closures', 'projected', 'interface', 'wrapped')
 DEFERRED = (*PAGE_WORKERS, 'discovered', 'indexed')
 CLIENT = Path(os.environ.get('NAKTAM_RPC_CLIENT') or Path(shutil.which('nix')).resolve())
 
@@ -129,7 +129,7 @@ allow-import-from-derivation = false'''
         selected = {k: paths[drv] for k, drv in drvs.items()}
         decoded = {k: decode(artifact(path), k == 'index') for k, path in selected.items()}
         assert decoded == expected, (strategy, case, decoded)
-        if strategy == 'interface':
+        if strategy in ('interface', 'wrapped'):
             # Only the shared interface, consumer program and identity manifest
             # are available in this directory. Extra fields stay unselected.
             before = len(built)
@@ -233,8 +233,13 @@ allow-import-from-derivation = false'''
         if case == 'render':
             changed.update('document-' + k for k in names)
         exercise('separate', case, names, pins, expected, changed)
+        interface = None
         for strategy in PAGE_WORKERS:
-            exercise(strategy, case, names, pins, expected, changed)
+            exports = exercise(strategy, case, names, pins, expected, changed)
+            if strategy == 'interface':
+                interface = exports
+            if strategy == 'wrapped':
+                assert exports == interface, (case, exports, interface)
         direct = exercise('discovered', case, names, pins, expected, changed)
         expected['index'] = list(names)
         if names != 'ABC':

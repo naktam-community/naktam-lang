@@ -459,6 +459,26 @@ fixes the expected representation. It supplies no proof of imported file
 contents. Codecs may contain bound function parameters. Formats with free
 runtime variables retain the checked fallback.
 
+Checked forwarding helpers can preserve the same worker boundary. The
+[wrapper analysis](crates/eval/src/residual/infer/wrapper.rs) follows fully
+applied top-level, imported and lexical helpers, including aliases and acyclic
+alias chains, until it reaches `P.persist` or `I.persist`. It forwards the
+original caller's job into the existing worker analysis. It never serializes
+a `Build` value or evaluates a wrapper to discover effects.
+
+A parameter must be forwarded as a whole argument. Other arguments must be
+closed or belong to a local helper's lexical scope. A helper can forward a
+port with its implicit type and format arguments. Branches, sequencing,
+runtime callbacks and constructed expressions involving formal parameters
+keep checked execution. Cycles stop forwarding analysis. Static persistence keeps
+its existing behavior. `inspect` adds the helper chain to the persistence
+site, for example `persist: book (via Persistence.save)`.
+
+The [wrapped document project](examples/documents/wrapped.nk) imports an
+ordinary [persistence helper](examples/documents/Persistence.nk). The document
+suite compares all its exported identities with the direct interface variant
+for every edit and selection case.
+
 `P.plain` and `P.using` with closed arguments keep the supplied codec's
 encoder and decoder, including custom codecs. Other dictionaries, opaque
 function values obtained from a bind, helpers outside the compiled

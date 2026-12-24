@@ -1569,7 +1569,7 @@ main = {{ r <- P.persist (pure "{expected}"); pure {{ default = refStore r }} }}
 fn registered_worker_with_reference(src: &str, input: &[u8], reference: &str) -> serde_json::Value {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     let graph = naktam_nix::lower(&checked(src)).unwrap();
-    assert!(graph.nodes.is_empty());
+    assert!(graph.nodes.is_empty(), "nodes: {:?}", graph.nodes);
     let generator = graph.generator.unwrap();
     let native = generator.native.as_ref().unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -2230,33 +2230,42 @@ main = p => {{
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }}"#
         );
-        let graph = naktam_nix::lower(&checked(&src)).unwrap();
-        let native = graph.generator.unwrap().native.unwrap();
-        let images = native
-            .worker_images()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(images.len(), 1);
-        let dir = tempfile::tempdir().unwrap();
-        let worker = dir.path().join("worker");
-        let source = dir.path().join("source");
-        fs::write(&worker, &images[0]).unwrap();
-        fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::write(&source, input).unwrap();
-        let result = Command::new(worker)
-            .env_clear()
-            .env("out", dir.path().join("result"))
-            .env("naktamCaptureShape", "73")
-            .arg("00000000")
-            .arg(source)
-            .output()
-            .unwrap();
-        assert!(!result.status.success());
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains(error),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
+        let wrapped = src.replace(
+            "main = p",
+            "save : Build Text -> Build (I.Saved Text (I.Framed C.text))\nsave = I.persist (I.stored \"default\" (I.Framed C.text))\nmain = p",
+        ).replace(
+            "result <- I.persist (I.stored \"default\" (I.Framed C.text))",
+            "result <- save",
         );
+        for src in [src, wrapped] {
+            let graph = naktam_nix::lower(&checked(&src)).unwrap();
+            let native = graph.generator.unwrap().native.unwrap();
+            let images = native
+                .worker_images()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(images.len(), 1);
+            let dir = tempfile::tempdir().unwrap();
+            let worker = dir.path().join("worker");
+            let source = dir.path().join("source");
+            fs::write(&worker, &images[0]).unwrap();
+            fs::set_permissions(&worker, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::write(&source, input).unwrap();
+            let result = Command::new(worker)
+                .env_clear()
+                .env("out", dir.path().join("result"))
+                .env("naktamCaptureShape", "73")
+                .arg("00000000")
+                .arg(source)
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(error),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
     }
 }
 
@@ -2300,4 +2309,360 @@ main = p => {
             0
         );
     }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_persistence_wrappers_keep_independent_workers() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+compute : Text -> Build Text
+compute = label => pure "value:${label}"
+save : Build Text -> Build (I.Saved Text (I.Framed C.text))
+save = job => I.persist (I.stored "default" (I.Framed C.text)) job
+main = p => {
+  label <- readText (output p.tool "dev");
+  result <- SAVE (compute label);
+  pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
+}"#;
+    let images = |call: &str| {
+        let graph = naktam_nix::lower(&checked(&src.replace("SAVE", call))).unwrap();
+        graph
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let direct = images("I.persist (I.stored \"default\" (I.Framed C.text))");
+    assert_eq!(direct.len(), 1);
+    let wrapped = images("save");
+    assert_eq!(
+        wrapped.len(),
+        1,
+        "a forwarding wrapper must retain the worker boundary"
+    );
+    assert!(
+        direct == wrapped,
+        "forwarding changed the computation image"
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_wrappers_follow_aliases_chains_and_local_bindings() {
+    let header = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+field = I.stored "default" (I.Framed C.text)
+compute : Text -> Build Text
+compute = label => pure "value:${label}"
+"#;
+    let body = r#"main = p => {
+  label <- readText (output p.tool "dev");
+  LOCAL
+  result <- CALL (compute label);
+  pure (Exports [I.export field result])
+}"#;
+    let images = |declarations: &str, local: &str, call: &str| {
+        let source = format!(
+            "{header}{declarations}\n{}",
+            body.replace("LOCAL", local).replace("CALL", call)
+        );
+        let graph = naktam_nix::lower(&checked(&source)).unwrap();
+        let native = graph.generator.unwrap().native.unwrap();
+        let workers = native
+            .worker_images()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(workers.len(), 1, "{:?}", native.persistence_sites);
+        workers
+    };
+    let baseline = images("", "", "I.persist field");
+    let signature = "Build Text -> Build (I.Saved Text (I.Framed C.text))";
+    for declarations in [
+        format!("save : {signature}\nsave = I.persist field"),
+        format!(
+            "save : {signature}\nsave = job => I.persist field job\nagain : {signature}\nagain = job => save job\nlast : {signature}\nlast = again"
+        ),
+    ] {
+        let call = if declarations.contains("last =") {
+            "last"
+        } else {
+            "save"
+        };
+        assert!(baseline == images(&declarations, "", call));
+    }
+    for local in [
+        "save = (job : Build Text) => I.persist field job;",
+        "save = (job : Build Text) => I.persist field job; again = (job : Build Text) => save job;",
+        "chosen = I.stored \"other-${label}\" (I.Framed C.text); save : Build Text -> Build (I.Saved Text (I.Framed C.text)) = I.persist chosen;",
+    ] {
+        let call = if local.contains("again =") {
+            "again"
+        } else {
+            "save"
+        };
+        assert!(baseline == images("", local, call));
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_wrappers_preserve_saved_readers_and_named_dependencies() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { decode = bytes => Just "decoded" }
+save : Build Text -> Build (I.Saved Text (I.Framed C.text))
+save = job => I.persist (I.stored "default" (I.Framed C.text)) job
+consume : I.Saved Text (I.Framed codec) -> Build Text
+consume = saved => { a <- I.load saved; b <- I.load saved; pure "${a}:${b}" }
+main = p => {
+  label <- readText (output p.tool "dev");
+  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output p.tool "dev" });
+  result <- save (consume saved);
+  pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
+}"#;
+    let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
+    let worker = registered_worker_with_input(src, input, "decoded:decoded");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"].as_array().unwrap().len(), 2);
+    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev"])
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_wrappers_keep_sequencing_branches_and_runtime_callbacks_checked() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", B = "Std/Build.nk" }
+field = I.stored "default" (I.Framed C.text)
+compute : Text -> Build Text
+compute = label => pure "value:${label}"
+save : Build Text -> Build (I.Saved Text (I.Framed C.text))
+save = job => BODY
+main = p => {
+  label <- readText (output p.tool "dev");
+  LOCAL
+  result <- CALL (compute label);
+  pure (Exports [I.export field result])
+}"#;
+    for (body, local, call) in [
+        ("{ ignored <- pure True; I.persist field job }", "", "save"),
+        (
+            "(\\{ True => I.persist field job; False => I.persist field job; }) True",
+            "",
+            "save",
+        ),
+        ("I.persist field job", "f <- pure save;", "f"),
+    ] {
+        let source = src
+            .replace("BODY", body)
+            .replace("LOCAL", local)
+            .replace("CALL", call);
+        let graph = naktam_nix::lower(&checked(&source)).unwrap();
+        let native = graph.generator.unwrap().native.unwrap();
+        assert_eq!(native.worker_images().count(), 0, "{source}");
+        assert!(
+            native.persistence_sites.iter().any(|site| matches!(
+                site.execution,
+                naktam_eval::PersistenceExecution::Checked(_)
+            )),
+            "{:?}",
+            native.persistence_sites
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_wrappers_preserve_raw_framed_and_binary_bytes() {
+    for (format, ty, read, value, input) in [
+        (
+            "I.RawText",
+            "Text",
+            "readText source",
+            "\"é\0body\"",
+            &b"\xc3\xa9\0body"[..],
+        ),
+        (
+            "I.Framed C.text",
+            "Text",
+            "readText source",
+            "\"é\0body\"",
+            &b"\xc3\xa9\0body"[..],
+        ),
+        (
+            "I.RawBytes",
+            "X.Bytes",
+            "X.read source",
+            "bytes",
+            &b"\0\xff\x01"[..],
+        ),
+        (
+            "I.Framed C.binary",
+            "X.Bytes",
+            "X.read source",
+            "bytes",
+            &b"\0\xff\x01"[..],
+        ),
+    ] {
+        let header = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk" }
+bytes : X.Bytes
+bytes = (\{ Just value => value; Nothing => X.empty; }) (X.fromOctets [0, 255, 1])
+"#;
+        let src = format!(
+            r#"{header}
+save : Build {ty} -> Build (I.Saved {ty} ({format}))
+save = I.persist (I.stored "default" ({format}))
+compute : Store -> Build {ty}
+compute = source => {read}
+main = p => {{
+  label <- readText (output p.tool "dev");
+  result <- save (compute (output p.tool "dev"));
+  pure (Exports [I.export (I.stored "default" ({format})) result])
+}}"#
+        );
+        let reference = format!(
+            r#"{header}
+main = {{
+  result <- I.persist (I.stored "default" ({format})) (pure ({value}));
+  pure (Exports [I.export (I.stored "default" ({format})) result])
+}}"#
+        );
+        let worker = registered_worker_with_reference(&src, input, &reference);
+        assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+        assert_eq!(
+            worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+            serde_json::json!(["dev"])
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_plain_persistence_preserves_the_codec() {
+    let src = r#"!{ P = "Std/Persist.nk", C = "Std/Codec.nk" }
+codec : C.Codec Text
+codec = override C.text { encode = value => utf8Bytes "wire" }
+save : Build Text -> Build (Ref Text)
+save = job => P.persist @{Build Text} @{Ref Text} ?{P.using codec} job
+compute : Store -> Build Text
+compute = source => readText source
+main = p => {
+  label <- readText (output p.tool "dev");
+  result <- save (compute (output p.tool "dev"));
+  pure { default = refStore result }
+}"#;
+    let worker = registered_worker(src, "wire");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_alias_analysis_preserves_long_chains() {
+    let signature = "Build Text -> Build (I.Saved Text (I.Framed C.text))";
+    let mut src = format!(
+        r#"!{{ I = "Std/Interface.nk", C = "Std/Codec.nk" }}
+field = I.stored "default" (I.Framed C.text)
+save0 : {signature}
+save0 = I.persist field
+"#
+    );
+    for i in 1..24 {
+        src.push_str(&format!("save{i} : {signature}\nsave{i} = save{}\n", i - 1));
+    }
+    src.push_str(
+        r#"compute : Text -> Build Text
+compute = label => pure "value:${label}"
+main = p => {
+  label <- readText (output p.tool "dev");
+  result <- save23 (compute label);
+  pure (Exports [I.export field result])
+}"#,
+    );
+    let graph = naktam_nix::lower(&checked(&src)).unwrap();
+    let native = graph.generator.unwrap().native.unwrap();
+    let images = native
+        .worker_images()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(images.len(), 1);
+    let direct = src.replace("result <- save23", "result <- I.persist field");
+    let graph = naktam_nix::lower(&checked(&direct)).unwrap();
+    let baseline = graph
+        .generator
+        .unwrap()
+        .native
+        .unwrap()
+        .worker_images()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(
+        images == baseline,
+        "a long forwarding chain changed the worker"
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_wrappers_do_not_demand_discarded_arguments() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+field = I.stored "default" (I.Framed C.text)
+save : Store -> Build Text -> Build (I.Saved Text (I.Framed C.text))
+save = ignored => job => I.persist field job
+compute : Store -> Build Text
+compute = source => readText source
+main = p => {
+  label <- readText (output p.tool "dev");
+  result <- save (output p.tool "absent") (compute (output p.tool "dev"));
+  pure (Exports [I.export field result])
+}"#;
+    let worker = registered_worker(src, "body");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "73");
+    assert_eq!(worker["args"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        worker["inputs"]["drvs"]["tool.drv"]["outputs"],
+        serde_json::json!(["dev"])
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn forwarding_worker_specializations_are_local_to_each_call() {
+    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+field = I.stored "default" (I.Framed C.text)
+save : Build Text -> Build (I.Saved Text (I.Framed C.text))
+save = job => I.persist field job
+first : Text -> Build Text
+first = label => pure "first:${label}"
+second : Text -> Build Text
+second = label => pure "second:${label}"
+main = p => {
+  label <- readText (output p.tool "dev");
+  a <- SAVE (first label);
+  b <- SAVE (second label);
+  pure (Exports [I.export (I.stored "a" (I.Framed C.text)) a,
+                 I.export (I.stored "b" (I.Framed C.text)) b])
+}"#;
+    let images = |call| {
+        let graph = naktam_nix::lower(&checked(&src.replace("SAVE", call))).unwrap();
+        graph
+            .generator
+            .unwrap()
+            .native
+            .unwrap()
+            .worker_images()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let direct = images("I.persist field");
+    assert_eq!(direct.len(), 2);
+    assert!(direct[0] != direct[1]);
+    assert!(
+        direct == images("save"),
+        "one invocation changed another's worker"
+    );
 }

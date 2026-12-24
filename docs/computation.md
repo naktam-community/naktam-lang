@@ -291,6 +291,47 @@ named output dependencies and custom decoders, and check NUL and non-UTF-8
 binary octets without a Nix process. Text and binary worker images remain
 unchanged when an unused module is imported.
 
+## Persistence through ordinary library helpers
+
+The [wrapped variant](../examples/documents/wrapped.nk) uses the same jobs and
+ports as the interface variant, with an imported
+[helper](../examples/documents/Persistence.nk) between them.
+
+```haskell
+save = field => job => I.persist field job
+```
+
+Its full checked signature forwards the port's key, value type and format.
+Calling `S.save (F.page title) (D.render doc)` retains an independent page
+worker. Collection assembly uses the same helper and retains its own worker.
+The document suite requires the direct and wrapped variants to export
+identical derivation selections through all source edits, selection changes
+and formatting changes. The separate consumer remains unchanged.
+
+Previously, a helper taking `Build Text` reached persistence with only a
+runtime job parameter visible. Inspection reported `unsupported capture
+type: Build Text`, and the generator used checked execution. The compiler
+now follows checked forwarding calls and gives the existing worker planner
+the caller's original computation. Argument references keep their original
+lexical scopes. Binder identities from different definitions are kept
+separate throughout this analysis.
+
+Aliases, acyclic chains and local helpers are supported. A local helper may
+also use its captured bindings. This is a conservative analysis of checked
+code. It does not execute the helper or serialize a computation. A helper
+that sequences actions, branches, invokes a runtime callback or constructs
+new argument expressions involving its formal parameters keeps checked
+execution. Each checked definition is visited at most once, so cycles terminate the
+analysis. An underlying job that fails ordinary worker checks also keeps
+checked execution.
+
+The [offline regressions](../crates/cli/tests/build.rs) compare direct and
+wrapped worker images and execute raw text, framed text and binary writers.
+They preserve custom readers, repeated references, named dependencies and
+loading failures. The [inspection tests](../crates/cli/tests/backends.rs) run
+without Nix on `PATH` and require the helper chain and any worker rejection
+to be reported.
+
 ## Inspect the persistence decisions
 
 To see where work will run, supply symbolic inputs from the repository root.

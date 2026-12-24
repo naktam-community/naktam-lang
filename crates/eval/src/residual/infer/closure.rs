@@ -24,31 +24,38 @@ impl<'p> Scope<'p> {
 // Ids are lexical, not globally unique. Key scopes by the exact call site in
 // the immutable Verified tree. Addresses never participate in emission order.
 #[derive(Default)]
-pub(in super::super) struct Origins<'p>(BTreeMap<*const T, Scope<'p>>);
+pub(in super::super) struct Origins<'p> {
+    scopes: BTreeMap<*const T, Scope<'p>>,
+    readers: Option<Rc<provenance::Readers<'p>>>,
+}
 
 impl<'p> Origins<'p> {
     pub(super) fn scope(&mut self, program: &'p Verified, job: &'p T) -> Option<&Scope<'p>> {
-        if self.0.is_empty() {
-            let readers = Rc::new(provenance::Readers::new(program));
-            for (name, body) in program.ordered_definitions() {
-                if body.references_global("Std.Persist.persist")
-                    || body.references_global("Std.Interface.persist")
-                {
-                    self.visit(
-                        body,
-                        program.definition_types().get(name),
-                        &mut Scope {
-                            locals: BTreeMap::new(),
-                            readers: readers.clone(),
-                        },
-                    );
-                }
-            }
+        let key = std::ptr::from_ref(job);
+        if !self.scopes.contains_key(&key) {
+            // Index only the owning definition, on demand. Wrapper calls can
+            // contain a job before any direct persistence call mentions it.
+            let (name, body) = program
+                .ordered_definitions()
+                .find(|(_, body)| body.any(&|term| std::ptr::eq(term, job)))?;
+            let readers = self
+                .readers
+                .get_or_insert_with(|| Rc::new(provenance::Readers::new(program)))
+                .clone();
+            self.visit(
+                body,
+                program.definition_types().get(name),
+                &mut Scope {
+                    locals: BTreeMap::new(),
+                    readers,
+                },
+            );
         }
-        self.0.get(&std::ptr::from_ref(job))
+        self.scopes.get(&key)
     }
 
     fn visit(&mut self, t: &'p T, ty: Option<&'p T>, scope: &mut Scope<'p>) {
+        self.scopes.insert(t, scope.clone());
         match t {
             T::Ann(value, ty) => self.visit(value, Some(ty), scope),
             T::Pi(..) => (),
@@ -71,11 +78,6 @@ impl<'p> Origins<'p> {
                 scope.locals.remove(&b.id);
             }
             _ => match t.named() {
-                ("Std.Persist.persist", [_, _, _, job])
-                | ("Std.Interface.persist", [_, _, _, _, job]) => {
-                    self.0.insert(job, scope.clone());
-                    t.children(|x| self.visit(x, None, scope));
-                }
                 // The input type of k is a replayed argument of bind. Never
                 // guess a type from the local name or a diagnostic string.
                 ("monadBind", [_, _, a, _, m, T::Lam(b, _, body)])

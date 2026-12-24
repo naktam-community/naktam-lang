@@ -464,8 +464,12 @@ impl<'a, 'p> Compiler<'a, 'p> {
             T::App(f, xs) => {
                 if matches!(f.as_ref(), T::Const(n) if n == "Std.Persist.persist" || n == "Std.Interface.persist")
                     && let T::Const(name) = f.as_ref()
-                    && let Some(worker) = self.inferred_worker(name, xs)?
+                    && let Some(worker) =
+                        self.inferred_worker(name, &xs.iter().collect::<Vec<_>>(), &[])?
                 {
+                    return Ok(worker);
+                }
+                if let Some(worker) = self.forwarding_worker(t)? {
                     return Ok(worker);
                 }
                 if matches!(f.as_ref(), T::Const(n) if n == "#worker.compute")
