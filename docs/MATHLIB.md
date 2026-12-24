@@ -69,6 +69,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   with denominator cancellation and representation-independent division over
   equivalent fraction representatives, while keeping nonzero witnesses tied
   to their exact rational indices.
+- **M15: Equality boundary.** [Compare the rational setoid with the
+  external field interface](MATHLIB-M15.md). Confirm that equivalent raw
+  fraction representatives are not definitionally equal, so constructive
+  field laws must stay phrased through the rational setoid.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
