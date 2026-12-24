@@ -91,6 +91,11 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   ordinary-equality field record](MATHLIB-M20.md). Package the operations
   and compatible apartness fields, and refute the full raw-equality laws
   by projecting denominators at `1/2`.
+- **M21 relation-indexed total field package.** [Package setoid field laws
+  and total rational division](MATHLIB-M21.md). Prove reciprocal respectfulness
+  across equivalent fractions, including zero representatives, and derive
+  division respectfulness, division by zero, cancellation, and nonzero
+  division recovery from the packaged laws.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual

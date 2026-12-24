@@ -1,0 +1,39 @@
+!{ Q = "Numbers/Rational.nk", F = "M13/Inverse.nk", A = "M16/RationalApart.nk",
+   RF = "M17/RationalField.nk", R = "M19/Rational.nk", L = "Std/Logic.nk",
+   M = "Setoids/Respectful.nk" }
+
+nonzeroApart : (x : Q.Rat) -> F.Nonzero x -> A.Apart x A.zero
+nonzeroApart = x => nx => R.laws.apartMulLeft x (F.inverse x nx)
+  (eq => R.laws.oneApartZero
+    (Q.chain RF.one (Q.mul x (F.inverse x nx)) A.zero
+      (Q.reverse (Q.mul x (F.inverse x nx)) RF.one (F.inverseLaw x nx)) eq))
+
+-- Both decisions remain data. Contradictions discharge only proof goals.
+inverseFromRespect : (x : Q.Rat) -> (y : Q.Rat)
+                   -> (dx : F.ZeroDecision x) -> (dy : F.ZeroDecision y)
+                   -> Q.Same x y -> Q.Same (RF.inverseFrom x dx) (RF.inverseFrom y dy)
+inverseFromRespect = x => y => \{
+  F.IsZero xz => \{
+    F.IsZero yz => xy => Q.refl A.zero;
+    F.IsNonzero ny => xy => L.absurd (nonzeroApart y ny (Q.chain y x A.zero (Q.reverse x y xy) xz));
+  };
+  F.IsNonzero nx => \{
+    F.IsZero yz => xy => L.absurd (nonzeroApart x nx (Q.chain x y A.zero xy yz));
+    F.IsNonzero ny => xy => F.inverseRespect x y xy nx ny;
+  };
+}
+
+inverseRespect : M.Respectful Q.Same Q.Same RF.totalInverse
+inverseRespect = x => y => inverseFromRespect x y (F.decideNonzero x) (F.decideNonzero y)
+
+inverseFromZero : (x : Q.Rat) -> (d : F.ZeroDecision x) -> Q.Same x A.zero
+                -> Q.Same (RF.inverseFrom x d) A.zero
+inverseFromZero = x => \{
+  F.IsZero _ => xz => Q.refl A.zero;
+  F.IsNonzero nx => xz => L.absurd (nonzeroApart x nx xz);
+}
+
+inverseZero : Q.Same (RF.totalInverse A.zero) A.zero
+inverseZero = inverseFromZero A.zero (F.decideNonzero A.zero) (Q.refl A.zero)
+
+{ nonzeroApart, inverseFromRespect, inverseRespect, inverseFromZero, inverseZero }
