@@ -94,9 +94,9 @@ boundary, formal audit and 8,107 matching Rust/Lean cases.
 
 ## Follow-ups for M8
 
-Both `make` functions annotate the local `Pair` with an expanded `Sigma`
-as in M4. Two further substitutions in copies of these fixtures failed in
-both replay modes. Minimize them separately before attributing a cause:
+At `9953c95` both `make` functions annotated the local `Pair` with an
+expanded `Sigma` as in M4. Two further substitutions in copies of these
+fixtures failed in both replay modes:
 
 - In `TopologyClient.laws`, replacing `univ = upUniv, empty = upEmpty`
   with `univ = h => h, empty = h => h` reports a type mismatch at the
@@ -105,7 +105,8 @@ both replay modes. Minimize them separately before attributing a cause:
   reports `core check failed: open definition`. The checked version uses
   the generic `C.idLeft` accessor on `C.make ... l` instead.
 
-These are not negative controls: a checker improvement could accept them.
+[M8](MATHLIB-M8.md) fixed all three cases. The clients now use the direct
+forms; the table above describes the original M7 fixtures.
 
 ```sh
 nix develop .#formal -c cargo build --locked --workspace

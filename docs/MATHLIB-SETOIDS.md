@@ -15,9 +15,9 @@ Setoid = a => Sigma (a -> a -> Prop) (r => R.Equivalence r)
 ```
 
 The relation, its proof, and the three projections are ordinary functions.
-`make` constructs the dependent pair in an explicitly expanded `Sigma`
-annotation. This avoids the separate alias-constructor issue recorded in
-M4 while preserving the representation that the kernel already checks.
+The original `make` used an expanded `Sigma` annotation to avoid the M4
+alias-constructor issue. Since [M8](MATHLIB-M8.md) it constructs `Pair r proof`
+directly at `Setoid a`, with the same representation checked by the kernel.
 
 A concrete setoid can use an observation relation instead of equality. The
 example uses parity on natural numbers:

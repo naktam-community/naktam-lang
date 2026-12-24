@@ -44,6 +44,9 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
 - **M7: Topology and parameterized categories.** [Separate pointwise proofs
   from stronger equality](MATHLIB-M7.md). Characterize identity continuity
   and the identity laws for indexed function spaces with local premises.
+- **M8: Elaboration.** [Construct pairs through aliases and preserve record
+  proof layouts](MATHLIB-M8.md). Keep binder identities distinct when
+  embedding reduced field types in constructors and projections.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -55,7 +58,6 @@ unfolding behavior.
 
 | Stage | Experiment and acceptance condition |
 |---|---|
-| M8 | Minimize remaining elaboration defects, starting with `Pair` against an alias. Check the [M7 reproducers](MATHLIB-M7.md#follow-ups-for-m8) separately. Require positive and negative controls before proposing a fix. |
 | M9 | Investigate library layout and tooling, starting with external dependency checks. Preserve sibling and `Std/` imports, canonical identities, cycle detection, CLI/LSP agreement and replay. |
 
 Keep M5–M7 library-only. Compare simplified fixtures separately from the

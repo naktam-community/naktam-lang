@@ -73,7 +73,7 @@ alias and three operation accessors. This small comparison does not show
 that one encoding is universally faster or that all dependent data can be
 replaced by dictionaries.
 
-## Controls and a remaining limitation
+## Controls and the original alias limitation
 
 [The harness](../tests/algebra.py) checks the clients in both default and
 reduced modes. It also requires that:
@@ -84,9 +84,9 @@ reduced modes. It also requires that:
 - A generic `Laws p` cannot discharge `Laws o` for an unrelated parameter.
   The diagnostic must identify the mismatched dictionary argument.
 
-There is a small, separate elaboration failure. The baseline R04 probe
+There was a small, separate elaboration failure. The baseline R04 probe
 converts an **already constructed** pair through an alias. In contrast,
-checking the constructor directly against the alias fails even locally:
+checking the constructor directly against the alias failed even locally:
 
 ```haskell
 Both : Type -> Type
@@ -96,9 +96,10 @@ example = Pair True False
 ```
 
 On `f36ba95`, `check --reduced` reports `expected a dependent pair`.
-Changing only the annotation to `Sigma Bool (x => Bool)` succeeds. This
-is why `packed` in the client uses the expanded annotation. This failure
-is not a required rejection and is not evidence for changing conversion.
+Changing only the annotation to `Sigma Bool (x => Bool)` succeeded.
+[M8](MATHLIB-M8.md) fixed constructor selection without changing conversion.
+The client now uses `packed : B.Group Bool` directly. Supplying XNOR laws
+to `Pair xor` is still rejected.
 
 ## Reproduce
 
