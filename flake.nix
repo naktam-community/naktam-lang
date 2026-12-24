@@ -14,7 +14,7 @@
         };
         default = pkgs.mkShell {
           NK_STATIC = "${pkgs.glibc.static}/lib";
-          packages = with pkgs; [ cargo rustc rustfmt nix python3 ];
+          packages = with pkgs; [ cargo rustc rustfmt nix python3 gitMinimal ];
         };
         rpc = pkgs.mkShell {
           NK_STATIC = "${pkgs.glibc.static}/lib";
@@ -42,8 +42,9 @@
         cargoLock.lockFile = ./Cargo.lock;
         NK_STATIC = "${pkgs.glibc.static}/lib";
         nativeBuildInputs = [ pkgs.makeWrapper ];
+        nativeCheckInputs = [ pkgs.gitMinimal ];
         postInstall = ''
-          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix ]}
+          wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix pkgs.gitMinimal ]}
         '';
       };
     };

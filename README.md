@@ -89,6 +89,12 @@ To check a project against approved sources and object bindings, use
 [downstream example](examples/downstream/public.nk) customizes the catalog
 through one public module.
 
+To share `.nk` files across repositories, declare local paths or pinned
+Git dependencies in [`naktam.json`](docs/usage.md#share-source-packages).
+`naktam sync` fetches missing commits explicitly; checking remains offline.
+The separate [naktam-pkgs](../naktam-pkgs/README.md) collection is a source
+package. The compiler's `pkgs/` stays self-contained for compatibility tests.
+
 ## Documentation
 
 | Topic | Start here |

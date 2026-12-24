@@ -76,6 +76,64 @@ naktam check --reduced --verbose FILE
 
 Both commands run the same reduced replay and remain silent on success.
 
+## Share source packages
+
+For a project beside `naktam-mathlib`, put this in `naktam.json`:
+
+```json
+{
+  "dependencies": [
+    {"name": "Mathlib", "path": "../naktam-mathlib"}
+  ]
+}
+```
+
+Import `"Mathlib/GroupTheory.nk"` normally. Try an existing client from
+your project directory, with no `--library` argument:
+
+```sh
+cp ../naktam-mathlib/tests/research/m9/Client.nk main.nk
+naktam sync              # prints resolved NAME=DIR mappings; optional for local paths
+naktam freeze
+naktam eval --frozen     # True
+```
+
+The consumer chooses the import prefix. A dependency can be a plain directory
+of `.nk` files or a package with its own `naktam.json`. For example,
+`{"source":"src"}` publishes modules under `src/` instead of the repository
+root. The source directory must be inside the package. Each `path` is relative
+to its declaring manifest, **not** the shell's working directory. For an entry
+file, the nearest ancestor manifest wins; discovery stops at a Git root.
+`naktam-lsp` discovers one package from `rootUri` at startup. Sync first and
+restart the server after changing manifests.
+
+To depend on a published repository, replace a `path` entry with a Git pin
+(substitute the repository URL and the full lowercase commit ID):
+
+```json
+{"dependencies":[{"name":"Lib","git":"https://example.org/team/lib.git","rev":"<40 hex digits>"}]}
+```
+
+- Run `naktam sync [DIR]` with Git on `PATH` to fetch missing revisions.
+  The default directory is `.`. Commit `naktam.json`; ignore `.naktam/`.
+  Change the revision and sync again to upgrade. There is no tag or version
+  solver. Only HTTPS and, in local manifests, `file:///` URLs are supported.
+  Git dependencies must themselves use pinned HTTPS dependencies, not local
+  paths. Submodules are not initialized and symlinks are checked out as text.
+- All declared dependencies are resolved transitively into one prefix table.
+  Shared roots under the same name are reused; cycles, conflicting roots,
+  duplicate entries, overlapping library directories and `Std` are rejected.
+  An explicit `--library NAME=DIR` replaces that dependency and skips its
+  manifest; supply any required transitive mappings separately.
+- Checking, graph inspection and editor loading never fetch. The project-local
+  `.naktam/deps/<commit>` cache is trusted like a local checkout, not rehashed
+  against Git. Delete a damaged entry and sync again. Use a reviewed
+  [naktam.sources](#freeze-a-project) with `--frozen` to detect changes to the
+  actual linked modules, import edges and object bindings, including local edits.
+- `naktam.lock` is still the entry's **artifact** manifest. It is never
+  inherited from a source dependency. Supply `--inputs FILE` explicitly if a
+  client wants to reuse a package collection's bootstrap providers.
+
 ## Use a local source library
 
 A nested path like `"Algebra/Double.nk"` is relative to the importing file.

@@ -1,6 +1,7 @@
 !{
   C = "Std/C.nk", T = "Std/Platform.nk", L = "Std/List.nk",
   Task = "Std/Task.nk", P = "Std/Path.nk", Process = "Std/Process.nk",
+  B = "Std/Build.nk", F = "Std/File.nk", Perm = "Std/Permission.nk",
 }
 
 -- A nonempty collection with one target and relocation mode. A dual
@@ -90,19 +91,60 @@ compile : @{target : T.Platform} -> @{mode : C.Relocation}
         -> Objects target mode -> Task.Plan (Process.Command P.Search)
 compile = \{ Inputs first rest => C.compilePlan first rest; }
 
+archiveFiles : @{target : T.Platform} -> Layout -> Archiver target -> List Text -> Process.Command P.Search
+archiveFiles = names => \{ Ar tool => files => Process.command tool
+  (L.append ["rcs", "./${names.archive}"] files); }
+
 archive : @{target : T.Platform} -> @{mode : C.Relocation} -> Layout
         -> Archiver target -> Objects target mode -> Process.Command P.Search
-archive = names => \{ Ar tool => objs => Process.command tool
-  (L.append ["rcs", "./${names.archive}"] (paths objs)); }
+archive = names => ar => objs => archiveFiles names ar (paths objs)
 
 scriptFlags : Maybe (P.Path P.Work P.File) -> List Text
 scriptFlags = \{ Nothing => []; Just file => ["-Xlinker", "--version-script", "-Xlinker", P.render file]; }
 
+sharedFiles : @{target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
+            -> List Text -> Process.Command P.Search
+sharedFiles = names => cc => opts => files => Process.command (C.tool cc)
+  (L.concat [["-shared", "-Xlinker", "-soname", "-Xlinker", names.soname],
+    scriptFlags opts.versionScript, opts.flags, ["-o", "./${names.shared}"], files])
+
 shared : @{target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
        -> Objects target C.PIC -> Process.Command P.Search
-shared = names => cc => opts => objs => Process.command (C.tool cc)
-  (L.concat [["-shared", "-Xlinker", "-soname", "-Xlinker", names.soname],
-    scriptFlags opts.versionScript, opts.flags, ["-o", "./${names.shared}"], paths objs])
+shared = names => cc => opts => objs => sharedFiles names cc opts (paths objs)
+
+-- A single publication for a nonempty compilation. Keep the constructor
+-- private: consumers cannot reattach a different target, mode or file list.
+Stored : T.Platform -> C.Relocation -> Type
+Stored ::= target => mode => { Saved : Ref (P.Path P.Store P.Directory) -> List Text -> Stored target mode; }
+
+compileStored : @{target : T.Platform} -> @{mode : C.Relocation}
+              -> B.Environment Perm.build -> Text -> (B.Workspace Perm.build -> Build B.Unit)
+              -> Objects target mode -> Build (Stored target mode)
+compileStored = env => name => prepare => objs => {
+  dir <- B.workspace env name P.Directory (w => {
+    _ <- prepare w;
+    _ <- B.forEach (cmd => Process.execute w cmd []) (Task.flatten (compile objs));
+    B.forEach (obj => {
+      path = C.objectPath obj;
+      F.install w path (P.file P.output (P.render path))
+    }) (members objs)
+  });
+  pure (Saved dir (paths objs))
+}
+
+sources : @{target : T.Platform} -> @{mode : C.Relocation} -> Objects target mode -> List Text
+sources = objs => L.map (obj => P.render (C.sourcePath obj)) (members objs)
+
+storedPaths : @{target : T.Platform} -> @{mode : C.Relocation} -> Stored target mode -> List Text
+storedPaths = \{ Saved dir files => L.map (file => P.render (P.file (P.artifact (refStore dir)) file)) files; }
+
+archiveStored : @{target : T.Platform} -> @{mode : C.Relocation} -> Layout
+              -> Archiver target -> Stored target mode -> Process.Command P.Search
+archiveStored = names => ar => objs => archiveFiles names ar (storedPaths objs)
+
+sharedStored : @{target : T.Platform} -> Layout -> C.Compiler target -> SharedOptions
+             -> Stored target C.PIC -> Process.Command P.Search
+sharedStored = names => cc => opts => objs => sharedFiles names cc opts (storedPaths objs)
 
 schedule : @{target : T.Platform} -> @{kind : Linkage} -> Layout -> Plan target kind
          -> Task.Plan (Process.Command P.Search)
@@ -123,6 +165,7 @@ commands = names => plan => Task.flatten (schedule names plan)
 
 {
   Objects = Objects, Inputs = Inputs, Archiver = Archiver, archiver = archiver,
+  Stored, compileStored, sources, archiveStored, sharedStored,
   archiveName = archiveName, linkName = linkName,
   Layout = Layout, layout = layout, SharedOptions = SharedOptions, defaults = defaults,
   Selection = Selection, useArchive = useArchive, useShared = useShared, isShared = isShared,

@@ -1057,6 +1057,43 @@ again = main"#;
 }
 
 #[test]
+fn object_ports_distinguish_absence_from_invalid_bindings() {
+    let src = r#"!{ I = "Std/Interface.nk" }
+port = I.stored "index" I.RawText
+main = p => {
+  item = ExportStore "index" (output p.tool "dev");
+  other = ExportDrv "unused" p.tool;
+  choice <- I.optional port (Exports [other, item]);
+  (\{
+    Nothing => pure (Exports []);
+    Just x => pure (Exports [I.export port x]);
+  }) choice
+}"#;
+    let graph = |entries: &str| {
+        let text = src.replace("[other, item]", entries);
+        let program = naktam_db::compile(text, vec!["tool".into()])?;
+        naktam_eval::graph(&verify(program)?)
+    };
+    let result = graph("[other, item]").unwrap();
+    assert!(result.nodes.is_empty());
+    assert_eq!(
+        result.outputs["index"],
+        naktam_eval::Export::Selected {
+            drv: naktam_eval::Ref::Input("tool".into()),
+            name: "dev".into(),
+        }
+    );
+    assert!(graph("[other]").unwrap().outputs.is_empty());
+    for (entries, expected) in [
+        ("[item, item]", "duplicate Store at index"),
+        (r#"[ExportDrv "index" p.tool]"#, "expected Store at index"),
+    ] {
+        let err = graph(entries).unwrap_err().to_string();
+        assert!(err.contains(expected), "{err}");
+    }
+}
+
+#[test]
 fn gadt_rows_keep_the_producer_and_named_output() {
     let src = r#"!{ R = "Std/RecordGadt.nk" }
 main = p => {
@@ -1368,6 +1405,14 @@ main = EXPR"#;
         reject(&src(bad), "Std.C.PIC");
     }
     reject(&src("Lib.Archive foreign inputs"), "AArch64");
+    reject(
+        &src("(objs : Lib.Stored host C.Ordinary) => Lib.sharedStored names cc Lib.defaults objs"),
+        "Std.C.PIC",
+    );
+    reject(
+        &src("(objs : Lib.Stored host C.PIC) => Lib.archiveStored names foreign objs"),
+        "AArch64",
+    );
     let with_math = argv("Lib.Dependent cc Lib.defaults inputs [C.math host]");
     assert!(with_math.ends_with(r#""./.pic/test.o", "-lm"]]"#));
     reject(

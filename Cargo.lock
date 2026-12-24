@@ -502,6 +502,8 @@ dependencies = [
  "naktam-syntax",
  "naktam-verify",
  "salsa",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

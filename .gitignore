@@ -21,3 +21,6 @@ __pycache__/
 .direnv/
 .env
 .DS_Store
+
+# Pinned source dependencies
+.naktam/

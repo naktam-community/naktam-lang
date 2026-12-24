@@ -21,6 +21,32 @@ get : @{key : Text} -> @{ref : Type} -> @{ks : List Text} -> @{r : Type}
     -> Port key ref -> ?{p : R.Path key Store r} -> R.Row ks r -> ref
 get = \{ Via read _ => row => read (R.getAt key p row); }
 
+-- Objects can vary in shape. Only absence means Nothing: a bare producer
+-- is not a Store, and a repeated key must not depend on list order.
+optional : @{key : Text} -> @{ref : Type} -> Port key ref -> Objects -> Build (Maybe ref)
+optional = \{ Via read _ => \{ Exports entries => {
+  step : ObjectEntry -> Build (Maybe ref) -> Build (Maybe ref) = \{
+    ExportDrv k _ => rest => (\{
+      True => failBuild "expected Store at ${key}";
+      False => rest;
+    }) (k == key);
+    ExportStore k s => rest => (\{
+      True => bind rest (\{
+        Nothing => pure (Just (read s));
+        Just _ => failBuild "duplicate Store at ${key}";
+      });
+      False => rest;
+    }) (k == key);
+  };
+  foldList step (pure Nothing) entries
+}; }; }
+
+require : @{key : Text} -> @{ref : Type} -> Port key ref -> Objects -> Build ref
+require = port => objects => bind (optional port objects) (\{
+  Nothing => failBuild "missing Store at ${key}";
+  Just value => pure value;
+})
+
 -- Always exchange a Store, including ^out for a ProductRef.
 export : @{key : Text} -> @{ref : Type} -> Port key ref -> ref -> ObjectEntry
 export = \{ Via _ identify => x => ExportStore key (identify x); }
@@ -85,6 +111,6 @@ persist = field => job => B.map Keep (writeAs format job)
 loadSaved : @{a : Type} -> @{format : Format a} -> Saved a format -> Build a
 loadSaved = x => load (reference x)
 
-{ Field, Port, artifact, data, get, export, Format, RawText, RawBytes, Framed,
+{ Field, Port, artifact, data, get, optional, require, export, Format, RawText, RawBytes, Framed,
   Saved, stored, persist, load = loadSaved, reference,
   Here = R.Here, There = R.There, InLeft = R.InLeft, InRight = R.InRight }

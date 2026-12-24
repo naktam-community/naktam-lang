@@ -4,12 +4,14 @@ use std::{collections::BTreeMap, io::Write, path::Path};
 
 mod review;
 mod snapshot;
+mod sync;
 
 const HELP: &str = "Usage: naktam COMMAND ...
   build [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Build an export (default: default) and link its result
   native [FILE] --output PATH          Extract the default Linux x86-64 ELF and print its argv as JSON
   lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
+  sync [DIR]                            Resolve naktam.json and fetch pinned Git sources
   freeze [FILE] [--output PATH]         Check and snapshot sources and bindings (naktam.sources)
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
@@ -29,7 +31,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   std [Std.MODULE]                      List or print bundled modules
 
 FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
---library NAME=DIR maps NAME/ imports to a local source directory (repeatable).
+--library NAME=DIR maps NAME/ imports to a local source directory, overriding naktam.json.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
@@ -63,6 +65,9 @@ fn main() -> Result<()> {
     }
     if matches!(cmd.as_str(), "diff" | "why") {
         return review::run(&cmd, args);
+    }
+    if cmd == "sync" {
+        return sync::run(args);
     }
     if cmd == "std" {
         if let Some(name) = args.next() {
@@ -250,12 +255,17 @@ fn main() -> Result<()> {
 fn load(
     db: &mut naktam_db::Database,
     file: String,
-    libraries: naktam_db::Libraries,
+    mut libraries: naktam_db::Libraries,
     inputs: Option<Objects>,
     snapshot: snapshot::Mode,
     verbose: bool,
 ) -> Result<(&naktam_db::Bundle, Objects, naktam_verify::Verified)> {
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
+    let path = std::path::absolute(&file)?;
+    let parent = path.parent().context("missing entry directory")?;
+    if let Some(root) = naktam_db::packages::discover(parent)? {
+        naktam_db::packages::resolve(&root, &mut libraries, None)?;
+    }
     let inputs = match inputs {
         Some(inputs) => inputs,
         None => lock::read(Path::new(&file))?,
@@ -265,9 +275,7 @@ fn load(
     let file = if libraries.is_empty() {
         file
     } else {
-        let path = std::path::absolute(file)?;
-        path.parent()
-            .context("missing entry directory")?
+        parent
             .canonicalize()?
             .join(path.file_name().context("missing entry filename")?)
             .to_str()

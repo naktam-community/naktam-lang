@@ -209,6 +209,27 @@ copies a file, allocates a producer, or reads bytes. `I.export` always
 exports `refStore`, including `^out` for a `ProductRef`; use `B.exportDrv`
 and `Producer.assume` instead to exchange a whole derivation.
 
+Use `I.get` on a record when the field is required by the type. If the
+available keys can vary, take `Objects` and use the same port declarations:
+
+```haskell
+main : Objects -> Build Objects
+main = inputs => {
+  lib <- I.require runtime inputs;
+  dev <- I.optional headers inputs;
+  extra = (\{ Nothing => []; Just file => [I.export headers file]; }) dev;
+  pure (Exports (listCons (I.export runtime lib) extra))
+}
+```
+
+For a `Port key ref`, `I.optional` returns `Build (Maybe ref)` and
+`I.require` returns `Build ref`. They examine the entries in the supplied
+`Objects` value, not the filesystem. Only a missing key gives `Nothing`;
+`require` fails on absence. Both fail if the queried key is repeated or
+holds a bare `Drv` instead of a `Store`. These are `Build` failures, not
+record type errors. A hit keeps the original selection and reader without
+loading the artifact. Lookup itself creates no producer.
+
 For data, one declaration chooses both writer and reader. For example,
 [Index.nk](tests/build/Index.nk) exports:
 
@@ -258,6 +279,17 @@ construction with an independent destination. `C.linkShared` accepts only
 matching persistent PIC objects, never reading the object bytes.
 `C.sharedCommand` checks the same nonempty list and returns the command
 without publishing it, so a workspace can link directly into its `out`.
+
+When an archive and a shared library should reuse **one group** of C objects,
+use [Std.Library](Std/Library.nk). `Lib.compileStored env name prepare objects`
+runs `prepare` in the compilation workspace, compiles the nonempty `objects`
+and persists their relative paths in a single directory. `Lib.sources objects`
+lists the source paths for staging. The result `Lib.Stored target mode` keeps
+the target and relocation mode with the ordered file list. `Lib.archiveStored`
+and `Lib.sharedStored` return commands for later workspaces, not publications.
+The shared command requires `C.PIC`; a version script must be available in
+the linking workspace. Use `Lib.Dual` instead if both links are local to
+one workspace and the objects need no identity of their own.
 
 ```haskell
 !{ B = "Std/Build.nk", C = "Std/C.nk" }

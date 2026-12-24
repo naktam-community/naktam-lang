@@ -8,11 +8,16 @@ use std::{collections::BTreeMap, path::Path};
 pub struct Libraries(BTreeMap<String, String>);
 
 impl Libraries {
-    pub fn add(&mut self, name: &str, dir: &Path) -> Result<()> {
+    pub(crate) fn validate_name(name: &str) -> Result<()> {
         ensure!(
             module_component(name) && name != "Std",
             "invalid or reserved library name `{name}`"
         );
+        Ok(())
+    }
+
+    pub fn add(&mut self, name: &str, dir: &Path) -> Result<()> {
+        Self::validate_name(name)?;
         ensure!(!self.0.contains_key(name), "duplicate library `{name}`");
         let root = dir
             .canonicalize()

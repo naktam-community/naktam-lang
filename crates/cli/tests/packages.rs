@@ -1,0 +1,180 @@
+//! All checks run offline. Only the sync test uses Git, with a local remote.
+mod offline;
+use offline::{read, run};
+use serde_json::json;
+use std::{fs, path::Path, process::Command};
+
+fn write(dir: &Path, file: &str, text: &str) {
+    let path = dir.join(file);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+fn fails(dir: &Path, args: &[&str], expected: &str) {
+    let out = run(dir, args);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && out.stdout.is_empty() && error.contains(expected),
+        "{args:?}: {error}"
+    );
+}
+
+#[test]
+fn transitive_diamond_resolves_from_entry_and_freezes_only_linked_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    write(
+        d,
+        "app/naktam.json",
+        r#"{"dependencies":[{"name":"Lib","path":"../lib"},{"name":"Base","path":"../shared"}]}"#,
+    );
+    write(
+        d,
+        "lib/naktam.json",
+        r#"{"source":"src","dependencies":[{"name":"Base","path":"../shared"}]}"#,
+    );
+    write(d, "lib/src/Api.nk", "!{ X = \"Base/N.nk\" }\n{ n = X.n }");
+    write(d, "shared/N.nk", "{ n = 21 }");
+    let entry = "app/tests/main.nk";
+    write(
+        d,
+        entry,
+        "!{ L = \"Lib/Api.nk\", X = \"Base/N.nk\" }\nmain = L.n + X.n",
+    );
+    assert_eq!(read(d, &["eval", entry]), 42);
+    assert!(run(d, &["freeze", entry]).status.success());
+    let snapshot = fs::read_to_string(d.join("app/tests/naktam.sources")).unwrap();
+    assert_eq!(
+        snapshot.matches("\"name\": \"library/Base/N.nk\"").count(),
+        1
+    );
+    assert!(!snapshot.contains(d.to_str().unwrap()));
+    write(
+        d,
+        "app/naktam.json",
+        r#"{"dependencies":[{"name":"Lib","path":"../lib"}]}"#,
+    );
+    assert_eq!(read(d, &["eval", entry, "--frozen"]), 42);
+    write(d, "other/N.nk", "{ n = 11 }");
+    assert_eq!(read(d, &["eval", entry, "--library", "Base=other"]), 22);
+    fails(
+        d,
+        &["check", entry, "--library", "Base=other", "--frozen"],
+        "source changed: library/Base/N.nk",
+    );
+    write(
+        d,
+        "app/naktam.json",
+        r#"{"dependencies":[{"name":"Lib","path":"../lib"},{"name":"Base","path":"../other"}]}"#,
+    );
+    fails(d, &["check", entry], "conflicting package `Base`");
+}
+
+#[test]
+fn rejects_cycles_bad_prefixes_and_ambiguous_sources_before_linking() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    write(d, "main.nk", "main = 1");
+    write(d, "lib/N.nk", "{ n = 1 }");
+    for (deps, message) in [
+        (json!([{"name":"Std","path":"lib"}]), "reserved library"),
+        (
+            json!([{"name":"Lib","path":"lib"},{"name":"Lib","path":"lib"}]),
+            "duplicate package",
+        ),
+        (json!([{"name":"Lib","path":"lib","git":"bad"}]), "invalid"),
+        (
+            json!([{"name":"Lib","git":"https://example.org/lib","rev":"main"}]),
+            "full lowercase Git commit",
+        ),
+        (json!([{"name":"Loop","path":"."}]), "cyclic"),
+    ] {
+        write(d, "naktam.json", &json!({"dependencies":deps}).to_string());
+        fails(d, &["check"], message);
+    }
+    write(
+        d,
+        "naktam.json",
+        r#"{"dependencies":[{"name":"Lib","path":"lib"}]}"#,
+    );
+    write(d, "lib/naktam.json", r#"{"source":".."}"#);
+    fails(d, &["check"], "source must be a directory inside");
+}
+
+#[test]
+fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let repo = d.join("remote");
+    write(&repo, "naktam.json", r#"{"source":"src"}"#);
+    write(&repo, "src/Value.nk", "{ n = 17 }");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=a@example.org",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "--object-format=sha1"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+    let rev = git(&["rev-parse", "HEAD"]);
+    write(&repo, "src/Value.nk", "{ n = 99 }");
+    git(&["commit", "-qam", "second"]);
+    let manifest = json!({"dependencies":[{
+        "name":"Lib", "git":format!("file://{}",repo.display()), "rev":rev
+    }]});
+    write(d, "app/naktam.json", &manifest.to_string());
+    write(d, "app/main.nk", "!{ V = \"Lib/Value.nk\" }\nmain = V.n");
+    fails(d, &["check", "app/main.nk"], "naktam sync");
+    assert!(!d.join("app/.naktam").exists());
+    let out = Command::new(env!("CARGO_BIN_EXE_naktam"))
+        .current_dir(d)
+        .args(["sync", "app"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    fs::remove_dir_all(&repo).unwrap();
+    assert!(run(d, &["sync", "app"]).status.success());
+    assert_eq!(read(d, &["eval", "app/main.nk"]), 17);
+}
+
+#[test]
+fn manifest_matches_explicit_library_in_review() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    let source =
+        "!{ P = \"Pkg/Api.nk\" }\nmain = inputs => { default = P.forward inputs.compiler }";
+    write(d, "left/main.nk", source);
+    write(d, "right/main.nk", source);
+    write(d, "lib/Api.nk", "forward = (d : Drv) => d\n{ forward }");
+    write(
+        d,
+        "left/naktam.json",
+        r#"{"dependencies":[{"name":"Pkg","path":"../lib"}]}"#,
+    );
+    let inputs = Path::new(offline::ROOT).join("pkgs/naktam.lock");
+    let diff = read(
+        d,
+        &[
+            "diff",
+            "left",
+            "right",
+            "--right-library",
+            "Pkg=lib",
+            "--inputs",
+            inputs.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert_eq!(diff["exports"]["default"]["status"], "unchanged");
+}

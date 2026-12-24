@@ -946,6 +946,16 @@ fn libraries(options: &Value) -> Result<naktam_db::Libraries> {
     Ok(roots)
 }
 
+fn workspace_libraries(init: &Value) -> Result<naktam_db::Libraries> {
+    let mut roots = libraries(&init["initializationOptions"])?;
+    if let Some(dir) = init["rootUri"].as_str().and_then(naktam_db::local_path)
+        && let Some(package) = naktam_db::packages::discover(std::path::Path::new(&dir))?
+    {
+        naktam_db::packages::resolve(&package, &mut roots, None)?;
+    }
+    Ok(roots)
+}
+
 fn main() -> Result<()> {
     let (conn, io) = Connection::stdio();
     let init=conn.initialize(json!({"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".","?","/"]},
@@ -954,7 +964,7 @@ fn main() -> Result<()> {
     let keys =
         serde_json::from_value(init["initializationOptions"]["inputs"].clone()).unwrap_or_default();
     let mut db = Database::default();
-    let ws = Workspace::with_libraries(&mut db, libraries(&init["initializationOptions"])?);
+    let ws = Workspace::with_libraries(&mut db, workspace_libraries(&init)?);
     let mut server = Server {
         db,
         ws,
@@ -1071,6 +1081,13 @@ mod tests {
         );
         let mut db = Database::default();
         let roots = libraries(&json!({"libraries":{"Math":dir}})).unwrap();
+        std::fs::write(
+            tmp.path().join("naktam.json"),
+            r#"{"dependencies":[{"name":"Math","path":"math proofs"}]}"#,
+        )
+        .unwrap();
+        let init = json!({"rootUri":format!("file://{}",tmp.path().display())});
+        assert_eq!(roots, workspace_libraries(&init).unwrap());
         let ws = Workspace::with_libraries(&mut db, roots);
         let text = "!{ B = \"Math/Group/Basic.nk\" }\nmain = B.n + 1";
         let src = ws.put(&mut db, uri.clone(), text.into(), vec![]);

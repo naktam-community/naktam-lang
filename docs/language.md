@@ -1231,7 +1231,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.C](../Std/C.nk) | `gcc`, `ccAt`, `source`, `sourceFile`, `generated`, `compileLocal`, `compileStored`, `compileStoredPIC`, `linkShared`, `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Config](../Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `header`, `checks` |
 | [Std.ELF](../Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
-| [Std.Library](../Std/Library.nk) | `Objects`, `Inputs`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
+| [Std.Library](../Std/Library.nk) | `Objects`, `Inputs`, `sources`, `Stored`, `compileStored`, `archiveStored`, `sharedStored`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
 | [Std.Object](../Std/Object.nk) | `Store`, `output` (use qualified names to distinguish the object type from the `Path.Store` root) |
 | [Std.Path](../Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](../Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
@@ -1325,7 +1325,8 @@ import with `{...} = "Lib.nk"` to keep its unqualified names.
 
 - Paths are literal `.nk` filenames. `"Totals.nk"` names a sibling;
   `"Algebra/Group/Basic.nk"` descends from the importing file's directory
-  unless `Algebra` is a [configured library](usage.md#use-a-local-source-library).
+  unless `Algebra` is a [package dependency](usage.md#share-source-packages)
+  or a [configured library](usage.md#use-a-local-source-library).
   `"Std/List.nk"` always uses the bundled source. Each directory and filename
   stem starts with an ASCII letter or `_` and continues with ASCII letters,
   digits or `_`. Absolute paths, empty components, `.` and `..`, escapes and
