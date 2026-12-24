@@ -1,0 +1,11 @@
+!{ Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", RF = "M17/RationalField.nk" }
+
+half : Q.Rat
+half = Q.Frac (Z.Diff 3 1) 4 Refl
+
+simpleHalf : Q.Rat
+simpleHalf = Q.Frac (Z.Diff 1 0) 2 Refl
+
+-- Equivalent inputs need not have raw-equal reciprocal representations.
+bad : RF.totalInverse half === RF.totalInverse simpleHalf
+bad = Refl

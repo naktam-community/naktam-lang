@@ -1,0 +1,15 @@
+!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "M17/RationalField.nk",
+   L = "M18/ApartLaws.nk", M = "M19/Rational.nk", FT = "Mathlib/FieldTheory.nk" }
+
+-- This record requires ordinary equality in invMul. The rational proof in
+-- L is intentionally stated over Q.Same and cannot inhabit this field.
+fieldInv : FT.FieldInvLaws @{Q.Rat} Q.mul RF.one A.zero A.Apart RF.totalInverse
+fieldInv = {
+  oneApartZero = M.laws.oneApartZero,
+  invMul = x => hx => L.inverseLaw x hx,
+  mulApart = M.laws.mulApart,
+  apartMulLeft = M.laws.apartMulLeft,
+  apartMulRight = M.laws.apartMulRight
+}
+
+{ fieldInv }

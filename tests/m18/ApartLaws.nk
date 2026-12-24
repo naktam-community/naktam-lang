@@ -1,0 +1,30 @@
+!{ Q = "Numbers/Rational.nk", F = "M13/Inverse.nk", A = "M16/RationalApart.nk",
+   L = "Std/Logic.nk", RF = "M17/RationalField.nk" }
+
+-- The decision supplies data. Apartness only rules out the zero branch
+-- while proving a proposition about the result of that same decision.
+inverseFromLaw : (x : Q.Rat) -> (decision : F.ZeroDecision x)
+               -> A.Apart x A.zero
+               -> Q.Same (Q.mul x (RF.inverseFrom x decision)) RF.one
+inverseFromLaw = x => \{
+  F.IsZero eq => apart => L.absurd (apart eq);
+  F.IsNonzero nz => apart => F.inverseLaw x nz;
+}
+
+inverseLaw : (x : Q.Rat) -> A.Apart x A.zero
+           -> Q.Same (Q.mul x (RF.totalInverse x)) RF.one
+inverseLaw = x => inverseFromLaw x (F.decideNonzero x)
+
+divisionFromRight : (x : Q.Rat) -> (y : Q.Rat) -> (decision : F.ZeroDecision y)
+                  -> A.Apart y A.zero
+                  -> Q.Same (Q.mul (RF.divisionFrom x y decision) y) x
+divisionFromRight = x => y => \{
+  F.IsZero eq => apart => L.absurd (apart eq);
+  F.IsNonzero nz => apart => RF.divisionRightFromNonzero x y nz;
+}
+
+divisionRight : (x : Q.Rat) -> (y : Q.Rat) -> A.Apart y A.zero
+              -> Q.Same (Q.mul (RF.totalDivision x y) y) x
+divisionRight = x => y => divisionFromRight x y (F.decideNonzero y)
+
+{ inverseLaw, divisionRight }

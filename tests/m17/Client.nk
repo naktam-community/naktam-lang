@@ -1,0 +1,32 @@
+!{ Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", F = "M13/Inverse.nk",
+   RF = "RationalField.nk", D = "Std/Decidable.nk", I = "Algebra/IntegerRing.nk" }
+
+zero : Q.Rat
+zero = Q.whole (Z.Diff 0 0)
+
+one : Q.Rat
+one = Q.whole I.one
+
+three : Q.Rat
+three = Q.whole (Z.Diff 3 0)
+
+two : Q.Rat
+two = Q.whole (Z.Diff 2 0)
+
+half : Q.Rat
+half = Q.Frac (Z.Diff 1 0) 2 Refl
+
+halfNZ : F.Nonzero half
+halfNZ = F.Positive @{half} 1 Refl Refl
+
+inverseLaw : Q.Same (Q.mul half (RF.inverseFrom half (F.IsNonzero halfNZ))) one
+inverseLaw = RF.inverseLawFromNonzero half halfNZ
+
+divisionLaw : Q.Same (Q.mul (RF.divisionFrom three half (F.IsNonzero halfNZ)) half) three
+divisionLaw = RF.divisionRightFromNonzero three half halfNZ
+
+main : List Bool
+main = [D.isYes (Q.decide (RF.totalInverse zero) zero),
+  D.isYes (Q.decide (RF.totalInverse half) two),
+  D.isYes (Q.decide (RF.totalDivision three half) (Q.whole (Z.Diff 6 0))),
+  D.isYes (Q.decide (Q.mul (RF.divisionFrom three half (F.IsNonzero halfNZ)) half) three)]

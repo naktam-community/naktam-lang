@@ -963,6 +963,15 @@ impl Checker {
             && ty.metas()
         {
             let result = self.zonk(&ty);
+            // A bare result parameter becomes an argument in the replayed
+            // term. Prefer the actual goal: simplifying a predicate alias
+            // can use arithmetic laws that are not definitional equalities.
+            if matches!(result, Meta(_))
+                && let Some(goal) = original
+                && goal != want
+            {
+                self.guide_result(&result, &self.zonk(goal));
+            }
             let want = self.zonk(want);
             self.guide_result(&result, &want);
             // A transparent encoding can hide the binder that determines a

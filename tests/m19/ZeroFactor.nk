@@ -1,0 +1,6 @@
+!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk",
+   RF = "M17/RationalField.nk", R = "Rational.nk" }
+
+-- Evidence for one cannot discharge the premise for the zero factor.
+bad : A.Apart (Q.mul RF.one A.zero) A.zero
+bad = R.laws.mulApart RF.one A.zero R.laws.oneApartZero R.laws.oneApartZero

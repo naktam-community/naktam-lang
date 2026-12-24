@@ -22,6 +22,14 @@ NAKTAM="$cli" python3 tests/m7.py
 NAKTAM="$cli" python3 tests/m10.py
 NAKTAM="$cli" python3 tests/m11.py
 NAKTAM="$cli" python3 tests/m13.py
+NAKTAM="$cli" python3 tests/m14.py
+NAKTAM="$cli" python3 tests/m15.py
+NAKTAM="$cli" python3 tests/m16.py
+NAKTAM="$cli" python3 tests/m17.py
+NAKTAM="$cli" python3 tests/m18.py
+NAKTAM="$cli" python3 tests/m19.py
+NAKTAM="$cli" python3 tests/m20.py
+NAKTAM="$cli" python3 tests/m21.py
 if "$cli" check --compat tests/families.nk 2> "$tmp/error"; then exit 1; fi
 grep -q -- "invalid input: --compat" "$tmp/error"
 

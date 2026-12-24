@@ -65,6 +65,37 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   to the rational setoid using indexed nonzero data, a generic inverse
   uniqueness argument and explicit respectfulness proofs. Do not eliminate a
   proposition-level nonzero refutation into a computational rational.
+- **M14: Division laws.** [Harden the rational field interface](MATHLIB-M14.md)
+  with denominator cancellation and representation-independent division over
+  equivalent fraction representatives, while keeping nonzero witnesses tied
+  to their exact rational indices.
+- **M15: Equality boundary.** [Compare the rational setoid with the
+  external field interface](MATHLIB-M15.md). Confirm that equivalent raw
+  fraction representatives are not definitionally equal, so constructive
+  field laws must stay phrased through the rational setoid.
+- **M16: Rational apartness.** [Add a positive apartness relation](MATHLIB-M16.md)
+  for rationals using the existing equality decision. Keep apartness and
+  computational nonzero witnesses distinct rather than eliminating Prop into
+  data.
+- **M17: Total rational computation.** [Add total inverse and division
+  adapters](MATHLIB-M17.md) driven by M13's indexed zero decision. Keep laws
+  indexed by computational nonzero witnesses and reproduce a replay failure
+  in the apartness-conditioned proof.
+- **M18: Inferred goals and rational laws.** [Preserve the original goal for
+  bare result parameters](MATHLIB-M18.md). Prove the inverse and division
+  laws for M17's total operations under M16 apartness, without changing replay.
+- **M19: Multiplicative apartness.** [Derive constructive field apartness
+  laws](MATHLIB-M19.md) from the existing setoid cancellation and inverse
+  packages. Keep double reciprocal equality phrased through `Q.Same`.
+- **M20: External field compatibility.** [Check the boundary with the
+  ordinary-equality field record](MATHLIB-M20.md). Package the operations
+  and compatible apartness fields, and refute the full raw-equality laws
+  by projecting denominators at `1/2`.
+- **M21 relation-indexed total field package.** [Package setoid field laws
+  and total rational division](MATHLIB-M21.md). Prove reciprocal respectfulness
+  across equivalent fractions, including zero representatives, and derive
+  division respectfulness, division by zero, cancellation, and nonzero
+  division recovery from the packaged laws.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual

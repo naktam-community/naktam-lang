@@ -1,0 +1,8 @@
+!{ Q = "Numbers/Rational.nk", Z = "Numbers/Integer.nk", RF = "M17/RationalField.nk" }
+
+half : Q.Rat
+half = Q.Frac (Z.Diff 3 1) 4 Refl
+
+-- The setoid involution law cannot be strengthened to raw reflexivity.
+bad : RF.totalInverse (RF.totalInverse half) === half
+bad = Refl

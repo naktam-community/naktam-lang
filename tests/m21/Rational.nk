@@ -1,0 +1,29 @@
+!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "M17/RationalField.nk",
+   L = "M18/ApartLaws.nk", R = "Algebra/RationalRing.nk", S = "Setoids/Setoid.nk",
+   P = "Reciprocal.nk", F = "Field.nk", D = "Std/Decidable.nk" }
+
+field : F.Field Q.Same Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse
+field = F.make Q.Same (S.laws Q.rationals) Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse
+  R.ring P.inverseRespect P.inverseZero (D.succNotZero 0) L.inverseLaw
+
+inverseRespect : (x : Q.Rat) -> (y : Q.Rat) -> Q.Same x y
+               -> Q.Same (RF.totalInverse x) (RF.totalInverse y)
+inverseRespect = F.reciprocalRespect Q.Same Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse field
+
+divisionRespect : (x : Q.Rat) -> (u : Q.Rat) -> (y : Q.Rat) -> (v : Q.Rat)
+                -> Q.Same x u -> Q.Same y v
+                -> Q.Same (RF.totalDivision x y) (RF.totalDivision u v)
+divisionRespect = F.divisionRespect Q.Same Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse field
+
+divisionRight : (x : Q.Rat) -> (y : Q.Rat) -> A.Apart y A.zero
+              -> Q.Same (Q.mul (RF.totalDivision x y) y) x
+divisionRight = F.divisionRight Q.Same Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse field
+
+divisionZero : (x : Q.Rat) -> Q.Same (RF.totalDivision x A.zero) A.zero
+divisionZero = F.divisionZero Q.Same Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse field
+
+cancel : (x : Q.Rat) -> A.Apart x A.zero -> (u : Q.Rat) -> (v : Q.Rat)
+       -> Q.Same (Q.mul x u) (Q.mul x v) -> Q.Same u v
+cancel = F.cancel Q.Same Q.add A.zero Q.negate Q.mul RF.one RF.totalInverse field
+
+{ field, inverseRespect, divisionRespect, divisionRight, divisionZero, cancel }
