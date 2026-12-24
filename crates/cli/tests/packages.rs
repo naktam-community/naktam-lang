@@ -70,6 +70,87 @@ fn transitive_diamond_resolves_from_entry_and_freezes_only_linked_sources() {
 }
 
 #[test]
+fn imported_output_views_share_the_callers_selected_artifact() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    write(
+        d,
+        "app/naktam.json",
+        r#"{"dependencies":[{"name":"Views","path":"../lib"}]}"#,
+    );
+    write(d, "lib/naktam.json", r#"{"source":"src"}"#);
+    write(
+        d,
+        "app/naktam.lock",
+        "# naktam.lock v3\ncc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv\n",
+    );
+    let api = r#"select : Text -> Drv -> Store
+select = name => drvInput => output drvInput name
+headers : Drv -> Store
+headers = d => output d "dev"
+alias = headers
+library = select "out"
+choose : Text -> Drv -> Drv -> Store
+choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
+{ headers, alias, select, library, choose }"#;
+    write(d, "lib/src/Api.nk", api);
+    let source = r#"main = p => {
+  key <- readText (V.headers p.cc);
+  pure { default = VIEW }
+}"#;
+    let direct = r#"output p.cc "dev""#;
+    write(
+        d,
+        "app/direct.nk",
+        &source
+            .replace("VIEW", direct)
+            .replace("V.headers p.cc", direct),
+    );
+    let source = format!("!{{ V = \"Views/Api.nk\" }}\n{source}");
+    let entry = "app/main.nk";
+    let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
+    let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
+    let graph = |program: &str| {
+        write(d, entry, program);
+        read(d, &["graph", entry])["generator"]["args"].clone()
+    };
+    for program in [
+        source.replace("VIEW", "V.headers p.cc"),
+        source.replace("VIEW", "V.alias p.cc"),
+        source.replace("VIEW", r#"V.select "dev" p.cc"#),
+        source
+            .replace("key <-", r#"get = V.select "dev"; key <-"#)
+            .replace("VIEW", "get p.cc"),
+    ] {
+        assert_eq!(graph(&program), json!([dev]), "{program}");
+        let diff = read(d, &["diff", "app/direct.nk", entry, "--json"]);
+        for stage in ["generator", "frontier"] {
+            assert_eq!(diff["deferred"][stage]["status"], "unchanged", "{diff}");
+        }
+    }
+    // Neither the signature nor an earlier call determines the selection.
+    let args = |view: &str| graph(&source.replace("VIEW", view));
+    assert_eq!(args("V.library p.cc"), json!([dev, producer("cc")]));
+    assert_eq!(args("V.select key p.cc"), json!([dev, producer("cc")]));
+    assert_eq!(args("V.alias p.other"), json!([dev, producer("other")]));
+    assert_eq!(
+        args("V.choose key p.cc p.other"),
+        json!([dev, producer("cc"), producer("other")])
+    );
+
+    // Sharing a generator doesn't remove the provider from the source lock.
+    assert_eq!(args("V.headers p.cc"), json!([dev]));
+    assert!(run(d, &["freeze", entry]).status.success());
+    write(d, "lib/src/Api.nk", &api.replace(r#""dev""#, r#""out""#));
+    fails(
+        d,
+        &["graph", entry, "--frozen"],
+        "source changed: library/Views/Api.nk",
+    );
+    assert_eq!(args("V.headers p.cc"), json!([[{"Output":{"Input":"cc"}}]]));
+}
+
+#[test]
 fn rejects_cycles_bad_prefixes_and_ambiguous_sources_before_linking() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();

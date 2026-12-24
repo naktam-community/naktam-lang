@@ -149,20 +149,70 @@ impl<'p> Compiler<'_, 'p> {
         Ok((plan, program))
     }
 
+    fn forwarded_call(
+        &mut self,
+        call: &'p T,
+        target: impl Fn(&str) -> bool,
+    ) -> Option<wrapper::Call<'p>> {
+        let program = self.machine.verified?;
+        let (head, args) = call.split();
+        let scope = if matches!(head, T::Local(..)) {
+            self.origins.scope(program, call)
+        } else {
+            None
+        };
+        wrapper::resolve(program, head, args, scope, target)
+    }
+
+    // A helper can fix the output name, reorder arguments or forward to
+    // another module. Only the actual operands of the replayed host call
+    // count; a Store result type alone says nothing about its provenance.
+    pub(super) fn output_selection(&mut self, call: &'p T) -> Option<(&'p T, &'p str)> {
+        let machine = self.machine;
+        let output = |op: &str| {
+            matches!(machine.globals.get(op).map(Rc::as_ref),
+            Some(Host(HostOp::Output, _, args)) if args.is_empty())
+        };
+        let T::App(head, args) = call else {
+            return None;
+        };
+        match head.as_ref() {
+            T::Const(op) if output(op) => {
+                let [producer, T::Text(name)] = args.as_slice() else {
+                    return None;
+                };
+                return Some((producer, name));
+            }
+            T::Const(op) => {
+                // Don't walk unrelated definitions during capture analysis.
+                let mut ty = machine.verified?.definition_types().get(op)?;
+                for _ in args {
+                    let T::Pi(_, _, _, _, result) = ty else {
+                        return None;
+                    };
+                    ty = result;
+                }
+                if !matches!(ty.named(), ("Store", [])) {
+                    return None;
+                }
+            }
+            T::Local(..) => (),
+            _ => return None,
+        }
+        let resolved = self.forwarded_call(call, output)?;
+        let [producer, T::Text(name)] = resolved.args.as_slice() else {
+            return None;
+        };
+        Some((producer, name))
+    }
+
     pub(super) fn forwarding_worker(&mut self, call: &'p T) -> Result<Option<Expr>> {
         if self.workers.is_none() {
             return Ok(None);
         }
-        let Some(program) = self.machine.verified else {
-            return Ok(None);
-        };
-        let (head, args) = call.split();
-        let scope = if matches!(head, T::Local(..)) {
-            self.origins.scope(program, call).cloned()
-        } else {
-            None
-        };
-        let Some(call) = wrapper::resolve(program, head, args, scope.as_ref()) else {
+        let Some(call) = self.forwarded_call(call, |name| {
+            matches!(name, "Std.Persist.persist" | "Std.Interface.persist")
+        }) else {
             return Ok(None);
         };
         self.inferred_worker(call.name, &call.args, &call.via)

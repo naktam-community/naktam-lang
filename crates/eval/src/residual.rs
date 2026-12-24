@@ -10,6 +10,7 @@ macro_rules! call {
 }
 mod identity;
 mod infer;
+mod lexical;
 fn literal(x: &str) -> Expr {
     Expr::Data(x.as_bytes().to_vec())
 }
@@ -105,6 +106,10 @@ struct Compiler<'a, 'p> {
     // Only the generator needs lexical origins. Only its child uses slots.
     origins: infer::Origins<'p>,
     root: Option<&'p T>,
+    leaves: lexical::Leaves,
+    leaf_globals: BTreeMap<usize, usize>,
+    missed_selections: Vec<Export>,
+    later_selections: Vec<Export>,
     slots: BTreeMap<*const T, usize>,
     globals: BTreeMap<String, usize>,
     shared: BTreeMap<*const RefCell<Suspension<'p>>, usize>,
@@ -127,6 +132,10 @@ fn compiler<'a, 'p>(m: &'a Machine<'p>, product: Product) -> Compiler<'a, 'p> {
         persistence_sites: Vec::new(),
         origins: infer::Origins::default(),
         root: None,
+        leaves: BTreeMap::new(),
+        leaf_globals: BTreeMap::new(),
+        missed_selections: vec![],
+        later_selections: vec![],
         slots: BTreeMap::new(),
         scope: if let Product::Workspace(i) = product {
             Some(i)
@@ -149,8 +158,25 @@ pub(super) fn generate<'p>(
     c: &Computation<'p>,
     product: Product,
 ) -> Result<Derivation> {
-    let mut compiler = compiler(m, product);
-    let body = compiler.job(c)?;
+    let mut first = compiler(m, product);
+    first.functions[0] = first.job(c)?;
+    // A later capture (e.g. the other arm of `independent`) can supply an
+    // earlier selection. Only then redo closure conversion with those exact
+    // identities available from the start. Allocate slots in use order as
+    // usual; never carry over the first pass's producer slots or worker ABI.
+    let mut compiler = if first
+        .missed_selections
+        .iter()
+        .any(|r| first.captures.contains(r))
+    {
+        let mut second = compiler(m, product);
+        second.later_selections = std::mem::take(&mut first.captures);
+        drop(first);
+        second.functions[0] = second.job(c)?;
+        second
+    } else {
+        first
+    };
     if compiler.selects
         && compiler
             .captures
@@ -159,7 +185,6 @@ pub(super) fn generate<'p>(
     {
         compiler.rpc = true;
     }
-    compiler.functions[0] = body;
     // Workspace argv must have resolved paths before effects start. Only
     // pure discovery can suspend to request a selected output later.
     if product == Product::Exports && !compiler.uses_workspace {
@@ -274,15 +299,17 @@ impl<'a, 'p> Compiler<'a, 'p> {
             }
         }
     }
-    fn object(&mut self, r: Export) -> Expr {
-        let slot = self
-            .captures
+    fn capture_slot(&mut self, r: Export) -> usize {
+        self.captures
             .iter()
             .position(|x| x == &r)
             .unwrap_or_else(|| {
                 self.captures.push(r);
                 self.captures.len() - 1
-            });
+            })
+    }
+    fn object(&mut self, r: Export) -> Expr {
+        let slot = self.capture_slot(r);
         call!(Capture, Word(slot as u64))
     }
     fn job(&mut self, c: &Computation<'p>) -> Result<Expr> {
@@ -366,7 +393,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                     .verified
                     .and_then(|p| p.definitions().get(name))
             {
-                let code = self.root_function(body)?;
+                let code = self.root_function(body, BTreeMap::new())?;
                 let init = self.functions.len();
                 self.functions.push(call!(Delay, call!(Environment), code));
                 call!(Global, Word(init as u64))
@@ -385,9 +412,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
         })
     }
     // Evaluated closures and pending globals have separate captured environments.
-    fn root_function(&mut self, t: &'p T) -> Result<Expr> {
+    fn root_function(&mut self, t: &'p T, leaves: lexical::Leaves) -> Result<Expr> {
         let outer = self.root.replace(t);
+        let previous = std::mem::replace(&mut self.leaves, leaves);
         let result = self.function(t);
+        self.leaves = previous;
         self.root = outer;
         result
     }
@@ -464,9 +493,35 @@ impl<'a, 'p> Compiler<'a, 'p> {
         );
         Ok(())
     }
+    // A use may be inside a loop. Read the argument and restore its
+    // selection once, just as for a shared suspended binding.
+    fn shared_leaf(&mut self, leaf: Export) -> Expr {
+        let slot = self.capture_slot(leaf);
+        let id = self.leaf_globals.entry(slot).or_insert_with(|| {
+            let id = self.functions.len();
+            self.functions.push(call!(Capture, Word(slot as u64)));
+            id
+        });
+        call!(Global, Word(*id as u64))
+    }
     fn term(&mut self, t: &'p T) -> Result<Expr> {
         if let Some(&slot) = self.slots.get(&std::ptr::from_ref(t)) {
             return Ok(call!(Lookup, Expr::Env, Word(slot as u64)));
+        }
+        if let Some(leaf) = self.leaves.get(&std::ptr::from_ref(t)).cloned() {
+            return Ok(match leaf {
+                lexical::Leaf::Artifact(r) => self.shared_leaf(r),
+                lexical::Leaf::Erased => call!(Unit),
+                lexical::Leaf::ProbeMap(None) => call!(EmptyMap),
+                lexical::Leaf::ProbeMap(Some((key, r))) => {
+                    call!(
+                        MapInsert,
+                        call!(EmptyMap),
+                        literal(&key),
+                        self.shared_leaf(r)
+                    )
+                }
+            });
         }
         Ok(match t {
             T::Meta(n) | T::Certificate(n) | T::Case(n, _) => match *n {},
@@ -511,28 +566,6 @@ impl<'a, 'p> Compiler<'a, 'p> {
             T::Pi(..) => call!(Unit),
         })
     }
-    fn environment(&mut self, env: &Locals<'p>, term: &'p T) -> Result<Expr> {
-        // Capture only executable local uses. Types and annotations are erased.
-        fn visit(t: &T, uses: &mut BTreeSet<Id>) {
-            match t {
-                T::Local(id, _) => {
-                    uses.insert(*id);
-                }
-                T::Lam(_, _, body) | T::Ann(body, _) => visit(body, uses),
-                T::Pi(..) => (),
-                _ => t.children(|x| visit(x, uses)),
-            }
-        }
-        let mut uses = BTreeSet::new();
-        visit(term, &mut uses);
-        let mut s = call!(Environment);
-        for id in uses {
-            let Some(v) = env.get(&id) else { continue };
-            let code = self.value(v)?;
-            s = call!(Extend, s, Word(id.into()), code);
-        }
-        Ok(s)
-    }
     fn values<'v>(&mut self, xs: impl IntoIterator<Item = &'v Value<'p>>) -> Result<Expr>
     where
         'p: 'v,
@@ -553,7 +586,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 let init = match &*cell.try_borrow().context("recursive native capture")? {
                     Suspension::Ready(v) => self.value(v)?,
                     Suspension::Pending(e, t) => {
-                        call!(Delay, self.environment(e, t)?, self.root_function(t)?)
+                        let (env, body) = self.close(e, t)?;
+                        call!(Delay, env, body)
                     }
                 };
                 let id = self.functions.len();
@@ -597,7 +631,8 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 r
             }
             Closure(e, b, t) | Discard(e, b, t) => {
-                lambda(self.environment(e, t)?, *b, self.root_function(t)?)
+                let (env, body) = self.close(e, t)?;
+                lambda(env, *b, body)
             }
             Implicit(x) => call!(Hidden, self.value(x)?),
             Ctor(k, _, args) => call!(

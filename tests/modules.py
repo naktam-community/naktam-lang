@@ -163,6 +163,56 @@ allow-import-from-derivation = false'''
     assert review['exports']['default']['path'] == ['object-B', 'input b']
     assert ctypes.CDLL(str(artifact(call(CLI, 'build', *files)))).module_B() == 123
 
+    # Register the actual generator, not just its symbolic graph. Only a and
+    # c are used; rebinding b or naming c before the read changes neither its
+    # code nor its input edges. Changing c must still redirect the result.
+    direct, bound = tmp / 'direct.nk', tmp / 'bound.nk'
+    direct.write_text('main = p => { _ <- readText p.a; pure { default = p.c } }\n')
+    bound.write_text('main = p => { c = p.c; _ <- readText p.a; pure { default = c } }\n')
+
+    def register(entry, bindings):
+        return json.loads(call(CLI, 'add', entry, '--inputs', bindings, '--manifest', 'projection.lock'))['manifest']
+
+    def selected_objects():
+        path = call(CLI, 'build', forward, '--inputs', 'projection.lock', '--output', 'manifest')
+        return json.loads(call(CLI, 'add', forward, '--inputs', artifact(path)))
+
+    generator = register(direct, old)
+    assert register(bound, old) == register(direct, new) == generator
+    ports = dict(binding.split('=', 1) for binding in original)
+    assert selected_objects() == {'default': ports['c']}
+    ports['c'] = ports['b']
+    redirected = write_pins(tmp / 'redirect.lock', [f'{k}={v}' for k, v in ports.items()])
+    assert register(direct, redirected) != generator
+    print('projection: inline and bound fields shared a generator across an unrelated edit', flush=True)
+
+    # All bare producers give main a KnownMap. The selector names the one
+    # object that changed. Literal reads should ignore that edit; a lookup
+    # by the file's contents must see it, even alongside a literal probe.
+    selector = tmp / 'selector.nk'
+    selector.write_text('main = { r <- store (pure "b"); pure { default = refStore r } }\n')
+    source = json.loads(call(CLI, 'add', selector))['default'].removesuffix('^out')
+
+    def object_map(name, objects):
+        pins = [f'{k.lower()}=drv:{objects["object-" + k]}' for k in 'ABC']
+        return write_pins(tmp / name, [*pins, f'selector={source}'])
+
+    first, second = object_map('first.lock', before), object_map('second.lock', after)
+    lookup = tmp / 'lookup.nk'
+    literal = '''main = p => {
+  key <- readText (output p.selector "out");
+  pure { default = p.c, hit = foldMaybe p.a (d => d) p["c"], miss = foldMaybe p.a (d => d) p["missing"] }
+}'''
+    lookup.write_text(literal)
+    assert register(lookup, first) == register(lookup, second)
+    expected = {'default': before['object-C'], 'hit': before['object-C'], 'miss': before['object-A']}
+    assert selected_objects() == expected
+    lookup.write_text(literal.replace('default = p.c', '''default = foldMaybe p.a (d => d) p[key],
+         replaced = (override p { c = p.a }).c'''))
+    assert register(lookup, first) != register(lookup, second)
+    assert selected_objects() == dict(expected, default=after['object-B'], replaced=before['object-A'])
+    print('map: literal hit and miss shared the generator; a runtime key selected the new object', flush=True)
+
     # Hand the same client two different layouts without translating the
     # manifest or evaluating a Nix expression. Only B's implementation changes.
     client = call('nix', 'store', 'add', PROJECT / 'client.c')
@@ -311,6 +361,35 @@ allow-import-from-derivation = false'''
     waits = [v.split()[0] for k, v in resumed['env'].items() if k.startswith('naktamWait')]
     assert sorted(waits) == [f'drv:/nix/store/{producer}^{key}' for key in ('dev', 'out')]
     print('dynamic continuation: named batch and dependent read in two resumptions', flush=True)
+
+    # Reuse the real two-output producer above. Reading dev already supplies
+    # its selection, whether we name it first or select it again in the body.
+    pair = f'drv:/nix/store/{producer}'
+    pins = write_pins(tmp / 'pair.lock', [f'pair={pair}'])
+    inline = '''main = p => {
+  key <- readText (output p.pair "dev");
+  pure { default = output p.pair "dev" }
+}'''
+    direct.write_text(inline)
+    bound.write_text('main = p => { dev = output p.pair "dev"; _ <- readText dev; pure { default = dev } }')
+    (tmp / 'Views.nk').write_text('''select : Text -> Drv -> Store
+select = name => d => output d name
+headers = select "dev"
+{ headers, select }
+''')
+    viewed = tmp / 'viewed.nk'
+    imports = '!{ V = "Views.nk" }\n'
+    viewed.write_text(imports + inline.replace('output p.pair "dev"', 'V.headers p.pair'))
+    assert register(direct, pins) == register(bound, pins) == register(viewed, pins)
+    assert selected_objects() == {'default': pair + '^dev'}
+    # The absent output must never become an eager requirement. A dynamic
+    # name can still select the other output from the very same producer.
+    viewed.write_text(imports + inline.replace('default = output p.pair "dev"', r'''
+    default = (\{ True => V.headers p.pair; False => V.select "absent" p.pair; }) (key == "B"),
+    sibling = V.select ((\{ True => "out"; False => "dev"; }) (key == "B")) p.pair'''))
+    register(viewed, pins)
+    assert selected_objects() == {'default': pair + '^dev', 'sibling': pair + '^out'}
+    print('selection: imported views reused dev, selected out dynamically, left absent undemanded', flush=True)
 
     for name, expected, extra in [('named', 'header:B', [f'builder=store:{builder}']),
                                   ('nested', 'pairpair', [])]:

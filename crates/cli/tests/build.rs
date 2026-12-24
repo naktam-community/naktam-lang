@@ -737,9 +737,16 @@ fn member_reads_retain_the_directory_selection_and_path() {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 fn persisted_member_job_needs_only_the_selected_directory() {
     use std::{fs, process::Command};
+    // The index chooses another member at runtime, not another output.
+    // Reading it must not turn a local byte writer into an RPC generator.
     let src = r#"!{ X = "Std/Bytes.nk" }
 main = p => {
-  saved <- X.persist (X.readMember (output p.tool "dev") ["include", "data.bin"]);
+  job = {
+    index <- X.readMember (output p.tool "dev") ["index"];
+    name = foldMaybe "missing" (s => s) (X.decodeUtf8 index);
+    X.readMember (output p.tool "dev") ["include", name]
+  };
+  saved <- X.persist job;
   pure { default = refStore saved }
 }"#;
     let g = naktam_nix::lower(&checked(src)).unwrap();
@@ -756,11 +763,15 @@ main = p => {
     );
     let tmp = tempfile::tempdir().unwrap();
     let file = |s: &str| tmp.path().join(s);
-    install(&file("writer"), node.native.as_ref().unwrap());
+    let native = node.native.as_ref().unwrap();
+    assert!(!native.generator);
+    install(&file("writer"), native);
     fs::create_dir_all(file("dev/include")).unwrap();
-    for data in [&[][..], &[0xff, 0, 0x80]] {
-        fs::write(file("dev/include/data.bin"), data).unwrap();
+    for (name, data) in [("empty", &[][..]), ("data.bin", &[0xff, 0, 0x80])] {
+        fs::write(file("dev/index"), name).unwrap();
+        fs::write(file("dev/include").join(name), data).unwrap();
         let result = Command::new(file("writer"))
+            .env_clear()
             .env("out", file("output"))
             .arg(file("dev"))
             .output()
@@ -1249,6 +1260,52 @@ esac
         spec["inputs"]["drvs"]["tool.drv"]["outputs"],
         serde_json::json!(["out"])
     );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn staged_projection_uses_the_row_of_each_closure_instance() {
+    use naktam_db::lock::Object;
+    use std::{fs, process::Command};
+    let src = r#"read = (row : { src : Store, selected : Store, ignored : Store }) => {
+  _ <- readText row.src;
+  readText row.selected
+}
+main = p => {
+  pair = independent (read { src = p.src, selected = p.a, ignored = p.other })
+                     (read { src = p.src, selected = p.b, ignored = p.other });
+  job = bind pair (x => pure (utf8Bytes "${x.first}:${x.second}"));
+  file <- persistBytes job;
+  pure { default = file }
+}"#;
+    let keys = ["src", "other", "b", "a"].map(String::from);
+    let mut p = naktam_db::compile(src.into(), keys.to_vec()).unwrap();
+    for k in keys {
+        p.stores
+            .insert(k, Object::Store("symbolic".into()).store_input().unwrap());
+    }
+    let g = naktam_eval::graph(&verify(p).unwrap()).unwrap();
+    let [node] = g.nodes.as_slice() else {
+        panic!("expected one writer")
+    };
+    assert_eq!(
+        node.args,
+        ["src", "a", "b"].map(|k| vec![Part::Store(k.into())])
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |s: &str| tmp.path().join(s);
+    install(&file("builder"), node.native.as_ref().unwrap());
+    for key in ["src", "a", "b"] {
+        fs::write(file(key), key).unwrap();
+    }
+    let output = Command::new(file("builder"))
+        .env_clear()
+        .env("out", file("out"))
+        .args(["src", "a", "b"].map(file))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read(file("out")).unwrap(), b"a:b");
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -1770,7 +1827,10 @@ fn registered_verified_worker_with_reference(
     assert_eq!(images.len(), 1, "{:?}", native.persistence_sites);
     fs::write(file("worker"), &images[0]).unwrap();
     fs::set_permissions(file("worker"), fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(file("input"), "discovered").unwrap();
+    // The first read and later worker capture share the same selected
+    // artifact. Supply its local path and the selection metadata that real
+    // registration attaches to this slot, not a context-free source file.
+    fs::write(file("tool-dev"), "discovered").unwrap();
     fs::write(file("client"), r#"#!/bin/sh
 IFS= read -r data || :
 case "$3" in
@@ -1799,7 +1859,9 @@ esac
                 );
             }
             [Part::Named { name, .. }] if name == "dev" => {
-                command.arg(file("input"));
+                command
+                    .arg("tool-dev")
+                    .env(format!("naktamRef{i}"), "/nix/store/tool.drv dev");
             }
             _ => panic!("unexpected capture {arg:?}"),
         }
@@ -1891,7 +1953,7 @@ main = p => {
     assert_eq!(worker["env"]["naktamCaptureShape"], "6c73");
     assert_eq!(
         worker["args"],
-        serde_json::json!(["0100000000000000", "/nix/store/tool-dev"])
+        serde_json::json!(["0100000000000000", "tool-dev"])
     );
     assert_eq!(
         worker["inputs"]["drvs"]["tool.drv"]["outputs"],
@@ -1956,7 +2018,7 @@ main = p => {
 }"#;
     let worker = registered_worker_with_input(src, input, "custom");
     assert_eq!(worker["env"]["naktamCaptureShape"], "73");
-    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][1], "tool-dev");
     assert_eq!(
         worker["inputs"]["drvs"]["tool.drv"]["outputs"],
         serde_json::json!(["dev"])
@@ -2002,7 +2064,7 @@ main = p => {
 }"#;
     let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
     let worker = registered_worker_with_input(src, input, "custom");
-    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][1], "tool-dev");
     assert_eq!(
         worker["inputs"]["drvs"]["tool.drv"]["outputs"],
         serde_json::json!(["dev"])
@@ -2104,8 +2166,8 @@ main = p => {
         serde_json::json!(["dev", "out"])
     );
     assert_eq!(worker["args"][1], "/nix/store/tool-out");
-    assert_eq!(worker["args"][2], "/nix/store/tool-dev");
-    assert_eq!(worker["args"][3], "discovered:/nix/store/tool-dev");
+    assert_eq!(worker["args"][2], "tool-dev");
+    assert_eq!(worker["args"][3], "discovered:tool-dev");
     assert_eq!(worker["args"][4], "tail");
 }
 
@@ -2315,7 +2377,7 @@ main = {{
         for (source, bytes) in [(&src, input), (&saved, stored.as_slice())] {
             let worker = registered_worker_with_reference(source, bytes, &reference);
             assert_eq!(worker["env"]["naktamCaptureShape"], "73", "{format}");
-            assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+            assert_eq!(worker["args"][1], "tool-dev");
             assert_eq!(
                 worker["inputs"]["drvs"]["tool.drv"]["outputs"],
                 serde_json::json!(["dev"])
@@ -2341,7 +2403,7 @@ main = p => {
     let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
     let worker = registered_worker_with_input(src, input, "custom");
     assert_eq!(worker["env"]["naktamCaptureShape"], "73");
-    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][1], "tool-dev");
     let lexical = src.replace(
         "(consume saved)",
         "{ a <- I.load saved; b <- I.load saved; pure \"${a}:${b}\" }",
@@ -2387,7 +2449,7 @@ main = p => {
         let worker = registered_worker_with_input(&source, input, "selected");
         assert_eq!(worker["env"]["naktamCaptureShape"], "6c73");
         assert_eq!(worker["args"].as_array().unwrap().len(), 2);
-        assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+        assert_eq!(worker["args"][1], "tool-dev");
         assert_eq!(
             worker["inputs"]["drvs"]["tool.drv"]["outputs"],
             serde_json::json!(["dev"])
@@ -2614,7 +2676,7 @@ main = p => {
     let worker = registered_worker_with_input(src, input, "decoded:decoded");
     assert_eq!(worker["env"]["naktamCaptureShape"], "73");
     assert_eq!(worker["args"].as_array().unwrap().len(), 2);
-    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][1], "tool-dev");
     assert_eq!(
         worker["inputs"]["drvs"]["tool.drv"]["outputs"],
         serde_json::json!(["dev"])
@@ -2745,7 +2807,7 @@ main = p => {
 }"#;
     let worker = registered_worker(src, "wire");
     assert_eq!(worker["env"]["naktamCaptureShape"], "73");
-    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][1], "tool-dev");
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
@@ -2893,7 +2955,7 @@ main = p => {
     let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
     let worker = registered_verified_worker_with_input(&program, input, "custom");
     assert_eq!(worker["env"]["naktamCaptureShape"], "73");
-    assert_eq!(worker["args"][1], "/nix/store/tool-dev");
+    assert_eq!(worker["args"][1], "tool-dev");
     assert_eq!(
         worker["inputs"]["drvs"]["tool.drv"]["outputs"],
         serde_json::json!(["dev"])

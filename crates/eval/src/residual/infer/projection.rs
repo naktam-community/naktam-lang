@@ -5,22 +5,11 @@ use super::*;
 use reference::Reader;
 
 fn demanded<'p>(t: &'p T, id: Id, keys: &mut BTreeMap<&'p str, Vec<&'p T>>) -> bool {
-    if let ("#product.first", [T::Text(key), _, _, value]) = t.named()
-        && value.any(&|t| matches!(t, T::Local(i, _) if *i == id))
+    if let Some((root, key)) = lexical::field(t)
+        && root == id
     {
-        // The projection chain must end at this exact argument.
-        fn rooted(t: &T, id: Id) -> bool {
-            match t.named() {
-                ("#product.unpack", [_, _, T::Local(i, _)]) => *i == id,
-                ("#product.rest", [_, _, _, v])
-                | ("#product.leftPart" | "#product.rightPart", [_, _, v]) => rooted(v, id),
-                _ => false,
-            }
-        }
-        if rooted(value, id) {
-            keys.entry(key).or_default().push(t);
-            return true;
-        }
+        keys.entry(key).or_default().push(t);
+        return true;
     }
     // Keep conditional or higher-order record demand on the checked path.
     // These strict data operations and canonical Build sequencing cover the

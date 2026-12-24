@@ -77,6 +77,58 @@ A function that itself returns `Build` goes directly after `bind`, or at the
 end of the block without another `pure`. See [scoped dictionaries](docs/language.md#scoped-computational-dictionaries)
 for how the checker selects `bind`.
 
+### Which inputs cross a read?
+
+```haskell
+main = p => {
+  _ <- readText p.source;
+  pure { default = p.compiler, alias = p.compiler }
+}
+```
+
+For a record of immutable inputs, this generator takes `source` and
+`compiler` once each. Writing `cc = p.compiler;` before the read and using
+`cc` afterwards gives the same generator. A named output such as `dev`
+keeps its selection. Changing an unrelated binding changes the manifest of
+inputs, not the generator's dependencies.
+
+If all inputs are bare derivations, `p` is a `KnownMap` rather than a
+record. Suppose `key <- readText (output p.source "dev")` starts the
+build. The initial dependency is still `source^dev`. What crosses the read
+depends on how the continuation uses `p`:
+
+| Use after the read | Additional producers captured |
+|---|---|
+| `output p.source "dev"` | None; reuses `source^dev` |
+| `output p.source "out"` or `output p.source key` | `source`, without demanding another output up front |
+| `p.compiler` | `compiler` |
+| `foldMaybe p.fallback (d => d) p["compiler"]` | `fallback` and, if present, `compiler` |
+| `foldMaybe p.fallback (d => d) p[key]` | Every producer in `p` |
+
+The [closure compiler](crates/eval/src/residual/lexical.rs) follows direct
+projections only when the artifact is already known. A literal lookup keeps
+the checked hit and miss branches; only that use needs a single entry or
+none. A runtime key or passing the whole collection still requires the full
+collection. The compiler never forces a pending override to predict its
+result or substitutes the original input for a replacement.
+
+A literal `output` can reuse a selection that the job already needs, even
+in another arm of `independent`. Both the producer and the output name must
+match. For example, a job can read an index from `tool^dev`, then read the
+member it names from the same directory. Only the directory crosses the
+read; choosing a member at runtime does not require a request for another
+output. An output mentioned only in an untaken branch stays undemanded.
+
+The provider can put `headers = d => output d "dev"` in a separate
+[source package](docs/usage.md#share-source-packages). Using `V.headers p.cc`
+both for the read and afterwards gives the same generator as writing
+`output p.cc "dev"` twice. The compiler follows checked forwarding calls
+and aliases, not just the `Drv -> Store` signature. It cannot predict a
+selection made by a runtime callback. The provider's source still belongs
+in `naktam.sources` even when a refactor leaves the generator unchanged.
+
+### Independent results
+
 When neither computation depends on the other, `B.both` lets a single
 matching lambda name the two results locally:
 

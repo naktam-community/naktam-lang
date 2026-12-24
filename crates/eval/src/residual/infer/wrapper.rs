@@ -57,6 +57,7 @@ pub(super) fn resolve<'p>(
     mut head: &'p T,
     args: &'p [T],
     mut scope: Option<&Scope<'p>>,
+    target: impl Fn(&str) -> bool,
 ) -> Option<Call<'p>> {
     let mut args: Vec<_> = args.iter().collect();
     let mut seen = BTreeSet::new();
@@ -66,10 +67,7 @@ pub(super) fn resolve<'p>(
     loop {
         head = unannotated(head);
         if let T::Const(name) = head
-            && matches!(
-                name.as_str(),
-                "Std.Persist.persist" | "Std.Interface.persist"
-            )
+            && target(name)
         {
             return (!via.is_empty()).then_some(Call { name, args, via });
         }
@@ -101,7 +99,7 @@ pub(super) fn resolve<'p>(
         }
         let (next, forwarded) = body.split();
         // Calls to a runtime callback, matches and monadic sequencing are
-        // outside the forwarding subset, even if they eventually persist.
+        // outside the forwarding subset, even if they reach the target.
         if !matches!(next, T::Const(_) | T::Local(..))
             || matches!(next, T::Local(id, _) if bindings.contains_key(id))
         {

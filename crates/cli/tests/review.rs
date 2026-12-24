@@ -13,6 +13,233 @@ fn compare(a: &str, b: &str, pins: &str) -> Value {
 }
 
 #[test]
+fn staged_field_capture_is_independent_of_aliases_and_unused_inputs() {
+    let src = r#"main = p => {
+  text <- readText p.src;
+  pure { default = p.cc, alias = p.cc }
+}"#;
+    let pins = "src=store:/nix/store/source\ncc=drv:/nix/store/compiler.drv^dev\nother=store:/nix/store/unused";
+    for input in ["p.src", "p.cc"] {
+        let inline = src.replace("p.src", input);
+        let bound = inline
+            .replace("p.cc", "cc")
+            .replace("text <-", "cc = p.cc; text <-");
+        let report = compare(&inline, &bound, pins);
+        assert_eq!(
+            report["deferred"]["generator"]["status"], "unchanged",
+            "{report}"
+        );
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("main.nk"), src).unwrap();
+    for (path, data) in [
+        ("naktam.lock", pins.to_owned()),
+        ("other.lock", pins.replace("unused", "changed")),
+    ] {
+        fs::write(dir.join(path), format!("# naktam.lock v3\n{data}")).unwrap();
+    }
+    let graph = read(dir, &["graph"]);
+    assert_eq!(
+        graph["generator"]["args"],
+        json!([
+            [{"Store":"src"}], [{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]
+        ])
+    );
+    let report = read(
+        dir,
+        &["diff", ".", ".", "--right-inputs", "other.lock", "--json"],
+    );
+    assert!(report["inputs"].get("other").is_some());
+    assert_eq!(
+        report["deferred"]["generator"]["status"], "unchanged",
+        "{report}"
+    );
+    // A field mentioned in a runtime alternative is no longer unrelated.
+    let branch = src.replace(
+        "alias = p.cc",
+        r#"alias = (\{ True => p.cc; False => p.other; }) (text == "A")"#,
+    );
+    fs::write(dir.join("main.nk"), branch).unwrap();
+    let graph = read(dir, &["graph"]);
+    let args = graph["generator"]["args"].as_array().unwrap();
+    assert_eq!(args.len(), 3);
+    assert!(args.contains(&json!([{"Store":"other"}])));
+}
+
+#[test]
+fn staged_map_capture_distinguishes_literal_and_runtime_probes() {
+    let required = "src=drv:/nix/store/source.drv\ncc=drv:/nix/store/compiler.drv\nfallback=drv:/nix/store/fallback.drv";
+    let pins = format!("{required}\nother=drv:/nix/store/unused.drv");
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("naktam.lock"), format!("# naktam.lock v3\n{pins}")).unwrap();
+    let src = r#"main = p => {
+  name <- readText (output p.src "dev");
+  pure { default = RESULT }
+}"#;
+    let args = |program: &str| {
+        fs::write(dir.join("main.nk"), program).unwrap();
+        read(dir, &["graph"])["generator"]["args"].clone()
+    };
+    let read_src = json!([{"Named":{"drv":{"Input":"src"},"name":"dev"}}]);
+    let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
+    let cc = producer("cc");
+    let fallback = producer("fallback");
+    assert_eq!(
+        args(&src.replace("RESULT", "p.cc, alias = p.cc")),
+        json!([read_src, cc])
+    );
+    let report = compare(
+        &src.replace("RESULT", "p.cc"),
+        &src.replace("RESULT", "cc")
+            .replace("name <-", "cc = p.cc; name <-"),
+        &pins,
+    );
+    assert_eq!(
+        report["deferred"]["generator"]["status"], "unchanged",
+        "{report}"
+    );
+    let probe = |key| src.replace("RESULT", &format!("foldMaybe p.fallback (d => d) p[{key}]"));
+    assert_eq!(args(&probe(r#""cc""#)), json!([read_src, fallback, cc]));
+    let missing = probe(r#""absent""#);
+    assert_eq!(args(&missing), json!([read_src, fallback]));
+    // Removing an unrelated key changes the verified manifest index but
+    // not the executable probe. Supplying the missing key does change it.
+    let added = format!("{pins}\nabsent=drv:/nix/store/added.drv");
+    for (contents, status) in [
+        (required, "unchanged"),
+        (added.as_str(), "directly_changed"),
+    ] {
+        fs::write(
+            dir.join("other.lock"),
+            format!("# naktam.lock v3\n{contents}"),
+        )
+        .unwrap();
+        let report = read(
+            dir,
+            &["diff", ".", ".", "--right-inputs", "other.lock", "--json"],
+        );
+        assert_eq!(
+            report["deferred"]["generator"]["status"], status,
+            "{report}"
+        );
+    }
+    let all = json!([read_src, cc, fallback, producer("other"), producer("src")]);
+    assert_eq!(args(&probe("name")), all);
+    assert_eq!(
+        args(&src.replace("RESULT", "(override p { cc = p.other }).cc")),
+        all
+    );
+    // Once the first read has demanded the patched map, use its actual
+    // binding, not the same key from the original manifest.
+    let ready = src
+        .replace("name <-", "q = override p { cc = p.other }; name <-")
+        .replace("p.src", "q.src");
+    assert_eq!(
+        args(&ready.replace("RESULT", "q.cc")),
+        json!([read_src, producer("other")])
+    );
+    assert_eq!(
+        args(&ready.replace("RESULT", r#"foldMaybe p.fallback (d => d) q["cc"]"#)),
+        json!([read_src, fallback, producer("other")])
+    );
+}
+
+#[test]
+fn staged_selection_reuses_only_an_independently_captured_output() {
+    let pins = "cc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("naktam.lock"), format!("# naktam.lock v3\n{pins}")).unwrap();
+    let args = |program: &str| {
+        fs::write(dir.join("main.nk"), program).unwrap();
+        read(dir, &["graph"])["generator"]["args"].clone()
+    };
+    let src = r#"main = p => {
+  key <- readText (output p.cc "dev");
+  pure { default = RESULT }
+}"#;
+    let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
+    let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
+    let inline = src.replace("RESULT", r#"output p.cc "dev""#);
+    assert_eq!(args(&inline), json!([dev]));
+    // The same selection can be suspended or already forced by the read.
+    let alias = src
+        .replace("RESULT", "headers")
+        .replace("key <-", r#"headers = output p.cc "dev"; key <-"#);
+    for bound in [
+        alias.clone(),
+        alias.replace(r#"(output p.cc "dev")"#, "headers"),
+    ] {
+        let report = compare(&inline, &bound, pins);
+        assert_eq!(
+            report["deferred"]["generator"]["status"], "unchanged",
+            "{report}"
+        );
+    }
+    // A later sibling can supply the selection too, independent of the
+    // order in which the two branches are compiled.
+    let both = r#"main = p => {
+  left = { _ <- readText (output p.other "out"); pure (output p.cc "dev") };
+  pair <- independent left (readText (output p.cc "dev"));
+  pure { default = pair.first }
+}"#;
+    assert_eq!(args(both), json!([[{"Output":{"Input":"other"}}], dev]));
+    // Keep the producer, not a mandatory selection, for every unknown case.
+    for expr in [
+        r#"output p.cc "out""#,
+        "output p.cc key",
+        "p.cc",
+        r#"(\{ True => output p.cc "dev"; False => output p.cc "absent"; }) (key == "ok")"#,
+    ] {
+        assert_eq!(
+            args(&src.replace("RESULT", expr)),
+            json!([dev, producer("cc")])
+        );
+    }
+    assert_eq!(
+        args(&src.replace("RESULT", r#"output p.other "dev""#)),
+        json!([dev, producer("other")])
+    );
+}
+
+#[test]
+fn wide_staged_rows_preserve_the_demanded_fields_or_the_whole_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut pins = String::from("# naktam.lock v3\n");
+    for key in 'a'..='l' {
+        pins.push_str(&format!("{key}=store:/nix/store/{key}\n"));
+    }
+    fs::write(dir.join("naktam.lock"), pins).unwrap();
+    // The first read may leave the input row entirely suspended. The local
+    // product is also lazy, with fields on both sides of the input fork.
+    let graph = |result: &str| {
+        let src = r#"main = p => {
+  r = { left = p.b, right = p.k, unused = p.d };
+  start <- store (pure "start");
+  _ <- load start;
+  pure RESULT
+}"#
+        .replace("RESULT", result);
+        fs::write(dir.join("main.nk"), src).unwrap();
+        read(dir, &["graph"])["generator"]["args"].clone()
+    };
+    assert_eq!(
+        graph("{ default = r.left, second = r.right }"),
+        json!([
+            [{"Output":{"Node":0}}], [{"Store":"b"}], [{"Store":"k"}]
+        ])
+    );
+    let all = graph("p");
+    assert_eq!(all.as_array().unwrap().len(), 13);
+    for key in 'a'..='l' {
+        assert!(all.as_array().unwrap().contains(&json!([{"Store":key}])));
+    }
+}
+
+#[test]
 fn changing_a_member_path_changes_the_frontier_without_a_new_store() {
     let src = include_str!("../../../tests/build/member.nk");
     let report = compare(
