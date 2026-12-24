@@ -69,9 +69,11 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
             return t.clone();
         }
         let under = |i: Id, name: &str, body: &Term| {
+            // Most binder bodies do not mention the substitution target. Avoid
+            // scanning a potentially large replacement until capture is possible.
             if i == id {
                 (i, body.clone())
-            } else if i != 0 && value.free(i) && body.free(id) {
+            } else if i != 0 && body.free(id) && value.free(i) {
                 let j = self.id();
                 let renamed = self.subst(body, i, &Local(j, name.into()));
                 (j, self.subst(&renamed, id, value))
@@ -373,6 +375,80 @@ trait Reduce: Normalize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substitution_skips_capture_checks_when_the_target_is_absent() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.fresh.set(100);
+        // The replacement contains the binder ID, but there is no insertion
+        // under that binder. It must remain unchanged without a fresh ID.
+        let value = List(vec![Local(2, "outside".into()); 4096]);
+        let untouched = Lam(2, "inside".into(), Box::new(c("Nat")));
+        assert_eq!(env.subst(&untouched, 1, &value), untouched);
+        assert_eq!(env.state.fresh.get(), 100);
+
+        // A Pi binder shadows only its range. Its domain still receives the
+        // replacement, even when the range does not contain the target.
+        let term = Pi(
+            naktam_core::Mode::Explicit,
+            2,
+            "inside".into(),
+            Box::new(Local(1, "target".into())),
+            Box::new(c("Nat")),
+        );
+        let expected = Pi(
+            naktam_core::Mode::Explicit,
+            2,
+            "inside".into(),
+            Box::new(value.clone()),
+            Box::new(c("Nat")),
+        );
+        assert_eq!(env.subst(&term, 1, &value), expected);
+        assert_eq!(env.state.fresh.get(), 100);
+    }
+
+    #[test]
+    fn substitution_still_renames_capturing_binders_and_respects_shadowing() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.fresh.set(100);
+        let value = Local(2, "outside".into());
+        let body = Local(1, "target".into()).app(Local(2, "inside".into()));
+        let term = Lam(2, "inside".into(), Box::new(body));
+        let expected = Lam(
+            101,
+            "inside".into(),
+            Box::new(value.clone().app(Local(101, "inside".into()))),
+        );
+        assert_eq!(env.subst(&term, 1, &value), expected);
+        assert_eq!(env.state.fresh.get(), 101);
+        let shadowed = Lam(1, "target".into(), Box::new(Local(1, "target".into())));
+        assert_eq!(env.subst(&shadowed, 1, &value), shadowed);
+        assert_eq!(env.state.fresh.get(), 101);
+
+        // A shadowing Pi also permits substitution into its domain.
+        let shadowed = Pi(
+            naktam_core::Mode::Explicit,
+            1,
+            "target".into(),
+            Box::new(Local(1, "target".into())),
+            Box::new(Local(1, "target".into())),
+        );
+        let expected = Pi(
+            naktam_core::Mode::Explicit,
+            1,
+            "target".into(),
+            Box::new(value.clone()),
+            Box::new(Local(1, "target".into())),
+        );
+        assert_eq!(env.subst(&shadowed, 1, &value), expected);
+        assert_eq!(env.state.fresh.get(), 101);
+    }
 
     #[test]
     fn product_children_share_one_budget() {

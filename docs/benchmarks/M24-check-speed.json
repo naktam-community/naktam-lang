@@ -1,0 +1,560 @@
+{
+  "date": "2026-12-24",
+  "compiler_baseline_revision": "f184f489d8b9cec64ed3a63e8f48258e2a96ff3f",
+  "mathlib_revision": "bb355de",
+  "notes": [
+    "Both executables use the release profile and the same Nix toolchain.",
+    "The initial measurements overlapped compiler verification and other benchmark checks.",
+    "The quiet rational comparison and package follow-up ran after our other verification jobs completed.",
+    "These are local development measurements without CPU pinning or fixed clock frequency."
+  ],
+  "reports": {
+    "quiet_rational_module": {
+      "executables": {
+        "before": {
+          "path": "/tmp/naktam-m23-release",
+          "sha256": "cb48fa4f500bd2f94c4dd0ab323f41c7cb1c704343541a912497785e52a54099"
+        },
+        "after": {
+          "path": "/tmp/naktam-m24-optimized",
+          "sha256": "9122453e212f0e95fd1c24df2debcc2a3b01a61a2353c591b69d4aecf535e589"
+        }
+      },
+      "mode": "default",
+      "libraries": [
+        "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib"
+      ],
+      "runs": 3,
+      "sources": [
+        {
+          "path": "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk",
+          "sha256": "97ad805b7a5c31ba20bc11e109f68961c4ca46cb8eb59b4db7812d96001be8fc",
+          "samples": {
+            "before": [
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 78.1357042620075,
+                "cpu_seconds": 77.773573,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 75.40318760801165,
+                "cpu_seconds": 75.14331999999999,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 76.33296673400037,
+                "cpu_seconds": 76.032543,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ],
+            "after": [
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 7.111476453996147,
+                "cpu_seconds": 7.0563470000000015,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 7.142433949004044,
+                "cpu_seconds": 7.091887999999998,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 7.258519928000169,
+                "cpu_seconds": 7.232104,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ]
+          },
+          "median_wall_seconds": {
+            "before": 76.33296673400037,
+            "after": 7.142433949004044
+          },
+          "speedup": 10.687248531663972
+        }
+      ]
+    },
+    "initial_mixed_load": {
+      "executables": {
+        "before": {
+          "path": "/tmp/naktam-m23-release",
+          "sha256": "cb48fa4f500bd2f94c4dd0ab323f41c7cb1c704343541a912497785e52a54099"
+        },
+        "after": {
+          "path": "/tmp/naktam-m24-optimized",
+          "sha256": "9122453e212f0e95fd1c24df2debcc2a3b01a61a2353c591b69d4aecf535e589"
+        }
+      },
+      "mode": "default",
+      "libraries": [
+        "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib"
+      ],
+      "runs": 3,
+      "sources": [
+        {
+          "path": "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk",
+          "sha256": "97ad805b7a5c31ba20bc11e109f68961c4ca46cb8eb59b4db7812d96001be8fc",
+          "samples": {
+            "before": [
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 76.80980851200002,
+                "cpu_seconds": 76.463527,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 105.4859215250035,
+                "cpu_seconds": 96.72321300000002,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 126.69348975698813,
+                "cpu_seconds": 113.63409,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ],
+            "after": [
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 7.207643100991845,
+                "cpu_seconds": 7.161768000000001,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 7.278413051011739,
+                "cpu_seconds": 7.238285999999999,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/Numbers/RationalProducts.nk"
+                ],
+                "wall_seconds": 7.9068344779952895,
+                "cpu_seconds": 7.857970000000011,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ]
+          },
+          "median_wall_seconds": {
+            "before": 105.4859215250035,
+            "after": 7.278413051011739
+          },
+          "speedup": 14.492983674558067
+        },
+        {
+          "path": "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk",
+          "sha256": "2a904b640c12c39f4d48041f46ec70796ccf566c86b3c2938d4b96ae7eb819fe",
+          "samples": {
+            "before": [
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk"
+                ],
+                "wall_seconds": 149.84301518200664,
+                "cpu_seconds": 147.66293100000001,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk"
+                ],
+                "wall_seconds": 137.4068446589954,
+                "cpu_seconds": 136.56489200000004,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk"
+                ],
+                "wall_seconds": 135.06910851800058,
+                "cpu_seconds": 134.522929,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ],
+            "after": [
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk"
+                ],
+                "wall_seconds": 17.953727746993536,
+                "cpu_seconds": 16.809796000000023,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk"
+                ],
+                "wall_seconds": 16.401263964013197,
+                "cpu_seconds": 14.931801999999971,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "--library",
+                  "Mathlib=/home/seikan/Documents/code/aicode/naktam/naktam-mathlib",
+                  "/home/seikan/Documents/code/aicode/naktam/naktam-mathlib/tests/research/m23/Client.nk"
+                ],
+                "wall_seconds": 9.179450149997137,
+                "cpu_seconds": 9.143398000000095,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ]
+          },
+          "median_wall_seconds": {
+            "before": 137.4068446589954,
+            "after": 16.401263964013197
+          },
+          "speedup": 8.377820450941243
+        }
+      ]
+    },
+    "package_followup": {
+      "executables": {
+        "before": {
+          "path": "/tmp/naktam-m23-release",
+          "sha256": "cb48fa4f500bd2f94c4dd0ab323f41c7cb1c704343541a912497785e52a54099"
+        },
+        "after": {
+          "path": "/tmp/naktam-m24-optimized",
+          "sha256": "9122453e212f0e95fd1c24df2debcc2a3b01a61a2353c591b69d4aecf535e589"
+        }
+      },
+      "mode": "default",
+      "libraries": [],
+      "runs": 9,
+      "sources": [
+        {
+          "path": "/tmp/naktam-m24-compiler/pkgs/main.nk",
+          "sha256": "719733043acb9f407e46c0900948ee250303b8907956c16e667cebd73495b7e5",
+          "samples": {
+            "before": [
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.524157929001376,
+                "cpu_seconds": 1.514745,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4174357279989636,
+                "cpu_seconds": 1.4117559999999993,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.5440958219987806,
+                "cpu_seconds": 1.5367549999999999,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.45173835400783,
+                "cpu_seconds": 1.433351,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4881313189980574,
+                "cpu_seconds": 1.479392999999999,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.593496650995803,
+                "cpu_seconds": 1.5718349999999983,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.519221023991122,
+                "cpu_seconds": 1.5126900000000016,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.5121116399968741,
+                "cpu_seconds": 1.4983659999999992,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m23-release",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4547743090079166,
+                "cpu_seconds": 1.4457670000000005,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ],
+            "after": [
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4823693290090887,
+                "cpu_seconds": 1.473643,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4345366390043637,
+                "cpu_seconds": 1.4282119999999998,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4622121260035783,
+                "cpu_seconds": 1.454942,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4571585900121136,
+                "cpu_seconds": 1.4442309999999998,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4794024739967426,
+                "cpu_seconds": 1.4723920000000015,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4210623030085117,
+                "cpu_seconds": 1.4149509999999974,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.3961652569996659,
+                "cpu_seconds": 1.3902480000000013,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.393408809992252,
+                "cpu_seconds": 1.3873580000000008,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              },
+              {
+                "command": [
+                  "/tmp/naktam-m24-optimized",
+                  "check",
+                  "/tmp/naktam-m24-compiler/pkgs/main.nk"
+                ],
+                "wall_seconds": 1.4624042009963887,
+                "cpu_seconds": 1.4559430000000009,
+                "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            ]
+          },
+          "median_wall_seconds": {
+            "before": 1.5121116399968741,
+            "after": 1.4571585900121136
+          },
+          "speedup": 1.0377124702564486
+        }
+      ]
+    }
+  }
+}
