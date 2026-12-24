@@ -10,16 +10,19 @@ options = override C.defaults {
   standard = C.GNU17, flags = ["-O3", "-static-libgcc"],
   definitions = [C.DefineAs "_LARGEFILE64_SOURCE" "1", C.Define "HAVE_HIDDEN"],
 }
-cc = Linux.gcc options
-ar = Linux.ar
-compile = stem => C.compilePIC cc (C.Unit P.work stem)
-objects = Lib.Inputs (compile "adler32") (L.map compile [
-  "crc32", "deflate", "infback", "inffast", "inflate", "inftrees", "trees", "zutil",
-  "compress", "uncompr", "gzclose", "gzlib", "gzread", "gzwrite",
-])
-products = Lib.Dual ar cc {
-  versionScript = Just (P.file P.work "zlib.map"), flags = ["-static-libgcc"],
-} objects
+-- Configure the library translation units and link together. The upstream
+-- test drivers below have their own compiler settings.
+productsWith = (settings : C.Options) => {
+  cc = Linux.gcc settings;
+  compile = stem => C.compilePIC cc (C.Unit P.work stem);
+  objects = Lib.Inputs (compile "adler32") (L.map compile [
+    "crc32", "deflate", "infback", "inffast", "inflate", "inftrees", "trees", "zutil",
+    "compress", "uncompr", "gzclose", "gzlib", "gzread", "gzwrite",
+  ]);
+  Lib.Dual Linux.ar cc {
+    versionScript = Just (P.file P.work "zlib.map"), flags = ["-static-libgcc"],
+  } objects
+}
 
 configure : Text -> List File.Rewrite
 configure = version => [
@@ -76,7 +79,7 @@ plan = {
   {
     extra = S.noExtras, src = S.nativeSource Src.zlib, api = S.interface "z" "1" headers,
     binaryVersion = version => version, headerRoot = P.work,
-    suites = [], products = products, configure = configure, check = check,
+    suites = [], products = productsWith options, configure = configure, check = check,
     exports = [], files = [
       Native.Manual (data "zlib.3" (P.dir (P.dir share "man") "man3")),
       Native.Copy (data "zlib.pc" (P.dir share "pkgconfig"))],
@@ -121,4 +124,4 @@ fromStores = api => dev => runtime => {
   headers = B.provided headersView dev, shared = B.provided sharedView runtime,
 }
 
-{ plan, Zlib, ZlibHeaders, ZlibShared, ZlibStatic, SharedInputs, buildJob, build, foreign, split, fromStores }
+{ plan, options, productsWith, Zlib, ZlibHeaders, ZlibShared, ZlibStatic, SharedInputs, buildJob, build, foreign, split, fromStores }

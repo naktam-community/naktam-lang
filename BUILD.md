@@ -47,7 +47,7 @@ selected output, dependency context or explicit persistence boundaries.
 
 - `pure` allocates no producer. `bind (pure x) k` applies the checked
   closure immediately. Failure skips the continuation. [Std.Build](Std/Build.nk)
-  supplies `map`, `apply`, `then`, `sequence`, `traverse`, `forEach` and `both`.
+  supplies `map`, `apply`, `then`, `sequence`, `traverse`, `forEach`, `both` and `collect`.
   `both` is an alias for `independent`. Given `Build a` and `Build b`, it
   returns `Build { first : a, second : b }`. You can use a record pattern or
   project either field. Selecting one field does not cancel the other request.
@@ -87,6 +87,28 @@ main = bind (B.both (pure 20) (pure 22)) (\{
 })
 -- 42
 ```
+
+### Select or collect named jobs
+
+Keep a record of `Build` values when different consumers need different
+subsets. Select a field before binding to request just that job. Use
+`B.collect` when the continuation needs *all* the jobs independently:
+
+```haskell
+!{ B = "Std/Build.nk" }
+main = p => {
+  jobs = { tool = B.pure p.tool, name = readText (output p.tool "dev") };
+  values <- B.collect jobs;
+  pure (Exports [B.exportDrv values.name values.tool])
+}
+```
+
+Here `values` has type `{ name : Text, tool : Drv }`. The export name is
+unknown until the `dev` read completes. Replacing the last two lines with
+`tool <- jobs.tool; pure { default = tool }` forwards the input immediately.
+Projecting `values.tool` *after* collection would still request the read.
+Like `both`, collection is not a promise of parallel execution, caching or
+persistence. A failed job fails the collection.
 
 ### Bytes, local files and commands
 
@@ -621,9 +643,13 @@ one layout.
 
 [pkgs/main.nk](pkgs/main.nk) exports 15 packages and aliases `default` to
 `hello`. [Catalog.construct](pkgs/Catalog.nk) keeps typed [product records](pkgs/Product.nk)
-until the entry point projects their `drv` fields. `S.initial` publishes the checked tool manifest. `S.buildTool`
-extends the typed search path first with bzip2, then patchelf. Both use
-the same `produce` function as `S.program` and `S.library`. The graph has
+until `Catalog.exports` projects their `drv` fields. See the [local, shared
+and simultaneous zlib examples](docs/catalog.md#choose-the-scope-of-a-replacement)
+for how plan updates differ from job selection.
+
+`S.initial` publishes the checked tool manifest. `S.buildTool` extends the
+typed search path first with bzip2, then patchelf. Both use the same
+`prepare` function as `S.program` and `S.library`. The graph has
 31 derivations: the tool environment, 15 source fetches and 15 workspaces.
 The native images are store inputs, not additional materializer derivations.
 `naktam inspect pkgs/tree.nk` shows the environment, seed dependencies,
@@ -645,8 +671,8 @@ producers at equal dependency depths, not a command execution schedule.
   runs the result with no tools on PATH.
 - `python3 tests/unified.py` is the opt-in catalog gate with provisioned
   bootstrap inputs. It checks all 15 products from a forwarded manifest
-  and checks installed files, propagation and absence of a runtime edge
-  from libdeflate to its test-only zlib dependency.
+  and checks installed files, propagation, substitution scope and absence
+  of a runtime edge from libdeflate to either test-only zlib provider.
 - `make test-dynamic` runs the [nested and RPC probes](tests/dynamic.py),
   [module suite](tests/modules.py) and [document reuse matrix](tests/documents.py) on a provisioned
   Linux x86-64 runner. With a prepopulated **private** store, set

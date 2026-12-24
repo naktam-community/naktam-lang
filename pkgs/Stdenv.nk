@@ -116,25 +116,37 @@ lzip = tool => Path.bin (Path.artifact (refStore tool.executable)) "lzip"
 -- extraction function with that source, but only fetch it at build time.
 NativeSource : Role -> Text -> Type
 NativeSource ::= role => name => {
-  Prepared : Release -> (Path.Path Path.Store Path.File -> Process.Command Path.Search) -> NativeSource role name;
+  Prepared : Release -> (Path.Path Path.Store Path.File -> Process.Command Path.Search)
+           -> (B.Unit -> Drv) -> NativeSource role name;
 }
+
+download : Release -> B.Unit -> Drv
+download = src => u => B.fetchurl src.file src.url src.sha256
+
+-- Bind one download explicitly for several workspaces. Merely inspecting
+-- a release or a plan must not allocate a fetch for it.
+shareSource : @{role : Role} -> @{name : Text} -> NativeSource role name -> NativeSource role name
+shareSource = \{ Prepared src extract fetch => {
+  file = fetch B.done;
+  Prepared src extract (u => file)
+}; }
 
 nativeSource : @{role : Role} -> @{name : Text} -> (source : Source role name)
              -> ?{Requires (Tar.needs (release source).archive) Linux.tools} -> NativeSource role name
 nativeSource = source => {
   src = release source;
-  Prepared src (Tar.extract Linux.kit src.archive lzip Tar.SingleRoot)
+  Prepared src (Tar.extract Linux.kit src.archive lzip Tar.SingleRoot) (download src)
 }
 
 version : @{role : Role} -> @{name : Text} -> NativeSource role name -> Text
-version = \{ Prepared src _ => src.version; }
+version = \{ Prepared src _ _ => src.version; }
 
 -- One publication boundary for seeds, programs and libraries. Extraction,
 -- compilation, tests and installation share a contiguous working tree.
 prepare : @{row : Type} -> TProd.Contract ["out"] row -> @{tools : List Text} -> Stage Native.host tools -> Text -> @{role : Role} -> @{name : Text}
         -> NativeSource role name -> Task.Plan A.Operation -> D.Job row
-prepare = layout => stage => ldflags => \{ Prepared src extract => steps => D.defer (u => {
-  file = B.fetchurl src.file src.url src.sha256;
+prepare = layout => stage => ldflags => \{ Prepared src extract fetch => steps => D.defer (u => {
+  file = fetch u;
   vars = L.append (Linux.environment name ldflags) [Process.Set "src" file.out, Process.Set "pname" name, Process.Set "version" src.version];
   env = B.withBindings (B.environment Perm.build Native.host (search stage)) vars;
   plan = listCons (A.run (extract (Path.storeFile file))) (Task.flatten steps);
@@ -153,7 +165,7 @@ buildTool : @{tools : List Text} -> Stage Native.host tools -> ?{Requires ["tar"
 buildTool = engine => source => exe => checks => files => {
   kit = TC.kit Native.host tools;
   src = release source;
-  prepared : NativeSource Program name = Prepared src (Tar.extract kit src.archive lzip Tar.SingleRoot);
+  prepared : NativeSource Program name = Prepared src (Tar.extract kit src.archive lzip Tar.SingleRoot) (download src);
   product = ELF.Executable (C.executable exe) (Path.bin Path.output name);
   install = L.append [ELF.install product, ELF.strip kit product] (L.concat (L.map Native.installResource files));
   steps = L.concat [Task.map A.run (C.schedule exe), Task.serial checks, Task.serial install];
@@ -290,7 +302,7 @@ build = tools => spec => {
   Test = Test, TestVersion = TestVersion, Skip = Skip,
   Interface = Interface, interface = interface,
   Extras = Extras, noExtras = noExtras, LibraryPlan = LibraryPlan,
-  NativeSource = NativeSource, nativeSource = nativeSource, version = version,
+  NativeSource, nativeSource, shareSource, version,
   NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native,
   Stage = Stage, Tool = Tool, initial = initial, buildTool = buildTool,
   NativeTools = NativeTools, nativeTools = nativeTools,

@@ -72,4 +72,4 @@ plan = {
   check = names => L.append (selfTest "bitwise") (selfTest "framing"),
 }
 
-{ plan = plan }
+{ plan, headers }

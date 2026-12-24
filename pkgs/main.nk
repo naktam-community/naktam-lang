@@ -3,10 +3,5 @@
 -- Keep typed products until the interchange boundary.
 main = inputs => {
   p <- Catalog.construct (S.nativeTools inputs);
-  pure {
-    default = p.hello.drv, hello = p.hello.drv, tree = p.tree.drv, which = p.which.drv,
-    bzip2 = p.bzip2.drv, patchelf = p.patchelf.drv, gnused = p.gnused.drv, gnum4 = p.gnum4.drv,
-    lzip = p.lzip.drv, ed = p.ed.drv, zlib = p.zlib.drv, libpng = p.libpng.drv,
-    libogg = p.libogg.drv, libvorbis = p.libvorbis.drv, libdeflate = p.libdeflate.drv, xxhash = p.xxhash.drv,
-  }
+  pure (Catalog.exports p)
 }

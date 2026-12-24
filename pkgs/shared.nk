@@ -1,0 +1,7 @@
+!{ Catalog = "Catalog.nk", S = "Stdenv.nk", Custom = "Custom.nk" }
+
+-- Both consumers and the exported zlib use the same replacement.
+main = inputs => {
+  products <- Catalog.constructWith Custom.plans (S.nativeTools inputs);
+  pure (Catalog.exports products)
+}

@@ -288,6 +288,14 @@ recursively requesting element equality. Search is bounded and rejects
 cycles and unsolved requirements. See [nested lists and a local alternative](../examples/monads/Equal.nk).
 Dictionary resolution does not change the meaning of `==`.
 
+For an indexed dictionary, known indices can determine one unknown uniform
+parameter. Its type can be assembled from uniquely resolved prerequisites.
+For example, [the collection dictionary](../Std/RecordGadt.nk) transforms
+one field from `Build a` to `a` and asks for a dictionary for the remaining
+fields. A wide record asks for both halves separately. An ambiguous child
+is an error, not a reason to try another parent. The checker passes the
+selected dictionaries as ordinary arguments checked again during replay.
+
 #### Record patterns and local methods
 
 A matching lambda can bind just the fields it needs. The checker requires

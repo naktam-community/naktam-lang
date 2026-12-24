@@ -15,6 +15,81 @@ the provider paths, builder images and direct package edges in Nix.
 
 [Product.nk](../pkgs/Product.nk) describes the result, not the recipe. A program exposes `drv` and a named `executable` reference. A library exposes `drv`, `headers` and exactly the `shared` and/or `static` references its linkage supports. The same ABI index determines the installed SONAME and the library’s type. [Catalog.construct](../pkgs/Catalog.nk) returns these records; [main.nk](../pkgs/main.nk) exports their derivations.
 
+`Catalog.jobs` builds the shared bootstrap stage and returns a record of
+individually selectable computations. The [tree entry](../pkgs/tree.nk)
+binds only `jobs.tree`. For a subset, select the jobs first:
+
+```haskell
+!{ Catalog = "Catalog.nk", S = "Stdenv.nk", B = "Std/Build.nk" }
+main = inputs => {
+  jobs <- Catalog.jobs (S.nativeTools inputs);
+  libs <- B.collect { libpng = jobs.libpng, zlib = jobs.zlib };
+  pure { default = libs.libpng.drv, zlib = libs.zlib.drv }
+}
+```
+
+`Catalog.construct` [collects](../BUILD.md#select-or-collect-named-jobs)
+the whole record instead. In both cases the exported zlib is the one
+libpng uses. `Catalog.exports` projects the completed catalog to `Drv`s.
+
+## Choose the scope of a replacement
+
+**Change a plan before composing to affect its consumers. Select a job
+after composing to change just that export.** The jobs keep the dependencies
+they were given. Replacing `jobs.zlib` cannot retroactively change the zlib
+captured by `jobs.libpng`.
+
+[Custom.nk](../pkgs/Custom.nk) changes the optimization flag for zlib's
+library build from `-O3` to `-O2`. Its archive, shared library and headers
+still have the types that both consumers require. This is a plan update,
+not a new package name or a new source version:
+
+```haskell
+options = override Zlib.options { flags = ["-O2", "-static-libgcc"] }
+zlib = override Zlib.plan { products = Zlib.productsWith options }
+plans = override Catalog.defaults { zlib }
+```
+
+`Catalog.defaults` contains the 13 non-bootstrap recipes. The type of each
+field comes from that recipe, including its dependency arguments. For example,
+`override Catalog.defaults { zlib = Catalog.libogg }` fails during checking.
+`Catalog.jobsWith plans tools` returns selectable jobs.
+`Catalog.constructWith plans tools` collects them. Both take the tool
+providers separately.
+
+To use two configurations together, bind `compose <- Catalog.prepare tools`
+once and apply `compose` to each plan record. This shares the bootstrap
+stage. `Custom.variants` also uses `S.shareSource` to give both versions of
+each library the same download producer. The compilation jobs stay distinct.
+Here is the whole consumer selection in [local.nk](../pkgs/local.nk):
+
+```haskell
+products <- B.collect (override jobs.standard { libpng = jobs.custom.libpng });
+```
+
+| Entry | Symbolic nodes | Effect relative to the default catalog |
+| --- | ---: | --- |
+| [main.nk](../pkgs/main.nk) | 31 | Both consumers use the exported default zlib. |
+| [local.nk](../pkgs/local.nk) | 32 | Only `libpng` changes among existing exports. `zlib-custom` is added; `libdeflate` still tests against `zlib`. |
+| [shared.nk](../pkgs/shared.nk) | 31 | `zlib`, `libpng` and `libdeflate` change together. |
+| [variants.nk](../pkgs/variants.nk) | 11 | Only the two pairs are exported: `zlib` and `libpng`, plus `zlib-custom` and `libpng-custom`. |
+
+Inspect the graphs without store access, or explicitly register and realize
+the examples with the provisioned pins:
+
+```sh
+naktam inspect pkgs/local.nk
+naktam graph pkgs/variants.nk
+nix develop --command python3 tests/unified.py
+```
+
+The acceptance test compares registered derivation paths, forwards the
+four-export manifest and checks actual runtime references. Changing the zlib
+used by libdeflate's tests changes its derivation but does **not** introduce
+a runtime reference to zlib. Each libpng output references its own zlib.
+
+## Supply an external library
+
 For example, with `Z` bound to [ZlibRecipe.nk](../pkgs/ZlibRecipe.nk) and `Png` to [PngRecipe.nk](../pkgs/PngRecipe.nk):
 
 ```haskell

@@ -572,6 +572,47 @@ main = f"#,
 }
 
 #[test]
+fn compound_dictionary_outputs_follow_unique_indexed_prerequisites() {
+    let src = r#"Decode : Type -> Type -> Type
+Decode ::= result => { Decoder : @{input : Type} -> (input -> result) -> Decode result input; }
+run : @{input : Type} -> @{result : Type} -> ?{d : Decode result input} -> input -> result
+run = (\{ Decoder f => f; }) d
+base : Decode Text Nat
+base = Decoder (x => "ok")
+step : @{a : Type} -> @{b : Type} -> ?{Decode b a} -> Decode (List b) (Maybe a)
+step = Decoder (\{ Just x => [run x]; Nothing => []; })
+"#;
+    let main = "main = run (Just (Just 7))";
+    assert_eq!(eval(&format!("{src}{main}")), r#"[["ok"]]"#);
+    reject(&format!("{src}main = run (Just True)"), "no implementation");
+    reject(
+        &format!("{src}other : Decode Bool Nat\nother = Decoder (x => True)\n{main}"),
+        "ambiguous implementation",
+    );
+}
+
+#[test]
+fn compound_dictionary_outputs_are_bounded_during_search() {
+    // Each prerequisite is smaller, but the synthesized result doubles.
+    let input = (0..12).fold("7".to_string(), |v, _| format!("(Just {v})"));
+    reject(
+        &format!(
+            r#"Twin ::= a => b => {{ Twins : a -> b -> Twin a b; }}
+Shape : Type -> Type -> Type
+Shape ::= result => {{ Witness : @{{input : Type}} -> Shape result input; }}
+base : Shape Nat Nat
+base = Witness
+step : @{{a : Type}} -> @{{b : Type}} -> ?{{Shape b a}} -> Shape (Twin b b) (Maybe a)
+step = Witness
+shape : @{{a : Type}} -> @{{b : Type}} -> ?{{d : Shape b a}} -> a -> Shape b a
+shape = x => d
+main = shape {input}"#
+        ),
+        "dictionary result size exceeded",
+    );
+}
+
+#[test]
 fn record_patterns_introduce_only_selected_local_fields() {
     let src = r#"name = 7
 read : { name : Text, extra : Nat } -> Text

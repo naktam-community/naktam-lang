@@ -98,40 +98,78 @@ zlib = Zlib.plan
 xxhash = Xx.plan
 libogg = Ogg.plan
 
--- All branches share the completed seed environment. Dependencies retain
--- source, header and linkage indices until the final projection.
-construct = (tools : S.NativeTools) => {
-  seed <- Seed.build tools;
-  runtime = seed.stage;
-  toolsForEd = B.both (S.program runtime lzip) (S.program runtime gnused);
-  libraries = B.both (Zlib.build runtime) (S.library runtime libogg);
-  deps <- B.both toolsForEd libraries;
-  zip = deps.first.first;
-  sed = deps.first.second;
-  z = deps.second.first;
-  ogg = deps.second.second;
-  editors = B.both (S.program runtime (ed zip sed)) (S.program runtime (gnum4 tools.bash));
-  helloPkg = S.program runtime hello;
-  compression = B.both (S.library runtime (Deflate.plan z)) (Png.build runtime z);
-  audio = S.library runtime (Vorbis.plan ogg);
-  programs = B.both (S.program runtime tree) (S.program runtime which);
-  hash = S.library runtime xxhash;
-  apps <- B.both editors helloPkg;
-  libs <- B.both compression audio;
-  rest <- B.both programs hash;
-  pure {
-    bzip2 = seed.bzip2, patchelf = seed.patchelf,
-    hello = apps.second, tree = rest.first.first, which = rest.first.second,
-    gnused = sed, gnum4 = apps.first.second, lzip = zip, ed = apps.first.first,
-    zlib = z, libpng = libs.first.second, libogg = ogg, libvorbis = libs.second,
-    libdeflate = libs.first.first, xxhash = rest.second,
-  }
+-- Infer the plan interfaces from the recipes. Consumers remain functions
+-- of their particular dependencies, not of a global package set.
+defaults = {
+  hello, tree, which, gnused, gnum4, lzip, ed, zlib, xxhash, libogg,
+  libpng = Png.plan, libdeflate = Deflate.plan, libvorbis = Vorbis.plan @{Ogg.headers},
 }
 
+-- Use the default value to infer the function's domain, without repeating
+-- every package's type or passing a second package set to the function.
+accepts : @{a : Type} -> @{b : Type} -> a -> (a -> b) -> a -> b
+accepts = example => f => f
+
+-- Prepare once, then instantiate as many plan variants as needed against
+-- the same seed. Select jobs before collecting to limit the scope of a change.
+prepare = (tools : S.NativeTools) => {
+  seed <- Seed.build tools;
+  runtime = seed.stage;
+  pure (accepts defaults (plans => {
+    edTools = { lzip = S.program runtime plans.lzip, gnused = S.program runtime plans.gnused };
+    zlibJob = S.library runtime plans.zlib;
+    oggJob = S.library runtime plans.libogg;
+    {
+      bzip2 = B.pure seed.bzip2,
+      patchelf = B.pure seed.patchelf,
+      hello = S.program runtime plans.hello,
+      tree = S.program runtime plans.tree,
+      which = S.program runtime plans.which,
+      gnum4 = S.program runtime (plans.gnum4 tools.bash),
+      lzip = edTools.lzip,
+      gnused = edTools.gnused,
+      ed = {
+        deps <- B.collect edTools;
+        S.program runtime (plans.ed deps.lzip deps.gnused)
+      },
+      zlib = zlibJob,
+      libpng = {
+        z <- zlibJob;
+        S.library runtime (plans.libpng { headers = z.headers, shared = z.shared })
+      },
+      libdeflate = { z <- zlibJob; S.library runtime (plans.libdeflate z) },
+      libogg = oggJob,
+      libvorbis = { ogg <- oggJob; S.library runtime (plans.libvorbis ogg) },
+      xxhash = S.library runtime plans.xxhash,
+    }
+  }))
+}
+
+jobsWith = plans => tools => {
+  compose <- prepare tools;
+  pure (compose plans)
+}
+jobs = jobsWith defaults
+
+constructWith = plans => tools => {
+  packages <- jobsWith plans tools;
+  B.collect packages
+}
+construct = constructWith defaults
+
+-- One projection for all variants. Infer the product type from the default
+-- constructor; the projection never runs the default construction.
+project : @{a : Type} -> @{b : Type} -> (S.NativeTools -> Build a) -> (a -> b) -> a -> b
+project = example => f => f
+exports = project construct (p => {
+  default = p.hello.drv, hello = p.hello.drv, tree = p.tree.drv, which = p.which.drv,
+  bzip2 = p.bzip2.drv, patchelf = p.patchelf.drv, gnused = p.gnused.drv, gnum4 = p.gnum4.drv,
+  lzip = p.lzip.drv, ed = p.ed.drv, zlib = p.zlib.drv, libpng = p.libpng.drv,
+  libogg = p.libogg.drv, libvorbis = p.libvorbis.drv, libdeflate = p.libdeflate.drv, xxhash = p.xxhash.drv,
+})
+
 {
-  hello = hello, tree = tree, which = which, gnused = gnused,
-  gnum4 = gnum4, lzip = lzip, ed = ed, zlib = zlib,
-  libpng = Png.plan, libdeflate = Deflate.plan, xxhash = xxhash, libogg = libogg,
-  libvorbis = Vorbis.plan,
-  construct = construct,
+  hello, tree, which, gnused, gnum4, lzip, ed, zlib, xxhash, libogg,
+  libpng = Png.plan, libdeflate = Deflate.plan, libvorbis = Vorbis.plan,
+  defaults, prepare, exports, jobsWith, jobs, constructWith, construct,
 }

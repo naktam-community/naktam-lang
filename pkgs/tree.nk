@@ -1,8 +1,8 @@
-!{ Persist = "Std/Persist.nk", Seed = "Seed.nk", S = "Stdenv.nk", Catalog = "Catalog.nk" }
+!{ Catalog = "Catalog.nk", S = "Stdenv.nk" }
 
--- Standalone entry: the two seed tools and just the tree recipe.
+-- Select before collecting: only the tool environment, seed and tree.
 main = inputs => {
-  seed <- Seed.build (S.nativeTools inputs);
-  pkg <- Persist.persist (S.programJob seed.stage Catalog.tree);
-  pure { default = pkg.drv }
+  jobs <- Catalog.jobs (S.nativeTools inputs);
+  tree <- jobs.tree;
+  pure { default = tree.drv }
 }

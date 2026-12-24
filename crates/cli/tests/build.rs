@@ -115,6 +115,75 @@ main = {
 }
 
 #[test]
+fn named_collection_preserves_types_and_shared_selections() {
+    // A wide record uses a fork in addition to the ordinary cell spine.
+    let program = checked(
+        r#"!{ B = "Std/Build.nk" }
+main = {
+  d = drv { name = "shared", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] };
+  jobs = {
+    producer = B.pure d, headers = B.pure (output d "dev"),
+    count = B.pure 7, name = B.pure "dev", enabled = B.pure True,
+    a = B.pure 1, b = B.pure 2, c = B.pure 3, e = B.pure 4,
+  };
+  result <- B.collect jobs;
+  pure { default = result.producer, headers = result.headers, alias = output d result.name }
+}"#,
+    );
+    let graph = naktam_eval::graph(&program).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.outputs["default"], Export::Drv(Ref::Node(0)));
+    assert_eq!(graph.outputs["headers"], graph.outputs["alias"]);
+    assert_eq!(
+        graph.outputs["headers"],
+        Export::Selected {
+            drv: Ref::Node(0),
+            name: "dev".into()
+        }
+    );
+}
+
+#[test]
+fn named_selection_before_collection_skips_unrequested_effects() {
+    let src = r#"!{ B = "Std/Build.nk" }
+main = p => {
+  jobs = { direct = B.pure p.tool, config = readText (output p.tool "dev") };
+  tool <- jobs.direct;
+  pure { default = tool }
+}"#;
+    let all = src.replace(
+        "tool <- jobs.direct;",
+        "values <- B.collect jobs; tool = values.direct;",
+    );
+    let failing = |s: &str| {
+        s.replace(
+            "readText (output p.tool \"dev\")",
+            "failBuild @{Text} \"unused\"",
+        )
+    };
+    for program in [checked(src), checked(&failing(src))] {
+        let graph = naktam_eval::graph(&program).unwrap();
+        assert!(graph.generator.is_none() && graph.nodes.is_empty());
+        assert_eq!(graph.outputs["default"], graph.inputs["tool"]);
+    }
+    let graph = naktam_eval::graph(&checked(&all)).unwrap();
+    assert!(graph.generator.is_some());
+    assert_eq!(
+        graph.deferred.unwrap().inputs(),
+        [&Export::Selected {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }]
+    );
+    assert!(
+        naktam_eval::graph(&checked(&failing(&all)))
+            .unwrap_err()
+            .to_string()
+            .contains("unused")
+    );
+}
+
+#[test]
 fn independent_text_specialization_does_not_force_unused_pure_fields() {
     // utf8Bytes would reject contextual text if the second field were
     // forced. The real read must still appear once, with its named output.
@@ -746,15 +815,32 @@ fn independent_products_agree_in_text_and_native_continuations() {
   result <- persistText job;
   pure { default = result }
 }"#;
-    let native = src.replace(
-        "persistText job",
-        "persistBytes (bind job (s => pure (utf8Bytes s)))",
-    );
+    let named = r#"!{ B = "Std/Build.nk" }
+main = p => {
+  job = {
+    values <- B.collect { headers = readText (output p.tool "dev"), program = readText (output p.tool "out") };
+    result <- B.collect { label = B.pure values.program, suffix = B.pure values.headers };
+    pure "${result.label}:${result.suffix}"
+  };
+  result <- persistText job;
+  pure { default = result }
+}"#;
+    let as_bytes = |src: &str| {
+        src.replace(
+            "persistText job",
+            "persistBytes (bind job (s => pure (utf8Bytes s)))",
+        )
+    };
     let dir = tempfile::tempdir().unwrap();
     let file = |s: &str| dir.path().join(s);
     fs::write(file("dev"), "headers").unwrap();
     fs::write(file("out"), "program").unwrap();
-    for (text, source) in [(true, src), (false, native.as_str())] {
+    for (text, source) in [
+        (true, src),
+        (false, &as_bytes(src)),
+        (true, named),
+        (false, &as_bytes(named)),
+    ] {
         let graph = naktam_eval::graph(&checked(source)).unwrap();
         let [node] = graph.nodes.as_slice() else {
             panic!()

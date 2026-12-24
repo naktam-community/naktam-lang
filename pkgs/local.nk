@@ -1,0 +1,9 @@
+!{ Catalog = "Catalog.nk", S = "Stdenv.nk", Custom = "Custom.nk", B = "Std/Build.nk" }
+
+-- Only libpng is taken from the alternative composition.
+main = inputs => {
+  jobs <- Custom.variants (S.nativeTools inputs);
+  products <- B.collect (override jobs.standard { libpng = jobs.custom.libpng });
+  z <- jobs.custom.zlib;
+  pure (insert "zlib-custom" z.drv (Catalog.exports products))
+}

@@ -538,6 +538,111 @@ fn catalog_fixture() -> tempfile::TempDir {
 }
 
 #[test]
+fn inspecting_catalog_metadata_does_not_request_downloads() {
+    let dir = catalog_fixture();
+    let entry = dir.path().join("metadata.nk");
+    std::fs::write(
+        &entry,
+        r#"!{ S = "Stdenv.nk", Src = "Sources.nk" }
+main = {
+  name = S.version (S.nativeSource Src.zlib);
+  { default = drv { name, system = "os", builder = "cmd", args = [] } }
+}"#,
+    )
+    .unwrap();
+    let g = graph(entry.to_str().unwrap(), &[]);
+    assert_eq!(g["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(g["nodes"][0]["builder"][0]["Literal"], "cmd");
+}
+
+#[test]
+fn catalog_substitutions_share_sources_and_select_only_the_requested_provider() {
+    // Both zlib jobs have the same display name. Follow the actual node
+    // references, including the selection made by libdeflate's tests.
+    for (entry, count, png, other) in [
+        ("local", 32, "zlib-custom", "libdeflate"),
+        ("shared", 31, "zlib", "libdeflate"),
+        ("variants", 11, "zlib", "libpng-custom"),
+    ] {
+        let g = graph(&format!("pkgs/{entry}.nk"), &[]);
+        let nodes = g["nodes"].as_array().unwrap();
+        let exports = &g["outputs"];
+        let node = |key: &str| &nodes[exports[key]["Node"].as_u64().unwrap() as usize];
+        assert_eq!(nodes.len(), count, "{entry}");
+        assert!(g.get("generator").is_none());
+        let dependencies = |key: &str| {
+            node(key)["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|a| a.as_array().unwrap())
+                .filter_map(|part| part["Output"]["Node"].as_u64())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let second = if entry == "variants" {
+            "zlib-custom"
+        } else {
+            "zlib"
+        };
+        for (consumer, expected) in [("libpng", png), (other, second)] {
+            let deps = dependencies(consumer);
+            for z in ["zlib", "zlib-custom"] {
+                if let Some(id) = exports[z]["Node"].as_u64() {
+                    assert_eq!(
+                        deps.contains(&id),
+                        z == expected,
+                        "{entry}: {consumer} → {z}"
+                    );
+                }
+            }
+        }
+        for z in ["zlib", "zlib-custom"] {
+            if exports[z].is_null() {
+                continue;
+            }
+            let opt = if entry == "shared" || z == "zlib-custom" {
+                "-O2"
+            } else {
+                "-O3"
+            };
+            let commands = node(z)["workspace"]["operations"].as_array().unwrap();
+            let pic = commands
+                .iter()
+                .filter(|cmd| {
+                    cmd["arguments"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|a| a[0]["Literal"] == "-fPIC")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(pic.len(), 15);
+            assert!(pic.iter().all(|cmd| {
+                cmd["arguments"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a[0]["Literal"] == opt)
+            }));
+        }
+        if entry != "shared" {
+            assert_ne!(exports["zlib"], exports["zlib-custom"]);
+            assert_eq!(dependencies("zlib"), dependencies("zlib-custom"));
+        }
+        if entry == "variants" {
+            let downloads = |key: &str| {
+                dependencies(key)
+                    .into_iter()
+                    .filter(|&i| nodes[i as usize]["sha256"].is_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(downloads("libpng").len(), 1);
+            assert_eq!(downloads("libpng"), downloads("libpng-custom"));
+        }
+    }
+}
+
+#[test]
 fn foreign_products_keep_one_producer_and_exact_selections() {
     let dir = catalog_fixture();
     let src = r#"!{ Z = "ZlibRecipe.nk", S = "Stdenv.nk", B = "Std/Build.nk" }
@@ -646,6 +751,10 @@ main = inputs => {
         ),
         ("C.ed hello", r#"Executable "lzip""#),
         ("C.ed lzip hello", r#"Executable "gnused""#),
+        (
+            "override C.defaults { zlib = C.libogg }",
+            r#"Interface "z" "1""#,
+        ),
         ("C.libpng ogg", r#"Headers "zlib""#),
         ("C.libdeflate z.drv", "found Drv"),
         (

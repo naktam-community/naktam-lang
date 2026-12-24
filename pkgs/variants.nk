@@ -1,0 +1,14 @@
+!{ S = "Stdenv.nk", Custom = "Custom.nk", B = "Std/Build.nk" }
+
+-- Keep both versions under distinct export names. Only request these jobs.
+main = inputs => {
+  jobs <- Custom.variants (S.nativeTools inputs);
+  libs <- B.collect {
+    zlib = jobs.standard.zlib, libpng = jobs.standard.libpng,
+    customZlib = jobs.custom.zlib, customPng = jobs.custom.libpng,
+  };
+  pure (Exports [
+    ExportDrv "zlib" libs.zlib.drv, ExportDrv "libpng" libs.libpng.drv,
+    ExportDrv "zlib-custom" libs.customZlib.drv, ExportDrv "libpng-custom" libs.customPng.drv,
+  ])
+}

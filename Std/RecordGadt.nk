@@ -230,7 +230,40 @@ addOld : @{keys : List Text} -> @{f : Text -> Type} -> @{a : Type}
       -> transport (Choose a (f j)) h (lookup j ?{Next member} (add k x b)) === lookup j b
 addOld = k => x => j => \{ BuildRow g => selected x (g j) (k == j) False h; }
 
-{ Row = Row, End = End, Cell = Cell, Path = Path, Here = Here, There = There,
+-- Keep the wrapper private: these are the only ways to transform a payload,
+-- and all three preserve its labels and layout.
+Collect : Type -> Type -> Type
+Collect ::= result => {
+  Gather : @{jobs : Type} -> (jobs -> Build result) -> Collect result jobs;
+}
+
+gather : @{jobs : Type} -> @{result : Type} -> Collect result jobs -> jobs -> Build result
+gather = \{ Gather f => f; }
+
+collectEnd : Collect End End
+collectEnd = Gather pure
+
+collectCell : @{k : Text} -> @{a : Type} -> @{xs : Type} -> @{ys : Type} -> ?{tail : Collect ys xs}
+           -> Collect (Cell k a ys) (Cell k (Build a) xs)
+collectCell = Gather (jobs => {
+  pair <- independent (first jobs) (gather tail (rest jobs));
+  pure (Cons pair.first pair.second)
+})
+
+collectFork : @{l : Type} -> @{r : Type} -> @{a : Type} -> @{b : Type}
+           -> ?{left : Collect a l} -> ?{right : Collect b r}
+           -> Collect (Fork a b) (Fork l r)
+collectFork = Gather (jobs => {
+  pair <- independent (gather left (leftPart jobs)) (gather right (rightPart jobs));
+  pure (Join pair.first pair.second)
+})
+
+collectBuilds : @{ks : List Text} -> @{xs : Type} -> @{ys : Type} -> ?{d : Collect ys xs}
+             -> Row ks xs -> Build (Row ks ys)
+collectBuilds = \{ Wrap jobs => { results <- gather d jobs; pure (Wrap results) }; }
+
+{ Collect, collectEnd, collectCell, collectFork, collectBuilds,
+  Row = Row, End = End, Cell = Cell, Path = Path, Here = Here, There = There,
   SkipProof = SkipProof, InLeft = InLeft, InRight = InRight,
   Fresh = Fresh, empty = empty, insert = insertField, get = get, getAt = getAt,
   getNew = getNew, getOld = getOld,

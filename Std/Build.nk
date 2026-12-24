@@ -140,6 +140,9 @@ runCommand = pkgs => system => name => script => package (bash pkgs.bash system 
   persist = persist, reference = reference, readBytes = readBytes, persistBytes = rawBytes,
   pure = pure, bind = bind, readText = readText, fail = failBuild,
   map = map, apply = apply, then = then, both = both, traverse = traverse, sequence = sequence,
+  -- Re-export the checked cases for dictionary search at the call site.
+  collect = R.collectBuilds, collectEnd = R.collectEnd,
+  collectCell = R.collectCell, collectFork = R.collectFork,
   Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
   destination = destination, process = process,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,

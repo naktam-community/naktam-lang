@@ -1,0 +1,22 @@
+!{ S = "Stdenv.nk", Src = "Sources.nk", Catalog = "Catalog.nk", Zlib = "ZlibRecipe.nk" }
+
+-- Change the library compiler flags, keeping the same source and interface.
+options = override Zlib.options { flags = ["-O2", "-static-libgcc"] }
+zlib = override Zlib.plan { products = Zlib.productsWith options }
+plans = override Catalog.defaults { zlib }
+
+-- Both variants use the same two source pins. Share the fetches as well
+-- as the bootstrap stage without conflating the resulting workspaces.
+variants = tools => {
+  compose <- Catalog.prepare tools;
+  z = S.shareSource Zlib.plan.src;
+  png = S.shareSource (S.nativeSource Src.libpng);
+  base = override Catalog.defaults {
+    zlib = override Zlib.plan { src = z },
+    libpng = dep => override (Catalog.libpng dep) { src = png },
+  };
+  modified = override base { zlib = override zlib { src = z } };
+  pure { standard = compose base, custom = compose modified }
+}
+
+{ plans, variants }

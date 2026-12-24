@@ -189,10 +189,20 @@ enum Rejection {
 
 struct Selection {
     term: Term,
-    // The term can reference the output meta until the winner is committed.
+    // Inferred from known indices and fully resolved prerequisites.
     output: Option<Term>,
     trace: String,
     span: Option<Span>,
+}
+
+// Both a prerequisite and a synthesized result can double at each level
+// of a non-cyclic search. Bound both directions of the traversal.
+fn oversized(term: &Term) -> bool {
+    let nodes = std::cell::Cell::new(0);
+    term.any(&|_| {
+        nodes.set(nodes.get() + 1);
+        nodes.get() > 4096
+    })
 }
 
 // Matching writes only to the candidate's private substitution. In particular
@@ -374,16 +384,16 @@ impl Checker {
         levels.into_values().rev().chain([constructors]).collect()
     }
 
-    // Match the known arguments first. A recursive constructor may pass
-    // the same unknown uniform parameter down to its child. Neither a
-    // failed branch nor a competing candidate writes to caller metas.
+    // Match known arguments only. A parameter still missing from a compound
+    // output must be determined by an indexed prerequisite, never by guessing
+    // an implementation from the caller's expected result.
     fn match_candidate(
         &self,
         fields: &[Term],
         args: &[Term],
         vars: &BTreeSet<Id>,
         output: Option<(usize, &Term)>,
-    ) -> std::result::Result<(BTreeMap<Id, Term>, Option<Term>), Rejection> {
+    ) -> std::result::Result<BTreeMap<Id, Term>, Rejection> {
         let mut subst = BTreeMap::new();
         if fields.len() != args.len() {
             return Err(Rejection::Arity);
@@ -396,28 +406,36 @@ impl Checker {
                 return Err(Rejection::Argument(pos));
             }
         }
-        let mut inferred = None;
-        if let Some((pos, expected)) = output {
-            match &fields[pos] {
-                Local(i, _) if vars.contains(i) => {
-                    inferred = subst.get(i).cloned();
-                    subst.entry(*i).or_insert_with(|| expected.clone());
-                }
-                // A compound output is determined only when the known
-                // indices already fixed every parameter of the candidate.
-                field if subst.len() == vars.len() => {
-                    let mut ty = field.clone();
-                    for (i, v) in &subst {
-                        ty = self.subst(&ty, *i, v);
-                    }
-                    inferred = Some(ty);
-                }
-                _ => return Err(Rejection::Undetermined),
+        for id in vars {
+            if !subst.contains_key(id) && !output.is_some_and(|(pos, _)| fields[pos].free(*id)) {
+                return Err(Rejection::Undetermined);
             }
         }
-        (subst.len() == vars.len())
-            .then_some((subst, inferred))
-            .ok_or(Rejection::Undetermined)
+        Ok(subst)
+    }
+
+    // A prerequisite may determine one of the candidate's still unknown
+    // type parameters. Use its binder ID as a private search placeholder;
+    // no caller meta is solved until a unique candidate wins.
+    fn prerequisite(
+        &self,
+        mut goal: Term,
+        vars: &BTreeSet<Id>,
+        subst: &BTreeMap<Id, Term>,
+    ) -> Option<(Term, Option<Id>)> {
+        for i in vars {
+            if goal.free(*i) {
+                goal = self.subst(&goal, *i, subst.get(i).unwrap_or(&Meta(*i)));
+            }
+        }
+        // Do not invert compound patterns or guess indices. Only a single
+        // bare uniform output can be filled by the child search.
+        let output = match self.indexed_output(&goal) {
+            Some((_, Meta(i))) => Some(*i),
+            _ if goal.metas() => return None,
+            _ => None,
+        };
+        Some((goal, output))
     }
 
     fn find_dictionary(
@@ -432,15 +450,7 @@ impl Checker {
                 "recursive dictionary resolution for {goal}"
             )));
         }
-        // Even a non-cyclic prerequisite can grow exponentially, e.g. by
-        // duplicating a parameter at every step. Bound its size before search.
-        let nodes = std::cell::Cell::new(0);
-        if stack.len() >= 32
-            || goal.any(&|_| {
-                nodes.set(nodes.get() + 1);
-                nodes.get() > 4096
-            })
-        {
+        if stack.len() >= 32 || oversized(goal) {
             return Err(Failure::Fatal(
                 "dictionary search depth or size exceeded".into(),
             ));
@@ -479,7 +489,7 @@ impl Checker {
                     )));
                 }
                 *budget -= 1;
-                let (subst, mut inferred) =
+                let mut subst =
                     match self.match_candidate(pattern.named().1, goal.named().1, &vars, output) {
                         Ok(selection) => selection,
                         Err(reason) => {
@@ -491,53 +501,69 @@ impl Checker {
                             continue;
                         }
                     };
-                let mut term = b.value.clone();
+                // An earlier type argument may depend on a later dictionary.
+                // Assemble the application only after all its arguments are known.
+                let mut arguments = Vec::with_capacity(params.len());
                 let mut trace = if b.name.is_empty() {
                     format!("parameter {goal}")
                 } else {
                     b.name.clone()
                 };
                 for (id, a) in params {
-                    let arg = if let Some(x) = subst.get(&id) {
-                        x.clone()
-                    } else {
-                        let mut requirement =
-                            key(a).ok_or_else(|| Failure::Fatal("invalid prerequisite".into()))?;
-                        for (i, v) in &subst {
-                            requirement = self.subst(&requirement, *i, v);
+                    if vars.contains(&id) {
+                        if !subst.contains_key(&id) && **a != c("Type") {
+                            continue 'candidate;
                         }
-                        stack.push(goal.clone());
-                        let found = self.find_dictionary(&requirement, locals, stack, budget);
-                        stack.pop();
-                        match found {
-                            Ok(s) => {
-                                if let Some(t) = s.output {
-                                    if inferred.as_ref().is_some_and(|prev| !self.defeq(prev, &t)) {
-                                        continue 'candidate;
-                                    }
-                                    inferred = Some(t);
-                                }
-                                trace += &format!(" ({requirement}: {})", s.trace);
-                                s.term
-                            }
-                            Err(reason @ Failure::Fatal(_)) => return Err(reason),
-                            Err(Failure::Missing(reason)) => {
-                                failures
-                                    .push(format!("{} requires {requirement}: {reason}", b.name));
-                                continue 'candidate;
-                            }
-                        }
+                        arguments.push((id, None));
+                        continue;
+                    }
+                    let goal_key =
+                        key(a).ok_or_else(|| Failure::Fatal("invalid prerequisite".into()))?;
+                    let Some((requirement, missing)) = self.prerequisite(goal_key, &vars, &subst)
+                    else {
+                        continue 'candidate;
                     };
-                    term = term.app(arg);
+                    stack.push(goal.clone());
+                    let found = self.find_dictionary(&requirement, locals, stack, budget);
+                    stack.pop();
+                    match found {
+                        Ok(s) => {
+                            if let (Some(i), Some(t)) = (missing, s.output) {
+                                subst.insert(i, t);
+                            }
+                            trace += &format!(" ({requirement}: {})", s.trace);
+                            arguments.push((id, Some(s.term)));
+                        }
+                        Err(reason @ Failure::Fatal(_)) => return Err(reason),
+                        Err(Failure::Missing(reason)) => {
+                            failures.push(format!("{} requires {requirement}: {reason}", b.name));
+                            continue 'candidate;
+                        }
+                    }
                 }
-                if output.is_none() || inferred.is_some() {
-                    matches.push(Selection {
-                        term,
-                        output: inferred,
-                        trace,
-                        span: b.span.clone(),
-                    });
+                if subst.len() != vars.len() {
+                    continue;
                 }
+                let inferred = output.map(|(pos, _)| {
+                    let mut ty = pattern.named().1[pos].clone();
+                    for (i, v) in &subst {
+                        ty = self.subst(&ty, *i, v);
+                    }
+                    ty
+                });
+                if inferred.as_ref().is_some_and(oversized) {
+                    return Err(Failure::Fatal("dictionary result size exceeded".into()));
+                }
+                let mut term = b.value.clone();
+                for (id, evidence) in arguments {
+                    term = term.app(evidence.unwrap_or_else(|| subst[&id].clone()));
+                }
+                matches.push(Selection {
+                    term,
+                    output: inferred,
+                    trace,
+                    span: b.span.clone(),
+                });
             }
             if matches.len() == 1 {
                 return Ok(matches.pop().unwrap());
