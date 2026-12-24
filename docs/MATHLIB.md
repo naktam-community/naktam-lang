@@ -34,7 +34,16 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   same group proofs](MATHLIB-ALGEBRA.md). Prefer explicit operations and
   scoped laws for these theorems. Keep rows independent and reserve `Sigma`
   for transporting a value with its laws. No dependent record extension.
-- **M6: Setoids without quotient semantics.** [Define equivalence relations and respectful maps](MATHLIB-SETOIDS.md) with existing `Sigma` and `Prop` abstractions.
+- **M5: Reusable laws.** [Compose properties explicitly](MATHLIB-LAWS.md)
+  across operations and compare signatures, dictionary ambiguity and
+  checking costs without special inheritance.
+- **M6: Setoids without quotient semantics.** [Define equivalence relations
+  and respectful maps](MATHLIB-SETOIDS.md) with existing `Sigma` and `Prop`
+  abstractions. Representative integer and rational constructions without
+  primitive quotients remain follow-up examples beyond the parity client.
+- **M7: Topology and parameterized categories.** [Separate pointwise proofs
+  from stronger equality](MATHLIB-M7.md). Characterize identity continuity
+  and the identity laws for indexed function spaces with local premises.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
@@ -46,10 +55,7 @@ unfolding behavior.
 
 | Stage | Experiment and acceptance condition |
 |---|---|
-| M5 | ✅ Reuse individual properties across algebraic operations. Compose law records explicitly and compare signatures, dictionary ambiguity and checking costs. No special inheritance. |
-| M6 | ✅ Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |
-| M7 | Apply the same discipline to topology and parameterized categories. Separate pointwise statements from those needing stronger equality. |
-| M8 | Minimize remaining elaboration defects, starting with `Pair` against an alias. Require positive and negative controls before proposing a fix. |
+| M8 | Minimize remaining elaboration defects, starting with `Pair` against an alias. Check the [M7 reproducers](MATHLIB-M7.md#follow-ups-for-m8) separately. Require positive and negative controls before proposing a fix. |
 | M9 | Investigate library layout and tooling, starting with external dependency checks. Preserve sibling and `Std/` imports, canonical identities, cycle detection, CLI/LSP agreement and replay. |
 
 Keep M5–M7 library-only. Compare simplified fixtures separately from the
