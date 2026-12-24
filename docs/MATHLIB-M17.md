@@ -16,24 +16,17 @@ proposition into data.
 
 ## Apartness boundary
 
-M16 defines rational apartness as `Not (Q.Same x zero)`. It is not currently
-possible to derive M13's computational `Nonzero x` payload from that
-proposition through an indexed `ZeroDecision` match in a theorem whose result
-depends on the matched decision. A minimal reproducer using only the zero
-branch contradiction and a reflexive positive branch reaches core replay and
-fails with differently reduced rational equality endpoints. Factoring the
-contradiction out does not change that result. The same issue appears when
-packing the reciprocal and conditional law in a dependent `Sigma`.
+At M17 (`a773c63`), the proof by cases on `ZeroDecision x` failed replay
+in both modes. Its zero branch used `L.absurd (apart eq)` to prove a
+proposition about the computed value. The nonzero branch used M13's
+`inverseLaw` with the witness supplied by the decision. Neither branch
+attempted to extract a computational witness from apartness.
 
-The direct data-indexed API is checked: `inverseLawFromNonzero` and
-`divisionRightFromNonzero` use M13's existing proofs at the same witness
-index. M17 therefore does not claim an apartness-conditioned inverse law.
-Resolving that limitation requires a focused dependent replay investigation;
-M17 does not weaken Prop-to-data elimination or alter trusted behavior to
-work around it.
+[M18](MATHLIB-M18.md) isolated the failure to the inferred proposition in
+`L.absurd`, not the dependent match. The former rejection is now a positive
+regression; the M17 negative control rejects the inverse law at zero.
 
 ## Verification scope
 
-The new module is intended to replay against the unchanged M10, M13, and M16
-libraries in both default and reduced modes. The external Mathlib corpus and
-all earlier milestone behavior remain outside this change.
+The [harness](../tests/m17.py) checks the library, client and negative
+control in default and reduced modes, then evaluates the client.

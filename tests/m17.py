@@ -17,7 +17,7 @@ LIBRARIES = ('--library', f'M13={HERE.parent / "m13"}',
 def run():
     replay(HERE / 'RationalField.nk', libraries=LIBRARIES)
     replay(HERE / 'Client.nk', libraries=LIBRARIES)
-    replay(HERE / 'Bad.nk', ('core check failed',), libraries=LIBRARIES)
+    replay(HERE / 'Bad.nk', ('cannot establish evidence',), libraries=LIBRARIES)
     result = subprocess.run([CLI, 'eval', 'Client.nk', *LIBRARIES], cwd=HERE,
                             check=True, capture_output=True, text=True)
     expected = '[True, True, True, True]\n'

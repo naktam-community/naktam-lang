@@ -1,14 +1,5 @@
-!{ Q = "Numbers/Rational.nk", F = "M13/Inverse.nk", A = "M16/RationalApart.nk",
-   L = "Std/Logic.nk", RF = "RationalField.nk" }
+!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "RationalField.nk" }
 
--- This is intentionally rejected: apartness is a proposition, while the
--- reciprocal result depends on the computational ZeroDecision branch.
-bad : (x : Q.Rat) -> (decision : F.ZeroDecision x)
-      -> A.Apart x A.zero
-      -> Q.Same (Q.mul x (RF.inverseFrom x decision)) RF.one
-bad = x => \{
-  F.IsZero eq => apart => L.absurd (apart eq);
-  F.IsNonzero nz => apart => F.inverseLaw x nz;
-}
-
-{ bad }
+-- Total computation at zero does not give an unconditional inverse law.
+bad : Q.Same (Q.mul A.zero (RF.totalInverse A.zero)) RF.one
+bad = Refl

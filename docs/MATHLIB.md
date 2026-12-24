@@ -79,8 +79,11 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   data.
 - **M17: Total rational computation.** [Add total inverse and division
   adapters](MATHLIB-M17.md) driven by M13's indexed zero decision. Keep laws
-  indexed by computational nonzero witnesses and record the dependent replay
-  limit on deriving those witnesses from M16 apartness.
+  indexed by computational nonzero witnesses and reproduce a replay failure
+  in the apartness-conditioned proof.
+- **M18: Inferred goals and rational laws.** [Preserve the original goal for
+  bare result parameters](MATHLIB-M18.md). Prove the inverse and division
+  laws for M17's total operations under M16 apartness, without changing replay.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual

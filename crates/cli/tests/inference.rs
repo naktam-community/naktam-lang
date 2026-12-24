@@ -12,6 +12,28 @@ fn reject(src: &str, message: &str) {
 }
 
 #[test]
+fn implicit_result_keeps_the_goal_before_arithmetic_simplification() {
+    let src = r"Void : Prop
+Void = (p : Prop) -> p
+absurd : @{p : Prop} -> Void -> p
+absurd = h => h p
+Goal : Nat -> Prop
+Goal = n => 0 === 0 + n
+law : (n : Nat) -> Void -> Goal n
+law = n => h => absurd h";
+    check(&src.replace("absurd h", "absurd @{Goal n} h")).unwrap();
+    check(src).unwrap();
+    reject(
+        &src.replace("absurd h", "Refl"),
+        "cannot establish evidence",
+    );
+    reject(
+        &src.replace("-> Goal n", "-> Nat"),
+        "expected Prop, found Type",
+    );
+}
+
+#[test]
 fn typed_and_inferred_bindings_share_sequential_scope() {
     let src = r#"!{ V = "Std/Vec.nk" }
 main = {
