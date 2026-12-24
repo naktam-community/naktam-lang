@@ -1,6 +1,0 @@
-!{ Q = "Numbers/Rational.nk", RF = "M17/RationalField.nk", R = "Rational.nk",
-   M = "Setoids/Respectful.nk" }
-
--- Keep this valid projection shape as a reproducer for the replay limitation.
-direct : M.Respectful Q.Same Q.Same RF.totalInverse
-direct = R.field.inverseRespect

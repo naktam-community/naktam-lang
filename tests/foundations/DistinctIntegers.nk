@@ -1,0 +1,3 @@
+!{ Z = "Std/Integer.nk" }
+bad : Z.Same (Z.Diff 0 1) (Z.Diff 0 0)
+bad = Refl

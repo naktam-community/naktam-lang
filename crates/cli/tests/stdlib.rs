@@ -20,6 +20,20 @@ fn object_prelude_does_not_capture_existing_declarations() {
 }
 
 #[test]
+fn embedded_integer_and_rational_setoids_share_foundations() {
+    assert_eq!(
+        eval(include_str!("../../../tests/math-foundations.nk")),
+        "[True, False, True, False, True, True, False]"
+    );
+    reject(
+        r#"!{ Q = "Std/Rational.nk", Z = "Std/Integer.nk" }
+zero : Q.Rat
+zero = Q.Frac (Z.Diff 0 0) 0 Refl"#,
+        "cannot establish evidence",
+    );
+}
+
+#[test]
 fn standard_modules_work_together_without_a_workspace() {
     assert_eq!(
         eval(include_str!("../../../tests/stdlib.nk")),

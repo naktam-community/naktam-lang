@@ -1,0 +1,36 @@
+{
+  "CancelZero.nk": [
+    "cannot establish evidence",
+    "(p : Prop) -> p"
+  ],
+  "ZeroDenominator.nk": [
+    "cannot establish evidence",
+    "(p : Prop) -> p"
+  ],
+  "DistinctIntegers.nk": [
+    "cannot establish evidence",
+    "0 = 1"
+  ],
+  "DistinctFractions.nk": [
+    "cannot establish evidence",
+    "3 = 2"
+  ],
+  "RawEquality.nk": [
+    "Type mismatch",
+    "Std.Integer.Int",
+    "found equality over (Nat)"
+  ],
+  "RawDenominator.nk": [
+    "Type mismatch",
+    "left endpoint",
+    "bad = x => y => h => h"
+  ],
+  "BadMap.nk": [
+    "Type mismatch",
+    "isZero"
+  ],
+  "WrongEvidence.nk": [
+    "Type mismatch",
+    "notRespectful"
+  ]
+}

@@ -1,0 +1,3 @@
+!{ Q = "Std/Rational.nk", Z = "Std/Integer.nk" }
+bad : Q.Same (Q.Frac (Z.Diff 1 0) 2 Refl) (Q.Frac (Z.Diff 1 0) 3 Refl)
+bad = Refl

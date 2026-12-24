@@ -1,18 +1,18 @@
 # M12: Bounded replay of nested algebraic laws
 
-All six [M11 substitutions](MATHLIB-M11.md#replay-limits-worth-preserving-as-reproducers)
+All six [M11 substitutions](../../naktam-mathlib/docs/research/MATHLIB-M11.md#replay-limits-worth-preserving-as-reproducers)
 now pass separately and together, with both `check` and `check --reduced`.
-The [M11 harness](../tests/m11.py) uses the previously failing forms in the
-regular integration suite:
+The [M11 harness](../../naktam-mathlib/tests/check.py) checks the previously
+failing forms in both replay modes.
 
 | Reproducer | Result on `d47101d` | Regression fixture |
 |---|---|---|
-| Construct the additive monoid with a record literal | Core check failure | [RationalSum.sum](../tests/m11/RationalSum.nk) |
-| Construct the multiplicative monoid with a record literal | Core check failure | [RationalMul.product](../tests/m11/RationalMul.nk) |
-| Project numerator and denominator from the nested product | Elaboration reduction limit | [RationalRing.distribute](../tests/m11/RationalRing.nk) |
-| Use `S.relation Q.rationals` instead of `Q.Same` | Core check failure | [Clients.rationalCancel](../tests/m11/Clients.nk) |
-| Use `S.relation Z.integers` instead of `Z.Same` | Core check failure | [Clients.integerZero](../tests/m11/Clients.nk) |
-| Project `I.ring.group` instead of naming `B.group` | Core check failure | [Clients.integerCancel](../tests/m11/Clients.nk) |
+| Construct the additive monoid with a record literal | Core check failure | [RationalSum.sum](../../naktam-mathlib/Algebra/RationalSum.nk) |
+| Construct the multiplicative monoid with a record literal | Core check failure | [RationalMul.product](../../naktam-mathlib/Algebra/RationalMul.nk) |
+| Project numerator and denominator from the nested product | Elaboration reduction limit | [RationalRing.distribute](../../naktam-mathlib/Algebra/RationalRing.nk) |
+| Use `S.relation Q.rationals` instead of `Q.Same` | Core check failure | [Clients.rationalCancel](../../naktam-mathlib/tests/research/m11/Clients.nk) |
+| Use `S.relation Z.integers` instead of `Z.Same` | Core check failure | [Clients.integerZero](../../naktam-mathlib/tests/research/m11/Clients.nk) |
+| Project `I.ring.group` instead of naming `B.group` | Core check failure | [Clients.integerCancel](../../naktam-mathlib/tests/research/m11/Clients.nk) |
 
 ## Diagnosis and design
 
@@ -91,7 +91,7 @@ inferring a speedup from a single timing.
 | Clients | 3,606.7 | 3,492.5 | 3,919.2 | 39,084 |
 
 The new forms add no explicit hidden applications, positional projections
-or proof wrappers. In a temporary copy the [M10 record variant](MATHLIB-M10.md#representation-cost)
+or proof wrappers. In a temporary copy the [M10 record variant](../../naktam-mathlib/docs/research/MATHLIB-M10.md#representation-cost)
 also passed both modes through `Client.nk` and evaluated to the original
 seven decision tags. The checked-in M10 representation is unchanged.
 
@@ -111,6 +111,10 @@ boundary tests, the audit of 1,603 Lean theorems and definitions, all
 8,109 Rust/Lean comparisons and formatting checks.
 
 ## Reproduce
+
+The benchmark commands below refer to the M12 checkpoint before the separate
+Mathlib repository. For the current layout, run `make verify` and
+`make test-mathlib MATHLIB=../naktam-mathlib`.
 
 ```sh
 nix develop .#formal -c cargo build --locked --workspace

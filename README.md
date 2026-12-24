@@ -117,3 +117,11 @@ separate dynamic and catalog suites, and the [kernel](docs/ROADMAP.md) and
 [Build](docs/MILESTONE.md) histories for earlier design decisions.
 
 The adapted Nixpkgs recipes retain their [upstream notice](pkgs/COPYING).
+
+## Mathematics libraries
+
+Reusable mathematical programming foundations are bundled in `Std`, including
+setoids, respectful maps, integer and rational arithmetic, equality decisions,
+and arithmetic congruence proofs. Higher-level algebra, fields, topology, and
+category theory live in the separate `naktam-mathlib` repository. See the
+[library boundary](docs/MATHLIB.md) for imports and verification commands.

@@ -1,6 +1,0 @@
-!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "M17/RationalField.nk",
-   R = "Rational.nk" }
-
--- The inverse law's nonzero premise cannot be dropped at zero.
-bad : Q.Same (Q.mul (RF.totalDivision RF.one A.zero) A.zero) RF.one
-bad = R.divisionRight RF.one A.zero R.field.multiplicative.oneApartZero

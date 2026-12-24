@@ -69,3 +69,9 @@ test-review:
 bench-review:
 	cargo build --locked -p naktam-cli
 	python3 tests/review_scale.py --size 2048
+
+# Optional independent mathematics repository. The compiler suite needs only Std.
+MATHLIB ?= ../naktam-mathlib
+.PHONY: test-mathlib
+test-mathlib: all
+	python3 "$(MATHLIB)/tests/check.py" --naktam "$(CURDIR)/target/debug/naktam"

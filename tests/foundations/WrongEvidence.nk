@@ -1,0 +1,3 @@
+!{ M = "Std/SetoidMap.nk", C = "Concrete.nk", N = "Std/Nat.nk" }
+bad : M.Map C.ParitySetoid C.BoolSetoid
+bad = M.make C.ParitySetoid C.BoolSetoid N.even C.notRespectful

@@ -1,6 +1,0 @@
-!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "M17/RationalField.nk",
-   F = "Field.nk", R = "Rational.nk" }
-
--- A packaged law dictionary remains indexed by its exact inverse operation.
-bad : F.Field Q.Same Q.add A.zero Q.negate Q.mul RF.one Q.negate
-bad = R.field

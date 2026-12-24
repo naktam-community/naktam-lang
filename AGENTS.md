@@ -17,11 +17,14 @@ Nix-language evaluation as well as compatibility with existing projects.
 
 # Constructive mathematics research
 
-Use docs/MATHLIB.md and its baseline to guide experiments. Reproduce a
-limitation, add a regression test, and measure the result. Prefer a library
-abstraction, then checked elaboration, before considering a foundational
-change. Keep the external Mathlib checkout unchanged as a compatibility
-corpus. Never bypass reduced replay. Before proposing a change to trusted
-rules, review the frozen interface in crates/verify/TRUST.md and the rule
-inventory in crates/kernel/AUDIT.md; include a separate design and formal
-review. Preserve existing construction programs as well as proofs.
+Use docs/MATHLIB.md and the Mathlib research baseline to guide experiments.
+Reproduce a limitation, add a regression test, and measure the result. Prefer a
+library abstraction, then checked elaboration, before considering a
+foundational change. Keep the original thirteen root Mathlib modules unchanged
+as a compatibility corpus. Higher-level mathematics and its fixtures belong in
+the separate Mathlib repository. Keep reusable programming foundations in
+embedded Std. Compiler verification must work without a Mathlib checkout. Never
+bypass reduced replay. Before proposing a change to trusted rules, review the
+frozen interface in crates/verify/TRUST.md and the rule inventory in
+crates/kernel/AUDIT.md; include a separate design and formal review. Preserve
+existing construction programs as well as proofs.

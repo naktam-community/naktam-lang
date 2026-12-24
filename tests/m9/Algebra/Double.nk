@@ -1,8 +1,0 @@
-!{ G = "Mathlib/GroupTheory.nk" }
-
--- Reuse the external theorem, not a local copy of the group definition.
-double : @{a : Type} -> (g : G.Group a) -> (x : a)
-      -> G.inverse g (G.inverse g x) === x
-double = g => G.invInv g
-
-{ double }

@@ -1,0 +1,3 @@
+!{ Q = "Std/Rational.nk", M = "Std/Respectful.nk" }
+bad : M.Respectful Q.Same (x => y => x === y) Q.den
+bad = x => y => h => h

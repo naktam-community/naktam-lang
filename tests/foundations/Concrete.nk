@@ -1,0 +1,33 @@
+!{ S = "Std/Setoid.nk", Q = "Std/Respectful.nk", R = "Std/Relation.nk",
+   N = "Std/Nat.nk", B = "Std/Bool.nk" }
+
+EqBool : Bool -> Bool -> Prop
+EqBool = R.on (x => x)
+
+BoolSetoid : S.Setoid Bool
+BoolSetoid = S.make EqBool (R.onEquivalence (x => x))
+
+Parity : Nat -> Nat -> Prop
+Parity = R.on N.even
+
+ParitySetoid : S.Setoid Nat
+ParitySetoid = S.make Parity (R.onEquivalence N.even)
+
+parityObservation : Q.Respectful Parity EqBool N.even
+parityObservation = x => y => h => h
+
+notRespectful : Q.Respectful EqBool EqBool B.not
+notRespectful = x => y => h => cong B.not h
+
+notEven : Q.Respectful Parity EqBool (x => B.not (N.even x))
+notEven = Q.composeRespectful Parity EqBool EqBool N.even B.not parityObservation notRespectful
+
+evenOdd : Q.Pointwise EqBool N.odd (x => B.not (N.even x))
+evenOdd = x => Refl
+
+xorRespectful : Q.Respectful2 EqBool EqBool EqBool B.xor
+xorRespectful = x => x2 => y => y2 => hx => hy =>
+  trans (cong (w => B.xor w y) hx) (cong (B.xor x2) hy)
+
+{ EqBool, BoolSetoid, Parity, ParitySetoid, parityObservation,
+  notRespectful, notEven, evenOdd, xorRespectful }

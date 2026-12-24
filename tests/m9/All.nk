@@ -1,3 +1,0 @@
-!{ E = "Mathlib/Examples.nk", _ = "Mathlib/FieldTheory.nk", G = "Mathlib/GroupTheory.nk" }
-example : G.Abelian G.boolXorGroup
-example = E.groupExample

@@ -16,20 +16,8 @@ for file in tests/*.nk tests/machine/{actions,native-files}.nk pkgs/main.nk; do
     "$cli" check "$file" "${args[@]}"
     "$cli" check --reduced "$file" "${args[@]}"
 done
-NAKTAM="$cli" python3 tests/algebra.py
-NAKTAM="$cli" python3 tests/setoids.py
-NAKTAM="$cli" python3 tests/m7.py
-NAKTAM="$cli" python3 tests/m10.py
-NAKTAM="$cli" python3 tests/m11.py
-NAKTAM="$cli" python3 tests/m13.py
-NAKTAM="$cli" python3 tests/m14.py
-NAKTAM="$cli" python3 tests/m15.py
-NAKTAM="$cli" python3 tests/m16.py
-NAKTAM="$cli" python3 tests/m17.py
-NAKTAM="$cli" python3 tests/m18.py
-NAKTAM="$cli" python3 tests/m19.py
-NAKTAM="$cli" python3 tests/m20.py
-NAKTAM="$cli" python3 tests/m21.py
+NAKTAM="$cli" python3 tests/elaboration.py
+NAKTAM="$cli" python3 tests/math-foundations.py
 if "$cli" check --compat tests/families.nk 2> "$tmp/error"; then exit 1; fi
 grep -q -- "invalid input: --compat" "$tmp/error"
 

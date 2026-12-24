@@ -1,5 +1,0 @@
-!{ Q = "Numbers/Rational.nk", A = "M16/RationalApart.nk", RF = "RationalField.nk" }
-
--- Total computation at zero does not give an unconditional inverse law.
-bad : Q.Same (Q.mul A.zero (RF.totalInverse A.zero)) RF.one
-bad = Refl

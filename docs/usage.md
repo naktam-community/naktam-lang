@@ -81,12 +81,12 @@ Both commands run the same reduced replay and remain silent on success.
 A nested path like `"Algebra/Double.nk"` is relative to the importing file.
 To use a separate checkout, assign a directory to a prefix with
 `--library NAME=DIR`. For example, with `naktam-mathlib` beside this
-repository, the [example client](../tests/m9/Client.nk) imports
+repository, the [Mathlib example client](../../naktam-mathlib/tests/research/m9/Client.nk) imports
 `"Mathlib/GroupTheory.nk"` without copying files:
 
 ```sh
-naktam check --reduced tests/m9/Client.nk --library Mathlib=../naktam-mathlib
-naktam eval tests/m9/Client.nk --library Mathlib=../naktam-mathlib  # True
+naktam check --reduced ../naktam-mathlib/tests/research/m9/Client.nk --library Mathlib=../naktam-mathlib
+naktam eval ../naktam-mathlib/tests/research/m9/Client.nk --library Mathlib=../naktam-mathlib  # True
 ```
 
 - Relative directories on the command line start at the working directory.
