@@ -14,12 +14,14 @@ fn main() {
         return;
     }
     assert_eq!(mode, "write");
+    let data = fs::read(env::var_os("naktamDataPath").unwrap()).unwrap();
     let mut file = fs::File::create(out).unwrap();
-    for arg in env::args().skip(1) {
-        let chunk: Vec<_> = (0..arg.len())
+    for chunk in data.chunks(65536) {
+        let hex = std::str::from_utf8(chunk).unwrap();
+        let bytes: Vec<_> = (0..hex.len())
             .step_by(2)
-            .map(|i| u8::from_str_radix(&arg[i..i + 2], 16).unwrap())
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
-        file.write_all(&chunk).unwrap();
+        file.write_all(&bytes).unwrap();
     }
 }

@@ -315,46 +315,51 @@ fn node(a: &[V]) -> V {
         true,
     ))
 }
-fn payload(name: &str, args: Vec<String>, mode: &str, mut inputs: Inputs) -> Artifact {
+enum Payload {
+    Plain(Vec<u8>),
+    Context(String),
+    Select(String),
+}
+fn payload(name: &str, value: Payload, mut inputs: Inputs) -> Artifact {
     // A replayed workspace need not have the writer in its closure.
     if let Some(a) = replayed() {
         return a;
     }
     let builder = var("naktamWriter");
     inputs.srcs.insert(base(&builder));
+    let mut vars = BTreeMap::new();
+    let (mode, args) = match value {
+        // Splitting argv still hits the aggregate execve limit. Have the
+        // store materialize the hex value in the writer's sandbox instead.
+        Payload::Plain(bytes) => {
+            vars.insert("passAsFile".into(), "naktamData".into());
+            vars.insert("naktamData".into(), hex(&bytes));
+            ("write", vec![])
+        }
+        // Keep placeholders visible for substitution, including child
+        // outputs whose paths are not known yet.
+        Payload::Context(s) => ("context", s.split('\0').map(String::from).collect()),
+        Payload::Select(path) => ("select", vec![path]),
+    };
+    vars.insert("naktamWrite".into(), mode.into());
     inputs.add(
         name.into(),
         "x86_64-linux".into(),
         builder,
         args,
-        BTreeMap::from([("naktamWrite".into(), mode.into())]),
+        vars,
         vec!["out".into()],
         None,
         false,
     )
 }
-fn writer(name: &str, bytes: Vec<u8>, inputs: Inputs) -> Artifact {
-    let args = bytes
-        .chunks(32768)
-        .map(|chunk| chunk.iter().map(|b| format!("{b:02x}")).collect())
-        .collect();
-    payload(name, args, "write", inputs)
-}
-// Keep contextual arguments visible to Nix so it can substitute paths
-// even for a child whose output cannot yet be named. Never hex-encode a
-// placeholder. Plain data uses bounded binary-safe chunks instead.
 fn store_value(name: &str, value: &V, binary: bool) -> Artifact {
     let mut inputs = Inputs::default();
-    if !binary && matches!(value,Text(_,refs) if !refs.is_empty()) {
-        let s = inputs.string(value);
-        return payload(
-            name,
-            s.split('\0').map(String::from).collect(),
-            "context",
-            inputs,
-        );
-    }
-    writer(name, data(value, binary), inputs)
+    let content = match value {
+        Text(_, refs) if !binary && !refs.is_empty() => Payload::Context(inputs.string(value)),
+        _ => Payload::Plain(data(value, binary)),
+    };
+    payload(name, content, inputs)
 }
 fn persist(m: V, binary: bool) -> V {
     Job(Rc::new(move || {
@@ -406,9 +411,9 @@ fn publish(v: V) {
             }));
             manifest += &format!("{k}={}\n", a.identity());
         }
-        writer(
+        payload(
             "naktam-exports",
-            format!("# naktam.lock v{version}\n{manifest}").into_bytes(),
+            Payload::Plain(format!("# naktam.lock v{version}\n{manifest}").into_bytes()),
             inputs,
         )
     } else {
@@ -426,7 +431,7 @@ fn publish(v: V) {
         };
         let mut inputs = Inputs::default();
         let path = inputs.string(&render(Object(selected)));
-        payload("naktam-exports", vec![path], "select", inputs)
+        payload("naktam-exports", Payload::Select(path), inputs)
     };
     submit(result);
 }
@@ -499,6 +504,6 @@ fn readable(a: Artifact) -> String {
         .outputs
         .insert("out".into());
     let output = downstream(&format!("{}^out", base(&next.drv)), "out");
-    submit(payload(&result_name(), vec![output], "select", inputs));
+    submit(payload(&result_name(), Payload::Select(output), inputs));
     std::process::exit(0)
 }

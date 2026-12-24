@@ -47,7 +47,13 @@ fn shape(data: &mut &[u8]) -> Shape {
     }
 }
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    const DIGITS: &[u8] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        encoded.push(DIGITS[(b >> 4) as usize] as char);
+        encoded.push(DIGITS[(b & 15) as usize] as char);
+    }
+    encoded
 }
 fn unhex(arg: &str) -> Vec<u8> {
     assert_eq!(arg.len() % 2, 0);

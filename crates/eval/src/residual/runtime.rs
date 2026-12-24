@@ -21,6 +21,9 @@ enum V {
     KnownMap(Rc<BTreeMap<String, V>>),
     Number(Natural),
     Sequence(Rc<VecDeque<V>>),
+    // A read produces List Nat, but a snapshot need not allocate a V per
+    // byte. Only materialize the list when a list operation inspects it.
+    Octets(Rc<Vec<u8>>),
     Text(String, Vec<Artifact>),
     Object(Artifact),
     Job(Rc<dyn Fn() -> V>),
@@ -97,10 +100,11 @@ fn list(xs: Vec<V>) -> V {
     Sequence(Rc::new(xs.into()))
 }
 fn items(v: &V) -> Rc<VecDeque<V>> {
-    let Sequence(xs) = force(v) else {
-        panic!("expected list")
-    };
-    xs
+    match force(v) {
+        Sequence(xs) => xs,
+        Octets(xs) => Rc::new(xs.iter().copied().map(num).collect()),
+        _ => panic!("expected list"),
+    }
 }
 fn text(x: &str) -> V {
     Text(x.into(), vec![])
@@ -200,7 +204,8 @@ fn eliminate(r: &Layout, h: &[V], x: V) -> V {
             }
             acc
         }
-        Sequence(xs) => {
+        Sequence(_) | Octets(_) => {
+            let xs = items(&x);
             assert_eq!(r.branches[0].0, "ListNil");
             let Some(head) = xs.front() else {
                 return force(&h[0]);
@@ -318,7 +323,11 @@ fn bytes(data: &[u8]) -> V {
     list(data.iter().map(|b| num(*b)).collect())
 }
 fn octets(v: &V) -> Option<Vec<u8>> {
-    items(v).iter().map(|x| nat(x).byte()).collect()
+    match force(v) {
+        Octets(xs) => Some((*xs).clone()),
+        Sequence(xs) => xs.iter().map(|x| nat(x).byte()).collect(),
+        _ => panic!("expected list"),
+    }
 }
 fn run(m: &V) -> V {
     force(&step_job(m))
@@ -342,7 +351,7 @@ fn read(v: V, binary: bool) -> V {
         let path = readable(artifact(&v));
         let data = fs::read(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
         if binary {
-            bytes(&data)
+            Octets(Rc::new(data))
         } else {
             text(std::str::from_utf8(&data).expect("invalid UTF-8"))
         }

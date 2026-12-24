@@ -1,0 +1,9 @@
+!{ B = "Std/Build.nk", Bytes = "Std/Bytes.nk" }
+
+main = p => {
+  data <- Bytes.read p.source;
+  saved <- Bytes.persist (pure data);
+  file = refStore saved;
+  label <- store (pure "snapshot:${file.path}");
+  pure (Exports [B.exportRef "default" saved, B.exportRef "label" label, ExportStore "source" p.source])
+}

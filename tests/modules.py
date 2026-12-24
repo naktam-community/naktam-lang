@@ -51,6 +51,39 @@ allow-import-from-derivation = false'''
     modules = tmp / 'modules.txt'
     forward = tmp / 'forward.nk'
     forward.write_text('main : Objects -> Build Objects\nmain = pure\n')
+    fixtures = ROOT / 'tests/build'
+
+    def save(name, data):
+        src = tmp / name
+        src.write_bytes(data)
+        pin = 'store:' + call('nix', 'store', 'add', src)
+        call(CLI, 'add', fixtures / 'snapshot.nk', 'source=' + pin, '--manifest', 'targets.lock')
+        manifest = artifact(call(CLI, 'build', forward, '--inputs', 'targets.lock', '--output', 'manifest'))
+        exports = json.loads(call(CLI, 'add', forward, '--inputs', manifest))
+        assert exports['source'] == pin
+        producer = exports['default']
+        assert producer.startswith('drv:') and producer.endswith('.drv^out')
+        writer = show(producer[4:-4])
+        assert writer['inputs'] == {'drvs': {}, 'srcs': [Path(writer['builder']).name]}
+        assert not writer['args'] and writer['env']['passAsFile'] == 'naktamData'
+        build = [CLI, 'build', forward, '--inputs', manifest]
+        output = call(*build)
+        assert artifact(output).read_bytes() == data
+        # Contextual text must keep the new writer's selection visible to
+        # the store, which substitutes the output path only at realization.
+        assert edges(exports['label'][4:-4]) == {Path(producer[4:-4]).name: ['out']}
+        assert artifact(call(*build, '--output', 'label')).read_text() == 'snapshot:' + output
+        return producer
+
+    save('empty', b'')
+    save('small', b'\0\xff\x80\0')
+    # Hex-encoded this exceeds Linux's usual aggregate execve argument limit.
+    large = bytes(range(256)) * 4608
+    saved = save('first', large)
+    assert save('second', large) == saved
+    assert save('first', large[:-1] + b'\0') != saved
+    print('binary snapshots: empty, invalid UTF-8, large and changed bytes', flush=True)
+
     copy = tmp / 'copy.nk'
     copy.write_text('main = p => bind (store (readText p.manifest)) (r => pure { default = refStore r })\n')
     static = [PROJECT / 'static.nk', f'cc=store:{CC}', f'sources=store:{sources}']
@@ -196,7 +229,6 @@ allow-import-from-derivation = false'''
 
     # A runtime-generated read must use the named edge, not out. The
     # second case allocates and loads a new Ref inside a pending bind.
-    fixtures = ROOT / 'tests/build'
     call(CLI, 'native', fixtures / 'dual.nk', '--output', 'dual')
     builder = call('nix', 'store', 'add', tmp / 'dual')
     modules.write_text('pair')

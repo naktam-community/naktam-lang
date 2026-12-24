@@ -121,6 +121,13 @@ framed data. The existing `readBytes`, `B.persistBytes` and `Codec.bytes`
 list interfaces are still available. Neither encoding nor decoding plain
 bytes transports a store context. Pass paths as contextual text instead.
 
+To [snapshot a file](tests/build/snapshot.nk), choose which side of the
+read to persist. `X.persist (X.read source)` gives the job the original
+input. With `data <- X.read source; saved <- X.persist (pure data);` the
+generator reads the input first. Equal bytes from different sources can
+then share the same writer. Publish `source` separately if the consumer
+also needs provenance. Neither form reads the file during graph inspection.
+
 A workspace supplies a platform, search path and [permissions](Std/Permission.nk).
 This project imports a file and checks it with a declared `test` executable.
 Only the file and tool installation are inputs. A workspace doing just file
@@ -597,6 +604,15 @@ built alongside the runtime. Generators and their resumptions declare this
 executable as an input. The writer needs the payload and any contextual
 edges, not the generator's program. Reusing its output does not imply that
 the generator skipped the pure computation of the payload.
+
+Plain text, bytes and manifests travel as hex in the derivation. The store
+delivers it to the writer through `passAsFile`, not `argv`. Splitting the
+arguments was insufficient: the [binary regression](tests/modules.py) uses
+1,179,648 bytes, or 2,359,296 hex characters before argument overhead.
+This is **not streaming**. The generator keeps a binary read packed until a
+list operation needs individual elements, but still holds the file and
+constructs the full derivation JSON. Contextual text stays in arguments for
+path substitution and remains subject to OS argument limits.
 
 - `add` on a deferred collection returns a `manifest` target. Realizing
   it produces the actual sorted object manifest, **not** the artifacts it
