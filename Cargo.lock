@@ -567,6 +567,7 @@ dependencies = [
  "naktam-core",
  "naktam-eval",
  "naktam-verify",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

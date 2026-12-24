@@ -72,7 +72,13 @@ without evaluating Nix expressions.
 To explore a larger project without building it, run
 `naktam inspect pkgs/tree.nk` or `naktam graph pkgs/main.nk`. The
 [catalog](pkgs/main.nk) builds 15 packages from source, including `tree`,
-`zlib` and `libpng`.
+`zlib` and `libpng`. [Compare two catalog entries](docs/usage.md#compare-two-constructions)
+and [trace a dependency](docs/usage.md#explain-a-dependency) without store access:
+
+```sh
+naktam diff pkgs pkgs/local.nk
+naktam why pkgs/local.nk libpng zlib-custom
+```
 
 ## Documentation
 
@@ -91,6 +97,7 @@ To explore a larger project without building it, run
 ```sh
 cargo build --locked --workspace  # CLI and language server
 cargo test --locked --workspace   # Rust tests
+nix develop -c make test-staging test-composition test-review  # offline checks
 nix develop -c make test          # Rust, integration and store interchange tests
 nix develop .#formal -c make verify  # also check the kernel boundary and Lean correspondence
 ```

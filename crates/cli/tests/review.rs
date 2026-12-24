@@ -1,0 +1,443 @@
+mod offline;
+use offline::{ROOT, read, run};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+fn compare(a: &str, b: &str, pins: &str) -> Value {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("a.nk"), a).unwrap();
+    fs::write(dir.join("b.nk"), b).unwrap();
+    fs::write(dir.join("naktam.lock"), format!("# naktam.lock v3\n{pins}")).unwrap();
+    read(dir, &["diff", "a.nk", "b.nk", "--json"])
+}
+
+#[test]
+fn catalog_distinguishes_redirecting_one_edge_from_rebuilding_a_shared_producer() {
+    let report = |file| read(Path::new(ROOT), &["diff", "pkgs", file, "--json"]);
+    let local = report("pkgs/local.nk");
+    let shared = report("pkgs/shared.nk");
+    assert_eq!(local["exports"].as_object().unwrap().len(), 17);
+    assert_eq!(shared["exports"].as_object().unwrap().len(), 16);
+    for (key, change) in local["exports"].as_object().unwrap() {
+        assert_eq!(
+            change["status"],
+            match key.as_str() {
+                "libpng" => "directly_changed",
+                "zlib-custom" => "added",
+                _ => "unchanged",
+            },
+            "{key}: {change}"
+        );
+    }
+    let redirect = &local["exports"]["libpng"]["difference"];
+    assert_eq!(redirect["before"], "zlib");
+    assert_eq!(redirect["after"], "zlib-custom");
+    for (key, change) in shared["exports"].as_object().unwrap() {
+        assert_eq!(
+            change["status"],
+            match key.as_str() {
+                "zlib" => "directly_changed",
+                "libpng" | "libdeflate" => {
+                    assert_eq!(change["path"], json!(["zlib"]));
+                    "transitively_affected"
+                }
+                _ => "unchanged",
+            },
+            "{key}: {change}"
+        );
+    }
+    let flags = &shared["exports"]["zlib"]["difference"];
+    assert_eq!(flags["before"], "\"-O3\"");
+    assert_eq!(flags["after"], "\"-O2\"");
+}
+
+#[test]
+fn relocated_libraries_renamed_locals_and_reordered_allocations_are_not_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("main.nk"),
+        "!{ L = \"Recipes/Plan.nk\" }\nmain = L.plan",
+    )
+    .unwrap();
+    let a = r#"a = drv { name = "one", system = "x", builder = "cmd", args = [] }"#;
+    let b = a.replace("a = drv", "b = drv").replace("one", "two");
+    for (name, src) in [
+        (
+            "left",
+            format!("plan = {{ {a}; {b}; {{ first = a, second = b }} }}"),
+        ),
+        (
+            "right",
+            format!(
+                "unused = 42\nplan = {{\n {b}; {}; {{ second = b, first = renamed }} }}",
+                a.replace("a = drv", "renamed = drv")
+            ),
+        ),
+    ] {
+        fs::create_dir(dir.join(name)).unwrap();
+        fs::write(dir.join(name).join("Plan.nk"), format!("{src}\n{{ plan }}")).unwrap();
+    }
+    let result = read(
+        dir,
+        &[
+            "diff",
+            ".",
+            "main.nk",
+            "--left-library",
+            "Recipes=left",
+            "--right-library",
+            "Recipes=right",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        result,
+        json!({"inputs":{}, "exports":{"first":{"status":"unchanged"},"second":{"status":"unchanged"}}, "sharing":[]})
+    );
+}
+
+#[test]
+fn binding_changes_propagate_only_through_typed_edges() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("main.nk"),
+        r#"main = p => {
+      app = drv { name = "app", system = "x", builder = p.tool.out, args = [] },
+      literal = drv { name = "data", system = "x", builder = "cmd", args = ["/nix/store/a"] },
+      headers = p.headers, data = p.data
+    }"#,
+    )
+    .unwrap();
+    for (name, v) in [("naktam.lock", "a"), ("new.lock", "b")] {
+        fs::write(dir.join(name),format!("# naktam.lock v3\ntool=drv:/nix/store/{v}.drv\nunused=drv:/nix/store/{v}.drv\nheaders=drv:/nix/store/root.drv^out^{v}^dev\ndata=store:/nix/store/{v}\n")).unwrap();
+    }
+    let result = read(
+        dir,
+        &["diff", ".", ".", "--right-inputs", "new.lock", "--json"],
+    );
+    assert_eq!(result["inputs"].as_object().unwrap().len(), 4);
+    let exports = &result["exports"];
+    assert_eq!(exports["app"]["status"], "transitively_affected");
+    assert_eq!(exports["headers"]["status"], "directly_changed");
+    assert_eq!(exports["data"]["status"], "directly_changed");
+    assert_eq!(exports["literal"]["status"], "unchanged");
+    let output = run(dir, &["diff", ".", ".", "--left-inputs", "new.lock"]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("app: transitively affected"));
+}
+
+#[test]
+fn typed_selections_ordered_argv_and_environment_matter() {
+    let src = r#"main = p => {
+      app = drv { name = "box", system = "x", builder = "cmd", args = [output p.tool "dev"] },
+      order = drv { name = "box", system = "x", builder = "cmd", args = ["a", "b"] },
+      env = drv { name = "box", system = "x", builder = "cmd", args = [], env = { TOOL = p.src.path } },
+      default = p.tool, old = p.src
+    }"#;
+    let changed = src
+        .replace("\"dev\"", "\"out\"")
+        .replace("\"a\", \"b\"", "\"b\", \"a\"")
+        .replace("p.src.path", "\"/nix/store/source\"")
+        .replace(
+            "default = p.tool, old",
+            "default = output p.tool \"out\", new",
+        );
+    let result = compare(
+        src,
+        &changed,
+        "tool=drv:/nix/store/tool.drv\nsrc=store:/nix/store/source",
+    );
+    let e = &result["exports"];
+    assert_eq!(e["app"]["difference"]["before"], "Drv^dev");
+    assert_eq!(e["order"]["difference"]["field"], "args[0]");
+    assert_eq!(e["env"]["difference"]["before"], "Store");
+    assert_eq!(e["default"]["difference"]["before"], "Drv");
+    assert_eq!(e["new"]["status"], "added");
+    assert_eq!(e["old"]["status"], "removed");
+}
+
+#[test]
+fn identical_producers_can_still_have_different_sharing() {
+    let src =
+        r#"main = { a <- store (pure "same"); pure { first = refStore a, second = refStore a } }"#;
+    let changed = src
+        .replace("; pure {", "; b <- store (pure \"same\"); pure {")
+        .replace("second = refStore a", "second = refStore b");
+    let result = compare(src, &changed, "");
+    assert_eq!(result["sharing"][0]["after"], "separate");
+}
+
+#[test]
+fn executable_contents_omitted_by_graph_are_observable() {
+    let text = r#"main = { x <- store (pure "red"); pure { default = refStore x } }"#;
+    let bytes = r#"main = { x <- persistBytes (pure [1]); pure { default = x } }"#;
+    let published = include_str!("../../../examples/native.nk");
+    for (src, from, to, field) in [
+        (text, "red", "blue", "image"),
+        (bytes, "[1]", "[2]", "native.code"),
+        (published, "Hello", "Hallo", "published.image"),
+    ] {
+        let result = compare(src, &src.replace(from, to), "");
+        assert_eq!(
+            result["exports"]["default"]["difference"]["field"], field,
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn compare_generator_worker_and_frontier_without_predicting_exports() {
+    let pins = "src=store:/nix/store/missing";
+    let src = r#"main = p => { label <- readText p.src; x <- store (pure "red${label}"); pure { default = refStore x } }"#;
+    let change = compare(src, &src.replace("red", "blue"), pins);
+    assert_eq!(
+        change["deferred"]["generator"]["difference"]["field"],
+        "native.code"
+    );
+    assert_eq!(change["deferred"]["frontier"]["status"], "unchanged");
+    assert_eq!(change["deferred"]["exports"], "unresolved");
+    let same = compare(
+        src,
+        &format!("unused = 3\n{}", src.replace("label", "color")),
+        pins,
+    );
+    assert_eq!(same["deferred"]["generator"]["status"], "unchanged");
+    assert_eq!(same["deferred"]["exports"], "unresolved");
+    let mixed = compare("main = p => { known = p.src }", src, pins);
+    assert_eq!(mixed["exports"]["known"]["status"], "unresolved");
+    let worker = r#"!{ P = "Std/Persist.nk" }
+job : List Text -> List Store -> Build Nat
+job = texts => stores => pure 12
+main = p => {
+  label <- readText p.src;
+  r <- P.persist (P.worker job [label] []);
+  pure { default = refStore r }
+}"#;
+    let changed = compare(worker, &worker.replace("pure 12", "pure 13"), pins);
+    assert_eq!(
+        changed["deferred"]["generator"]["difference"]["field"],
+        "native.code"
+    );
+}
+
+#[test]
+fn a_preselected_input_is_the_same_edge_as_selecting_its_producer() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    for (side, pin, expr) in [
+        ("left", "", "output p.tool \"dev\""),
+        ("right", "^dev", "p.tool"),
+    ] {
+        let project = dir.join(side);
+        fs::create_dir(&project).unwrap();
+        fs::write(
+            project.join("main.nk"),
+            format!("main = p => {{ default = {expr} }}"),
+        )
+        .unwrap();
+        fs::write(
+            project.join("naktam.lock"),
+            format!("# naktam.lock v2\ntool=drv:/nix/store/tool.drv{pin}\n"),
+        )
+        .unwrap();
+    }
+    let diff = read(dir, &["diff", "left", "right", "--json"]);
+    assert_eq!(diff["inputs"]["tool"]["status"], "directly_changed");
+    assert_eq!(diff["exports"]["default"]["status"], "unchanged");
+    fs::write(dir.join("right/main.nk"), "main : Nat\nmain = True").unwrap();
+    let output = run(dir, &["diff", "left", "right", "--json"]);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && output.stdout.is_empty());
+    assert!(
+        error.contains("right project") && error.contains("Type mismatch"),
+        "{error}"
+    );
+}
+
+#[test]
+fn frontier_read_kind_and_fixed_output_identities_matter() {
+    let src = "main = p => { x <- readText p.src; pure { default = p.src } }";
+    let result = compare(
+        src,
+        &src.replace("readText", "readBytes"),
+        "src=store:/nix/store/missing",
+    );
+    assert_eq!(result["deferred"]["frontier"]["status"], "directly_changed");
+    assert_eq!(result["deferred"]["exports"], "unresolved");
+    let src = r#"main = { default = drv { name = "source", system = "x", builder = "cmd", args = [], sha256 = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }"#;
+    let result = compare(src, &src.replace("sha256-A", "sha256-B"), "");
+    assert_eq!(
+        result["exports"]["default"]["difference"]["field"],
+        "sha256"
+    );
+}
+
+#[test]
+fn node_indices_are_not_producer_identities_even_with_identical_names() {
+    let red = r#"r <- store (pure "red");"#;
+    let blue = r#"b <- store (pure "blue");"#;
+    let project = |first, second| {
+        format!("main = {{ {first} {second} pure {{ red = refStore r, blue = refStore b }} }}")
+    };
+    let a = project(red, blue);
+    let b = project(blue, red);
+    let result = compare(&a, &b, "");
+    assert_eq!(
+        result["exports"],
+        json!({"red":{"status":"unchanged"},"blue":{"status":"unchanged"}})
+    );
+    assert_eq!(result["sharing"], json!([]));
+    let swapped = compare(&a, &b.replace("red = refStore r", "red = refStore b"), "");
+    assert_eq!(swapped["exports"]["red"]["status"], "directly_changed");
+    assert_eq!(swapped["exports"]["blue"]["status"], "unchanged");
+}
+
+#[test]
+fn why_follows_the_actual_catalog_variant_not_its_display_name() {
+    let why = |entry, from, to| read(Path::new(ROOT), &["why", entry, from, to, "--json"]);
+    for (entry, from, to) in [
+        ("pkgs/local.nk", "libpng", "zlib-custom"),
+        ("pkgs/local.nk", "libdeflate", "zlib"),
+        ("pkgs/shared.nk", "libpng", "zlib"),
+    ] {
+        let report = why(entry, from, to);
+        assert_eq!(report["status"], "direct");
+        let step = &report["paths"][0][0];
+        assert_eq!(step["dependency"], to);
+        let first = &step["uses"][0];
+        assert_eq!(first["operation"], "run gcc");
+        assert_eq!(first["context"], "-I<ref>/include");
+        assert_eq!(first["reference"], "Drv^out");
+        assert!(first["field"].as_str().unwrap().starts_with("workspace["));
+    }
+    assert_eq!(why("pkgs/local.nk", "libpng", "zlib")["status"], "no_path");
+}
+
+#[test]
+fn why_finds_shortest_or_all_paths_and_groups_repeated_uses() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("main.nk"),r#"main = p => {
+      lib = drv { name = "library", system = "x", builder = p.cc.out, args = [], outputs = ["dev", "out"] };
+      a = drv { name = "same", system = "x", builder = "cmd", args = [lib.out] };
+      b = drv { name = "same", system = "x", builder = "cmd", args = [output lib "dev"] };
+      app = drv { name = "app", system = "x", builder = a.out, args = [b.out, b.out], env = { LIB = lib.out } };
+      { app, a, b, lib, alias = lib, headers = output lib "dev", data = p.data }
+    }"#).unwrap();
+    fs::write(
+        dir.join("naktam.lock"),
+        "# naktam.lock v2\ncc=drv:/nix/store/cc.drv\ndata=store:/nix/store/data\n",
+    )
+    .unwrap();
+    let why = |from, to| read(dir, &["why", ".", from, to, "--json"]);
+    let shortest = why("app", "lib");
+    assert_eq!(shortest["status"], "direct");
+    assert_eq!(
+        shortest["paths"],
+        json!([[{"dependency":"lib","uses":[{"field":"env[\"LIB\"]","reference":"Drv^out"}]}]])
+    );
+    let all = read(dir, &["why", "main.nk", "app", "lib", "--all", "--json"]);
+    let paths = all["paths"].as_array().unwrap();
+    assert_eq!(paths.len(), 3);
+    assert_eq!(paths[0], shortest["paths"][0]);
+    assert_eq!(paths[1][0]["dependency"], "a");
+    assert_eq!(paths[1][0]["uses"][0]["field"], "builder");
+    assert_eq!(paths[2][0]["dependency"], "b");
+    assert_eq!(paths[2][0]["uses"].as_array().unwrap().len(), 2);
+    assert_eq!(paths[2][1]["uses"][0]["reference"], "Drv^dev");
+    let headers = why("app", "headers");
+    assert_eq!(headers["status"], "transitive");
+    assert_eq!(headers["paths"][0][0]["dependency"], "b");
+    assert_eq!(headers["paths"][0][1]["dependency"], "headers");
+    assert_eq!(why("a", "headers")["status"], "no_path");
+    assert_eq!(why("headers", "lib")["status"], "direct");
+    assert_eq!(why("lib", "alias")["status"], "same_object");
+    assert_eq!(
+        why("data", "input:data")["paths"][0][0]["uses"][0]["reference"],
+        "Store"
+    );
+    assert_eq!(why("app", "input:cc")["status"], "transitive");
+    assert_eq!(why("app", "node:0")["status"], "direct");
+    let output = run(dir, &["why", ".", "app", "missing", "--json"]);
+    assert!(!output.status.success() && output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown dependency"));
+}
+
+#[test]
+fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("pins"),
+        "# naktam.lock v3\nsrc=store:/nix/store/missing\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.join("recipes")).unwrap();
+    fs::write(
+        dir.join("recipes/Job.nk"),
+        r#"job = (source : Store) => {
+      label <- readText source;
+      x <- store (pure "red${label}");
+      pure { default = refStore x }
+    }
+{ job }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.nk"),
+        "!{ R = \"Recipes/Job.nk\" }\nmain = p => R.job p.src",
+    )
+    .unwrap();
+    let args = [
+        "why",
+        ".",
+        "default",
+        "input:src",
+        "--library",
+        "Recipes=recipes",
+        "--inputs",
+        "pins",
+        "--json",
+    ];
+    let report = read(dir, &args);
+    assert_eq!(report["status"], "unresolved");
+    assert_eq!(report["paths"], json!([]));
+    let uses = report["generator_paths"][0][0]["uses"].as_array().unwrap();
+    assert!(uses.iter().any(|u| u["field"] == "readText"));
+    assert!(uses.iter().any(|u| u["field"] == "native.captures[0]"));
+    fs::write(dir.join("main.nk"),r#"main = p => { default = drv {name = "literal", system = "x", builder = "cmd", args = ["/nix/store/missing"]} }"#).unwrap();
+    assert_eq!(read(dir, &args)["status"], "no_path");
+}
+
+#[test]
+fn a_selected_alias_only_explains_its_own_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("naktam.lock"),
+        "# naktam.lock v2\ncc=drv:/nix/store/cc.drv\n",
+    )
+    .unwrap();
+    fs::write(dir.join("main.nk"), r#"main = p => {
+      lib = drv { name = "library", system = "x", builder = p.cc.out, args = [], outputs = ["dev", "out"] };
+      dev = output lib "dev";
+      { headers = dev,
+        build = drv { name = "build", system = "x", builder = "cmd", args = [dev] },
+        run = drv { name = "run", system = "x", builder = "cmd", args = [lib.out] },
+        both = drv { name = "both", system = "x", builder = "cmd", args = [dev, lib.out] } }
+    }"#).unwrap();
+    let via = |from| {
+        let report = read(dir, &["why", ".", from, "input:cc", "--json"]);
+        assert_eq!(report["status"], "transitive");
+        report["paths"][0][0]["dependency"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(via("build"), "headers");
+    let producer = via("run");
+    assert!(producer.ends_with(" library"));
+    assert_eq!(via("both"), producer);
+}

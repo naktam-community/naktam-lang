@@ -112,6 +112,114 @@ in the client's initialization parameters:
 Open dependency buffers take priority over disk. Use
 `workspace/didChangeWatchedFiles` to notify the server about external edits.
 
+## Compare two constructions
+
+`naktam diff LEFT RIGHT` checks two entries independently and compares the
+constructions reachable from their exports. A directory means `main.nk`.
+Each side uses its own sibling `naktam.lock` unless overridden. It needs
+source files and manifests, **not** Git, Nix, or the pinned artifacts.
+
+```sh
+naktam diff pkgs pkgs/local.nk
+naktam diff pkgs/main.nk pkgs/shared.nk --json
+
+# Same client and pins, two checkouts of the package library
+naktam diff examples/downstream examples/downstream --inputs pkgs/naktam.lock \
+  --left-library Packages=pkgs --right-library Packages=../other/pkgs
+
+# Same sources, two sets of pins
+naktam diff examples/downstream examples/downstream --library Packages=pkgs \
+  --left-inputs pkgs/naktam.lock --right-inputs ../other/pkgs/naktam.lock
+```
+
+`--library` and `--inputs` apply to both sides. Use the side-specific
+forms *instead* for a given prefix or manifest. A comparison exits successfully
+whether or not the constructions differ. Invalid inputs or a failed check
+stop the comparison without emitting a partial report.
+
+### Reading the report
+
+The local example redirects one use of zlib; the shared example changes
+the producer itself. Here are the relevant lines of the latter:
+
+```text
+  libdeflate: transitively affected → zlib (workspace[4].args[2]: "-O3" → "-O2")
+  libpng: transitively affected → zlib (workspace[4].args[2]: "-O3" → "-O2")
+  zlib: directly changed (workspace[4].args[2]: "-O3" → "-O2")
+```
+
+`--json` renders the same report:
+
+- `inputs` lists changed, added or removed bindings, even unused ones.
+  Replay sees only symbolic input shapes. Comparison then binds references
+  to the supplied identities, including recursive output selectors.
+- `exports` maps names to `status`: `added`, `removed`, `directly_changed`,
+  `transitively_affected`, `unchanged` or `unresolved`. A direct change can
+  be a local recipe edit, a different selection or a redirect to another
+  producer while the original remains exported. A transitive change has a
+  `path` from the export through dependencies to one cause. `difference`
+  gives a representative `field`, `before` and `after`, not an exhaustive
+  patch. Positions are zero-based. Literal text is shown quoted to distinguish
+  it from references.
+- `sharing` reports splits and merges of structurally identical producer
+  occurrences at matching positions, separately from recipe changes.
+- If either export collection depends on a read, `deferred` compares the
+  known read `frontier` and `generator`, including captures and worker code.
+  `deferred.exports` is `unresolved` even when both generators match. Names
+  known on only the static side are **not** presumed added or removed.
+
+The comparison includes ordered commands, environment, platform, outputs,
+fixed-output hashes, persistence and executable descriptions. It ignores
+source locations, diagnostic groups and graph numbering. It never infers
+an edge from a string that looks like a store path. `unchanged` means the
+known construction matches, not a proof of program equivalence, identical
+Nix paths, store availability or runtime closure. For example, a dependency
+used only by tests can still affect a build.
+
+## Explain a dependency
+
+Use `naktam why FILE EXPORT DEP` to follow references in one checked
+construction. Like `diff`, it accepts a project directory, `--inputs` and
+`--library`. It does not query the store or run a build.
+
+```sh
+naktam why pkgs/local.nk libpng zlib-custom
+naktam why pkgs/local.nk libpng zlib
+naktam why pkgs/local.nk libdeflate zlib
+naktam why pkgs libpng input:compiler --all --json
+```
+
+The first two queries distinguish two producers with the same package name
+and version:
+
+```text
+libpng → zlib-custom: direct construction dependency
+    zlib-custom: Drv^out at workspace[4].args[3] (run gcc) "-I<ref>/include"
+    89 more reference sites (use --all)
+libpng → zlib: no known construction path
+```
+
+`DEP` can be an export, an input (`input:KEY`) or an internal producer
+(`node:N` for `#N` in `inspect` **on this graph only**). A bare name tries
+exports before inputs; `export:NAME` forces an export lookup. Asking about a
+whole `Drv` matches references to it or its outputs. Asking about an exported
+selection matches only that output. Two exports of the same object are
+aliases, not a dependency chain.
+
+By default the report shows one shortest path and an example site for each
+reference kind on each step. `--all` lists every known producer path and all
+sites. Repeated references, including a workspace argument and its lowered
+builder argument, count as sites on one edge, not separate paths. Positions
+are zero-based; `<ref>` marks the reference between neighboring literals.
+
+`--json` includes all `uses` on each reported step, even without `--all`.
+`status` is `direct`, `transitive`, `same_object`, `no_path` or `unresolved`.
+`paths` contains steps starting **after** the named export. If exports are
+still unknown, the status stays `unresolved`; any `generator_paths` explain
+only prerequisites of discovery. Unknown names on a static graph are errors,
+whereas `no_path` is a successful query between known endpoints. The report
+explains construction dependencies, not runtime propagation or inferred roles.
+
 ## Build the pinned examples
 
 The [greeting project](../examples/main.nk) uses Bash and GNU Hello. The

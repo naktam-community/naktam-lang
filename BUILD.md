@@ -645,7 +645,11 @@ one layout.
 `hello`. [Catalog.construct](pkgs/Catalog.nk) keeps typed [product records](pkgs/Product.nk)
 until `Catalog.exports` projects their `drv` fields. See the [local, shared
 and simultaneous zlib examples](docs/catalog.md#choose-the-scope-of-a-replacement)
-for how plan updates differ from job selection.
+for how plan updates differ from job selection. The [downstream client](examples/downstream/main.nk)
+uses a separate source root. Run [`naktam diff pkgs pkgs/local.nk`](docs/usage.md#compare-two-constructions)
+to review the affected exports without registering or realizing them.
+Use [`naktam why pkgs/local.nk libpng zlib-custom`](docs/usage.md#explain-a-dependency)
+to locate the reference in the consumer's commands.
 
 `S.initial` publishes the checked tool manifest. `S.buildTool` extends the
 typed search path first with bzip2, then patchelf. Both use the same
@@ -660,6 +664,24 @@ references, not claims that a branch ran. `independent` groups
 producers at equal dependency depths, not a command execution schedule.
 
 ## Verification
+
+For a focused run, use `nix develop --command make test-staging test-composition test-review`.
+The three targets are subsets of the Rust workspace tests. They need the
+compiler toolchain, not a Nix store. The CLI probes run with an empty `PATH`.
+
+| Offline target | What it checks | Provisioned counterpart |
+| --- | --- | --- |
+| `make test-staging` | Known list decoding, malformed payloads, capture boundaries and a deferred module index | `nix develop .#rpc --command make test-dynamic` |
+| `make test-composition` | Named jobs, independent additions, output selection, compatible and incompatible catalog substitutions | `python3 tests/unified.py` and `python3 tests/libraries.py` |
+| `make test-review` | `diff` and `why`, including sharing, changed pins, executable contents and unresolved exports | `tests/unified.py` checks the reports against derivations and runtime references; `tests/modules.py` checks static and discovered inputs |
+
+The [composition fixtures](tests/composition) run through both the offline
+and store-backed suites. Reordering independent jobs changes graph numbering
+but not registered identities. Selecting `out` instead of `dev` changes the
+reader and its copy, not the producer or an unrelated file. The store suite
+also verifies the selected output in the actual derivation and reads back
+`body` instead of `header`. Adding `about` must preserve all 16 catalog
+exports, including the `default` alias.
 
 - `make verify` runs workspace, integration, object interchange, kernel,
   Lean cross-check and formatting gates. [The object suite](tests/objects.sh)

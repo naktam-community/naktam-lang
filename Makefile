@@ -42,3 +42,17 @@ native-independence: all
 
 compiler-equivalence:
 	NAKTAM_IMAGE_CACHE=0 cargo test --locked -p naktam-cli --test build -- --test-threads=1
+
+# Offline: the CLI fixtures use an empty PATH, symbolic pins and no realization.
+.PHONY: test-staging test-composition test-review
+test-staging:
+	cargo test --locked -p naktam-cli --test staging
+	cargo test --locked -p naktam-cli --test build -- known_persistence_ persistence_keeps_captures_ versioned_data_
+
+test-composition:
+	cargo test --locked -p naktam-cli --test composition
+	cargo test --locked -p naktam-cli --test build -- named_collection_ named_selection_
+	cargo test --locked -p naktam-cli --test backends -- catalog_graph_ catalog_substitutions_
+
+test-review:
+	cargo test --locked -p naktam-cli --test review

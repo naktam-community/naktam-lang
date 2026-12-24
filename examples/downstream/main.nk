@@ -1,0 +1,12 @@
+!{ Catalog = "Packages/Catalog.nk", S = "Packages/Stdenv.nk", Zlib = "Packages/ZlibRecipe.nk" }
+
+-- Our application needs only libpng, built against our own zlib plan.
+options = override Zlib.options { flags = ["-O2", "-static-libgcc"] }
+zlib = override Zlib.plan { products = Zlib.productsWith options }
+plans = override Catalog.defaults { zlib }
+
+main = inputs => {
+  jobs <- Catalog.jobsWith plans (S.nativeTools inputs);
+  png <- jobs.libpng;
+  pure { default = png.drv }
+}

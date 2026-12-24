@@ -2,6 +2,8 @@ use anyhow::{Context, Result, bail, ensure};
 use naktam_db::lock::{self, Object, Objects};
 use std::{collections::BTreeMap, io::Write, path::Path};
 
+mod review;
+
 const HELP: &str = "Usage: naktam COMMAND ...
   build [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Build an export (default: default) and link its result
@@ -11,6 +13,11 @@ const HELP: &str = "Usage: naktam COMMAND ...
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
   check --verbose [FILE] [KEY ...]      Show full diagnostics and expanded types
   graph|inspect [FILE] [KEY ...]       Print JSON graph or readable dependencies
+  why FILE EXPORT DEP [--all] [--json] Explain a dependency on an export, input:KEY or node:N
+  diff LEFT RIGHT [--json]              Compare checked constructions (FILE or DIR)
+    --left-inputs/--right-inputs FILE   Override one side's naktam.lock
+    --left-library/--right-library NAME=DIR
+                                        Map imports on one side only
   emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
   add [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Register and print objects as JSON
@@ -47,6 +54,9 @@ fn main() -> Result<()> {
     if matches!(cmd.as_str(), "" | "-h" | "--help" | "help") {
         println!("{HELP}");
         return Ok(());
+    }
+    if matches!(cmd.as_str(), "diff" | "why") {
+        return review::run(&cmd, args);
     }
     if cmd == "std" {
         if let Some(name) = args.next() {
@@ -144,30 +154,9 @@ fn main() -> Result<()> {
         return write_manifest(Path::new(lock::FILE), &text);
     }
     let file = file.unwrap_or_else(|| "main.nk".into());
-    let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
-    if inputs.is_empty() && source.is_none() {
-        inputs = lock::read(Path::new(&file))?;
-    }
-    // A library source may also be reachable relative to the entry. Use
-    // the same absolute directory key without following a symlinked leaf.
-    let file = if libraries.is_empty() {
-        file
-    } else {
-        let path = std::path::absolute(file)?;
-        path.parent()
-            .context("missing entry directory")?
-            .canonicalize()?
-            .join(path.file_name().context("missing entry filename")?)
-            .to_str()
-            .context("entry path must be UTF-8")?
-            .to_owned()
-    };
     let mut db = naktam_db::Database::default();
-    let ws = naktam_db::Workspace::with_libraries(&mut db, libraries);
-    let root = ws.put(&mut db, file.clone(), text, vec![]);
-    root.update_inputs(&mut db, &inputs);
-    ws.load(&mut db, &file, &Default::default());
-    let bundle = naktam_db::link(&db, ws, root);
+    let explicit = (source.is_some() || !inputs.is_empty()).then_some(inputs);
+    let (bundle, inputs) = load(&mut db, file, libraries, explicit)?;
     let verified = bundle.verify_with_diagnostics(verbose)?;
     match &*cmd {
         "check" => {}
@@ -234,4 +223,37 @@ fn main() -> Result<()> {
         _ => unreachable!(),
     };
     Ok(())
+}
+
+fn load(
+    db: &mut naktam_db::Database,
+    file: String,
+    libraries: naktam_db::Libraries,
+    inputs: Option<Objects>,
+) -> Result<(&naktam_db::Bundle, Objects)> {
+    let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
+    let inputs = match inputs {
+        Some(inputs) => inputs,
+        None => lock::read(Path::new(&file))?,
+    };
+    // A library source may also be reachable relative to the entry. Use
+    // the same absolute directory key without following a symlinked leaf.
+    let file = if libraries.is_empty() {
+        file
+    } else {
+        let path = std::path::absolute(file)?;
+        path.parent()
+            .context("missing entry directory")?
+            .canonicalize()?
+            .join(path.file_name().context("missing entry filename")?)
+            .to_str()
+            .context("entry path must be UTF-8")?
+            .to_owned()
+    };
+    let ws = naktam_db::Workspace::with_libraries(db, libraries);
+    let root = ws.put(db, file.clone(), text, vec![]);
+    root.update_inputs(db, &inputs);
+    ws.load(db, &file, &Default::default());
+    let bundle = naktam_db::link(db, ws, root);
+    Ok((bundle, inputs))
 }

@@ -32,6 +32,24 @@ main = inputs => {
 the whole record instead. In both cases the exported zlib is the one
 libpng uses. `Catalog.exports` projects the completed catalog to `Drv`s.
 
+## Use the catalog from another project
+
+The [downstream client](../examples/downstream/main.nk) imports the catalog,
+standard environment and zlib recipe through `Packages/`. It changes the
+zlib flags in its own source, passes the replacement to `Catalog.jobsWith`,
+and selects only `jobs.libpng`. No upstream edit or copy is needed.
+
+```sh
+naktam check examples/downstream/main.nk --library Packages=pkgs --inputs pkgs/naktam.lock
+naktam inspect examples/downstream/main.nk --library Packages=pkgs --inputs pkgs/naktam.lock
+```
+
+The source root and provider identities are separate arguments. The result
+has nine producers: the tool environment, four downloads and the workspaces
+for bzip2, patchelf, zlib and libpng. The client's `default` is the same
+libpng derivation exported by `shared.nk`. To review a library update without
+building, [compare the client against two roots](usage.md#compare-two-constructions).
+
 ## Choose the scope of a replacement
 
 **Change a plan before composing to affect its consumers. Select a job
@@ -78,12 +96,17 @@ Inspect the graphs without store access, or explicitly register and realize
 the examples with the provisioned pins:
 
 ```sh
+naktam diff pkgs pkgs/local.nk
+naktam diff pkgs pkgs/shared.nk --json
+naktam why pkgs/local.nk libpng zlib-custom
+naktam why pkgs/local.nk libdeflate zlib
 naktam inspect pkgs/local.nk
 naktam graph pkgs/variants.nk
 nix develop --command python3 tests/unified.py
 ```
 
-The acceptance test compares registered derivation paths, forwards the
+The acceptance test compares [`why` paths](usage.md#explain-a-dependency)
+with the direct derivation inputs and selected outputs, forwards the
 four-export manifest and checks actual runtime references. Changing the zlib
 used by libdeflate's tests changes its derivation but does **not** introduce
 a runtime reference to zlib. Each libpng output references its own zlib.

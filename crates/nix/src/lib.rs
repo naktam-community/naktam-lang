@@ -14,6 +14,7 @@ mod emit;
 mod hints;
 mod inspect;
 mod native;
+pub mod review;
 pub use emit::emit;
 pub use inspect::inspect;
 

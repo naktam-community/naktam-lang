@@ -98,6 +98,10 @@ pub struct Published {
 }
 
 impl Published {
+    pub fn image_bytes(&self) -> &[u8] {
+        &self.image
+    }
+
     // Only registration needs a writer. Inspection and standalone extraction
     // can use the product directly without compiling a second executable.
     pub fn builder(&self) -> Result<Vec<u8>> {

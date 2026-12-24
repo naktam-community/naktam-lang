@@ -1,0 +1,12 @@
+!{ S = "Select.nk" }
+
+-- Swap the two independent computations, not the two reads.
+main = inputs => {
+  pair = S.producer inputs.bash;
+  files <- S.read pair "dev";
+  independent <- store (pure "unrelated");
+  pure {
+    default = files.copy, first = files.first,
+    other = refStore independent, pair,
+  }
+}

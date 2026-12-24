@@ -1463,27 +1463,10 @@ fn library_publication_and_client_selection_are_symbolic() {
 }
 
 #[test]
-fn unified_software_graphs_need_no_store_or_toolchain() {
-    use serde_json::Value;
-    let mut inputs = vec!["cc=store:/nix/store/cc", "sources=store:/nix/store/src"];
-    let known = graph("examples/modules/static.nk", &inputs);
-    assert!(known.get("generator").is_none());
-    assert_eq!(known["nodes"].as_array().unwrap().len(), 5);
-    let node =
-        |project: &Value, key: &str| project["outputs"][key]["Node"].as_u64().unwrap() as usize;
-    let args = known["nodes"][node(&known, "default")]["args"]
-        .as_array()
-        .unwrap();
-    for (i, key) in ["object-A", "object-B", "object-C"].iter().enumerate() {
-        assert_eq!(args[i + 3][0]["Output"], known["outputs"][*key]);
-    }
-    inputs.push("modules=store:/nix/store/modules");
-    let discovered = graph("examples/modules/main.nk", &inputs);
-    assert_eq!(discovered["nodes"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        discovered["deferred"]["ReadBytes"]["Selected"]["drv"]["Node"],
-        0
-    );
+fn catalog_graph_needs_no_store_or_toolchain() {
+    let node = |project: &serde_json::Value, key: &str| {
+        project["outputs"][key]["Node"].as_u64().unwrap() as usize
+    };
     let catalog = graph("pkgs/main.nk", &[]);
     assert_eq!(catalog["outputs"]["hello"], catalog["outputs"]["default"]);
     assert!(

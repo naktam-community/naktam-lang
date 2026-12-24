@@ -71,6 +71,12 @@ pub struct Native {
 }
 
 impl Native {
+    /// Closed code and ordered child programs, without compiling an image or
+    /// including diagnostic site names. Artifact captures are separate edges.
+    pub fn code(&self) -> impl Serialize + '_ {
+        (&self.program, &self.workers)
+    }
+
     pub fn worker_images(&self) -> impl Iterator<Item = Result<Vec<u8>>> + '_ {
         self.workers
             .iter()

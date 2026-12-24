@@ -31,6 +31,10 @@ allow-import-from-derivation = false'''
     def call(*args):
         return subprocess.check_output(args, cwd=tmp, env=env, text=True).strip()
 
+    def write_pins(path, bindings):
+        path.write_text('# naktam.lock v2\n' + '\n'.join(bindings) + '\n')
+        return path
+
     def artifact(path):
         path = store / path.lstrip('/')
         while path.is_symlink():
@@ -62,13 +66,22 @@ allow-import-from-derivation = false'''
     for key in 'ABC':
         path = call('nix', 'store', 'add', PROJECT / 'src' / (key + '.c'))
         files.append(f'{key.lower()}=store:{path}')
+    old = write_pins(tmp / 'original.lock', files[1:])
     before = json.loads(call(CLI, 'add', *files))
     original = files[1:]
     changed = tmp / 'B.c'
     changed.write_text('int module_B(void) { return 123; }')
     files[3] = 'b=store:' + call('nix', 'store', 'add', changed)
     after = json.loads(call(CLI, 'add', *files))
-    assert {k for k in before if before[k] != after[k]} == {'object-B', 'default'}
+    new = write_pins(tmp / 'modified.lock', files[1:])
+    review = json.loads(call(CLI, 'diff', files[0], files[0], '--left-inputs', old,
+                             '--right-inputs', new, '--json'))
+    assert set(review['inputs']) == {'b'}
+    changed_keys = {k for k in before if before[k] != after[k]}
+    assert changed_keys == {'object-B', 'default'}
+    assert before.keys() == after.keys() == review['exports'].keys()
+    assert {k for k, v in review['exports'].items() if v['status'] != 'unchanged'} == changed_keys
+    assert review['exports']['default']['path'] == ['object-B', 'input b']
     assert ctypes.CDLL(str(artifact(call(CLI, 'build', *files)))).module_B() == 123
 
     # Hand the same client two different layouts without translating the
@@ -135,6 +148,13 @@ allow-import-from-derivation = false'''
         graph = json.loads(call(CLI, 'graph', *project))
         assert graph['deferred']['ReadBytes']['Selected']['drv'] == {'Node': 0}
         assert graph['outputs'] == {} and len(graph['nodes']) == 1
+        pins = write_pins(tmp / f'{names}.lock', project[1:])
+        if previous:
+            review = json.loads(call(CLI, 'diff', project[0], project[0], '--left-inputs',
+                                     tmp / 'ABC.lock', '--right-inputs', pins, '--json'))
+            assert set(review['inputs']) == {'modules'}
+            assert review['deferred']['exports'] == 'unresolved' and not review['exports']
+            assert review['deferred']['frontier']['status'] == 'transitively_affected'
         # This is the sole realization request needed for the library.
         linked = artifact(call(CLI, 'build', *project))
         library = ctypes.CDLL(str(linked))

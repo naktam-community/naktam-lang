@@ -1,0 +1,8 @@
+!{ Catalog = "Packages/Catalog.nk", S = "Packages/Stdenv.nk", B = "Std/Build.nk" }
+
+-- Add a real, unrelated producer rather than an alias of an existing job.
+main = inputs => {
+  about = package (B.bash inputs.bash "x86_64-linux" "catalog-about" "echo independent > $out");
+  packages <- Catalog.construct (S.nativeTools inputs);
+  pure (insert "about" about (Catalog.exports packages))
+}
