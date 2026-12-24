@@ -87,6 +87,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
 - **M19: Multiplicative apartness.** [Derive constructive field apartness
   laws](MATHLIB-M19.md) from the existing setoid cancellation and inverse
   packages. Keep double reciprocal equality phrased through `Q.Same`.
+- **M20: External field compatibility.** [Check the boundary with the
+  ordinary-equality field record](MATHLIB-M20.md). Package the operations
+  and compatible apartness fields, and refute the full raw-equality laws
+  by projecting denominators at `1/2`.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
