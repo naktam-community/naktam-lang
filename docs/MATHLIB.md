@@ -77,6 +77,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   for rationals using the existing equality decision. Keep apartness and
   computational nonzero witnesses distinct rather than eliminating Prop into
   data.
+- **M17: Total rational computation.** [Add total inverse and division
+  adapters](MATHLIB-M17.md) driven by M13's indexed zero decision. Keep laws
+  indexed by computational nonzero witnesses and record the dependent replay
+  limit on deriving those witnesses from M16 apartness.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual
