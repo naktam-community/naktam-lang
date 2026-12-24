@@ -75,10 +75,16 @@ conventions are not part of conversion or proved in Lean.
 The normalization schedule changed, not the set of equations. Consecutive
 beta steps use the same capture-avoiding substitution and share one reduced
 argument spine. Inert heads do not consume unfolding fuel; reductions in
-their arguments still share the depth and step limits. See the [rule
+their arguments still share the depth and step limits. A suspended lambda
+costs no step until applied. A `Pi` has no head step; both domain and range
+use the same budget. A direct, saturated non-fold recursor first reduces
+its scrutinee; selection costs a step only if a branch fires. A stuck or
+exhausted application retains its full spine, including any arguments
+after the scrutinee. See the [M12 review](../../docs/MATHLIB-M12.md), [rule
 audit](../kernel/AUDIT.md), [exhaustion test](../kernel/src/normalize.rs)
 and [Rust/Lean projection judgments](src/kernel/crosscheck.rs). The Lean
-comparisons cover the modeled beta equations, not Rust resource bounds.
+comparisons cover modeled beta equations and projection results, not Rust
+resource bounds.
 
 The practical boundary is what can make replay accept a judgment, not the
 size of the Rust crate. A new library predicate should need a checked

@@ -23,8 +23,7 @@ numerator = a => b => c => x => y => z =>
 
 distribute : L.Distributes Q.Same Q.add Q.mul
 distribute = x => y => z => F.scaled
-  (Z.mul (Q.num x) (Z.add (Z.scale (Q.den z) (Q.num y)) (Z.scale (Q.den y) (Q.num z))))
-  (Q.den x * (Q.den y * Q.den z)) (Q.den x)
+  (Q.num (Q.mul x (Q.add y z))) (Q.den (Q.mul x (Q.add y z))) (Q.den x)
   (numerator (Q.den x) (Q.den y) (Q.den z) (Q.num x) (Q.num y) (Q.num z))
   (denominator (Q.den x) (Q.den y) (Q.den z))
 

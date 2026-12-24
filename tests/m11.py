@@ -21,6 +21,10 @@ bad = B.sum''', ('Type mismatch', 'Diff 1 0', 'Addition.zero')
 bad = B.group''', ('Type mismatch', 'Integer.mul', 'Integer.add')
     yield 'WrongRelation', addition + '''bad : L.Abelian (x => y => x === y) Z.add B.zero Z.negate
 bad = B.group''', ('Type mismatch', 'x = y', 'Integer.Same')
+    yield 'WrongProjectedUnit', '''!{ Z = "Numbers/Integer.nk", S = "Setoids/Setoid.nk",
+   L = "Algebra/Laws.nk", I = "Algebra/IntegerRing.nk" }
+bad : L.Abelian (S.relation Z.integers) Z.add I.one Z.negate
+bad = I.ring.group''', ('Type mismatch', 'IntegerRing.one', '.inverse', 'I.ring.group')
     yield 'WrongRespect', '''!{ Z = "Numbers/Integer.nk", M = "Setoids/Respectful.nk" }
 bad : M.Respectful2 Z.Same Z.Same Z.Same Z.mul
 bad = Z.addRespect''', ('Type mismatch', 'Integer.mul', 'Integer.add', 'Z.addRespect')

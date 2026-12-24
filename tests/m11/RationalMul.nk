@@ -16,6 +16,6 @@ assoc = x => y => z => F.parts (I.assoc (Q.num x) (Q.num y) (Q.num z))
   (N.productAssociative (Q.den x) (Q.den y) (Q.den z))
 
 product : L.CommMonoid Q.Same Q.mul one
-product = L.monoid Q.Same Q.mul one C.mulRespect assoc comm unit
+product = { respect = C.mulRespect, assoc, comm, unit }
 
 { one, comm, product }

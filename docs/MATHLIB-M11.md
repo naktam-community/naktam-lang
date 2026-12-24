@@ -63,6 +63,9 @@ denominators are **8 and 16**.
 
 ## Replay limits worth preserving as reproducers
 
+[M12](MATHLIB-M12.md) fixed all six cases. The fixtures now use the forms
+that failed here; the observations and measurements below refer to M11.
+
 At `35286d0` plus these fixtures, the following substitutions in separate
 temporary copies failed in **both** default and explicit reduced mode:
 

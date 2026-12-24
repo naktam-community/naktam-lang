@@ -890,7 +890,7 @@ fn products(out: &mut String, base: &Checker) {
     let mut add = |case: String, expression: String| {
         let name = format!("result{}", cases.len());
         writeln!(src, "{name} = {expression}").unwrap();
-        cases.push((case, name));
+        cases.push((case, c(&name)));
     };
     for (i, left) in inputs.iter().enumerate() {
         // There is no dynamic missing-field projection. Generate a closed
@@ -928,10 +928,28 @@ fn products(out: &mut String, base: &Checker) {
             }
         }
     }
+    // First stop both projections on an unknown outer record. After
+    // substituting the constructor, compare the resumed computations
+    // with Lean's copies of the original inner fields.
+    src.push_str(
+        "nested = { inner = row3 }\n\
+         selectA : { inner : { a : Nat, b : Nat } } -> { c : Nat }\n\
+         selectA = r => { c = r.inner.a }\n\
+         selectB : { inner : { a : Nat, b : Nat } } -> { c : Nat }\n\
+         selectB = r => { c = r.inner.b }\n",
+    );
     let checked = base.checked_library(&bundled(&src).unwrap()).unwrap();
     let env = checked.kernel().into_environment();
-    for (case, name) in cases {
-        let value = env.nf(&c(&name));
+    let id = env.id();
+    let open = |name| env.nf(&c(name).app(Local(id, "r".into())));
+    let (a, b) = (open("selectA"), open("selectB"));
+    assert!(a.free(id) && b.free(id) && !env.defeq(&a, &b));
+    for (key, term) in [("a", a), ("b", b)] {
+        let resumed = env.subst(&term, id, &c("nested"));
+        cases.push((format!("copy\t{}\t{key}\tc", inputs[3]), resumed));
+    }
+    for (case, term) in cases {
+        let value = env.nf(&term);
         let ("#product.Wrap", [List(keys), _, payload]) = value.named() else {
             panic!("{case}: {value}")
         };

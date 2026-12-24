@@ -177,13 +177,40 @@ trait Reduce: Normalize {
         if matches!(t, Nat(_) | Text(_)) {
             return t.clone();
         }
-        if depth >= 96 || fuel.steps == 0 {
+        // A suspended lambda does not compute. Beta is charged at the
+        // application, and comparison opens both bodies at one rigid local.
+        if depth >= 96 || fuel.steps == 0 || matches!(t, Lam(..)) {
             return self.zonk(t);
         }
-        // An inert family or constructor spine is not a reduction step.
-        // Its arguments still share the current depth and reduction budget.
+        // Select a handler before forcing the others. A neutral eliminator
+        // is not a step: charge the selection only when it can actually
+        // fire. All the arguments still share the caller's budget.
+        if let App(f, args) = t
+            && let Const(n) = &**f
+            && let Some(rec) = self.recursors.get(n)
+            && rec.kind != Elimination::Fold
+            && let pos = rec.scrutinee()
+            && let Some(scrutinee) = args.get(pos)
+        {
+            let value = self.reduce(scrutinee, depth + 1, fuel);
+            if fuel.steps > 0
+                && let Some(head) = self.reduce_recursor(n, rec, &args[..pos], &value)
+            {
+                fuel.steps -= 1;
+                let step = args[pos + 1..].iter().cloned().fold(head, Term::app);
+                return self.reduce(&step, depth + 1, fuel);
+            }
+            let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
+            let mut xs: Vec<_> = args[..pos].iter().map(&mut next).collect();
+            xs.push(value);
+            xs.extend(args[pos + 1..].iter().map(next));
+            return App(f.clone(), xs);
+        }
+        // Products, families and constructors have no head step. Their
+        // children still share the current depth and reduction budget.
         // Do not exempt compact operations that can actually compute.
         let inert = match t {
+            Pi(..) => true,
             Const(n) => !self.defs.contains_key(n) && n != naktam_core::compact::ZERO,
             Local(i, _) => !self.let_values.contains_key(i),
             App(..) => {
@@ -227,27 +254,6 @@ trait Reduce: Normalize {
                 }
             }
             App(f, args) => {
-                // A nullary branch is not a lambda. Select on the scrutinee
-                // before reducing the handlers, or a nested countdown forces
-                // both recursive alternatives at every step. The neutral case
-                // still needs a normalized spine for comparison.
-                if let Const(n) = &**f
-                    && let Some(rec) = self.recursors.get(n)
-                    && rec.kind != Elimination::Fold
-                {
-                    let pos = rec.scrutinee();
-                    if let Some(scrutinee) = args.get(pos) {
-                        let value = next(scrutinee);
-                        if let Some(head) = self.reduce_recursor(n, rec, &args[..pos], &value) {
-                            let step = args[pos + 1..].iter().cloned().fold(head, Term::app);
-                            return self.reduce(&step, depth + 1, fuel);
-                        }
-                        let mut xs: Vec<_> = args[..pos].iter().map(&mut next).collect();
-                        xs.push(value);
-                        xs.extend(args[pos + 1..].iter().map(next));
-                        return App(f.clone(), xs);
-                    }
-                }
                 let mut xs: Vec<_> = args.iter().map(&mut next).collect();
                 let mut g = next(f);
                 if let App(h, mut prev) = g {
@@ -307,8 +313,7 @@ trait Reduce: Normalize {
                 }
                 return g;
             }
-            // Delay lambda bodies until application; equality opens both with one rigid local.
-            Lam(..) | Case(..) => return self.zonk(t),
+            Case(..) => return self.zonk(t),
             _ => return t.map_children(next),
         }
         t.clone()
@@ -368,6 +373,82 @@ trait Reduce: Normalize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn product_children_share_one_budget() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.defs.insert("Alias".into(), c("Nat"));
+        let ty = arrow(c("Alias"), c("Alias"));
+        let mut fuel = Fuel::new(Reduction::Compute);
+        fuel.steps = 1;
+        let partial = env.reduce(&ty, 0, &mut fuel);
+        assert_eq!(partial, arrow(c("Nat"), c("Alias")));
+        assert_eq!(fuel.steps, 0);
+        assert_eq!(env.nf(&partial), arrow(c("Nat"), c("Nat")));
+    }
+
+    #[test]
+    fn neutral_elimination_preserves_the_budget_but_selection_spends_it() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.fresh.set(10);
+        env.state
+            .constructors
+            .insert("Pack".into(), vec![Slot::Plain]);
+        env.state.recursors.insert(
+            "recBox".into(),
+            Recursor {
+                branches: vec![("Pack".into(), vec![])],
+                implicit: 1,
+                indices: 0,
+                kind: Elimination::Rec,
+            },
+        );
+        let x = Local(1, "x".into());
+        let motive = Lam(2, "box".into(), Box::new(arrow(c("Nat"), c("Nat"))));
+        let select = |id| {
+            Lam(
+                3,
+                "a".into(),
+                Box::new(Lam(4, "b".into(), Box::new(Local(id, String::new())))),
+            )
+        };
+        let project = |id, value, arg| call("recBox", [motive.clone(), select(id), value, arg]);
+        let extra = Nat(9u8.into());
+        let open = project(3, x.clone(), extra.clone());
+        let mut fuel = Fuel::new(Reduction::Compute);
+        fuel.steps = 1;
+        assert_eq!(env.reduce(&open, 0, &mut fuel), open);
+        assert_eq!(fuel.steps, 1);
+        assert!(!env.defeq(&open, &project(4, x.clone(), extra.clone())));
+
+        // Even a stuck spine reduces its children against the shared budget.
+        let redex = Lam(5, "n".into(), Box::new(Local(5, "n".into()))).app(extra.clone());
+        assert_eq!(env.reduce(&project(3, x, redex), 0, &mut fuel), open);
+        assert_eq!(fuel.steps, 0);
+
+        // Let unfolding, selection and application consume separate steps.
+        // Exhaustion at either boundary retains the complete remaining spine.
+        let field = Nat(7u8.into());
+        let packed = c("Pack").app(field.clone());
+        env.state.let_values.insert(1, packed.clone());
+        let mut term = open;
+        for expected in [
+            project(3, packed, extra.clone()),
+            Lam(4, "b".into(), Box::new(field.clone())).app(extra),
+            field,
+        ] {
+            fuel.steps = 1;
+            term = env.reduce(&term, 0, &mut fuel);
+            assert_eq!(term, expected);
+            assert_eq!(fuel.steps, 0);
+        }
+    }
 
     #[test]
     fn fused_beta_keeps_extra_arguments_and_does_not_capture() {

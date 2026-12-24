@@ -58,6 +58,9 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
 - **M11: Setoid algebra.** [Prove commutative ring laws](MATHLIB-M11.md)
   for both M10 constructions. Reuse cancellation, inverse uniqueness,
   involution, right distributivity and multiplication by zero across them.
+- **M12: Bounded replay.** [Check the six equivalent M11 forms](MATHLIB-M12.md)
+  without spending unfolding fuel on suspended lambdas or failed branch
+  selection. Keep the existing limits, equations and independent replay.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual

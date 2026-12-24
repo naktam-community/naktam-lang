@@ -118,6 +118,8 @@ even though the expected and found types both printed as
 `Std.Relation.Equivalence Rat Same`. The two-argument constructor avoids
 this failure without raising the limit. This comparison concerns the
 nested projections in these fixtures, not all uses of records.
+With [M12](MATHLIB-M12.md), the record version also checks and runs the
+arithmetic client in a temporary copy.
 
 ### Compatibility and reproduction
 
