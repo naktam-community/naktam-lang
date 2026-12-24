@@ -65,6 +65,10 @@ pass. See the [baseline](MATHLIB-BASELINE.md) and the existing
   to the rational setoid using indexed nonzero data, a generic inverse
   uniqueness argument and explicit respectfulness proofs. Do not eliminate a
   proposition-level nonzero refutation into a computational rational.
+- **M14: Division laws.** [Harden the rational field interface](MATHLIB-M14.md)
+  with denominator cancellation and representation-independent division over
+  equivalent fraction representatives, while keeping nonzero witnesses tied
+  to their exact rational indices.
 
 See the [M1](MATHLIB-BASELINE.md#m1-comparison) and
 [M2](MATHLIB-BASELINE.md#m2-comparison) results. A client of the actual

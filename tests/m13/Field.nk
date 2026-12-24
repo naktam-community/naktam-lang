@@ -59,4 +59,20 @@ ratio : @{a : Type} -> (nz : a -> Type) -> (mul : a -> a -> a) -> (inv : (x : a)
      -> a -> (y : a) -> nz y -> a
 ratio = nz => mul => inv => x => y => h => mul x (inv y h)
 
-{ cancelByInverse, inverseUnique, Field, make, ratio }
+divisionRight : @{a : Type} -> (r : a -> a -> Prop) -> (add : a -> a -> a) -> (zero : a)
+    -> (neg : a -> a) -> (mul : a -> a -> a) -> (one : a) -> (nz : a -> Type)
+    -> (inv : (x : a) -> nz x -> a) -> Field r add zero neg mul one nz inv
+    -> (x : a) -> (y : a) -> (hy : nz y) -> r (mul (mul x (inv y hy)) y) x
+divisionRight = r => add => zero => neg => mul => one => nz => inv => f => x => y => hy => {
+  s = S.make r f.equivalence;
+  S.transitive s (mul (mul x (inv y hy)) y) (mul x (mul (inv y hy) y)) x
+    (f.ring.product.assoc x (inv y hy) y)
+    (S.transitive s (mul x (mul (inv y hy) y)) (mul x (mul y (inv y hy))) x
+      (f.ring.product.respect x x (mul (inv y hy) y) (mul y (inv y hy))
+        (S.reflexive s x) (f.ring.product.comm (inv y hy) y))
+      (S.transitive s (mul x (mul y (inv y hy))) (mul x one) x
+        (f.ring.product.respect x x (mul y (inv y hy)) one
+          (S.reflexive s x) (f.inverse y hy)) (f.ring.product.unit x)))
+}
+
+{ cancelByInverse, inverseUnique, Field, make, ratio, divisionRight }
