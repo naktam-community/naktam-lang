@@ -1,0 +1,25 @@
+!{ A = "Std/Algebra.nk", N = "Std/NatLaws.nk", L = "Std/ListLaws.nk", X = "Std/List.nk",
+   R = "Reuse.nk", C = "Composition.nk" }
+
+sumFacts : C.Laws A.sum
+sumFacts = C.commutative A.sum {
+  left = N.sumLeft,
+  assoc = N.sumAssociative
+} N.sumCommutative
+
+productFacts : C.Laws A.product
+productFacts = C.commutative A.product {
+  left = N.productLeft,
+  assoc = N.productAssociative
+} N.productCommutative
+
+sumRightAgain : A.RightIdentity A.sum.combine A.sum.empty
+sumRightAgain = sumFacts.right
+
+productRightAgain : A.RightIdentity A.product.combine A.product.empty
+productRightAgain = productFacts.right
+
+appendRight : @{a : Type} -> (xs : List a) -> X.append xs [] === xs
+appendRight = L.appendRight
+
+{ sumFacts, productFacts, sumRightAgain, productRightAgain, appendRight }

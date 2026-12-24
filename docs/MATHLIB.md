@@ -45,7 +45,7 @@ unfolding behavior.
 
 | Stage | Experiment and acceptance condition |
 |---|---|
-| M5 | Reuse individual properties across algebraic operations. Compose law records explicitly and compare signatures, dictionary ambiguity and checking costs. No special inheritance. |
+| M5 | ✅ Reuse individual properties across algebraic operations. Compose law records explicitly and compare signatures, dictionary ambiguity and checking costs. No special inheritance. |
 | M6 | Build setoids, respectful maps, pointwise equivalence, congruence and verified laws on existing `Std` abstractions. Test representative integer and rational constructions without primitive quotients. |
 | M7 | Apply the same discipline to topology and parameterized categories. Separate pointwise statements from those needing stronger equality. |
 | M8 | Minimize remaining elaboration defects, starting with `Pair` against an alias. Require positive and negative controls before proposing a fix. |

@@ -32,6 +32,14 @@ use = example''', ()
 wrong : @{a : Type} -> (o : Ops a) -> (p : Ops a) -> ?{Laws p}
       -> (x : a) -> o.inv (o.inv x) === x
 wrong = o => p => x => S.involutive o x''', ('no implementation', 'argument 2 does not match')
+    yield 'LawClients', '''!{ M = "LawsClients.nk" }
+example = M.sumRightAgain''', ()
+    yield 'WrongProperty', '''!{ A = "Std/Algebra.nk", N = "Std/NatLaws.nk", C = "Composition.nk" }
+bad : C.Laws A.sum
+bad = C.commutative A.sum { left = N.productLeft, assoc = N.sumAssociative } N.sumCommutative''', ('expected', 'productLeft')
+    yield 'WrongOperation', '''!{ A = "Std/Algebra.nk", N = "Std/NatLaws.nk", R = "Reuse.nk" }
+bad : A.RightIdentity A.sum.combine A.sum.empty
+bad = R.right A.sum N.productCommutative N.sumLeft''', ('expected', 'product')
 
 
 def check_clients(tmp):
