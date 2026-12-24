@@ -1,4 +1,4 @@
-!{ Z = "ZlibRecipe.nk", Product = "Product.nk",
+!{ Z = "ZlibInterface.nk", Product = "Product.nk",
   Linux = "Linux.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Native = "Native.nk", Export = "CMakeExport.nk",
   C = "Std/C.nk", Lib = "Std/Library.nk", P = "Std/Path.nk", T = "Std/Platform.nk",

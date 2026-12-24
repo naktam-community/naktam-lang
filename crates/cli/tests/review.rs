@@ -167,6 +167,9 @@ fn identical_producers_can_still_have_different_sharing() {
         .replace("second = refStore a", "second = refStore b");
     let result = compare(src, &changed, "");
     assert_eq!(result["sharing"][0]["after"], "separate");
+    let both = changed.replace("same", "edited");
+    assert_eq!(compare(src, &both, "")["sharing"][0]["after"], "separate");
+    assert_eq!(compare(&both, src, "")["sharing"][0]["before"], "separate");
 }
 
 #[test]
@@ -348,6 +351,20 @@ fn why_finds_shortest_or_all_paths_and_groups_repeated_uses() {
     assert_eq!(paths[2][0]["uses"].as_array().unwrap().len(), 2);
     assert_eq!(paths[2][1]["uses"][0]["reference"], "Drv^dev");
     let headers = why("app", "headers");
+    let dependents = |key| read(dir, &["why", ".", "--dependents", key, "--json"]);
+    assert_eq!(
+        dependents("headers")["exports"],
+        json!({"b":"direct", "app":"transitive"})
+    );
+    assert_eq!(
+        dependents("lib")["exports"],
+        json!({"a":"direct", "b":"direct", "app":"direct", "headers":"direct"})
+    );
+    assert_eq!(dependents("input:cc")["exports"]["app"], "transitive");
+    assert_eq!(
+        dependents("input:data")["exports"],
+        json!({"data":"direct"})
+    );
     assert_eq!(headers["status"], "transitive");
     assert_eq!(headers["paths"][0][0]["dependency"], "b");
     assert_eq!(headers["paths"][0][1]["dependency"], "headers");
@@ -402,6 +419,24 @@ fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
         "--json",
     ];
     let report = read(dir, &args);
+    let reverse = read(
+        dir,
+        &[
+            "why",
+            ".",
+            "--dependents",
+            "input:src",
+            "--library",
+            "Recipes=recipes",
+            "--inputs",
+            "pins",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        reverse,
+        json!({"dependency":"input:src", "unresolved":true, "exports":{}})
+    );
     assert_eq!(report["status"], "unresolved");
     assert_eq!(report["paths"], json!([]));
     let uses = report["generator_paths"][0][0]["uses"].as_array().unwrap();
@@ -440,4 +475,202 @@ fn a_selected_alias_only_explains_its_own_output() {
     let producer = via("run");
     assert!(producer.ends_with(" library"));
     assert_eq!(via("both"), producer);
+}
+
+#[test]
+fn all_reports_both_flags_even_when_the_summary_is_identical() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let src = r#"main = {
+      z = drv { name = "zlib", system = "x", builder = "gcc", args = ["-O3", "-static-libgcc"] };
+      { default = drv { name = "png", system = "x", builder = "gcc", args = [z.out] } }
+    }"#;
+    let one = src.replace("-O3", "-O2");
+    fs::write(dir.join("base.nk"), src).unwrap();
+    fs::write(dir.join("one.nk"), &one).unwrap();
+    fs::write(
+        dir.join("two.nk"),
+        one.replace("-static-libgcc", "-shared-libgcc"),
+    )
+    .unwrap();
+    let summary = |file| read(dir, &["diff", "base.nk", file, "--json"]);
+    let first = summary("one.nk");
+    assert_eq!(first, summary("two.nk"));
+    assert!(first.get("details").is_none());
+    let report = read(dir, &["diff", "base.nk", "two.nk", "--all", "--json"]);
+    assert_eq!(report["exports"], first["exports"]);
+    let edits = &report["details"]["producers"][1]["changes"];
+    assert_eq!(edits.as_array().unwrap().len(), 2);
+    assert_eq!(edits[0]["field"], "args[0]");
+    assert_eq!(edits[0]["after"], json!({"literal":"-O2"}));
+    assert_eq!(edits[1]["field"], "args[1]");
+    assert_eq!(edits[1]["after"], json!({"literal":"-shared-libgcc"}));
+    let text = run(dir, &["diff", "base.nk", "two.nk", "--all"]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("\"-O3\" → \"-O2\""), "{text}");
+    assert!(
+        text.contains("\"-static-libgcc\" → \"-shared-libgcc\""),
+        "{text}"
+    );
+}
+
+#[test]
+fn all_follows_multiple_changed_branches_once_and_keeps_local_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let src = r#"main = {
+      base = drv { name = "shared", system = "x", builder = "cmd", args = ["base1"] };
+      a = drv { name = "same", system = "x", builder = "cmd", args = [base.out, "a1"] };
+      b = drv { name = "same", system = "x", builder = "cmd", args = [base.out, "b1"] };
+      top = drv { name = "top", system = "x", builder = "cmd", args = [a.out, b.out, a.out, "last"] };
+      { default = top, alias = top }
+    }"#;
+    fs::write(dir.join("a.nk"), src).unwrap();
+    fs::write(
+        dir.join("b.nk"),
+        src.replace("base1", "base2")
+            .replace("a1", "a2")
+            .replace("b1", "b2")
+            .replace(
+                "\"cmd\", args = [a.out",
+                "\"new\", env = { ADDED = \"value\" }, args = [a.out",
+            )
+            .replace(", \"last\"", ""),
+    )
+    .unwrap();
+    let result = read(dir, &["diff", "a.nk", "b.nk", "--all", "--json"]);
+    let d = &result["details"];
+    let producers = d["producers"].as_array().unwrap();
+    assert_eq!(producers.len(), 4, "{d}");
+    assert_eq!(d["exports"]["default"], d["exports"]["alias"]);
+    let top = producers[0]["changes"].as_array().unwrap();
+    let at = |field: &str| top.iter().find(|e| e["field"] == field).unwrap();
+    assert_eq!(at("builder")["after"]["literal"], "new");
+    assert!(at("env[\"ADDED\"]")["before"].is_null());
+    assert!(at("args[3]")["after"].is_null());
+    assert_eq!(at("args[0]")["cause"], at("args[2]")["cause"]);
+    for (i, expected) in [(1, "a2"), (2, "b2")] {
+        assert_eq!(producers[i]["changes"][0]["cause"], 3);
+        assert_eq!(producers[i]["changes"][1]["after"]["literal"], expected);
+    }
+    assert_eq!(producers[3]["changes"][0]["after"]["literal"], "base2");
+}
+
+#[test]
+fn all_keeps_selector_and_occurrence_changes_beside_a_sharing_split() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let src = r#"main = {
+      a = drv { name = "pair", system = "x", builder = "cmd", args = [], outputs = ["dev", "out"] };
+      b = a;
+      dev = output a "dev";
+      { default = drv { name = "app", system = "x", builder = "cmd", args = [a.out, b.out, "pre${a.out}post"] } }
+    }"#;
+    let modified = src.replace("b = a;", "b = drv { name = \"pair\", system = \"x\", builder = \"cmd\", args = [], outputs = [\"dev\", \"out\"] };")
+        .replace("pre${a.out}post", "start${dev}end");
+    fs::write(dir.join("a.nk"), src).unwrap();
+    fs::write(dir.join("b.nk"), modified).unwrap();
+    let result = read(dir, &["diff", "a.nk", "b.nk", "--all", "--json"]);
+    assert_eq!(result["sharing"][0]["after"], "separate", "{result}");
+    let changes = &result["details"]["producers"][0]["changes"];
+    assert_eq!(changes.as_array().unwrap().len(), 3);
+    assert_eq!(changes[1]["occurrence"], 1);
+    assert_eq!(changes[1]["after"]["reference"]["kind"], "Drv^dev");
+    assert!(changes[1].get("cause").is_none());
+    assert_eq!(changes[2]["after"]["literal"], "end");
+}
+
+#[test]
+fn all_never_turns_deferred_exports_into_known_additions_or_removals() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("naktam.lock"),
+        "# naktam.lock v3\nsrc=store:/nix/store/missing\n",
+    )
+    .unwrap();
+    let src = "main = p => { x <- readText p.src; pure { default = p.src } }";
+    fs::write(dir.join("a.nk"), src).unwrap();
+    fs::write(dir.join("b.nk"), src.replace("readText", "readBytes")).unwrap();
+    fs::write(dir.join("static.nk"), "main = p => { known = p.src }").unwrap();
+    for file in ["b.nk", "static.nk"] {
+        let report = read(dir, &["diff", "a.nk", file, "--all", "--json"]);
+        assert_eq!(report["deferred"]["exports"], "unresolved");
+        assert_eq!(report["details"]["exports"], json!({}));
+        for key in ["frontier", "generator"] {
+            assert!(
+                !report["details"][key].as_array().unwrap().is_empty(),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+fn all_expands_new_recipes_but_not_an_extra_alias_or_a_reordered_graph() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let src = r#"main = p => {
+      lib = drv { name = "lib", system = "x", builder = p.cc.out, args = [] };
+      { lib }
+    }"#;
+    let added = src.replace("{ lib }", r#"{ lib, alias = lib, new = drv { name = "app", system = "x", builder = p.cc.out, args = [lib.out] } }"#);
+    fs::write(dir.join("a.nk"), src).unwrap();
+    fs::write(dir.join("b.nk"), added).unwrap();
+    fs::write(
+        dir.join("naktam.lock"),
+        "# naktam.lock v3\ncc=drv:/nix/store/cc.drv\n",
+    )
+    .unwrap();
+    for (a, b, side) in [("a.nk", "b.nk", "after"), ("b.nk", "a.nk", "before")] {
+        let report = read(dir, &["diff", a, b, "--all", "--json"]);
+        let d = &report["details"];
+        assert!(d["exports"]["alias"][0].get("cause").is_none());
+        assert_eq!(d["producers"].as_array().unwrap().len(), 1, "{d}");
+        let p = &d["producers"][0];
+        assert_eq!(p[side]["name"], "app");
+        assert!(
+            p["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e[side]["reference"]["input"] == "cc")
+        );
+    }
+    let matrix = Path::new(ROOT).join("tests/composition");
+    let report = read(
+        &matrix,
+        &[
+            "diff",
+            "dev.nk",
+            "reordered.nk",
+            "--inputs",
+            "../../pkgs/naktam.lock",
+            "--all",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        report["details"],
+        json!({"exports":{},"frontier":[],"generator":[],"producers":[]})
+    );
+}
+
+#[test]
+fn sharing_paths_preserve_interpolated_part_positions() {
+    let src = r#"main = {
+      leaf = text => drv { name = "pair", system = "x", builder = text, args = [] };
+      a = leaf "cmd";
+      b = a;
+      { default = drv { name = "client", system = "x", builder = "cmd", args = ["prefix${a.out}:${b.out}"] } }
+    }"#;
+    let result = compare(src, &src.replace("b = a;", "b = leaf \"cmd\";"), "");
+    assert_eq!(
+        result["sharing"],
+        json!([{
+            "field": "default.export.args[0][part 3]",
+            "before": "shared with default.export.args[0][part 1]",
+            "after": "separate",
+        }])
+    );
 }

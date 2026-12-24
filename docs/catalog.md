@@ -34,6 +34,25 @@ libpng uses. `Catalog.exports` projects the completed catalog to `Drv`s.
 
 ## Use the catalog from another project
 
+The [public client](../examples/downstream/public.nk) needs only
+`Packages/Library.nk`. This [ordinary checked module](../pkgs/Library.nk)
+exports the default plans, zlib options and constructor, provider conversion
+and named jobs. It hides the layout of the zlib recipe from this client:
+
+```haskell
+options = override Packages.zlibOptions { flags = ["-O2", "-static-libgcc"] }
+plans = override Packages.defaults { zlib = Packages.zlibWith options }
+```
+
+Compare it with the original client, or [freeze each entry](usage.md#freeze-a-project)
+to detect edits to its source dependencies. The source closures differ but
+the selected product and sharing are unchanged.
+
+```sh
+naktam diff examples/downstream/main.nk examples/downstream/public.nk \
+  --library Packages=pkgs --inputs pkgs/naktam.lock --all
+```
+
 The [downstream client](../examples/downstream/main.nk) imports the catalog,
 standard environment and zlib recipe through `Packages/`. It changes the
 zlib flags in its own source, passes the replacement to `Catalog.jobsWith`,
@@ -110,6 +129,19 @@ with the direct derivation inputs and selected outputs, forwards the
 four-export manifest and checks actual runtime references. Changing the zlib
 used by libdeflate's tests changes its derivation but does **not** introduce
 a runtime reference to zlib. Each libpng output references its own zlib.
+
+## Independent compression projects
+
+[The multi-project example](../examples/projects/README.md) builds a C client
+against libpng and zlib. Compression, graphics and application each have a
+separate source root and communicate through named manifests. The consumer
+imports typed product contracts, so it checks header and shared-library views
+without loading either recipe. The same graphics construction accepts a native
+producer, an external `dev`/`out` producer, preselected outputs or direct stores.
+
+The offline regression runs with symbolic pins; `python3 tests/projects.py`
+registers the products, inspects derivation edges and runtime references, and
+runs the executable. It verifies interchange without Nix-language evaluation.
 
 ## Supply an external library
 

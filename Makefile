@@ -44,7 +44,13 @@ compiler-equivalence:
 	NAKTAM_IMAGE_CACHE=0 cargo test --locked -p naktam-cli --test build -- --test-threads=1
 
 # Offline: the CLI fixtures use an empty PATH, symbolic pins and no realization.
-.PHONY: test-staging test-composition test-review
+.PHONY: test-staging test-composition test-review test-frozen test-projects
+test-projects:
+	cargo test --locked -p naktam-cli --test projects
+
+test-frozen:
+	cargo test --locked -p naktam-cli --test frozen
+
 test-staging:
 	cargo test --locked -p naktam-cli --test staging
 	cargo test --locked -p naktam-cli --test build -- known_persistence_ persistence_keeps_captures_ versioned_data_
@@ -56,3 +62,10 @@ test-composition:
 
 test-review:
 	cargo test --locked -p naktam-cli --test review
+	python3 tests/review_scope.py --test
+	python3 tests/review_scale.py --size 32 --runs 1
+
+.PHONY: bench-review
+bench-review:
+	cargo build --locked -p naktam-cli
+	python3 tests/review_scale.py --size 2048

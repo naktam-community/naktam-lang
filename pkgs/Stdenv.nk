@@ -203,14 +203,6 @@ program : Stage Native.host Linux.tools -> @{name : Text} -> @{lang : C.Language
         -> ProgramPlan name lang -> Build (Product.Program name)
 program = stage => spec => D.persist (programJob stage spec)
 
--- These indices drive installation as well as type checking. One interface
--- determines the linker names and the complete set of installed headers.
-Interface : Text -> Text -> List Text -> Type
-Interface ::= stem => abi => headers => { Exports : Interface stem abi headers; }
-
-interface : (stem : Text) -> (abi : Text) -> (headers : List Text) -> Interface stem abi headers
-interface = stem => abi => headers => Exports
-
 Extras : Type
 Extras = {
   generate : List A.Operation, propagates : List LibraryInput, includeSubdir : Maybe Text,
@@ -221,7 +213,7 @@ noExtras = { generate = [], propagates = [], includeSubdir = Nothing, companions
 
 LibraryPlan : Text -> Text -> Text -> List Text -> Lib.Linkage -> Type
 LibraryPlan = name => stem => abi => headers => kind => {
-  extra : Extras, src : NativeSource Library name, api : Interface stem abi headers,
+  extra : Extras, src : NativeSource Library name, api : Product.Interface stem abi headers,
   binaryVersion : Text -> Text, headerRoot : Path.Path Path.Work Path.Directory,
   suites : List (Native.Suite kind),
   products : Lib.Plan Native.host kind, files : List Native.Resource,
@@ -300,7 +292,7 @@ build = tools => spec => {
   TarGz = tarGz, TarXz = tarXz, TarBz2 = tarBz2, TarLz = tarLz,
   Source = Source, release = release, source = source, namedSource = namedSource,
   Test = Test, TestVersion = TestVersion, Skip = Skip,
-  Interface = Interface, interface = interface,
+  Interface = Product.Interface, interface = Product.interface,
   Extras = Extras, noExtras = noExtras, LibraryPlan = LibraryPlan,
   NativeSource, nativeSource, shareSource, version,
   NativePlan = NativePlan, ProgramPlan = ProgramPlan, native = native,

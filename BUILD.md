@@ -665,15 +665,20 @@ producers at equal dependency depths, not a command execution schedule.
 
 ## Verification
 
-For a focused run, use `nix develop --command make test-staging test-composition test-review`.
-The three targets are subsets of the Rust workspace tests. They need the
-compiler toolchain, not a Nix store. The CLI probes run with an empty `PATH`.
+For a focused run, use `nix develop --command make test-staging test-composition test-review test-frozen`.
+These targets need the compiler toolchain and Python for the scope check,
+not a Nix store. The CLI probes run with an empty `PATH`.
 
 | Offline target | What it checks | Provisioned counterpart |
 | --- | --- | --- |
 | `make test-staging` | Known list decoding, malformed payloads, capture boundaries and a deferred module index | `nix develop .#rpc --command make test-dynamic` |
 | `make test-composition` | Named jobs, independent additions, output selection, compatible and incompatible catalog substitutions | `python3 tests/unified.py` and `python3 tests/libraries.py` |
-| `make test-review` | `diff` and `why`, including sharing, changed pins, executable contents and unresolved exports | `tests/unified.py` checks the reports against derivations and runtime references; `tests/modules.py` checks static and discovered inputs |
+| `make test-frozen` | [Source snapshots](docs/usage.md#freeze-a-project), relocation, changed imports and bindings, two library versions and the public catalog interface | `tests/unified.py` registers both downstream clients with frozen sources |
+| `make test-review` | `diff --all`, `why --dependents`, sharing, changed pins, executable contents, unresolved exports, scale-fixture shape and the offline [change-scope check](tests/review_scope.py) | `tests/unified.py` checks reports against derivations and runtime references; `tests/modules.py` checks static and discovered inputs |
+| `make test-projects` | Independent compression project roots, source composition, provider output selections and typed consumer contracts | `python3 tests/projects.py` registers the producers, checks runtime references and runs the client |
+| `make bench-review` | Median time and JSON size for 2,048-node diamond and wide graphs | Informational local performance measurement |
+
+The separate [project fixture](examples/projects/README.md) demonstrates source, producer, selected-output and direct-store interchange.
 
 The [composition fixtures](tests/composition) run through both the offline
 and store-backed suites. Reordering independent jobs changes graph numbering

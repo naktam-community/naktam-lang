@@ -8,7 +8,7 @@ use std::{
     fmt,
 };
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Relation {
     SameObject,
@@ -47,6 +47,34 @@ pub struct Explanation<'a> {
     all: bool,
 }
 
+#[derive(Serialize)]
+pub struct Dependents<'a> {
+    pub dependency: &'a str,
+    pub exports: BTreeMap<&'a str, Relation>,
+    pub unresolved: bool,
+}
+
+impl fmt::Display for Dependents<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "dependents of {}:", self.dependency)?;
+        if self.unresolved {
+            return writeln!(f, "  unresolved until realization");
+        }
+        if self.exports.is_empty() {
+            return writeln!(f, "  no known dependent exports");
+        }
+        for (key, relation) in &self.exports {
+            let label = match relation {
+                Relation::Direct => "direct",
+                Relation::Transitive => "transitive",
+                _ => unreachable!(),
+            };
+            writeln!(f, "  {key}: {label}")?;
+        }
+        Ok(())
+    }
+}
+
 // Keep the literal prefix/suffix of the referenced part, not a rendered
 // store path. Adjacent literals were already coalesced during analysis.
 fn context(recipe: &Recipe, slot: usize) -> Option<String> {
@@ -83,6 +111,52 @@ struct Route<'a> {
 }
 
 impl Construction {
+    /// Compute reachability once for the entire catalog. Do not enumerate
+    /// paths, and do not mistake aliases or discovery inputs for dependents.
+    pub fn dependents<'a>(&'a self, dependency: &'a str) -> Result<Dependents<'a>> {
+        let mut result = Dependents {
+            dependency,
+            exports: BTreeMap::new(),
+            unresolved: self.generator.is_some(),
+        };
+        let Some(goal) = self.goal(dependency)? else {
+            return Ok(result);
+        };
+        if result.unresolved {
+            return Ok(result);
+        }
+        let mut reach: Vec<Option<Relation>> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let mut relation = None;
+            for (slot, target) in &node.body.links {
+                if goal.matches(target, &node.body.fields[*slot].1) {
+                    relation = Some(Relation::Direct);
+                    break;
+                }
+                if let Target::Node(i) = target
+                    && reach[*i].is_some()
+                {
+                    relation = Some(Relation::Transitive);
+                }
+            }
+            reach.push(relation);
+        }
+        for (key, r) in &self.exports {
+            let (slot, t) = &r.links[0];
+            let kind = &r.fields[*slot].1;
+            if goal.matches(t, kind) {
+                if !goal.export.is_some_and(|(_, other)| other == kind) {
+                    result.exports.insert(key, Relation::Direct);
+                }
+            } else if let Target::Node(i) = t
+                && let Some(relation) = reach[*i]
+            {
+                result.exports.insert(key, relation);
+            }
+        }
+        Ok(result)
+    }
+
     fn goal(&self, name: &str) -> Result<Option<Goal<'_>>> {
         if let Some(k) = name.strip_prefix("input:") {
             ensure!(self.inputs.contains_key(k), "unknown input `{k}`");

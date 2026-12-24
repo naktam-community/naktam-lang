@@ -38,6 +38,22 @@ impl Libraries {
         self.0.keys().map(String::as_str)
     }
 
+    /// Label a linked CLI unit without exposing checkout paths. A local
+    /// directory and an explicitly mapped source root are different origins.
+    pub fn source_name(&self, entry: &str, path: &str) -> Option<String> {
+        if path != entry {
+            if let Some(module) = path.strip_prefix("naktam-std:///") {
+                return Some(module.into());
+            }
+            for (name, root) in &self.0 {
+                if let Some(relative) = path.strip_prefix(root) {
+                    return Some(format!("library/{name}/{relative}"));
+                }
+            }
+        }
+        Some(format!("project/{}", path.strip_prefix(directory(entry))?))
+    }
+
     // The first component selects a configured directory only for paths
     // with a slash. A sibling Foo.nk is never captured by a library Foo.
     pub(crate) fn resolve(&self, importer: &str, name: &str) -> String {

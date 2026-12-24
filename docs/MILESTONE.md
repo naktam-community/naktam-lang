@@ -79,3 +79,54 @@ native opcode or realization boundary changed.
   including ABC and AC module discovery and nested continuations. The catalog
   retained its 31-node graph. Both `tests/unified.py` and `tests/libraries.py`
   passed, including all 15 installed products and split/direct/native zlib.
+
+## Named composition and offline review
+
+The initial focused staging, composition and review gates covered 25 tests.
+Subsequent regression gates cover frozen source closures, named composition,
+semantic diffs, dependency explanations and independent provider projects.
+The catalog still has 15 packages and 31 producers. The nine-producer
+public downstream client retains its construction; three independent projects
+now also exchange native producers, selected outputs and direct stores.
+
+The project tests build and run a C executable that checks the PNG and zlib
+header versions against both shared libraries. The Nix derivation graph
+confirms the exact `dev` and `out` selections, and runtime references exclude
+the external development output. Symbolic checks stay separate from these
+explicit registration and realization gates.
+
+The 2,048-layer review fixture records deterministic `diff --all`, `why` and
+reverse-dependency behavior. In the debug CLI, producer alias indexing and
+shared path prefixes reduced peak memory from 279 MiB to 50 MiB for the deep
+diff; the 2,048-consumer detailed diff went from 3.91 s to 2.20 s. Reports
+matched byte for byte before and after. Reproduce locally with
+`make bench-review`; these timings depend on machine and build profile.
+
+## Remaining verification gates
+
+The focused offline gates and provisioned catalog/project tests described in
+[BUILD.md](../BUILD.md#verification) passed for this checkpoint. Full `make
+test`, formal/kernel verification, dynamic RPC tests and whole-repository
+provisioning have not been run here. The P9–P12 project work and measured
+review optimizations are recorded in this working tree and remain uncommitted.
+
+## Reproducible local projects
+
+`freeze` records the checked source closure and resolved import edges separately
+from the typed object binding digest. `--frozen` compares the same buffers used
+for reduced replay, before construction evaluation. The snapshot is evidence,
+not a source distribution mechanism or a producer identity.
+
+The [offline experiments](../crates/cli/tests/frozen.rs) distinguish three cases:
+
+- Moving the project and mapped root preserves the snapshot byte for byte.
+- Changing an unused definition in an imported file invalidates the snapshot
+  without changing selected constructions.
+- Swapping two physical library locations can keep the named module bytes
+  identical but change a relative import and the evaluated result from 1 to 2.
+  Comparing resolved import targets catches that change.
+
+Two explicitly named library versions can use private sibling modules and a
+shared contract. The [one-module catalog client](../examples/downstream/public.nk)
+retains the original nine-producer construction. No package syntax or change
+of trusted rules was required.

@@ -13,6 +13,14 @@ programContract = name => binary => {
 program : (name : Text) -> Text -> Drv -> Program name
 program = name => binary => T.assume (programContract name binary)
 
+-- These indices drive installation as well as type checking. One interface
+-- determines the linker names and the complete set of installed headers.
+Interface : Text -> Text -> List Text -> Type
+Interface ::= stem => abi => headers => { Exports : Interface stem abi headers; }
+
+interface : (stem : Text) -> (abi : Text) -> (headers : List Text) -> Interface stem abi headers
+interface = stem => abi => headers => Exports
+
 -- Separate views, even when all three select the very same Store.
 Headers : Text -> List Text -> Type
 Headers ::= name => files => { Include : P.Path P.Store P.Directory -> Headers name files; }
@@ -91,6 +99,6 @@ library = name => stem => abi => files => kind => T.assume (libraryContract name
 
 assume : @{names : List Text} -> @{row : Type} -> (layout : T.Contract names row) -> Drv -> T.Producer layout
 assume = T.assume
-{ Program, program, programContract, Headers, Shared, Static, headersView, sharedView, staticView,
+{ Interface, interface, Program, program, programContract, Headers, Shared, Static, headersView, sharedView, staticView,
   header, includeDirectory, sharedLibrary, staticLibrary, Library, library,
   sharedContract, bothContract, libraryContract, assume }

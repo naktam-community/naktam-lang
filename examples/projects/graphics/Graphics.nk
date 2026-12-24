@@ -1,0 +1,15 @@
+!{ Z = "Packages/ZlibInterface.nk", Png = "Packages/PngRecipe.nk", I = "Std/Interface.nk",
+   Seed = "Packages/Seed.nk", Boot = "Packages/Bootstrap.nk", Persist = "Std/Persist.nk" }
+
+-- The same checked consumer accepts every provider. It knows only the header
+-- directory and the shared library; the archive is not part of this contract.
+build = stage => (z : Z.SharedInputs) => Persist.persist (Png.buildJob stage z)
+
+publish = (pins : Boot.Pins) => (z : Z.SharedInputs) => {
+  seed <- Seed.build (Boot.fromDrvs pins);
+  png <- build seed.stage z;
+  pure (Exports [ExportDrv "compiler" pins.compiler, ExportDrv "png" png.drv,
+    I.export Z.headerField z.headers, I.export Z.sharedField z.shared])
+}
+
+{ build, publish }

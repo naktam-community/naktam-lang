@@ -478,7 +478,9 @@ dependencies = [
  "naktam-eval",
  "naktam-nix",
  "naktam-verify",
+ "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

@@ -1,4 +1,4 @@
-!{ Persist = "Std/Persist.nk", Z = "ZlibRecipe.nk", Product = "Product.nk",
+!{ Persist = "Std/Persist.nk", Z = "ZlibInterface.nk", Png = "PngInterface.nk", Product = "Product.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
   A = "Std/Operation.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
@@ -6,7 +6,7 @@
 
 api : LT.Interface
 api = { stem = "png16", abi = "16", current = "75", age = "59", revision = "0" }
-headers = ["png.h", "pngconf.h", "pnglibconf.h"]
+headers = Png.headers
 features : List (Config.Requirement Native.host)
 features = [
   { feature = Config.Function "zlib.h" "inflate", define = C.Define "HAVE_LIBZ" },
@@ -118,7 +118,7 @@ recipe = zlib => {
 plan : Z.SharedInputs -> S.LibraryPlan "libpng" "png16" "16" headers Lib.Shared
 plan = zlib => recipe { headers = zlib.headers, shared = zlib.shared }
 
-Libpng = Product.Library "libpng" "png16" "16" headers Lib.Shared
+Libpng = Png.Libpng
 buildJob : S.Stage Native.host Linux.tools -> Z.SharedInputs -> Persist.Job Libpng
 buildJob = stage => zlib => S.libraryJob stage (plan zlib)
 build : S.Stage Native.host Linux.tools -> Z.Zlib -> Build Libpng

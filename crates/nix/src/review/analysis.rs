@@ -40,6 +40,28 @@ pub(super) struct Recipe {
 }
 
 impl Recipe {
+    // Text chunks belonging to one argument are contiguous. Use the actual
+    // part position (including literals), not the ordinal among links.
+    pub(super) fn link_positions(
+        &self,
+        frontier: bool,
+    ) -> impl Iterator<Item = ((&str, usize), &Target)> {
+        let mut start = 0;
+        self.links.iter().map(move |(slot, target)| {
+            let field = &self.fields[*slot].0;
+            if frontier {
+                return ((field.as_str(), *slot), target);
+            }
+            if self.fields[start].0 != *field {
+                start = *slot;
+                while start > 0 && self.fields[start - 1].0 == *field {
+                    start -= 1;
+                }
+            }
+            ((field.as_str(), slot - start), target)
+        })
+    }
+
     fn value(&mut self, field: impl Into<String>, value: impl ToString) {
         self.fields
             .push((field.into(), Fact::Value(value.to_string())));
@@ -167,6 +189,8 @@ pub(super) struct Producer {
     pub name: String,
     pub id: String,
     pub body: Recipe,
+    // Lexical export order, outside the identity digest.
+    pub aliases: Vec<String>,
 }
 
 pub struct Construction {
@@ -231,11 +255,15 @@ pub fn analyze(program: &Verified, inputs: &Objects) -> Result<Construction> {
             name: d.name,
             id,
             body,
+            aliases: Vec::new(),
         });
     }
     for (name, export) in graph.outputs {
         let mut r = Recipe::default();
         r.link("export".into(), Edge::from(&export));
+        if let Target::Node(i) = r.links[0].1 {
+            result.nodes[i].aliases.push(name.clone());
+        }
         result.exports.insert(name, r);
     }
     Ok(result)

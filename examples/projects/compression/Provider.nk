@@ -1,0 +1,13 @@
+!{ Z = "Packages/ZlibRecipe.nk", API = "Packages/ZlibInterface.nk", S = "Packages/Stdenv.nk" }
+
+-- Keep the full native product here. Consumers need neither its archive nor
+-- knowledge of the recipe that installed it.
+standard = Z.build
+custom = stage => {
+  options = override Z.options { flags = ["-O2", "-static-libgcc"] };
+  S.library stage (override Z.plan { products = Z.productsWith options })
+}
+views : API.Zlib -> API.SharedInputs
+views = z => { headers = z.headers, shared = z.shared }
+
+{ standard, custom, views }

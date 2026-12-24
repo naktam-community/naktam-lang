@@ -63,9 +63,11 @@ def check_substitutions(call, standard, forward):
 
     # The client has its own plan and no relative imports into the catalog.
     client = ROOT / 'examples/downstream/main.nk'
-    downstream = json.loads(call(CLI, 'add', client, '--library', f'Packages={PROJECT.parent}',
-                                 '--inputs', PROJECT.parent / 'naktam.lock'))
-    assert downstream == {'default': shared['libpng']}
+    for entry in [client, client.with_name('public.nk')]:
+        flags = ['--library', f'Packages={PROJECT.parent}', '--inputs', PINS]
+        call(CLI, 'freeze', entry, *flags, '--output', 'client.sources')
+        downstream = json.loads(call(CLI, 'add', entry, *flags, '--frozen=client.sources'))
+        assert downstream == {'default': shared['libpng']}
 
     # Independently compare the offline impact report to registered identities.
     for name, actual in [('local', local), ('shared', shared), ('variants', variants)]:

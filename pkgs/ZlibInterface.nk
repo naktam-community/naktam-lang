@@ -1,0 +1,41 @@
+!{ Product = "Product.nk", B = "Std/Build.nk", I = "Std/Interface.nk" }
+
+-- The consumer's layout is independent of the recipe that supplies it.
+headers = ["zlib.h", "zconf.h"]
+ZlibHeaders = Product.Headers "zlib" headers
+ZlibShared = Product.Shared "zlib" "z" "1"
+ZlibStatic = Product.Static "zlib" "z" "1"
+Zlib = { drv : Drv, headers : Ref ZlibHeaders, shared : Ref ZlibShared, static : Ref ZlibStatic }
+-- Neither a Drv nor a Store proves an ABI. An adapter declares the Linux
+-- interface and maps its fields only to names in the provider manifest.
+Interface = Product.Interface "z" "1" headers
+headersView = Product.headersView "zlib" headers
+sharedView = Product.sharedView "zlib" "z" "1"
+
+foreign : Interface -> (outputs : List Text) -> (keys : { headers : Text, shared : Text, static : Text })
+        -> ?{Requires [keys.headers, keys.shared, keys.static] outputs} -> Drv -> Zlib
+foreign = api => outputs => keys => d =>
+  Product.assume (Product.bothContract "zlib" "z" "1" headers outputs keys) d
+
+-- A shared-only provider need not pretend to supply an archive. Direct
+-- stores have no producer to export, so expose just the consumer fields.
+SharedInputs = { headers : Ref ZlibHeaders, shared : Ref ZlibShared }
+split : Interface -> (outputs : List Text) -> (keys : { headers : Text, shared : Text })
+      -> ?{Requires [keys.headers, keys.shared] outputs} -> Drv
+      -> { drv : Drv, headers : Ref ZlibHeaders, shared : Ref ZlibShared }
+split = api => outputs => keys => d => {
+  producer = Product.assume (Product.sharedContract "zlib" "z" "1" headers outputs keys) d;
+  { drv = producer.drv, headers = producer.headers, shared = producer.shared }
+}
+
+fromStores : Interface -> Store -> Store -> SharedInputs
+fromStores = api => dev => runtime => {
+  headers = B.provided headersView dev, shared = B.provided sharedView runtime,
+}
+
+-- The manifest carries only the two views needed for dynamic linkage.
+headerField = I.artifact "zHeaders" headersView
+sharedField = I.artifact "zShared" sharedView
+
+{ headers, Zlib, ZlibHeaders, ZlibShared, ZlibStatic, SharedInputs, foreign, split, fromStores,
+  headerField, sharedField }

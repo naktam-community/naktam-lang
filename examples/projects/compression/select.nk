@@ -1,0 +1,7 @@
+!{ Boot = "Packages/Bootstrap.nk" }
+
+-- Forward the two views without rebuilding the producer or losing its identity.
+main = p => {
+  root = output p.zlib "out";
+  insert "zHeaders" root (insert "zShared" root (Boot.pins p))
+}

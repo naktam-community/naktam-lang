@@ -86,6 +86,8 @@ impl Workspace {
 pub struct Unit {
     pub path: String,
     pub text: String,
+    /// Resolved targets in declaration order, including repeated imports.
+    pub imports: Vec<String>,
     pub base: usize,
     pub imported_at: Option<Span>,
 }
@@ -270,9 +272,11 @@ impl Linker<'_> {
             Input::Workspace(s) => (s.text(self.db).clone(), parse(self.db, s).clone()),
             Input::Standard(text) => (text.to_owned(), naktam_syntax::parse(text)),
         };
+        let unit = self.files.len();
         self.files.push(Unit {
             path: path.into(),
             text,
+            imports: Vec::new(),
             base,
             imported_at: at.clone(),
         });
@@ -349,6 +353,7 @@ impl Linker<'_> {
                 })?;
                 (dep, Input::Workspace(source), name)
             };
+            self.files[unit].imports.push(dep.clone());
             if !self.exports.contains_key(&dep) {
                 self.visit(
                     &dep,

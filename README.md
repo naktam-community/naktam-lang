@@ -20,6 +20,8 @@ describes a computation, not an instruction to execute it immediately.
 Passing a reference to another construction preserves its identity, including
 which output of a producer was selected. The same [block syntax](docs/language.md#monadic-bindings) works with `Maybe` and user-defined computations.
 
+The [independent compression projects](examples/projects/README.md) also build a C client against libpng and zlib through producer and artifact manifests.
+
 The [computation guide](docs/computation.md) shows how to edit one document
 and reuse the other rendered pages. [Compiling and linking C modules](examples/modules/Modules.nk)
 uses the same model for software construction.
@@ -77,8 +79,15 @@ and [trace a dependency](docs/usage.md#explain-a-dependency) without store acces
 
 ```sh
 naktam diff pkgs pkgs/local.nk
+naktam diff pkgs pkgs/local.nk --all --json
 naktam why pkgs/local.nk libpng zlib-custom
+naktam why pkgs/local.nk --dependents zlib-custom
 ```
+
+To check a project against approved sources and object bindings, use
+[`naktam freeze` and `--frozen`](docs/usage.md#freeze-a-project). The
+[downstream example](examples/downstream/public.nk) customizes the catalog
+through one public module.
 
 ## Documentation
 
@@ -97,7 +106,7 @@ naktam why pkgs/local.nk libpng zlib-custom
 ```sh
 cargo build --locked --workspace  # CLI and language server
 cargo test --locked --workspace   # Rust tests
-nix develop -c make test-staging test-composition test-review  # offline checks
+nix develop -c make test-staging test-composition test-review test-frozen test-projects  # offline checks
 nix develop -c make test          # Rust, integration and store interchange tests
 nix develop .#formal -c make verify  # also check the kernel boundary and Lean correspondence
 ```

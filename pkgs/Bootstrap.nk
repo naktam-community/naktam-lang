@@ -20,8 +20,9 @@ Tools = {
 required = ["bash", "compiler", "linker", "libc", "filesystem",
   "archive", "gzip", "xz", "diffutils", "gawk", "checkGrep"]
 
-fromDrvs : { bash : Drv, compiler : Drv, linker : Drv, libc : Drv, filesystem : Drv,
-             archive : Drv, gzip : Drv, xz : Drv, diffutils : Drv, gawk : Drv, checkGrep : Drv } -> Tools
+Pins = { bash : Drv, compiler : Drv, linker : Drv, libc : Drv, filesystem : Drv,
+         archive : Drv, gzip : Drv, xz : Drv, diffutils : Drv, gawk : Drv, checkGrep : Drv }
+fromDrvs : Pins -> Tools
 fromDrvs = inputs => {
   bash = P.bin (P.store inputs.bash) "bash",
   compiler = From (P.store inputs.compiler), linker = From (P.store inputs.linker),
@@ -32,12 +33,14 @@ fromDrvs = inputs => {
   gawk = From (P.store inputs.gawk), checkGrep = From (P.store inputs.checkGrep),
 }
 
-fromInputs : @{keys : List Text} -> ?{Requires required keys}
-  -> Packages keys -> Tools
-fromInputs = p => fromDrvs {
+pins : @{keys : List Text} -> ?{Requires required keys} -> Packages keys -> Pins
+pins = p => {
   bash = p.bash, compiler = p.compiler, linker = p.linker, libc = p.libc, filesystem = p.filesystem,
   archive = p.archive, gzip = p.gzip, xz = p.xz, diffutils = p.diffutils, gawk = p.gawk, checkGrep = p.checkGrep,
 }
+
+fromInputs : @{keys : List Text} -> ?{Requires required keys} -> Packages keys -> Tools
+fromInputs = p => fromDrvs (pins p)
 
 -- Derive the two search manifests and the actual links from the same groups.
 Group : Type
@@ -64,7 +67,7 @@ manifest = groups => L.concat (L.map (g => g.names) groups)
 links : Tools -> List Group -> List { name : Text, exe : P.Path P.Store P.Executable }
 links = t => groups => L.concat (L.map (g => L.map (n => { name = n, exe = P.bin (g.directory t) n }) g.names) groups)
 
-{ Tools = Tools, required = required, fromInputs = fromInputs, fromDrvs = fromDrvs, root = root,
+{ Tools = Tools, Pins = Pins, pins = pins, required = required, fromInputs = fromInputs, fromDrvs = fromDrvs, root = root,
   tools = manifest build, checkTools = listCons "bash" (manifest checks),
   buildLinks = (t : Tools) => links t build,
   checkLinks = (t : Tools) => listCons { name = "bash", exe = t.bash } (links t checks) }

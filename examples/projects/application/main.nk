@@ -1,0 +1,4 @@
+!{ App = "Application.nk", Png = "Packages/PngInterface.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk" }
+
+main = p => App.build p.compiler (Png.fromDrv p.png)
+  { headers = I.get Z.headerField p, shared = I.get Z.sharedField p }

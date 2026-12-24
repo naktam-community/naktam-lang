@@ -1,0 +1,11 @@
+!{ Packages = "Packages/Library.nk" }
+
+-- Same product as main.nk, using only the public package module.
+options = override Packages.zlibOptions { flags = ["-O2", "-static-libgcc"] }
+plans = override Packages.defaults { zlib = Packages.zlibWith options }
+
+main = inputs => {
+  jobs <- Packages.jobsWith plans (Packages.tools inputs);
+  png <- jobs.libpng;
+  pure { default = png.drv }
+}

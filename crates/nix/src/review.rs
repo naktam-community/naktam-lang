@@ -1,9 +1,11 @@
 //! Pure, export-rooted construction comparison. The first differing local
 //! fact is a witness, not a claim about runtime references or store paths.
 mod analysis;
+mod details;
 pub mod why;
 pub use analysis::{Construction, analyze};
 use analysis::{Fact, Identity, Recipe, Target};
+pub use details::Details;
 use naktam_core::objects::Object;
 use serde::Serialize;
 use std::{
@@ -53,6 +55,8 @@ pub struct Report {
     pub sharing: Vec<Difference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deferred: Option<Deferred>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
 }
 
 fn status(status: Status) -> Change {
@@ -117,15 +121,13 @@ impl Construction {
         // Prefer a producer export. If only selections are exported, never
         // label a use of one output with an alias for a sibling output.
         let mut selection = None;
-        for (name, r) in &self.exports {
-            if matches!(r.links[0].1, Target::Node(j) if j == i) {
-                let exported = &r.fields[0].1;
-                if matches!(exported, Fact::Drv) {
-                    return Some(name);
-                }
-                if exported == kind && selection.is_none() {
-                    selection = Some(name.as_str());
-                }
+        for name in &self.nodes[i].aliases {
+            let exported = &self.exports[name].fields[0].1;
+            if matches!(exported, Fact::Drv) {
+                return Some(name);
+            }
+            if exported == kind && selection.is_none() {
+                selection = Some(name.as_str());
             }
         }
         selection
@@ -139,12 +141,45 @@ impl Construction {
     }
 
     fn retains(&self, other: &Self, i: usize) -> bool {
-        self.exports.iter().any(|(name, r)| {
-            matches!(r.links[0].1, Target::Node(j) if j == i)
-                && other.exports.get(name).is_some_and(|r| {
-                    other.identity(&r.links[0].1) == Identity::Producer(&self.nodes[i].id)
-                })
+        self.nodes[i].aliases.iter().any(|name| {
+            other.exports.get(name).is_some_and(|r| {
+                other.identity(&r.links[0].1) == Identity::Producer(&self.nodes[i].id)
+            })
         })
+    }
+}
+
+// A traversal can be thousands of levels deep. Share path prefixes by index
+// and render only actual split/merge witnesses, without recursive drops.
+#[derive(Default)]
+struct Paths<'a>(Vec<(Option<usize>, &'a str, usize)>);
+
+impl<'a> Paths<'a> {
+    fn push(&mut self, parent: Option<usize>, field: &'a str, part: usize) -> usize {
+        self.0.push((parent, field, part));
+        self.0.len() - 1
+    }
+
+    fn render(&self, index: usize) -> String {
+        use fmt::Write;
+        let mut steps = Vec::new();
+        let mut next = Some(index);
+        while let Some(i) = next {
+            let (parent, field, part) = self.0[i];
+            steps.push((field, part));
+            next = parent;
+        }
+        let mut path = String::new();
+        for (i, (field, part)) in steps.into_iter().rev().enumerate() {
+            if i != 0 {
+                path.push('.');
+            }
+            path.push_str(field);
+            if part != 0 {
+                write!(path, "[part {part}]").unwrap();
+            }
+        }
+        path
     }
 }
 
@@ -226,52 +261,66 @@ impl<'a> Comparison<'a> {
     // Structural identity alone deliberately collapses identical recipes.
     // Check the correspondence of their occurrences separately. Traverse each
     // aligned pair only once, even for a diamond or many aliases of one root.
-    fn sharing(&self) -> Vec<Difference> {
+    fn sharing(&self, mut aligned: impl FnMut(usize, usize)) -> Vec<Difference> {
         let (l, r) = (self.left, self.right);
+        let mut paths = Paths::default();
         let mut pending = vec![];
         for (key, a) in &l.exports {
             if let Some(b) = r.exports.get(key) {
-                pending.push((key.clone(), a, b));
+                pending.push((paths.push(None, key, 0), a, b, false));
             }
         }
         if let Some((a, b)) = l.generator.as_ref().zip(r.generator.as_ref()) {
-            pending.push(("generator".into(), a, b));
+            pending.push((paths.push(None, "generator", 0), a, b, false));
+        }
+        if let Some((a, b)) = l.frontier.as_ref().zip(r.frontier.as_ref()) {
+            pending.push((paths.push(None, "frontier", 0), a, b, true));
         }
         let mut seen = BTreeSet::new();
         let mut forwards = BTreeMap::new();
         let mut backwards = BTreeMap::new();
         let mut differences = Vec::new();
-        while let Some((path, a, b)) = pending.pop() {
-            if a.fields != b.fields {
-                continue;
-            }
-            for ((slot, x), (_, y)) in a.links.iter().zip(&b.links) {
+        while let Some((path, a, b, frontier)) = pending.pop() {
+            // A local edit (e.g. an inserted environment variable) must not
+            // hide a simultaneous split or merge below an unchanged argument.
+            let by_field = (a.fields != b.fields)
+                .then(|| b.link_positions(frontier).collect::<BTreeMap<_, _>>());
+            for (index, ((field, part), x)) in a.link_positions(frontier).enumerate() {
+                let y = match &by_field {
+                    Some(map) => match map.get(&(field, part)) {
+                        Some(t) => *t,
+                        None => continue,
+                    },
+                    None => &b.links[index].1,
+                };
                 let (Target::Node(i), Target::Node(j)) = (x, y) else {
                     continue;
                 };
                 if !seen.insert((*i, *j)) {
                     continue;
                 }
-                let at = format!("{path}.{}", a.fields[*slot].0);
-                if l.identity(x) == r.identity(y) {
-                    let (f, first) = forwards.entry(*i).or_insert((*j, at.clone()));
-                    let (g, second) = backwards.entry(*j).or_insert((*i, at.clone()));
-                    if *f != *j {
-                        differences.push(Difference {
-                            field: at.clone(),
-                            before: format!("shared with {first}"),
-                            after: "separate".into(),
-                        });
-                    }
-                    if *g != *i {
-                        differences.push(Difference {
-                            field: at.clone(),
-                            before: "separate".into(),
-                            after: format!("shared with {second}"),
-                        });
-                    }
+                aligned(*i, *j);
+                let at = paths.push(Some(path), field, part);
+                // The recipe can change at the same time as a split/merge.
+                // Group within each side: redirecting one edge to a genuinely
+                // different variant is not duplication of the same recipe.
+                let (f, first) = forwards.entry((*i, &r.nodes[*j].id)).or_insert((*j, at));
+                let (g, second) = backwards.entry((*j, &l.nodes[*i].id)).or_insert((*i, at));
+                if *f != *j {
+                    differences.push(Difference {
+                        field: paths.render(at),
+                        before: format!("shared with {}", paths.render(*first)),
+                        after: "separate".into(),
+                    });
                 }
-                pending.push((at, &l.nodes[*i].body, &r.nodes[*j].body));
+                if *g != *i {
+                    differences.push(Difference {
+                        field: paths.render(at),
+                        before: "separate".into(),
+                        after: format!("shared with {}", paths.render(*second)),
+                    });
+                }
+                pending.push((at, &l.nodes[*i].body, &r.nodes[*j].body, false));
             }
         }
         differences
@@ -279,6 +328,14 @@ impl<'a> Comparison<'a> {
 }
 
 pub fn diff(left: &Construction, right: &Construction) -> Report {
+    compare_reports(left, right, false)
+}
+
+pub fn diff_all(left: &Construction, right: &Construction) -> Report {
+    compare_reports(left, right, true)
+}
+
+fn compare_reports(left: &Construction, right: &Construction, all: bool) -> Report {
     let cmp = Comparison { left, right };
     let mut inputs = BTreeMap::new();
     for key in keys(&left.inputs, &right.inputs) {
@@ -314,11 +371,18 @@ pub fn diff(left: &Construction, right: &Construction) -> Report {
         };
         exports.insert(key.clone(), change);
     }
+    let mut work = all.then(|| details::Work::new(left, right));
+    let sharing = cmp.sharing(|i, j| {
+        if let Some(work) = &mut work {
+            work.align(i, j);
+        }
+    });
     Report {
         inputs,
         exports,
         deferred,
-        sharing: cmp.sharing(),
+        sharing,
+        details: work.map(details::Work::finish),
     }
 }
 
@@ -365,6 +429,9 @@ impl fmt::Display for Report {
         }
         for d in &self.sharing {
             writeln!(f, "sharing: {d}")?;
+        }
+        if let Some(details) = &self.details {
+            write!(f, "{details}")?;
         }
         Ok(())
     }

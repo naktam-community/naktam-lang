@@ -98,9 +98,9 @@ naktam eval tests/m9/Client.nk --library Mathlib=../naktam-mathlib  # True
   is missing. `"Mathlib.nk"` still names a sibling. Inside `GroupTheory.nk`,
   `"Logic.nk"` still names its own sibling.
 - The flag supplies source files, not construction inputs. It neither changes
-  `naktam.lock` nor downloads, pins or executes dependencies. Pin the checkout
-  separately if reproducibility matters. All imported declarations are checked,
-  including private and unused ones.
+  `naktam.lock` nor downloads, pins or executes dependencies. All imported
+  declarations are checked, including private and unused ones. See
+  [source snapshots](#freeze-a-project) to detect checkout changes.
 
 For `naktam-lsp`, send the same names with **absolute directory paths**
 in the client's initialization parameters:
@@ -111,6 +111,61 @@ in the client's initialization parameters:
 
 Open dependency buffers take priority over disk. Use
 `workspace/didChangeWatchedFiles` to notify the server about external edits.
+
+## Freeze a project
+
+`naktam freeze [FILE]` checks a project and atomically writes `naktam.sources`
+beside the entry on success. `--frozen` verifies that snapshot **in the same
+command** that checks, compares, evaluates, registers or builds the project.
+It does not fetch anything or make a copy of the sources. Supply the checkouts
+and object manifest as usual. Ordinary commands ignore snapshots by default.
+
+```sh
+# From the repository root; no store or network needed.
+naktam freeze examples/downstream/public.nk --library Packages=pkgs --inputs pkgs/naktam.lock
+naktam graph examples/downstream/public.nk --library Packages=pkgs --inputs pkgs/naktam.lock --frozen
+
+# Separate snapshots for two entries sharing a directory.
+naktam freeze examples/downstream/main.nk --library Packages=pkgs --inputs pkgs/naktam.lock --output direct.sources
+naktam diff examples/downstream/main.nk examples/downstream/public.nk \
+  --library Packages=pkgs --inputs pkgs/naktam.lock --left-frozen=direct.sources --right-frozen
+```
+
+`--frozen=FILE` uses an explicit snapshot instead of the sibling file. On
+`diff`, `--frozen` checks both sides against their own siblings. Use the
+side-specific flags instead to verify only one project or use different files.
+`why` also accepts `--frozen[=FILE]`. A mismatch stops the command before
+evaluation, report output, registration or realization. Failed replay never
+replaces a good snapshot. A matching snapshot never skips reduced replay.
+
+Version 1 records four distinct pieces of information:
+
+- **Entry and sources.** Each linked module appears once, under `project/`,
+  `library/NAME/` or `Std/`. SHA-256 covers the exact UTF-8 bytes, including
+  comments. The ordered `imports` list records the actual targets selected
+  by the linker. Moving the checkouts is fine; redirecting an import is not.
+  A file outside the import closure isn't included.
+- **Checker.** The CLI package version and reduced replay mode identify a
+  compatibility boundary, not an exact compiler binary. Pin the toolchain
+  separately to reproduce a particular compiler build.
+- **Bindings.** `inputs_sha256` covers the key-sorted typed bindings, including
+  unused keys and recursive output selections, not the order of lock lines.
+  A symbolic key is still symbolic. This digest cannot replace `naktam.lock`.
+- **Format version.** Unknown versions and duplicate modules are rejected.
+
+The snapshot doesn't supply import paths or authorize code. Keep the approved
+file independently of an untrusted candidate and use `--frozen=FILE` when
+reviewing it. Hashes are taken from the linked buffers, not a second read of
+the checkout. A source edit can change the snapshot while leaving the
+construction unchanged. Neither the snapshot nor its location is an input
+to any derivation. A successful check makes no claim about store availability
+or realized bytes.
+
+Two library versions can coexist under distinct prefixes, for example
+`--library Old=../v1 --library New=../v2 --library Contract=../common`.
+Both can use sibling `Private.nk` files and explicitly import the shared
+`Contract/Api.nk`. The prefix map remains global: it does not solve versions
+or give different meanings to the same prefix in different libraries.
 
 ## Compare two constructions
 
@@ -176,6 +231,54 @@ known construction matches, not a proof of program equivalence, identical
 Nix paths, store availability or runtime closure. For example, a dependency
 used only by tests can still affect a build.
 
+### Review every known edit
+
+A summary can show `-O3` → `-O2` both when that is the only edit and when
+the same recipe also changes `-static-libgcc` → `-shared-libgcc`. Use
+`--all` to see both. Text groups identical edits within a producer and
+shows one field plus the count of other sites. Use JSON for every site:
+
+```sh
+naktam diff pkgs pkgs/local.nk --all
+naktam diff pkgs pkgs/local.nk --all --json
+```
+
+`--all --json` keeps the summary and adds `details`:
+
+- Start at `details.exports[NAME]` for each changed export. For a deferred
+  comparison, start at `details.frontier` and `details.generator` instead;
+  `details.exports` stays empty. Do not infer equality of future exports.
+- Each edit gives `field`, zero-based `occurrence`, `before` and `after`.
+  An occurrence counts parts of the same field (including literal chunks),
+  or the position in the ordered read frontier. `null` means absent. Atoms
+  distinguish a `literal`, a recipe `value` and a typed `reference`. The
+  latter carries a kind including any selector, a display label, and either
+  an input key or a structural producer digest. Digests are comparison
+  identities, **not** Nix store paths. The text report abbreviates them.
+- Follow an optional `cause` to `details.producers[cause].changes`. Visit
+  each index once: many sites, branches or exports can refer to the same
+  pair. Indices are local to this report. Compare the producer identities,
+  not just names: different variants can have identical names. A new alias
+  does not add the existing recipe again. A new unmatched recipe lists its
+  fields against `null`. Also check top-level `inputs` and `sharing`.
+
+For the local override, 90 libpng reference sites point to the same zlib
+comparison. It has 30 flag edits, including both workspace operations and
+lowered arguments. These counts are not counts of separate compilations.
+The [example scope checker](../tests/review_scope.py) permits only this
+redirect and the optimization change, rejecting changed inputs, sharing or
+unresolved results. Run the checker, CLI and baseline from a trusted checkout:
+
+```sh
+cargo build --locked -p naktam-cli
+python3 tests/review_scope.py pkgs/local.nk   # accepts
+python3 tests/review_scope.py pkgs/shared.nk  # rejects
+```
+
+This checks a construction change, not the source tree. An unused source edit
+can be invisible. Review the source separately and keep the candidate fixed
+between review and use.
+
 ## Explain a dependency
 
 Use `naktam why FILE EXPORT DEP` to follow references in one checked
@@ -219,6 +322,19 @@ still unknown, the status stays `unresolved`; any `generator_paths` explain
 only prerequisites of discovery. Unknown names on a static graph are errors,
 whereas `no_path` is a successful query between known endpoints. The report
 explains construction dependencies, not runtime propagation or inferred roles.
+
+### Find dependent exports
+
+```sh
+naktam why pkgs --dependents zlib
+naktam why pkgs/local.nk --dependents zlib-custom --json
+```
+
+The first finds `libpng` and `libdeflate`; the second finds only `libpng`.
+This query lists direct and transitive dependents, not aliases of the target.
+A direct use takes precedence over an additional indirect path. The JSON
+`unresolved` flag distinguishes unknown exports from an empty result. Use the
+two-endpoint `why` form for paths and reference sites.
 
 ## Build the pinned examples
 
@@ -360,3 +476,13 @@ closures, operations and captured environments to Cranelift. Its internal
 linker combines application code with a runtime built once with Naktam.
 Registration does not invoke an external compiler, linker or `ldd`.
 Ordinary constructions do not need the [low-level word interface](internals.md#low-level-machine-code).
+
+
+## Measure review scalability
+
+`tests/review_scale.py` builds deterministic deep diamond and wide fan-out
+fixtures without the store. It checks report determinism, producer comparison
+counts, sharing and reverse dependency results while printing median time and
+JSON size. Run a small correctness pass with `make test-review`; use
+`make bench-review` for three 2,048-node measurements. These times are
+machine- and build-profile-dependent.

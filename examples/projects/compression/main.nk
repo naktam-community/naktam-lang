@@ -1,0 +1,9 @@
+!{ Provider = "Provider.nk", Boot = "Packages/Bootstrap.nk", Seed = "Packages/Seed.nk" }
+
+-- Forward the pinned tools with the producer. No application-specific pins.
+main = inputs => {
+  pins = Boot.pins inputs;
+  seed <- Seed.build (Boot.fromDrvs pins);
+  z <- Provider.standard seed.stage;
+  pure (insert "zlib" z.drv pins)
+}
