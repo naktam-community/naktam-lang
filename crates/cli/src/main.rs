@@ -11,7 +11,9 @@ const HELP: &str = "Usage: naktam COMMAND ...
                                         Build an export (default: default) and link its result
   native [FILE] --output PATH          Extract the default Linux x86-64 ELF and print its argv as JSON
   lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
-  sync [DIR]                            Resolve naktam.json and fetch pinned Git sources
+  package init|resolve|update|graph [DIR]
+                                        Initialize or resolve a naktam.toml package
+  sync [DIR]                            Resolve a package (alias for package resolve)
   freeze [FILE] [--output PATH]         Check and snapshot sources and bindings (naktam.sources)
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
@@ -31,7 +33,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   std [Std.MODULE]                      List or print bundled modules
 
 FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
---library NAME=DIR maps NAME/ imports to a local source directory, overriding naktam.json.
+--library NAME=DIR maps NAME/ imports to a local source directory as a development override.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
@@ -68,6 +70,9 @@ fn main() -> Result<()> {
     }
     if cmd == "sync" {
         return sync::run(args);
+    }
+    if cmd == "package" {
+        return sync::package(args);
     }
     if cmd == "std" {
         if let Some(name) = args.next() {
@@ -181,7 +186,7 @@ fn main() -> Result<()> {
         naktam_nix::validate_inputs(&inputs).context("cannot pin inputs")?;
         return write_manifest(Path::new(lock::FILE), &text);
     }
-    let file = file.unwrap_or_else(|| "main.nk".into());
+    let file = resolve_entry(file.unwrap_or_else(|| "main.nk".into()))?;
     let mut db = naktam_db::Database::default();
     let explicit = (source.is_some() || !inputs.is_empty()).then_some(inputs);
     let (bundle, inputs, verified) = load(&mut db, file, libraries, explicit, snapshot, verbose)?;
@@ -295,4 +300,27 @@ fn load(
         .collect();
     snapshot.apply(bundle, ws.libraries(db), &inputs)?;
     Ok((bundle, inputs, verified))
+}
+
+fn resolve_entry(file: String) -> Result<String> {
+    if Path::new(&file).is_file() {
+        return Ok(file);
+    }
+    let current = std::env::current_dir()?;
+    let root = naktam_db::packages::discover(&current)?;
+    let Some(root) = root else { return Ok(file) };
+    let manifest = naktam_db::packages::read_manifest(&root)?;
+    let prefix = format!("{}:", manifest.package.name);
+    let requested = file.strip_prefix(&prefix);
+    if let Some(target) = requested {
+        return Ok(naktam_db::packages::target(&root, target)?
+            .display()
+            .to_string());
+    }
+    if file == "main.nk" && !Path::new(&file).exists() && manifest.targets.contains_key("default") {
+        return Ok(naktam_db::packages::target(&root, "default")?
+            .display()
+            .to_string());
+    }
+    Ok(file)
 }

@@ -1087,8 +1087,13 @@ mod tests {
         let mut db = Database::default();
         let roots = libraries(&json!({"libraries":{"Math":dir}})).unwrap();
         std::fs::write(
-            tmp.path().join("naktam.json"),
-            r#"{"dependencies":[{"name":"Math","path":"math proofs"}]}"#,
+            tmp.path().join("naktam.toml"),
+            "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nMath = { path = \"math proofs\" }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("naktam.toml"),
+            "[package]\nname = \"Math\"\nsource = \".\"\npublic = [\"Group/Basic.nk\"]\n",
         )
         .unwrap();
         let init = json!({"rootUri":format!("file://{}",tmp.path().display())});

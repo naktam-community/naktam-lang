@@ -13,3 +13,6 @@ salsa.workspace = true
 naktam-verify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml.workspace = true
+sha2.workspace = true
+tempfile.workspace = true

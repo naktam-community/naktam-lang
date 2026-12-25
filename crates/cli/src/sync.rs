@@ -5,11 +5,69 @@ use std::{fs, path::Path, process::Command};
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let dir = args.next().unwrap_or_else(|| ".".into());
     ensure!(args.next().is_none(), "usage: naktam sync [DIR]");
-    let root = packages::discover(Path::new(&dir))?.context("no naktam.json found")?;
+    let root = packages::discover(Path::new(&dir))?.context("no naktam.toml found")?;
     let roots = packages::resolve(&root, &mut Libraries::default(), Some(fetch))?;
     for (name, path) in roots {
         println!("{name}={}", path.display());
     }
+    Ok(())
+}
+
+pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
+    let action = args.next().unwrap_or_else(|| "resolve".into());
+    let dir = args.next().unwrap_or_else(|| ".".into());
+    ensure!(
+        args.next().is_none(),
+        "usage: naktam package init|resolve|update|graph [DIR]"
+    );
+    let dir = Path::new(&dir);
+    match action.as_str() {
+        "init" => init(dir),
+        "resolve" | "update" => {
+            let root = packages::discover(dir)?.context("no naktam.toml found")?;
+            let roots = packages::resolve(&root, &mut Libraries::default(), Some(fetch))?;
+            for (name, path) in roots {
+                println!("{name}={}", path.display());
+            }
+            Ok(())
+        }
+        "graph" => {
+            let root = packages::discover(dir)?.context("no naktam.toml found")?;
+            let roots = packages::resolve(&root, &mut Libraries::default(), None)?;
+            for (name, path) in roots {
+                let digest = packages::source_digest(&path)?;
+                println!("{name} {digest} {}", path.display());
+            }
+            Ok(())
+        }
+        _ => {
+            anyhow::bail!("unknown package command `{action}`; use init, resolve, update or graph")
+        }
+    }
+}
+
+fn init(dir: &Path) -> Result<()> {
+    let root = if dir.exists() {
+        dir.canonicalize()?
+    } else {
+        fs::create_dir_all(dir)?;
+        dir.canonicalize()?
+    };
+    let manifest = root.join(packages::MANIFEST_FILE);
+    ensure!(!manifest.exists(), "{} already exists", manifest.display());
+    fs::create_dir_all(root.join("src"))?;
+    let name = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("package directory must have a UTF-8 name")?;
+    naktam_db::Libraries::validate_name(name)?;
+    fs::write(
+        manifest,
+        format!(
+            "[package]\nname = {name:?}\nsource = \"src\"\npublic = []\n\n[targets]\ndefault = \"Main.nk\"\n"
+        ),
+    )?;
+    println!("initialized package `{name}`");
     Ok(())
 }
 

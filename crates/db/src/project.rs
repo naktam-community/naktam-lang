@@ -376,6 +376,12 @@ impl Linker<'_> {
                         "standard modules cannot import workspace files",
                     ));
                 }
+                if !self.libraries.is_public(&imp.name) {
+                    return Err(Diagnostic::new(
+                        span,
+                        format!("package module `{}` is private", imp.name),
+                    ));
+                }
                 let dep = self.libraries.resolve(path, &imp.name);
                 let name = self
                     .libraries

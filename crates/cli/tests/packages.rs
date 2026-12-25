@@ -24,22 +24,28 @@ fn transitive_diamond_resolves_from_entry_and_freezes_only_linked_sources() {
     let d = temp.path();
     write(
         d,
-        "app/naktam.json",
-        r#"{"dependencies":[{"name":"Lib","path":"../lib"},{"name":"Base","path":"../shared"}]}"#,
+        "app/naktam.toml",
+        "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nLib = { path = \"../lib\" }\nBase = { path = \"../shared\" }\n",
     );
     write(
         d,
-        "lib/naktam.json",
-        r#"{"source":"src","dependencies":[{"name":"Base","path":"../shared"}]}"#,
+        "lib/naktam.toml",
+        "[package]\nname = \"Lib\"\nsource = \"src\"\npublic = [\"Api.nk\"]\n\n[dependencies]\nBase = { path = \"../shared\" }\n",
     );
     write(d, "lib/src/Api.nk", "!{ X = \"Base/N.nk\" }\n{ n = X.n }");
     write(d, "shared/N.nk", "{ n = 21 }");
+    write(
+        d,
+        "shared/naktam.toml",
+        "[package]\nname = \"Base\"\nsource = \".\"\npublic = [\"N.nk\"]\n",
+    );
     let entry = "app/tests/main.nk";
     write(
         d,
         entry,
         "!{ L = \"Lib/Api.nk\", X = \"Base/N.nk\" }\nmain = L.n + X.n",
     );
+    assert!(run(d, &["package", "resolve", "app"]).status.success());
     assert_eq!(read(d, &["eval", entry]), 42);
     assert!(run(d, &["freeze", entry]).status.success());
     let snapshot = fs::read_to_string(d.join("app/tests/naktam.sources")).unwrap();
@@ -50,11 +56,17 @@ fn transitive_diamond_resolves_from_entry_and_freezes_only_linked_sources() {
     assert!(!snapshot.contains(d.to_str().unwrap()));
     write(
         d,
-        "app/naktam.json",
-        r#"{"dependencies":[{"name":"Lib","path":"../lib"}]}"#,
+        "app/naktam.toml",
+        "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nLib = { path = \"../lib\" }\n",
     );
+    assert!(run(d, &["package", "resolve", "app"]).status.success());
     assert_eq!(read(d, &["eval", entry, "--frozen"]), 42);
     write(d, "other/N.nk", "{ n = 11 }");
+    write(
+        d,
+        "other/naktam.toml",
+        "[package]\nname = \"Base\"\nsource = \".\"\npublic = [\"N.nk\"]\n",
+    );
     assert_eq!(read(d, &["eval", entry, "--library", "Base=other"]), 22);
     fails(
         d,
@@ -63,10 +75,14 @@ fn transitive_diamond_resolves_from_entry_and_freezes_only_linked_sources() {
     );
     write(
         d,
-        "app/naktam.json",
-        r#"{"dependencies":[{"name":"Lib","path":"../lib"},{"name":"Base","path":"../other"}]}"#,
+        "app/naktam.toml",
+        "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nLib = { path = \"../lib\" }\nBase = { path = \"../other\" }\n",
     );
-    fails(d, &["check", entry], "conflicting package `Base`");
+    fails(
+        d,
+        &["package", "resolve", "app"],
+        "conflicting package `Base`",
+    );
 }
 
 #[test]
@@ -75,10 +91,14 @@ fn imported_output_views_share_the_callers_selected_artifact() {
     let d = temp.path();
     write(
         d,
-        "app/naktam.json",
-        r#"{"dependencies":[{"name":"Views","path":"../lib"}]}"#,
+        "app/naktam.toml",
+        "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nViews = { path = \"../lib\" }\n",
     );
-    write(d, "lib/naktam.json", r#"{"source":"src"}"#);
+    write(
+        d,
+        "lib/naktam.toml",
+        "[package]\nname = \"Views\"\nsource = \"src\"\npublic = [\"Api.nk\"]\n",
+    );
     write(
         d,
         "app/naktam.lock",
@@ -95,6 +115,7 @@ choose : Text -> Object.ProducerRef -> Object.ProducerRef -> Object.Store
 choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
 { headers, alias, select, library, choose }"#;
     write(d, "lib/src/Api.nk", api);
+    assert!(run(d, &["package", "resolve", "app"]).status.success());
     let source = r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc", other : Object.ProducerRef = "other" }
 main = {
   key <- readText (V.headers cc);
@@ -114,6 +135,7 @@ main = {
     let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
     let graph = |program: &str| {
         write(d, entry, program);
+        assert!(run(d, &["package", "resolve", "app"]).status.success());
         read(d, &["graph", entry])["generator"]["args"].clone()
     };
     for program in [
@@ -149,6 +171,7 @@ main = {
         "Artifact : Type\nArtifact = Object.Store\nheaders : Object.ProducerRef -> Artifact",
     );
     write(d, "lib/src/Api.nk", &named);
+    assert!(run(d, &["package", "resolve", "app"]).status.success());
     fails(
         d,
         &["graph", entry, "--frozen"],
@@ -169,29 +192,52 @@ fn rejects_cycles_bad_prefixes_and_ambiguous_sources_before_linking() {
     let d = temp.path();
     write(d, "main.nk", "main = 1");
     write(d, "lib/N.nk", "{ n = 1 }");
-    for (deps, message) in [
-        (json!([{"name":"Std","path":"lib"}]), "reserved library"),
+    write(
+        d,
+        "lib/naktam.toml",
+        "[package]\nname = \"Lib\"\nsource = \".\"\npublic = [\"N.nk\"]\n",
+    );
+    for (manifest, message) in [
         (
-            json!([{"name":"Lib","path":"lib"},{"name":"Lib","path":"lib"}]),
-            "duplicate package",
+            "[dependencies]\nStd = { path = \"lib\" }\n",
+            "reserved library",
         ),
-        (json!([{"name":"Lib","path":"lib","git":"bad"}]), "invalid"),
         (
-            json!([{"name":"Lib","git":"https://example.org/lib","rev":"main"}]),
+            "[dependencies]\nLib = { path = \"lib\" }\nLib = { path = \"lib\" }\n",
+            "duplicate key",
+        ),
+        (
+            "[dependencies]\nLib = { path = \"lib\", git = \"bad\" }\n",
+            "exactly one path",
+        ),
+        (
+            "[dependencies]\nLib = { git = \"https://example.org/lib\", rev = \"main\" }\n",
             "full lowercase Git commit",
         ),
-        (json!([{"name":"Loop","path":"."}]), "cyclic"),
+        ("[dependencies]\nLoop = { path = \".\" }\n", "cyclic"),
     ] {
-        write(d, "naktam.json", &json!({"dependencies":deps}).to_string());
-        fails(d, &["check"], message);
+        write(
+            d,
+            "naktam.toml",
+            &format!("[package]\nname = \"App\"\nsource = \".\"\n{manifest}"),
+        );
+        fails(d, &["package", "resolve"], message);
     }
     write(
         d,
-        "naktam.json",
-        r#"{"dependencies":[{"name":"Lib","path":"lib"}]}"#,
+        "naktam.toml",
+        "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nLib = { path = \"lib\" }\n",
     );
-    write(d, "lib/naktam.json", r#"{"source":".."}"#);
-    fails(d, &["check"], "source must be a directory inside");
+    write(
+        d,
+        "lib/naktam.toml",
+        "[package]\nname = \"Lib\"\nsource = \"..\"\n",
+    );
+    fails(
+        d,
+        &["package", "resolve"],
+        "source must be a directory inside",
+    );
 }
 
 #[test]
@@ -199,7 +245,11 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
     let repo = d.join("remote");
-    write(&repo, "naktam.json", r#"{"source":"src"}"#);
+    write(
+        &repo,
+        "naktam.toml",
+        "[package]\nname = \"Lib\"\nsource = \"src\"\npublic = [\"Value.nk\"]\n",
+    );
     write(&repo, "src/Value.nk", "{ n = 17 }");
     let git = |args: &[&str]| {
         let out = Command::new("git")
@@ -224,12 +274,17 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
     let rev = git(&["rev-parse", "HEAD"]);
     write(&repo, "src/Value.nk", "{ n = 99 }");
     git(&["commit", "-qam", "second"]);
-    let manifest = json!({"dependencies":[{
-        "name":"Lib", "git":format!("file://{}",repo.display()), "rev":rev
-    }]});
-    write(d, "app/naktam.json", &manifest.to_string());
+    write(
+        d,
+        "app/naktam.toml",
+        &format!(
+            "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nLib = {{ git = \"file://{}\", rev = \"{}\" }}\n",
+            repo.display(),
+            rev
+        ),
+    );
     write(d, "app/main.nk", "!{ V = \"Lib/Value.nk\" }\nmain = V.n");
-    fails(d, &["check", "app/main.nk"], "naktam sync");
+    fails(d, &["check", "app/main.nk"], "naktam package resolve");
     assert!(!d.join("app/.naktam").exists());
     let out = Command::new(env!("CARGO_BIN_EXE_naktam"))
         .current_dir(d)
@@ -256,9 +311,15 @@ fn manifest_matches_explicit_library_in_review() {
     );
     write(
         d,
-        "left/naktam.json",
-        r#"{"dependencies":[{"name":"Pkg","path":"../lib"}]}"#,
+        "lib/naktam.toml",
+        "[package]\nname = \"Pkg\"\nsource = \".\"\npublic = [\"Api.nk\"]\n",
     );
+    write(
+        d,
+        "left/naktam.toml",
+        "[package]\nname = \"Left\"\nsource = \".\"\n\n[dependencies]\nPkg = { path = \"../lib\" }\n",
+    );
+    assert!(run(d, &["package", "resolve", "left"]).status.success());
     let inputs = Path::new(offline::ROOT).join("pkgs/naktam.lock");
     let diff = read(
         d,
