@@ -374,6 +374,27 @@ fn persist(m: V, binary: bool) -> V {
         ))
     }))
 }
+fn reference(value: &V) -> Artifact {
+    fn find(value: &V) -> Option<Artifact> {
+        match force(value) {
+            Object(artifact) => Some(artifact),
+            Hidden(value) => find(&value),
+            _ => None,
+        }
+    }
+    match force(value) {
+        Tag("ProductRef", fields) => fields
+            .iter()
+            .filter_map(find)
+            .find(|artifact| !artifact.drv.is_empty() && artifact.selected.is_empty())
+            .unwrap_or_else(|| panic!("producer reference has no producer identity")),
+        Tag("ProvidedRef" | "TextRef" | "DataRef", fields) => fields
+            .iter()
+            .find_map(find)
+            .unwrap_or_else(|| panic!("artifact reference has no store identity")),
+        _ => panic!("expected typed Ref value"),
+    }
+}
 fn publish(v: V) {
     let exports = match v {
         KnownMap(r) => (*r).clone(),
@@ -381,20 +402,38 @@ fn publish(v: V) {
         Tag("Exports", xs) => {
             let mut r = BTreeMap::new();
             for entry in items(&xs[0]).iter() {
-                let Tag("ExportDrv" | "ExportStore", args) = force(entry) else {
+                let Tag(tag, args) = force(entry) else {
                     panic!("invalid export")
                 };
-                let k = plain(&args[0]);
+                let visible = args
+                    .iter()
+                    .filter(|value| !matches!(value, Hidden(_)))
+                    .collect::<Vec<_>>();
+                let k = plain(visible[0]);
                 assert!(objects::valid_key(&k), "invalid export name {k:?}");
-                assert!(
-                    r.insert(k.clone(), args[1].clone()).is_none(),
-                    "duplicate export {k}"
-                );
+                let value = match tag {
+                    "ExportRef" => Object(reference(visible[1])),
+                    "ExportDrv" | "ExportStore" => visible[1].clone().clone(),
+                    _ => panic!("invalid export"),
+                };
+                assert!(r.insert(k.clone(), value).is_none(), "duplicate export {k}");
             }
             r
         }
-        _ => panic!("expected object collection"),
+        single => BTreeMap::from([("default".into(), Object(reference(&single)))]),
     };
+    let exports = exports
+        .into_iter()
+        .map(|(name, value)| {
+            let value = match force(&value) {
+                Tag("ProductRef" | "ProvidedRef" | "TextRef" | "DataRef", _) => {
+                    Object(reference(&value))
+                }
+                object => object,
+            };
+            (name, value)
+        })
+        .collect::<BTreeMap<_, _>>();
     let key = var("naktamSelect");
     let result = if key.is_empty() {
         let mut manifest = String::new();

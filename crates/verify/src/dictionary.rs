@@ -107,6 +107,11 @@ impl Scope {
         let Pi(mode, id, name, a, b) = ty else {
             return ty.to_string();
         };
+        // Artifact imports introduce this binder only for replay. Report
+        // the source-level entry type unless it depends on the input itself.
+        if name == "#inputs" && !b.free(*id) {
+            return self.display(b);
+        }
         if *mode == Mode::Explicit
             && name.is_empty()
             && let Some(family) = key(ty)

@@ -1,4 +1,4 @@
-!{ L = "Std/List.nk", P = "Std/Path.nk" }
+!{ A = "Std/Artifact.nk", L = "Std/List.nk", P = "Std/Path.nk" }
 
 -- Ordinary values. Keep the unchecked constructor private, unlike the
 -- symbolic address/length pairs in Std.Buffer.
@@ -58,6 +58,9 @@ readMember = root => parts => (\{
 persist : Build Bytes -> Build (Ref Bytes)
 persist = job => bind (persistBytes (bind job (b => pure (toOctets b)))) (s => pure (DataRef s fromOctets))
 
-{ Bytes = Bytes, empty = Packed [], length = length, append = append, slice = slice,
+bytesReader : A.Reader Store Bytes
+bytesReader = A.Decode fromOctets
+
+{ bytesReader, Bytes = Bytes, empty = Packed [], length = length, append = append, slice = slice,
   fromOctets = fromOctets, toOctets = toOctets, encodeUtf8 = encode, decodeUtf8 = decode,
   read = read, readMember = readMember, persist = persist }

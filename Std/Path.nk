@@ -1,4 +1,4 @@
-!{ L = "Std/List.nk", Bool = "Std/Bool.nk", Object = "Std/Object.nk" }
+!{ A = "Std/Artifact.nk", L = "Std/List.nk", Bool = "Std/Bool.nk", Object = "Std/Object.nk" }
 
 -- The root describes where a path may be resolved. Only store paths
 -- are already absolute; Work and Output need a build phase to resolve them.
@@ -31,6 +31,11 @@ tool = name => At (base => name)
 -- The caller declares the artifact kind; identity alone cannot prove it.
 artifact : @{kind : Kind} -> Object.Store -> Path Store kind
 artifact = ref => At (base => ref.path)
+
+pathReader : @{kind : Kind} -> A.Reader Object.Store (Path Store kind)
+pathReader = A.View artifact
+productReader : @{kind : Kind} -> A.Reader Drv (Path Store kind)
+productReader = A.Product artifact
 
 store : Drv -> Path Store Directory
 store = drvInput => artifact (Object.output drvInput "out")
@@ -87,6 +92,7 @@ moduleName = name => {
   component = component, moduleName = moduleName,
   Root = Root, Store = Store, Work = Work, Output = Output, Search = Search, tool = tool,
   Kind = Kind, Directory = Directory, File = File, Executable = Executable,
+  pathReader, productReader,
   Path = Path, artifact = artifact, store = store, storeFile = storeFile, storeExecutable = storeExecutable, work = work, output = output,
   outputFile = outputFile, outputExecutable = outputExecutable, resolveOutput = resolveOutput, resolve = resolve,
   dir = dir, file = file, executable = executable, bin = bin, render = render,

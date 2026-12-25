@@ -391,7 +391,9 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
 #[test]
 fn objects_identity_and_composition() {
     for body in ["pure tool", "bind (pure tool) pure"] {
-        let src = format!("!{{ tool : Drv = \"tool\" }}\nmain = {{ default = {body} }}");
+        let src = format!(
+            "!{{ tool : Drv = \"tool\" }}\nmain = bind ({body}) (d => pure {{ default = d }})"
+        );
         let g = naktam_nix::lower(&checked(&src)).unwrap();
         assert_eq!(g.outputs["default"], g.inputs["tool"]);
         assert!(g.nodes.is_empty());
@@ -3060,4 +3062,37 @@ main = p => {
         0,
         "imported reader paths with different decoders must retain checked execution"
     );
+}
+
+#[test]
+fn deferred_single_reference_has_only_the_default_selection() {
+    let program = checked(
+        r#"main = p => {
+  value <- readText (output p.tool "dev");
+  store (pure value)
+}"#,
+    );
+    let graph = naktam_eval::selected_graph(&program, "default").unwrap();
+    assert!(graph.generator.is_some());
+    assert_eq!(
+        graph.deferred,
+        Some(Frontier::ReadText(Export::Selected {
+            drv: Ref::Input("tool".into()),
+            name: "dev".into()
+        }))
+    );
+    let err = naktam_eval::selected_graph(&program, "other").unwrap_err();
+    assert!(err.to_string().contains("choose --output from: default"));
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_continuation_publishes_a_single_persisted_reference() {
+    let src = r#"!{ P = "Std/Persist.nk" }
+main = p => {
+  title <- readText (output p.tool "dev");
+  P.persist (pure "${title}!")
+}"#;
+    // Run the generator's default selection and the captured worker without Nix.
+    registered_worker_with_input(src, b"", "discovered!");
 }

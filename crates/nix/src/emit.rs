@@ -98,8 +98,12 @@ pub fn emit(program: &Verified) -> Result<String> {
     }
     out.push_str("{\n");
     for (key, export) in &graph.outputs {
-        let Export::Drv(r) = export else {
-            anyhow::bail!("emit cannot export Store `{key}`; use add --manifest")
+        let r = match export {
+            Export::Drv(r) => r,
+            Export::Selected { drv, name } if name == "out" => drv,
+            Export::Selected { .. } | Export::Store(_) => {
+                anyhow::bail!("emit cannot export Store `{key}`; use add --manifest")
+            }
         };
         writeln!(out, "  {} = {};", quote(key), reference(r))?;
     }

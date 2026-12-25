@@ -1,3 +1,5 @@
+!{ B = "Std/Build.nk" }
+
 makeGreeting : @{keys : List Text}
             -> ?{Requires ["bash", "hello"] keys}
             -> Packages keys
@@ -39,7 +41,7 @@ main = pkgs => {
   };
 
   {
-    default = final,
-    greeting = greeting,
+    default = ProductRef final B.file,
+    greeting = ProductRef greeting B.file,
   }
 }

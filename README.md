@@ -5,20 +5,17 @@ persistence. Compose functions over immutable inputs and choose which
 results deserve their own identities. You can check types and inspect
 dependencies without a Nix store, then ask Nix to realize an output.
 
-For example, this construction exports a text file as `default`:
+A construction is one `Build` computation. Return a [typed reference](docs/language.md#artifact-imports)
+for a single output, or a record of references for named outputs.
 
 ```haskell
-main : Objects -> Build Objects
-main = inputs => {
-  message <- store (pure "Hello, Naktam!\n");
-  pure (Exports [ExportStore "default" (refStore message)])
-}
+!{ page : Ref Text = "article" }
+main = pure page
 ```
 
-`Objects` names artifacts (`Store`) and their producers (`Drv`). `Build`
-describes a computation, not an instruction to execute it immediately.
-Passing a reference to another construction preserves its identity, including
-which output of a producer was selected. The same [block syntax](docs/language.md#monadic-bindings) works with `Maybe` and user-defined computations.
+The CLI calls this output `default`. Forwarding preserves the input identity
+without a read or a new producer. The [text example](examples/persist.nk)
+uses `load` and `store` to give two computed results their own identities.
 
 The [independent compression projects](examples/projects/README.md) also build a C client against libpng and zlib through producer and artifact manifests.
 
@@ -43,8 +40,8 @@ export PATH="$PWD/target/debug:$PATH"
 
 ### Try it without a store
 
-[The native example](examples/native.nk) uses the same `Objects -> Build Objects`
-interface to export an executable. These commands need no Nix installation
+[The native example](examples/native.nk) exports an executable through the
+construction interface. These commands need no Nix installation
 once you have the CLI:
 
 ```sh

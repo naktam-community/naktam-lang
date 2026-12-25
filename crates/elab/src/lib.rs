@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Program, Diagnostic> {
     elaborate_objects(file, keys, Stores::new())
 }
-fn input_type(keys: &[String], stores: &Stores) -> Expr {
+/// Symbolic domain shared by inferred entries and signed artifact imports.
+pub fn input_type(keys: &[String], stores: &Stores) -> Expr {
     if stores.is_empty() {
         let names = keys.iter().cloned().map(|k| Text(k).into()).collect();
         Expr::from(Var("Packages".into())).app(List(names).into())

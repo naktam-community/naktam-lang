@@ -5,10 +5,16 @@ See the [installation instructions](../README.md#get-started) for setup.
 
 ## Write a construction
 
-Start with a function such as `label = s => "source: ${s}"`. Given an
-immutable input `p.source`, `bind (readText p.source) (s => pure (label s))`
-describes how to obtain the labelled text. `store` gives that result its
-own identity. Pass `refStore r` to a consumer without reading the file.
+Return one `Build (Ref a)` computation for a single output:
+
+```haskell
+!{ source : Ref Text = "source" }
+label = s => "source: ${s}"
+main = store (bind (load source) (s => pure (label s)))
+```
+
+The CLI names the result `default`. `store` gives the labelled text its own
+identity. To forward the source unchanged, write `main = pure source`.
 See [a complete project](../examples/persist.nk) and the [authoring guide](../BUILD.md#authoring-a-construction)
 for scoped files, structured commands and persistent software products.
 

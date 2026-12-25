@@ -26,6 +26,16 @@ get = \{ Via read _ => row => read (R.getAt key p row); }
 optional : @{key : Text} -> @{ref : Type} -> Port key ref -> Objects -> Build (Maybe ref)
 optional = \{ Via read _ => \{ Exports entries => {
   step : ObjectEntry -> Build (Maybe ref) -> Build (Maybe ref) = \{
+    ExportRef k value => rest => (\{
+      True => (\{
+        ProductRef _ _ => failBuild "expected Store at ${key}";
+        _ => bind rest (\{
+          Nothing => pure (Just (read (refStore value)));
+          Just _ => failBuild "duplicate Store at ${key}";
+        });
+      }) value;
+      False => rest;
+    }) (k == key);
     ExportDrv k _ => rest => (\{
       True => failBuild "expected Store at ${key}";
       False => rest;
@@ -47,7 +57,7 @@ require = port => objects => bind (optional port objects) (\{
   Just value => pure value;
 })
 
--- Always exchange a Store, including ^out for a ProductRef.
+-- Keep the existing codec wrapper API; its identity is the selected Store.
 export : @{key : Text} -> @{ref : Type} -> Port key ref -> ref -> ObjectEntry
 export = \{ Via _ identify => x => ExportStore key (identify x); }
 

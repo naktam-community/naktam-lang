@@ -151,6 +151,31 @@ impl<'p> Value<'p> {
     fn plain(&self) -> Result<String> {
         Ok(self.plain_str()?.into_owned())
     }
+    /// Convert the public typed reference constructors to the interchange
+    /// object they identify. `ProductRef` publishes its producer; direct and
+    /// selected references publish the exact artifact identity they carry.
+    fn reference_object(&self) -> Option<Export> {
+        let Ctor(tag, 0, args) = self else {
+            return None;
+        };
+        let object = |value: &Value<'p>| match value {
+            Object(export) => Some(export.clone()),
+            Implicit(value) => match value.as_ref() {
+                Object(export) => Some(export.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        match tag.as_str() {
+            "ProductRef" => args
+                .iter()
+                .find_map(|arg| object(arg).filter(|export| matches!(export, Export::Drv(_)))),
+            "ProvidedRef" | "TextRef" | "DataRef" => args
+                .iter()
+                .find_map(|arg| object(arg).filter(|export| !matches!(export, Export::Drv(_)))),
+            _ => None,
+        }
+    }
     // Borrow literals for prefix tests. When flattening interpolations,
     // reject output references anywhere, even beyond the requested prefix.
     fn plain_str(&self) -> Result<Cow<'_, str>> {
@@ -292,16 +317,6 @@ impl<'p> Machine<'p> {
                 Ok(v)
             }
         }
-    }
-    fn field(&mut self, v: &Value<'p>, k: &str) -> Result<Value<'p>> {
-        let fields = v
-            .row_fields()
-            .with_context(|| format!("cannot project {k}"))?;
-        self.force(
-            fields
-                .get(k)
-                .with_context(|| format!("missing field {k}"))?,
-        )
     }
     fn apply(&mut self, f: Value<'p>, x: Value<'p>) -> Result<Value<'p>> {
         match f {
@@ -599,10 +614,21 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
     let result = m.result(program)?;
     if let Build(c) = &result {
         let ty = program.entry_type().context("missing result type")?;
-        ensure!(
-            matches!(ty.named(), ("Build", [t]) if matches!(t.named(), ("KnownMap" | "Objects" | "#product.Row", _))),
-            "expected Build of an object collection"
-        );
+        let ("Build", [result]) = ty.named() else {
+            bail!("expected Build result")
+        };
+        match result.named() {
+            ("Ref", [_]) => {
+                if let Some(name) = output {
+                    ensure!(
+                        name == "default",
+                        "unknown output `{name}`; choose --output from: default"
+                    );
+                }
+            }
+            ("KnownMap" | "Objects" | "#product.Row", _) => (),
+            _ => bail!("expected Build (Ref a) or Build of an object collection"),
+        }
         let generator = residual::generate(&m, c, residual::Product::Exports)?;
         return Ok(Graph {
             bindings: BTreeMap::new(),
@@ -631,11 +657,16 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         if !selected && known_object(program, k) {
             continue;
         }
-        let Object(d) = m.force(v)? else {
-            bail!("{k} is not a derivation or store object (expected Drv or Store)")
-        };
+        let value = m.force(v)?;
+        let object = match &value {
+            Object(object) => Some(object.clone()),
+            _ => value.reference_object(),
+        }
+        .with_context(|| {
+            format!("{k} is not a derivation or store object (expected a typed Ref a)")
+        })?;
         if selected {
-            outputs.insert(k.clone(), d);
+            outputs.insert(k.clone(), object);
         }
     }
     Ok(Graph {
@@ -655,10 +686,14 @@ fn known_object(program: &Verified, key: &str) -> bool {
         _ => t,
     });
     match ty.map(T::named) {
-        Some(("KnownMap", [ty, _])) => matches!(ty.named(), ("Drv" | "Store", [])),
-        Some(("#product.Row", [_, payload])) => payload
-            .product_field(key)
-            .is_some_and(|ty| matches!(ty.named(), ("Drv" | "Store", []))),
+        Some(("KnownMap", [ty, _])) => is_output_type(ty),
+        Some(("#product.Row", [_, payload])) => {
+            payload.product_field(key).is_some_and(is_output_type)
+        }
         _ => false,
     }
+}
+
+fn is_output_type(ty: &T) -> bool {
+    matches!(ty.named(), ("Drv" | "Store", []) | ("Ref", [_]))
 }

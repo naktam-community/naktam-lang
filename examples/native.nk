@@ -1,9 +1,8 @@
-!{ M = "Std/Machine.nk", Mem = "Std/Memory.nk", File = "Std/LinuxFile.nk", B = "Std/Build.nk" }
+!{ M = "Std/Machine.nk", Mem = "Std/Memory.nk", File = "Std/LinuxFile.nk" }
 
 hello = {
   message = M.string "Hello, Naktam!\n";
   M.compile Mem.functions [] [File.writeFrom File.stdout message (Mem.strlen message)]
 }
 
-main = bind (M.publish "hello" hello) (exe =>
-  pure (Exports [B.exportRef "default" exe]))
+main = M.publish "hello" hello

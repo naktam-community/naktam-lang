@@ -170,20 +170,20 @@ def check_standalone(cli, root):
     assert graph['outputs'] == {'default': {'Node': 0}}
     assert graph['nodes'][0]['published'] == {'args': []}
     selected = root / 'selected.nk'
-    selected.write_text('''!{ M = "Std/Machine.nk" }
-main = pure (Exports [])
-main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)])) (exe =>
-  pure (Exports [ExportStore "default" (refStore exe)]))
-''')
     args_bin = root / 'args'
-    args = json.loads(subprocess.check_output([cli, 'native', selected, '--output', args_bin], env={'PATH': ''}))
-    assert args == ['two words']
-    assert subprocess.run([args_bin, *args], env={}).returncode == ord('t')
+    for entry in ['ExportStore "default" (refStore exe)', 'ExportRef "default" exe']:
+        selected.write_text('''!{ M = "Std/Machine.nk" }
+main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)])) (exe =>
+  pure (Exports [ENTRY]))
+'''.replace('ENTRY', entry))
+        args = json.loads(subprocess.check_output([cli, 'native', selected, '--output', args_bin], env={'PATH': ''}))
+        assert args == ['two words']
+        assert subprocess.run([args_bin, *args], env={}).returncode == ord('t')
     # Failed compilation must not overwrite an existing program.
     bad = root / 'bad.nk'
     for source, error in [
         ('main = True', b'expected'),
-        ('main = pure (Exports [])\nmain = x => pure (Exports [])', b'`default`'),
+        ('main = x => pure (Exports [])', b'`default`'),
         ('main = bind (store (pure "text")) (r => pure (Exports [ExportStore "default" (refStore r)]))', b'M.publish'),
         ('main = p => pure (Exports [ExportDrv "default" p.other])', b'use build'),
     ]:

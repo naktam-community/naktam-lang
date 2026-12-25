@@ -23,6 +23,7 @@ modules!(
     "Alternative",
     "Applicative",
     "Archive",
+    "Artifact",
     "Bifunctor",
     "BinarySearchTree",
     "BinaryTree",

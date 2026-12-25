@@ -3,21 +3,40 @@
 Start with [computation and explicit persistence](docs/computation.md) for
 a document pipeline that compares different persistence boundaries.
 
-A construction program has the interface `Objects -> Build Objects`.
-`Build a` describes how to obtain a value. `Ref a` identifies a stored
-artifact with a checked interpretation. Neither is a path string.
+Write `main` as a single computation. `Build a` describes how to obtain a
+value. `Ref a` identifies an immutable artifact with a checked interpretation.
 
 ```haskell
-main : Objects -> Build Objects
-main = pure
+!{ page : Ref Text = "article" }
+main : Build (Ref Text)
+main = pure page
 ```
 
-This forwards the exact input identities, including selected outputs. The
-explicit adapter presents `Exports (List ObjectEntry)` in sorted key order.
-Entries are `ExportDrv key drv` or `ExportStore key store`. Computed keys
-must be plain text, unique and valid manifest keys. Inferred input records,
-`Packages` and non-monadic results remain supported. A legacy result is
-equivalent to `pure` of that result. No new syntax is needed.
+The signature is optional. The CLI publishes a single reference as `default`,
+preserving the original identity and any named output selection. `pure page`
+does not read the file or allocate a producer. Use `store (load page)` instead
+to persist a copy. `load page` alone has type `Build Text`: it does not
+implicitly create an artifact.
+
+For several outputs, return a record from the same computation:
+
+```haskell
+!{ page : Ref Text = "article" }
+main = {
+  copy <- store (load page);
+  pure { original = page, default = copy }
+}
+```
+
+Here `main` has type `Build { original : Ref Text, default : Ref Text }`.
+`--output original` selects the forwarded input. Record fields are ordinary
+values, not implicit actions. Bind jobs explicitly with `<-` or use
+[`B.collect`](#select-or-collect-named-jobs) for independent jobs.
+
+Existing input records and `Packages` remain supported. For computed export
+names, return `Exports` with a list of `ExportRef key ref`, `ExportDrv key drv`
+or `ExportStore key store`. Keys must be plain text, unique and valid manifest
+keys. Returning an ordinary record of identities needs no explicit `pure`.
 
 ## Execution contract
 

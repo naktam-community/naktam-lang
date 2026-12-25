@@ -179,32 +179,33 @@ pub fn executable(verified: &Verified) -> Result<(Vec<u8>, Vec<String>)> {
         ..Machine::default()
     };
     let result = m.result(verified)?;
-    let product = match result {
-        Value::Build(_) => bail!("native requires a closed program; use build for deferred values"),
-        Value::Ctor(ref name, ..) if name == "Exports" => {
-            let exports = build::exports(result)?;
-            let default = exports
-                .get("default")
-                .context("native requires a `default` export")?;
-            let index = match m.force(default)? {
-                Value::Object(Export::Drv(Ref::Node(i))) => i,
-                Value::Object(Export::Selected {
-                    drv: Ref::Node(i),
-                    name,
-                }) if name == "out" => i,
-                _ => {
-                    bail!("native requires a closed M.publish export; use build for store objects")
-                }
-            };
-            m.nodes[index].published.take().context(
-                "native requires a closed M.publish export; use build for other derivations",
-            )?
-        }
-        _ => program(
-            &m.field(&result, "image")
-                .context("expected a compiled native program")?,
-            &m.field(&result, "args")?,
-        )?,
+    if matches!(result, Value::Build(_)) {
+        bail!("native requires a closed program; use build for deferred values");
+    }
+    let fields = build::exports(result)?;
+    let product = if let Some(default) = fields.get("default") {
+        let export = match m.force(default)? {
+            Value::Object(export) => Some(export),
+            value => value.reference_object(),
+        };
+        let index = match export {
+            Some(Export::Drv(Ref::Node(i))) => i,
+            Some(Export::Selected {
+                drv: Ref::Node(i),
+                name,
+            }) if name == "out" => i,
+            _ => bail!("native requires a closed M.publish export; use build for store objects"),
+        };
+        m.nodes[index]
+            .published
+            .take()
+            .context("native requires a closed M.publish export; use build for other derivations")?
+    } else {
+        let image = fields
+            .get("image")
+            .context("native requires a `default` export or a compiled native program")?;
+        let args = fields.get("args").context("missing field args")?;
+        program(&m.force(image)?, &m.force(args)?)?
     };
     drop(m);
     Ok((Arc::unwrap_or_clone(product.image), product.args))

@@ -3,7 +3,7 @@
 use super::*;
 use naktam_core::{Expr, ExprKind::Var, ItemKind, Mode, Span};
 use naktam_elab::resolve::{Exports, Resolver, declarations, shift};
-use naktam_syntax::{BindingKind, BlockBinding, LambdaBinder};
+use naktam_syntax::{ArtifactType, BindingKind, BlockBinding, LambdaBinder};
 use naktam_verify::{Analysis, Verified};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -57,7 +57,7 @@ impl Workspace {
             };
             let Ok(parsed) = parse(db, src) else { continue };
             for import in parsed.imports.clone() {
-                if import.name.starts_with("Std.") {
+                if import.artifact.is_some() || import.name.starts_with("Std.") {
                     continue;
                 }
                 let dep = self.libraries(db).resolve(&path, &import.name);
@@ -96,6 +96,8 @@ pub struct Unit {
 pub struct Bundle {
     pub files: Vec<Unit>,
     pub program: Result<Program, Diagnostic>,
+    /// Local input name -> manifest key. The source database never sees paths.
+    pub artifact_keys: BTreeMap<String, String>,
     pub exports: BTreeMap<String, BTreeSet<String>>,
     pub unqualified: BTreeSet<String>,
 }
@@ -216,15 +218,45 @@ pub(super) fn bundle(
         aliases: BTreeMap::new(),
         unqualified: BTreeSet::new(),
         export_refs: vec![],
+        artifact_keys: BTreeMap::new(),
     };
     let program = linker
         .visit(path, Input::Workspace(src), None, None)
         .and_then(|()| {
             let mut file = parse(db, src).clone()?;
+            let (keys, stores) = if linker.artifact_keys.is_empty() {
+                (src.keys(db).clone(), src.stores(db).clone())
+            } else {
+                let stores = linker
+                    .artifact_keys
+                    .iter()
+                    .filter_map(|(slot, key)| {
+                        Some((slot.clone(), src.stores(db).get(key)?.clone()))
+                    })
+                    .collect();
+                let keys: Vec<_> = linker.artifact_keys.keys().cloned().collect();
+                // The user signs the computation, not the linker-supplied
+                // manifest lambda. Keep explicit legacy function signatures.
+                for item in &mut linker.items {
+                    use naktam_core::ExprKind::Pi;
+                    if let ItemKind::Signature(name, ty) = &mut item.kind
+                        && name == "main"
+                        && !matches!(ty.kind, Pi(..))
+                    {
+                        *ty = Pi(
+                            Mode::Explicit,
+                            "#inputs".into(),
+                            Box::new(naktam_elab::input_type(&keys, &stores)),
+                            Box::new(ty.clone()),
+                        )
+                        .into();
+                    }
+                }
+                (keys, stores)
+            };
             file.items = linker.items;
             file.imports.clear();
             file.exports.clear();
-            let (keys, stores) = artifact_shape(&file, src.keys(db), src.stores(db));
             let mut program = naktam_elab::elaborate_objects(&file, keys, stores)?;
             program.dictionary_imports = linker.direct;
             program.export_refs = linker.export_refs;
@@ -232,49 +264,19 @@ pub(super) fn bundle(
         });
     Bundle {
         files: linker.files,
+        artifact_keys: linker.artifact_keys,
         program,
         exports: linker.aliases,
         unqualified: linker.unqualified,
     }
 }
 
-fn artifact_shape(
-    file: &naktam_syntax::File,
-    fallback_keys: &[String],
-    fallback_stores: &naktam_core::Stores,
-) -> (Vec<String>, naktam_core::Stores) {
-    let artifacts = file
-        .imports
-        .iter()
-        .filter_map(|i| i.artifact.as_ref())
-        .collect::<Vec<_>>();
-    if artifacts.is_empty() {
-        return (fallback_keys.to_vec(), fallback_stores.clone());
-    }
-    let keys = artifacts
-        .iter()
-        .map(|a| a.local.clone())
-        .collect::<Vec<_>>();
-    let stores = artifacts
-        .iter()
-        .filter(|a| a.ty == "Store")
-        .map(|a| {
-            (
-                a.local.clone(),
-                fallback_stores
-                    .get(&a.key)
-                    .cloned()
-                    .unwrap_or(naktam_core::StoreInput::Direct),
-            )
-        })
-        .collect();
-    (keys, stores)
-}
 enum Input {
     Workspace(Source),
     Standard(&'static str),
 }
 struct Linker<'a> {
+    artifact_keys: BTreeMap<String, String>,
     db: &'a dyn salsa::Database,
     map: &'a BTreeMap<String, Source>,
     libraries: &'a Libraries,
@@ -317,47 +319,11 @@ impl Linker<'_> {
             }
             d
         })?;
-        let artifacts = if namespace.is_none() {
-            file.imports
-                .iter()
-                .filter_map(|i| i.artifact.clone())
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        if !artifacts.is_empty() {
-            for item in &mut file.items {
-                if let ItemKind::Def(name, body) = &mut item.kind
-                    && name == "main"
-                {
-                    let original = std::mem::replace(body, Expr::from(Var("main".into())));
-                    let original = build_record(original);
-                    let aliases = artifacts
-                        .iter()
-                        .map(|a| BlockBinding {
-                            kind: BindingKind::Value,
-                            name: a.local.clone(),
-                            annotation: None,
-                            value: Expr::from(naktam_core::ExprKind::Field(
-                                Box::new(Expr::from(Var("inputs".into()))),
-                                a.local.clone(),
-                            )),
-                            name_span: 0..0,
-                            operator_span: 0..0,
-                            span: 0..0,
-                        })
-                        .collect();
-                    *body = Expr::from(naktam_core::ExprKind::Lambda(
-                        Mode::Explicit,
-                        LambdaBinder::Name("inputs".into()),
-                        None,
-                        Box::new(Expr::from(naktam_core::ExprKind::Block(
-                            aliases,
-                            Box::new(original),
-                        ))),
-                    ));
-                }
-            }
+        if namespace.is_none()
+            && let Input::Workspace(root) = &src
+        {
+            self.artifact_keys =
+                lower_artifact_entry(&mut file, root.keys(self.db), root.stores(self.db))?;
         }
         let mut names = declarations(&file, namespace);
         // Never install the raw handler in the public prelude. Only the
@@ -558,50 +524,141 @@ impl Linker<'_> {
     }
 }
 
-/// The public construction form is a record of Build values. Internally the
-/// evaluator has one Build frontier, so lower the record to a sequential Build
-/// of the final immutable product row before ordinary elaboration.
-fn build_record(expr: Expr) -> Expr {
-    use naktam_core::ExprKind;
-    match expr.kind {
-        ExprKind::Block(bindings, body) => {
-            Expr::from(ExprKind::Block(bindings, Box::new(build_record(*body))))
+/// An artifact import binds an ordinary local in `main`, not a module or a
+/// new global. Its reader is selected by normal dictionary search and replay.
+fn lower_artifact_entry(
+    file: &mut naktam_syntax::File,
+    keys: &[String],
+    stores: &naktam_core::Stores,
+) -> Result<BTreeMap<String, String>, Diagnostic> {
+    use naktam_core::ExprKind::{Block, Field, Lambda, Selection};
+    let mut aliases = Vec::new();
+    let mut locals = BTreeSet::new();
+    let mut slots = BTreeMap::new();
+    let mut reader_site = None;
+    for import in &file.imports {
+        let Some(spec) = &import.artifact else {
+            continue;
+        };
+        let span = import.span.clone();
+        let error = |message| Diagnostic::new(span.clone(), message);
+        if !locals.insert(&spec.local) {
+            return Err(error(format!("duplicate artifact import `{}`", spec.local)));
         }
-        ExprKind::Record(false, fields) if !fields.is_empty() => {
-            let values = fields
-                .iter()
-                .map(|(name, _)| (name.clone(), Expr::from(Var(name.clone()))))
-                .collect::<Vec<_>>();
-            let mut result = Expr::from(ExprKind::App(
-                Box::new(Expr::from(Var("pure".into()))),
-                Box::new(Expr::from(ExprKind::Record(false, values))),
-            ));
-            for (name, value) in fields.into_iter().rev() {
-                let continuation = Expr::from(ExprKind::Lambda(
-                    Mode::Explicit,
-                    LambdaBinder::Name(name),
-                    None,
-                    Box::new(result),
-                ));
-                result = Expr::from(ExprKind::App(
-                    Box::new(Expr::from(ExprKind::App(
-                        Box::new(Expr::from(Var("bind".into()))),
-                        Box::new(value),
-                    ))),
-                    Box::new(continuation),
-                ));
+        // Legacy Drv/Store imports also accept an explicit local-name override.
+        let key = if keys.contains(&spec.key) {
+            &spec.key
+        } else if !matches!(spec.ty, ArtifactType::Ref(_)) && keys.contains(&spec.local) {
+            &spec.local
+        } else {
+            return Err(error(format!(
+                "missing artifact input `{}` for `{}`",
+                spec.key, spec.local
+            )));
+        };
+        match (&spec.ty, stores.get(key)) {
+            (ArtifactType::Drv, Some(_)) => {
+                return Err(error(format!(
+                    "artifact `{}` is declared Drv but the lock entry is a Store/output",
+                    spec.local
+                )));
             }
-            result
+            (ArtifactType::Store, None) => {
+                return Err(error(format!(
+                    "artifact `{}` is declared Store but the lock entry is a Drv",
+                    spec.local
+                )));
+            }
+            _ => (),
         }
-        _ => Expr {
-            kind: expr.kind,
-            ..expr
-        },
+        // Two readers of one lock key refer to one symbolic input. Use the
+        // first local spelling as its graph name, even for non-identifier keys.
+        let slot = slots
+            .entry(key.clone())
+            .or_insert_with(|| spec.local.clone());
+        let mut value = Expr::from(Field(Box::new(Var("#inputs".into()).into()), slot.clone()));
+        if let ArtifactType::Ref(ty) = &spec.ty {
+            reader_site.get_or_insert_with(|| span.clone());
+            let mut reader = Expr::from(Var("Std.Artifact.reference".into()));
+            reader.span = Some(span.clone());
+            value = reader
+                .app(Selection(Mode::Implicit, Box::new(ty.clone())).into())
+                .app(value);
+        }
+        value.span = Some(span.clone());
+        aliases.push(BlockBinding {
+            kind: BindingKind::Value,
+            name: spec.local.clone(),
+            annotation: None,
+            value,
+            name_span: span.clone(),
+            operator_span: span.clone(),
+            span,
+        });
     }
+    if aliases.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    // Use the normal module linker so the adapter and its dictionaries are
+    // checked, deduplicated, and included in frozen source snapshots.
+    if let Some(span) = reader_site
+        && !file.imports.iter().any(|i| i.name == "Std.Artifact")
+    {
+        file.imports.push(naktam_syntax::Import {
+            name: "Std.Artifact".into(),
+            binding: naktam_syntax::Pattern::variable("_".into(), span.clone()),
+            artifact: None,
+            span,
+        });
+    }
+    for item in &mut file.items {
+        if let ItemKind::Def(name, body) = &mut item.kind
+            && name == "main"
+        {
+            let original = std::mem::replace(body, naktam_core::ExprKind::Hole.into());
+            *body = Lambda(
+                Mode::Explicit,
+                LambdaBinder::Name("#inputs".into()),
+                None,
+                Box::new(Block(aliases, Box::new(original)).into()),
+            )
+            .into();
+            break;
+        }
+    }
+    Ok(slots.into_iter().map(|(key, slot)| (slot, key)).collect())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn editor_tracks_aliased_artifacts_by_symbolic_shape() {
+        use naktam_core::StoreInput;
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        let text = r#"!{ note : Ref Text = "doc" }
+main = { default = note }"#;
+        let root = ws.put(&mut db, "main.nk".into(), text.into(), vec![]);
+        let keys = vec!["doc".into(), "unused".into()];
+        for kind in [StoreInput::Direct, StoreInput::Selected("manual".into())] {
+            root.update_shape(
+                &mut db,
+                keys.clone(),
+                BTreeMap::from([("doc".into(), kind.clone())]),
+            );
+            let report = check_project(&db, ws, root);
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            let verified = link(&db, ws, root).verify_reduced().unwrap();
+            assert_eq!(verified.input_keys(), &["note"]);
+            assert_eq!(verified.stores()["note"], kind);
+        }
+        root.update_keys(&mut db, keys);
+        let error = &check_project(&db, ws, root).errors[0];
+        assert!(error.message.contains("Reader Drv Text"));
+        assert_eq!(&text[error.span.clone().unwrap()], "note");
+    }
+
     #[test]
     fn nested_imports_deduplicate_siblings_but_not_unrelated_stems() {
         let mut db = Database::default();
@@ -736,6 +793,7 @@ answer = { f : @{id : Type} -> id -> id = (x : id) => x; f 42 }
         assert_eq!(
             modules,
             [
+                "Artifact.nk",
                 "Bool.nk",
                 "Build.nk",
                 "Bytes.nk",

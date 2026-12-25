@@ -524,15 +524,18 @@ fn import_path_position(tokens: &[(usize, &str)]) -> bool {
         return false;
     }
     let mut depth = 0;
+    let mut artifact = false;
     for (_, token) in tokens {
         match *token {
-            "!{" | "{" => depth += 1,
+            "!{" | "{" | "@{" | "?{" | "\\{" => depth += 1,
             "}" if depth <= 1 => return false,
             "}" => depth -= 1,
+            ":" if depth == 1 => artifact = true,
+            "," if depth == 1 => artifact = false,
             _ => {}
         }
     }
-    depth == 1
+    depth == 1 && !artifact
 }
 fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) -> Value {
     let tokens = naktam_syntax::tokens(text);
@@ -572,7 +575,8 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             .unwrap_or("");
         let kind = match t {
             _ if imports.iter().any(|i| {
-                !i.binding.is_record()
+                i.artifact.is_none()
+                    && !i.binding.is_record()
                     && i.binding.name != "_"
                     && (i.binding.span.start == start || (after == "." && i.binding.name == t))
             }) =>
@@ -589,7 +593,7 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
                 || matches!(ty, "Type" | "Prop" | "#Kind")
                 || matches!(
                     t,
-                    "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv" | "Store"
+                    "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv" | "Store" | "Ref"
                 ) =>
             {
                 1
@@ -1237,6 +1241,25 @@ mod tests {
             .map(|token| token[3].as_u64().unwrap())
             .collect();
         assert_eq!(kinds, [8, 0, 8, 7, 4, 8, 6, 4, 8, 0, 8, 5, 4, 8, 4]);
+    }
+    #[test]
+    fn artifact_aliases_are_values_not_module_namespaces() {
+        let text = r#"!{ note : Ref Text = "doc" }"#;
+        let file = naktam_syntax::parse(text).unwrap();
+        let tokens = semantic(text, &Analysis::default(), &file.imports);
+        let kinds: Vec<_> = tokens["data"]
+            .as_array()
+            .unwrap()
+            .chunks_exact(5)
+            .map(|token| token[3].as_u64().unwrap())
+            .collect();
+        assert_eq!(kinds, [8, 4, 8, 1, 1, 8, 7]);
+        assert!(!import_path_position(&naktam_syntax::tokens(
+            "!{ note : Ref Text = "
+        )));
+        assert!(import_path_position(&naktam_syntax::tokens(
+            r#"!{ note : Ref Text = "doc", P = "#
+        )));
     }
     #[test]
     fn import_patterns_keep_module_completion_and_highlight_selected_names() {

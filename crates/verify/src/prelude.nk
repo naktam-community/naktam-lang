@@ -27,10 +27,6 @@ _&&_ = \{ False => _ => False; True => y => y; }
 _||_ : Bool -> Bool -> Bool
 _||_ = \{ True => _ => True; False => y => y; }
 
--- Heterogeneous exports whose labels need not be known at check time.
-ObjectEntry ::= { ExportDrv : Text -> Drv -> ObjectEntry; ExportStore : Text -> Store -> ObjectEntry; }
-Objects ::= { Exports : List ObjectEntry -> Objects; }
-
 -- A typed reader only sees bytes. The reference determines the read edge.
 Ref : Type -> Type
 Ref ::= {
@@ -41,6 +37,15 @@ Ref ::= {
   TextRef : Store -> Ref Text;
   DataRef : @{a : Type} -> Store -> (List Nat -> Maybe a) -> Ref a;
 }
+
+-- Dynamic export names carry typed references. Legacy constructors remain
+-- available while checked libraries and clients migrate to ExportRef.
+ObjectEntry ::= {
+  ExportRef : @{a : Type} -> Text -> Ref a -> ObjectEntry;
+  ExportDrv : Text -> Drv -> ObjectEntry;
+  ExportStore : Text -> Store -> ObjectEntry;
+}
+Objects ::= { Exports : List ObjectEntry -> Objects; }
 
 refStore : @{a : Type} -> Ref a -> Store
 refStore = \{

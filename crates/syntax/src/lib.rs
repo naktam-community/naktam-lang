@@ -26,7 +26,13 @@ pub struct Import {
 pub struct ArtifactImport {
     pub local: String,
     pub key: String,
-    pub ty: String,
+    pub ty: ArtifactType,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArtifactType {
+    Drv,
+    Store,
+    Ref(Expr),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternField {
@@ -186,6 +192,8 @@ struct Token<'a> {
     at: usize,
     kind: u16,
 }
+// Leave 1 for arrows, below even `$`.
+const APPLICATION: u8 = 10 + 2;
 fn hidden_mode(marker: &str) -> Mode {
     if marker == "@{" {
         Mode::Implicit
@@ -410,11 +418,12 @@ impl<'a> Parser<'a> {
                     let local = self.name()?;
                     let span = local_span;
                     if self.eat(":") {
-                        let ty = self.name()?;
-                        ensure!(
-                            matches!(ty.as_str(), "Drv" | "Store"),
-                            "artifact imports must have type Drv or Store"
-                        );
+                        let ty = match self.name()?.as_str() {
+                            "Drv" => ArtifactType::Drv,
+                            "Store" => ArtifactType::Store,
+                            "Ref" => ArtifactType::Ref(self.expr(APPLICATION + 1)?),
+                            _ => bail!("artifact imports must have type Ref a, Drv or Store"),
+                        };
                         self.need("=")?;
                         let key = self
                             .peek()
@@ -506,8 +515,6 @@ impl<'a> Parser<'a> {
         self.chain(min, None)
     }
     fn chain(&mut self, min: u8, parent: Option<&Operator>) -> Result<Expr> {
-        // Leave 1 for arrows, below even `$`.
-        const APPLICATION: u8 = 10 + 2;
         let mut previous = None;
         self.b.start_node(SyntaxKind(12));
         self.depth += 1;
@@ -1163,13 +1170,28 @@ main = { default = Compiler, headers = Headers }"#;
         let compiler = file.imports[0].artifact.as_ref().unwrap();
         assert_eq!(
             (&compiler.local, &compiler.key, &compiler.ty),
-            (&"Compiler".into(), &"gcc".into(), &"Drv".into())
+            (&"Compiler".into(), &"gcc".into(), &ArtifactType::Drv)
         );
         let headers = file.imports[1].artifact.as_ref().unwrap();
         assert_eq!(
             (&headers.local, &headers.key, &headers.ty),
-            (&"Headers".into(), &"headers".into(), &"Store".into())
+            (&"Headers".into(), &"headers".into(), &ArtifactType::Store)
         );
+    }
+    #[test]
+    fn reference_imports_use_ordinary_type_arguments() {
+        let src = r#"!{ a : Ref X.Bytes = "a", b : Ref (List Nat) = "b" }"#;
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        for (import, expected) in file.imports.iter().zip(["X.Bytes", "List Nat"]) {
+            let ArtifactType::Ref(arg) = &import.artifact.as_ref().unwrap().ty else {
+                panic!()
+            };
+            assert_eq!(&src[arg.span.clone().unwrap()], expected);
+        }
+        for bad in ["Ref", "Text", "Ref List Nat"] {
+            assert!(parse(&format!(r#"!{{ a : {bad} = "a" }}"#)).is_err());
+        }
     }
     #[test]
     fn module_maps_are_lossless_and_words_are_ordinary_names() {

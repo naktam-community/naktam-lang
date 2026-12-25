@@ -113,6 +113,14 @@ impl<'p> Machine<'p> {
 }
 
 pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
+    // A single reference is the default output, not a new persistence site.
+    // Only adapt at publication: ordinary evaluation still returns the Ref.
+    if let Some(object) = result.reference_object() {
+        return Ok(Rc::new(Env::from([(
+            "default".into(),
+            Rc::new(Object(object)),
+        )])));
+    }
     if let KnownMap(fields) = result {
         return Ok(fields);
     }
@@ -129,27 +137,48 @@ pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
                 bail!("expected ObjectEntry")
             };
             ensure!(
-                matches!(tag.as_str(), "ExportDrv" | "ExportStore"),
+                matches!(tag.as_str(), "ExportRef" | "ExportDrv" | "ExportStore"),
                 "expected ObjectEntry"
             );
-            let [key, object] = args.as_slice() else {
-                bail!("invalid ObjectEntry")
+            let key = args
+                .iter()
+                .find_map(|arg| match arg {
+                    Str(_) => arg.plain().ok(),
+                    _ => None,
+                })
+                .context("invalid ObjectEntry name")?;
+            let object = if tag == "ExportRef" {
+                args.iter()
+                    .find(|arg| matches!(arg, Ctor(name, 0, _) if matches!(name.as_str(), "ProductRef" | "ProvidedRef" | "TextRef" | "DataRef")))
+                    .context("invalid typed reference export")?
+            } else {
+                args.iter()
+                    .find(|arg| matches!(arg, Object(_)))
+                    .context("invalid legacy object export")?
             };
-            let key = key.plain()?;
+            let object = if tag == "ExportRef" {
+                object
+                    .reference_object()
+                    .context("invalid typed reference export")?
+            } else if let Object(export) = object {
+                export.clone()
+            } else {
+                unreachable!()
+            };
             ensure!(
                 naktam_core::objects::valid_key(&key),
                 "invalid export name {key:?}"
             );
             ensure!(
                 outputs
-                    .insert(key.clone(), Rc::new(object.clone()))
+                    .insert(key.clone(), Rc::new(Object(object)))
                     .is_none(),
                 "duplicate export `{key}`"
             );
         }
         return Ok(Rc::new(outputs));
     }
-    bail!("main must return a record of derivations or store objects")
+    bail!("expected main to return a Ref a or a record of references, derivations or store objects")
 }
 
 pub(super) fn deferred(c: &Computation<'_>) -> Result<Frontier> {

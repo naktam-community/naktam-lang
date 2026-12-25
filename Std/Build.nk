@@ -82,10 +82,7 @@ publish = view => job => map (d => ProductRef d view) job
 -- Export whole producers for independently published defaults. Keep a
 -- named selection or externally supplied store as the original Store.
 exportRef : @{a : Type} -> Text -> Ref a -> ObjectEntry
-exportRef = name => r => (\{
-  ProductRef d _ => ExportDrv name d;
-  _ => ExportStore name (refStore r);
-}) r
+exportRef = name => r => ExportRef name r
 
 forEach : @{a : Type} -> @{b : Type} -> (a -> Build b) -> List a -> Build S.Unit
 forEach = M.forEach

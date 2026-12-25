@@ -1318,30 +1318,6 @@ selected names, write a final record such as `{ listMap, sum }`.
 | `!{ {...} = "Std/List.nk" }` | All public names, without a prefix |
 | `!{ _ = "Std/List.nk" }` | None |
 
-Construction modules can declare immutable artifact inputs in the same map.
-These entries are not source modules and are resolved from the entry file's
-`naktam.lock`:
-
-```haskell
-!{
-  Compiler : Drv = "compiler",
-  Headers : Store = "headers",
-}
-
-main = {
-  default = Compiler,
-  headers = Headers,
-}
-```
-
-The name on the left is the local binding; the quoted name is the lock entry.
-`Drv` imports preserve producer identity, while `Store` imports preserve the
-direct artifact identity. The checker derives the entry product from these
-declarations, so a construction module does not need an `Objects` parameter.
-Extra lock entries are not silently made visible to a typed construction
-module. The CLI still selects a named export with `--output`, defaulting to
-`default`.
-
 Every direct import still makes its exported dictionary implementations
 available to search, regardless of name selection. Use `_` for an
 instance-only import. **Migration:** replace an old `_ = "Lib.nk"` open
@@ -1361,6 +1337,72 @@ import with `{...} = "Lib.nk"` to keep its unqualified names.
 - Direct references preserve declaration identity, including types, constructors, generated eliminators and proofs. List each public name explicitly, as in [Std/Vec.nk](../Std/Vec.nk). Inline expressions are checked like ordinary definitions. The executable entry point is still a top-level `main`.
 
 **Migrating older programs:** delete module headers, explicit prelude imports and `rec` prefixes. Replace `import Build as Recipe` with `!{ Recipe = "Build.nk" }`. Move `export` annotations to a final record, for example `{ greeting }`. The old declaration syntax is no longer accepted.
+
+### Artifact imports
+
+The entry file can bind immutable references from `naktam.lock` in the same
+map as source modules. The name on the left is local to `main`; the quoted
+name selects a lock entry. The checker sees only the declared inputs, not
+any unrelated pins. Two annotations for the same key share one graph input,
+named for the first local binding. Source modules are still linked and checked
+before construction.
+
+```haskell
+!{
+  P = "Std/Path.nk",
+  tool : Ref (P.Path P.Store P.Executable) = "compiler",
+  page : Ref Text = "article",
+}
+
+main = {
+  copy <- store (load page);
+  pure { tool, original = page, default = copy }
+}
+```
+
+`tool` and `original` forward their identities. `default` describes a new
+persisted text file. The CLI selects `default` unless you pass `--output NAME`.
+The record contains results, not actions: the linker does not insert `bind`
+or `pure` around fields.
+
+For a single output, return the computation directly. For example, replace
+the `main` above with:
+
+```haskell
+main : Build (Ref Text)
+main = store (load page)
+```
+
+`main = pure page` instead forwards the imported reference. In both cases the
+CLI supplies the name `default` at publication. This does not change the
+result type or turn plain `Build Text` into a persisted reference.
+
+The lock supplies the source kind; the annotation supplies the interpretation.
+[Std.Artifact](../Std/Artifact.nk) uses ordinary dictionary search for a
+`Reader source a`. No file is inspected to infer its type.
+
+| Annotation | Accepted source | Meaning of `load` |
+| --- | --- | --- |
+| `Ref Text` | Direct artifact or selected output | Read raw UTF-8 text |
+| `Ref X.Bytes` with `X = "Std/Bytes.nk"` | Direct artifact or selected output | Read raw bytes |
+| `Ref (P.Path P.Store kind)` with `P = "Std/Path.nk"` | Artifact, selection or producer | Return a path view; use `out` for a whole producer |
+
+A path kind is a caller declaration, not a filesystem check. Forwarding a
+whole producer preserves the producer; forwarding an explicit selection
+keeps that selection, even for `out`. Legacy `Drv` and `Store` imports still
+require a producer and an artifact respectively.
+
+For framed data, supply a signed reader before `main`. The decoder runs
+only on `load`; a missing or ambiguous reader fails during checking.
+
+```haskell
+!{ A = "Std/Artifact.nk", C = "Std/Codec.nk", index : Ref (List Text) = "index" }
+indexReader : A.Reader Store (List Text)
+indexReader = A.Decode (C.decode (C.list C.text))
+main = pure index
+```
+
+### Construction functions
 
 [examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 
@@ -1416,7 +1458,7 @@ main = p => {
 `"a"` with a missing key fails checking. `K.replace` is implemented in
 Naktam as `override m (R.insert key value R.empty)` using `Std.Record`.
 
-`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept `Objects` or a record of `Drv` or `Store` exports, optionally wrapped in `Build`. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
+`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept one `Ref a` or a record of references, optionally wrapped in `Build`. `Objects` and records with `Drv` or `Store` fields remain supported. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 
 `env` is an ordinary GADT record. You can extend it with `R.insert` or
 pass a computed record directly, without sorting its fields. The checker

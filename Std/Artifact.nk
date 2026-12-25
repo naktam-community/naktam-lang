@@ -1,0 +1,25 @@
+-- The manifest determines the source kind, the caller the interpretation.
+-- A reader can choose a view or decoder but cannot replace the identity.
+Reader : Type -> Type -> Type
+Reader ::= {
+  RawText : Reader Store Text;
+  Decode : @{a : Type} -> (List Nat -> Maybe a) -> Reader Store a;
+  View : @{a : Type} -> (Store -> a) -> Reader Store a;
+  Product : @{a : Type} -> (Store -> a) -> Reader Drv a;
+}
+
+text : Reader Store Text
+text = RawText
+
+attach : @{source : Type} -> @{a : Type} -> Reader source a -> source -> Ref a
+attach = \{
+  RawText => TextRef;
+  Decode decode => s => DataRef s decode;
+  View view => s => ProvidedRef s view;
+  Product view => d => ProductRef d view;
+}
+
+reference : @{a : Type} -> @{source : Type} -> ?{r : Reader source a} -> source -> Ref a
+reference = attach r
+
+{ Reader, RawText, Decode, View, Product, text, reference }

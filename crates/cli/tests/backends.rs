@@ -1069,7 +1069,7 @@ main = p => {
         "graph",
         "main = p => { fake = p.file.path }",
         pins,
-        "expected Drv or Store",
+        "expected a typed Ref a",
     );
     assert!(
         run("eval", "main = p => { text = p.file.path }", pins)
@@ -1600,5 +1600,257 @@ main = p => {
     assert!(
         !report.contains("execution: independent worker"),
         "{report}"
+    );
+}
+
+#[test]
+fn typed_reference_fields_are_valid_cli_outputs() {
+    let source = r#"!{ B = "Std/Build.nk" }
+producer = drv { name = "ref-output", system = "x86_64-linux", builder = "cmd", args = [] }
+selected = B.provided B.file (output producer "out")
+whole = ProductRef producer B.file
+main = { selected, whole }
+"#;
+    let result = run("graph", source, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["outputs"]["selected"]["Selected"]["name"], "out");
+    assert_eq!(graph["outputs"]["whole"]["Node"], 0);
+    assert_eq!(graph["nodes"].as_array().unwrap().len(), 1);
+
+    let entries = source.replace(
+        "main = { selected, whole }",
+        "main = Exports [B.exportRef \"selected\" selected, B.exportRef \"whole\" whole]",
+    );
+    let result = run("graph", &entries, &[]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["outputs"]["selected"]["Selected"]["name"], "out");
+    assert_eq!(graph["outputs"]["whole"]["Node"], 0);
+}
+
+#[test]
+fn build_computations_can_return_named_typed_references() {
+    let source = r#"!{ B = "Std/Build.nk" }
+main = p => bind (readText (output p.data "out")) (text =>
+  bind (store (B.pure text)) (data => B.pure { default = data }))
+"#;
+    let result = run("graph", source, &["data"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(graph["generator"].is_object());
+    assert!(graph["deferred"].is_object());
+    assert!(graph["outputs"].as_object().unwrap().is_empty());
+}
+
+#[test]
+fn typed_artifact_imports_preserve_lock_selections_and_share_inputs() {
+    let source = r#"!{
+  P = "Std/Path.nk", X = "Std/Bytes.nk",
+  note : Ref Text = "source",
+  raw : Ref X.Bytes = "source",
+  file : Ref (P.Path P.Store P.File) = "headers",
+  bytes : Ref X.Bytes = "blob",
+}
+main = pure { note, again = note, headers = file, default = bytes, raw }"#;
+    let result = run(
+        "graph",
+        source,
+        &[
+            "source=drv:/nix/store/source.drv^doc",
+            "headers=drv:/nix/store/lib.drv^dev",
+            "blob=store:/nix/store/data",
+            "extra=store:/nix/store/unused",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["inputs"].as_object().unwrap().len(), 3);
+    assert_eq!(graph["outputs"]["note"]["Selected"]["name"], "doc");
+    assert_eq!(graph["outputs"]["again"], graph["inputs"]["note"]);
+    assert_eq!(graph["outputs"]["raw"], graph["inputs"]["note"]);
+    assert_eq!(graph["outputs"]["headers"]["Selected"]["name"], "dev");
+    assert_eq!(graph["outputs"]["default"]["Store"], "bytes");
+    assert_eq!(graph["nodes"], serde_json::json!([]));
+}
+
+#[test]
+fn reference_readers_follow_the_symbolic_source_kind() {
+    let product = r#"!{ P = "Std/Path.nk", tool : Ref (P.Path P.Store P.Directory) = "compiler" }
+main = pure tool"#;
+    let result = run("graph", product, &["compiler"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["outputs"]["default"]["Input"], "tool");
+    assert_eq!(graph["nodes"], serde_json::json!([]));
+
+    let source = r#"!{ src : Ref Text = "article" }
+main = { copy <- store (load src); pure { default = copy, original = src } }"#;
+    let result = run("graph", source, &["article=drv:/nix/store/path.drv^doc"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(
+        graph["nodes"][0]["args"][0][0]["Named"],
+        graph["inputs"]["src"]["Selected"]
+    );
+    assert_eq!(graph["outputs"]["original"]["Selected"]["name"], "doc");
+    reject("check", source, &["article"], "Reader Drv Text");
+    reject("check", source, &[], "missing artifact input `article`");
+    reject(
+        "check",
+        r#"!{ src : Ref Nat = "article" } main = { default = src }"#,
+        &["article=store:/nix/store/data"],
+        "Reader Store Nat",
+    );
+}
+
+#[test]
+fn custom_reference_readers_are_checked_and_do_not_run_on_forwarding() {
+    let source = r#"!{ A = "Std/Artifact.nk", src : Ref Nat = "data" }
+reader : A.Reader Store Nat
+reader = A.Decode (xs => Nothing)
+main = pure src"#;
+    let inputs = &["data=store:/nix/store/data"];
+    let result = run("graph", source, inputs);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["outputs"]["default"]["Store"], "src");
+    assert_eq!(graph["nodes"], serde_json::json!([]));
+    reject(
+        "check",
+        &source.replace("Nothing", "Just True"),
+        inputs,
+        "Type mismatch",
+    );
+}
+
+#[test]
+fn artifact_aliases_do_not_capture_sequencing_or_sibling_fields() {
+    let source = r#"!{ bind : Ref Text = "first", pure : Ref Text = "second" }
+main = { pure = bind, bind = pure }"#;
+    let inputs = &[
+        "first=store:/nix/store/data",
+        "second=drv:/nix/store/m.drv^manual",
+    ];
+    let result = run("graph", source, inputs);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["outputs"]["bind"]["Selected"]["name"], "manual");
+    assert_eq!(graph["outputs"]["pure"]["Store"], "bind");
+    reject(
+        "check",
+        &source.replace("pure :", "bind :"),
+        inputs,
+        "duplicate artifact import `bind`",
+    );
+    reject(
+        "check",
+        source,
+        &[
+            "bind=store:/nix/store/unrelated",
+            "second=store:/nix/store/data",
+        ],
+        "missing artifact input `first`",
+    );
+}
+
+#[test]
+fn single_build_reference_is_the_default_without_an_extra_producer() {
+    let src = r#"!{ page : Ref Text = "article" }
+main = pure page"#;
+    let pins = &["article=drv:/nix/store/project.drv^doc"];
+    let signed = src.replace("main =", "main : Build (Ref Text)\nmain =");
+    for source in [src, &signed] {
+        let types = run("types", source, pins);
+        assert!(
+            types.status.success(),
+            "{}",
+            String::from_utf8_lossy(&types.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&types.stdout)
+                .lines()
+                .any(|line| line == "main : Build (Ref Text)")
+        );
+    }
+    reject(
+        "check",
+        &signed.replace("Build (Ref Text)", "Build (Ref Nat)"),
+        pins,
+        "Type mismatch",
+    );
+    for body in ["pure page", "store (load page)"] {
+        let direct = src.replace("pure page", body);
+        let named = src.replace(
+            "pure page",
+            &format!("bind ({body}) (r => pure {{ default = r }})"),
+        );
+        let graph = run("graph", &direct, pins);
+        assert!(
+            graph.status.success(),
+            "{}",
+            String::from_utf8_lossy(&graph.stderr)
+        );
+        assert_eq!(graph.stdout, run("graph", &named, pins).stdout);
+        let graph: serde_json::Value = serde_json::from_slice(&graph.stdout).unwrap();
+        assert_eq!(graph["outputs"].as_object().unwrap().len(), 1);
+        if body == "pure page" {
+            assert_eq!(graph["outputs"]["default"], graph["inputs"]["page"]);
+            assert_eq!(graph["nodes"], serde_json::json!([]));
+        } else {
+            assert_eq!(graph["nodes"].as_array().unwrap().len(), 1);
+            assert_eq!(graph["outputs"]["default"]["Selected"]["name"], "out");
+        }
+    }
+    reject(
+        "build",
+        src,
+        &[pins[0], "--output", "other"],
+        "choose --output from: default",
+    );
+    reject(
+        "graph",
+        &src.replace("pure page", "load page"),
+        pins,
+        "Ref a",
+    );
+    reject("graph", "main = pure \"not persisted\"", &[], "Ref a");
+    reject(
+        "graph",
+        &src.replace("pure page", "{ default = pure page }"),
+        pins,
+        "Ref a",
     );
 }

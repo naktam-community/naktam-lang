@@ -10,7 +10,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 naktam-db.workspace = true
-naktam-syntax.workspace = true
 naktam-nix.workspace = true
 naktam-eval.workspace = true
 naktam-verify.workspace = true

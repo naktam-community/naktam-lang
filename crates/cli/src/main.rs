@@ -270,7 +270,6 @@ fn load(
         Some(inputs) => inputs,
         None => lock::read(Path::new(&file))?,
     };
-    let inputs = normalize_artifact_inputs(&text, inputs)?;
     // A library source may also be reachable relative to the entry. Use
     // the same absolute directory key without following a symlinked leaf.
     let file = if libraries.is_empty() {
@@ -289,47 +288,15 @@ fn load(
     ws.load(db, &file, &Default::default());
     let bundle = naktam_db::link(db, ws, root);
     let verified = bundle.verify_with_diagnostics(verbose)?;
+    let inputs = if bundle.artifact_keys.is_empty() {
+        inputs
+    } else {
+        bundle
+            .artifact_keys
+            .iter()
+            .map(|(local, key)| (local.clone(), inputs[key].clone()))
+            .collect()
+    };
     snapshot.apply(bundle, ws.libraries(db), &inputs)?;
     Ok((bundle, inputs, verified))
-}
-
-fn normalize_artifact_inputs(text: &str, inputs: Objects) -> Result<Objects> {
-    let file = naktam_syntax::parse(text).map_err(anyhow::Error::new)?;
-    let specs = file
-        .imports
-        .iter()
-        .filter_map(|i| i.artifact.as_ref())
-        .collect::<Vec<_>>();
-    if specs.is_empty() {
-        return Ok(inputs);
-    }
-    let mut normalized = Objects::new();
-    for spec in specs {
-        let object = inputs
-            .get(&spec.key)
-            .or_else(|| inputs.get(&spec.local))
-            .with_context(|| {
-                format!("missing artifact input `{}` for `{}`", spec.key, spec.local)
-            })?;
-        if spec.ty == "Store" && object.store_input().is_none() {
-            bail!(
-                "artifact `{}` is declared Store but the lock entry is a Drv",
-                spec.local
-            );
-        }
-        if spec.ty == "Drv" && object.store_input().is_some() {
-            bail!(
-                "artifact `{}` is declared Drv but the lock entry is a Store/output",
-                spec.local
-            );
-        }
-        ensure!(
-            normalized
-                .insert(spec.local.clone(), object.clone())
-                .is_none(),
-            "duplicate artifact import `{}`",
-            spec.local
-        );
-    }
-    Ok(normalized)
 }

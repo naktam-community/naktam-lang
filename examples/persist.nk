@@ -1,10 +1,10 @@
-!{ B = "Std/Build.nk" }
+!{ B = "Std/Build.nk", source : Ref Text = "source" }
 
 prefix : Text -> Text -> Text
 prefix = label => contents => "${label}: ${contents}"
 
-main = p => {
-  description <- store (B.map (prefix "source") (readText p.source));
+main = {
+  description <- store (B.map (prefix "source") (load source));
   copy <- store (B.map (prefix "copy") (load description));
-  pure { default = refStore copy, description = refStore description }
+  pure { default = copy, description }
 }
