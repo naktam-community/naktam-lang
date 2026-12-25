@@ -56,6 +56,25 @@ fn bundled(source: &str) -> anyhow::Result<Program> {
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
+#[cfg(test)]
+fn linked_fixture(source: &str) -> Program {
+    let mut p = bundled(source).unwrap();
+    for item in &mut p.items {
+        if let ItemKind::Def(n, body) = &mut item.kind
+            && n == "main"
+        {
+            *body = E::Lambda(
+                Mode::Explicit,
+                naktam_syntax::LambdaBinder::Name("#inputs".into()),
+                None,
+                Box::new(body.clone()),
+            )
+            .into();
+        }
+    }
+    p
+}
+
 // Forward wrappers precede the proof of symmetry. The private inverse
 // wrappers depend on that theorem, so they are checked in a later batch.
 fn foundation(source: &str, namespace: Option<&str>) -> anyhow::Result<Program> {
@@ -831,11 +850,24 @@ impl Checker {
                 if let Some(ty) = &sig {
                     self.global(n, ty.clone(), span.clone());
                 }
-                if n == "main"
-                    && sig.is_none()
-                    && matches!(e.kind, E::Lambda(Mode::Explicit, _, None, _) | E::Match(_))
-                {
-                    sig = Some(arrow(inputs.clone(), self.meta()));
+                let imported = naktam_elab::imported_body(e).filter(|_| n == "main");
+                let function_entry = || {
+                    bad(
+                        "`main` cannot be a function; use typed imports and `main = computation`"
+                            .into(),
+                    )
+                };
+                if n == "main" {
+                    let mut body = imported.unwrap_or(e);
+                    while let E::Block(_, result) = &body.kind {
+                        body = result;
+                    }
+                    if matches!(body.kind, E::Lambda(..) | E::Match(_)) {
+                        return Err(function_entry());
+                    }
+                    if imported.is_some() && sig.is_none() {
+                        sig = Some(arrow(inputs.clone(), self.meta()));
+                    }
                 }
                 let info_start = self.deferred_info.len();
                 let (v, inferred) = self.judge(e, sig.as_ref())?;
@@ -873,14 +905,15 @@ impl Checker {
                     // conversion while checking later declarations.
                     return Err(bad(format!("residual recursion in `{n}`")));
                 }
-                if n == "main" && matches!(self.nf(&ty), Pi(..)) {
-                    let mut obligations = infer::Arguments::default();
-                    let (entry, fun) = self.instantiate(c(n), ty.clone(), &mut obligations)?;
-                    let Pi(Mode::Explicit, i, _, a, b) = fun else {
-                        return Err(bad(
-                            "main must accept the declared construction inputs".into()
-                        ));
+                if imported.is_some() {
+                    // Apply only the private import binder, never instantiate
+                    // or pass a manifest to a source-level function.
+                    let Pi(Mode::Explicit, _, _, a, b) = self.nf(&ty) else {
+                        return Err(bad("invalid artifact import binder".into()));
                     };
+                    if matches!(*b, Pi(..)) {
+                        return Err(function_entry());
+                    }
                     if !self.unify(&a, inputs) {
                         return Err(bad(format!("main expects {a}, provided {inputs}")));
                     }
@@ -890,17 +923,9 @@ impl Checker {
                     } else {
                         c("#inputs")
                     };
-                    let (entry, result) = self.instantiate(
-                        entry.app(argument.clone()),
-                        self.subst(&b, i, &argument),
-                        &mut obligations,
-                    )?;
-                    self.discharge(&obligations, e)?;
-                    self.finish_dictionaries()?;
-                    if self.zonk(&result).metas() || self.zonk(&entry).metas() {
-                        return Err(bad("ambiguous main input type".into()));
-                    }
-                    self.entry = Some(self.zonk(&entry));
+                    self.entry = Some(c(n).app(argument));
+                } else if n == "main" && matches!(self.nf(&ty), Pi(..)) {
+                    return Err(function_entry());
                 }
                 if !self.signatures.contains_key(n) {
                     self.global(n, ty, span);

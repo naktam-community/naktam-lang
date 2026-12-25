@@ -141,7 +141,7 @@ fn sealed_signatures_cannot_be_detached_from_their_replayed_proofs() {
 
 #[test]
 fn execution_order_and_manifest_are_replay_outputs() {
-    let mut program = bundled("z = 1\na = z\nmain = inputs => a").unwrap();
+    let mut program = linked_fixture("z = 1\na = z\nmain = a");
     program.keys = vec!["zlib".into(), "bash".into()];
     let mut v = verify(program).unwrap();
     // Even stale inspection metadata cannot redirect execution.

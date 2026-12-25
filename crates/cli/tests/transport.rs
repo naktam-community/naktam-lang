@@ -104,9 +104,9 @@ fn inferred_indices_do_not_create_derivations_at_runtime() {
 eq : build "index" === build "index"
 eq = Refl"#;
     for body in [
-        r#"main = { default = transport (d => Drv) eq (build "payload") }"#,
+        r#"main = pure { default = transport (d => Drv) eq (build "payload") }"#,
         r#"move = transport (d => Drv) eq
-main = { default = move (build "payload") }"#,
+main = pure { default = move (build "payload") }"#,
     ] {
         let v = checked(&format!("{definitions}\n{body}")).unwrap();
         for graph in [
@@ -138,7 +138,7 @@ fn type_index_transport_runs_the_raw_payload_without_a_wrapper_layout() {
 fn type_index_transport_preserves_shared_named_outputs() {
     use naktam_eval::{Export, Ref};
     let body = r#"lib = drv { name = "library", system = "os", builder = "x", args = [], outputs = ["out", "dev"] }
-main = { producer = lib, headers = unpack (Tag 0 (output lib "dev")) }"#;
+main = pure { producer = lib, headers = unpack (Tag 0 (output lib "dev")) }"#;
     let v = checked(&format!("{TAGGED}\n{body}")).unwrap();
     let full = naktam_eval::graph(&v).unwrap();
     assert_eq!(full.outputs["producer"], Ref::Node(0));
@@ -160,7 +160,7 @@ fn ordinary_forwarders_do_not_erase_eager_arguments() {
         r#"build = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
 keep : Drv -> Drv -> Drv
 keep = ignored => payload => cast Refl payload
-main = { default = keep (build "ordinary") (build "payload") }"#,
+main = pure { default = keep (build "ordinary") (build "payload") }"#,
     )
     .unwrap();
     assert_eq!(v.erased_prefix("keep"), None);

@@ -28,8 +28,8 @@ fn project(dir: &Path) {
     fs::create_dir_all(dir.join("provider/lib")).unwrap();
     fs::write(
         dir.join("client/main.nk"),
-        r#"!{ A = "Api.nk", L = "Vendor/lib/Leaf.nk" }
-main = p => { default = A.forward p.tool, alias = L.forward p.tool }"#,
+        r#"!{ tool : Drv = "tool", A = "Api.nk", L = "Vendor/lib/Leaf.nk" }
+main = pure { default = A.forward tool, alias = L.forward tool }"#,
     )
     .unwrap();
     fs::write(
@@ -129,7 +129,11 @@ fn freeze_tracks_the_linked_closure_without_changing_the_construction() {
 fn frozen_inputs_are_typed_and_a_failed_check_cannot_replace_a_snapshot() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fs::write(dir.join("main.nk"), "main = p => { default = p.tool }").unwrap();
+    fs::write(
+        dir.join("main.nk"),
+        r#"!{ tool : Drv = "tool", other : Store = "other" } main = pure { default = tool }"#,
+    )
+    .unwrap();
     let pins = dir.join("naktam.lock");
     fs::write(
         &pins,
@@ -145,11 +149,11 @@ fn frozen_inputs_are_typed_and_a_failed_check_cannot_replace_a_snapshot() {
     )
     .unwrap();
     ok(dir, &["check", "--frozen"]);
-    for different in [
-        "drv:/nix/store/data.drv^bin^dev",
-        "drv:/nix/store/data.drv^out^out",
-        "store:/nix/store/data.drv",
-        "drv:/nix/store/data.drv",
+    for (different, message) in [
+        ("drv:/nix/store/data.drv^bin^dev", "object bindings changed"),
+        ("drv:/nix/store/data.drv^out^out", "object bindings changed"),
+        ("store:/nix/store/data.drv", "object bindings changed"),
+        ("drv:/nix/store/data.drv", "declared Store"),
     ] {
         fs::write(
             &pins,
@@ -157,7 +161,7 @@ fn frozen_inputs_are_typed_and_a_failed_check_cannot_replace_a_snapshot() {
         )
         .unwrap();
         for cmd in ["check", "graph", "add", "build"] {
-            fails(dir, &[cmd, "--frozen"], "object bindings changed");
+            fails(dir, &[cmd, "--frozen"], message);
         }
     }
     fs::write(dir.join("main.nk"), "main : Nat\nmain = True").unwrap();
@@ -170,7 +174,7 @@ fn frozen_inputs_are_typed_and_a_failed_check_cannot_replace_a_snapshot() {
 fn review_checks_each_snapshot_and_does_not_read_paths_from_it() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let a = "main = p => { default = p.tool }";
+    let a = r#"!{ tool : Drv = "tool" } main = pure { default = tool }"#;
     fs::write(dir.join("main.nk"), a).unwrap();
     fs::write(dir.join("next.nk"), format!("-- comment\n{a}")).unwrap();
     fs::write(
@@ -420,4 +424,19 @@ main = Pick.value"#,
         &[&["eval", "--frozen"][..], &after].concat(),
         "resolved imports changed: project/main.nk",
     );
+}
+
+#[test]
+fn unimported_pins_do_not_enter_frozen_bindings_or_graphs() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("main.nk"), "main = pure (Exports [])").unwrap();
+    ok(dir, &["freeze"]);
+    fs::write(
+        dir.join("naktam.lock"),
+        "# naktam.lock v2\nextra=store:/nix/store/missing\n",
+    )
+    .unwrap();
+    let graph = read(dir, &["graph", "--frozen"]);
+    assert_eq!(graph["inputs"], serde_json::json!({}));
 }

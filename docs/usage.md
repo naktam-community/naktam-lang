@@ -220,8 +220,9 @@ Version 1 records four distinct pieces of information:
 - **Checker.** The CLI package version and reduced replay mode identify a
   compatibility boundary, not an exact compiler binary. Pin the toolchain
   separately to reproduce a particular compiler build.
-- **Bindings.** `inputs_sha256` covers the key-sorted typed bindings, including
-  unused keys and recursive output selections, not the order of lock lines.
+- **Bindings.** `inputs_sha256` covers the sorted typed imports, including
+  unused imports and recursive output selections. Unimported lock entries
+  and the order of lock lines do not affect the digest.
   A symbolic key is still symbolic. This digest cannot replace `naktam.lock`.
 - **Format version.** Unknown versions and duplicate modules are rejected.
 
@@ -277,7 +278,8 @@ the producer itself. Here are the relevant lines of the latter:
 
 `--json` renders the same report:
 
-- `inputs` lists changed, added or removed bindings, even unused ones.
+- `inputs` lists changed, added or removed artifact imports, even unused
+  ones. Bindings that neither program imports do not appear.
   Replay sees only symbolic input shapes. Comparison then binds references
   to the supplied identities, including recursive output selectors.
 - `exports` maps names to `status`: `added`, `removed`, `directly_changed`,
@@ -435,6 +437,8 @@ just those two identities in `main`. `main = pure { compiler, source }`
 forwards both without reading a file or creating a producer. `Drv` identifies
 a producer (unlike the `Std.Build.Drv` recipe record). `Store` identifies a
 direct artifact or a selected output. Text cannot create either identity.
+The quoted key selects the lock entry, not the local name. A program with
+no artifact imports receives no bindings, even with a nonempty lock.
 
 Use `naktam lock` with the **complete** set of bindings. Local acquisition must
 be explicit, for example `nix store add ./source.txt`. These are the v2 forms

@@ -69,6 +69,14 @@ pub fn compile(text: String, keys: Vec<String>) -> anyhow::Result<Program> {
     analyze(&db, src).clone().map_err(anyhow::Error::new)
 }
 
+/// Link a standalone source against only the symbolic shape of its pins.
+pub fn compile_with_inputs(text: String, inputs: &lock::Objects) -> anyhow::Result<Program> {
+    let mut db = Database::default();
+    let src = Source::new(&db, text, vec![]);
+    src.update_inputs(&mut db, inputs);
+    analyze(&db, src).clone().map_err(anyhow::Error::new)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

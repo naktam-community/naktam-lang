@@ -1,3 +1,4 @@
+mod abi;
 use naktam_eval::{Export, Frontier, Part, Ref, evaluate};
 use naktam_verify::{Verified, verify};
 
@@ -11,11 +12,11 @@ fn eval(src: &str) -> String {
 #[test]
 fn deferred_workspace_keeps_persisted_file_available() {
     let program = checked(
-        r#"!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
+        r#"!{ tool : Drv = "tool", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
   Perm = "Std/Permission.nk", T = "Std/Platform.nk" }
-main = p => {
+main = {
   file <- store (pure "contents");
-  name <- readText (output p.tool "dev");
+  name <- readText (output tool "dev");
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   d <- B.construct env name (w => F.importFile w (P.artifact (refStore file)) (P.file P.work "data"));
   pure { default = d }
@@ -106,7 +107,8 @@ main = {
     );
 
     let lazy = checked(
-        r#"main = p => independent (pure p.tool)
+        r#"!{ tool : Drv = "tool" }
+main = independent (pure tool)
   (pure (drv { name = "unused", system = "os", builder = "cmd", args = [] }))"#,
     );
     let first = naktam_eval::selected_graph(&lazy, "first").unwrap();
@@ -145,9 +147,9 @@ main = {
 
 #[test]
 fn named_selection_before_collection_skips_unrequested_effects() {
-    let src = r#"!{ B = "Std/Build.nk" }
-main = p => {
-  jobs = { direct = B.pure p.tool, config = readText (output p.tool "dev") };
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk" }
+main = {
+  jobs = { direct = B.pure tool, config = readText (output tool "dev") };
   tool <- jobs.direct;
   pure { default = tool }
 }"#;
@@ -157,7 +159,7 @@ main = p => {
     );
     let failing = |s: &str| {
         s.replace(
-            "readText (output p.tool \"dev\")",
+            "readText (output tool \"dev\")",
             "failBuild @{Text} \"unused\"",
         )
     };
@@ -188,8 +190,9 @@ fn independent_text_specialization_does_not_force_unused_pure_fields() {
     // utf8Bytes would reject contextual text if the second field were
     // forced. The real read must still appear once, with its named output.
     let program = checked(
-        r#"main = p => {
-  job = independent (readText (output p.tool "dev")) (pure (utf8Bytes p.tool.out));
+        r#"!{ tool : Drv = "tool" }
+main = {
+  job = independent (readText (output tool "dev")) (pure (utf8Bytes tool.out));
   result <- persistText (bind job (pair => pure pair.first));
   pure { default = result }
 }"#,
@@ -236,8 +239,9 @@ fn symbolic_laws_preserve_selected_outputs_and_defer_unknown_keys() {
         "bind m (s => bind (pure s) f)",
     ] {
         let src = format!(
-            r#"main = p => {{
-          selected = output p.tool "dev";
+            r#"!{{ tool : Drv = "tool" }}
+main = {{
+          selected = output tool "dev";
           m = readText selected;
           f : Text -> Build Objects = key => pure (Exports [ExportStore key selected]);
           {expr} }}"#
@@ -263,7 +267,8 @@ fn symbolic_laws_preserve_selected_outputs_and_defer_unknown_keys() {
 
 #[test]
 fn computed_exports_forward_identity_and_reject_duplicates() {
-    let src = r#"main = p => bind (pure "tool") (key => pure (Exports [ExportDrv key p.tool, ExportStore "dev" (output p.tool "dev")]))"#;
+    let src = r#"!{ tool : Drv = "tool" }
+main = bind (pure "tool") (key => pure (Exports [ExportDrv key tool, ExportStore "dev" (output tool "dev")]))"#;
     let g = naktam_nix::lower(&checked(src)).unwrap();
     assert_eq!(g.inputs["tool"], g.outputs["tool"]);
     assert!(g.nodes.is_empty());
@@ -286,11 +291,13 @@ fn computed_exports_forward_identity_and_reject_duplicates() {
 
 #[test]
 fn persistence_does_not_inline_or_duplicate_shared_producers() {
-    let src = r#"main = p => bind (store (readText (output p.tool "dev"))) (r =>
+    let src = r#"!{ tool : Drv = "tool" }
+main = bind (store (readText (output tool "dev"))) (r =>
       bind (store (load r)) (s => pure { first = refStore r, again = refStore r, second = refStore s }))"#;
     let g = naktam_nix::lower(&checked(src)).unwrap();
-    let block = r#"main = p => {
-        r <- store (readText (output p.tool "dev"));
+    let block = r#"!{ tool : Drv = "tool" }
+main = {
+        r <- store (readText (output tool "dev"));
         s <- store (load r);
         pure { first = refStore r, again = refStore r, second = refStore s }
     }"#;
@@ -318,14 +325,14 @@ fn persistence_does_not_inline_or_duplicate_shared_producers() {
 #[test]
 fn native_text_closure_matches_reference_and_checks_utf8() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let defs = r#"!{ B = "Std/Build.nk", L = "Std/List.nk" }
+    let defs = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", L = "Std/List.nk" }
 wrap : Text -> Text -> Text
 wrap = prefix => x => "${prefix}${x}!"
 transform : Text -> Text
 transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}") "" ys }
 "#;
     let src = format!(
-        r#"{defs}main = p => bind (store (B.map transform (readText (output p.tool "out")))) (r => pure {{ default = refStore r }})"#
+        r#"{defs}main = bind (store (B.map transform (readText (output tool "out")))) (r => pure {{ default = refStore r }})"#
     );
     let g = naktam_nix::lower(&checked(&src)).unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -334,8 +341,8 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
     // Route the very same function through the general compiler by requesting
     // raw bytes. The extra pure bind must not change the observable result.
     let bytes_src = format!(
-        r#"{defs}main = p => {{
-        m = bind (readText (output p.tool "out")) pure;
+        r#"{defs}main = {{
+        m = bind (readText (output tool "out")) pure;
         bind (persistBytes (B.map (x => utf8Bytes (transform x)) m)) (s => pure {{ default = s }})
     }}"#
     );
@@ -404,7 +411,7 @@ fn objects_identity_and_composition() {
 #[test]
 fn native_runtime_branches_and_bytes() {
     use std::{fs, process::Command};
-    let src = r#"!{ B = "Std/Build.nk", L = "Std/List.nk" }
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", L = "Std/List.nk" }
 Tree ::= { Leaf : Nat -> Tree; Branch : Tree -> Tree -> Tree; }
 sum : Tree -> Nat
 sum = \{ Leaf n => n; Branch a b => sum a + sum b; }
@@ -419,7 +426,7 @@ transform = s => {
   };
   L.map f (utf8Bytes s)
 }
-main = p => bind (persistBytes (B.map transform (readText (output p.tool "out")))) (s => pure { default = s })"#;
+main = bind (persistBytes (B.map transform (readText (output tool "out")))) (s => pure { default = s })"#;
     let g = naktam_nix::lower(&checked(src)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let file = |s: &str| dir.path().join(s);
@@ -486,18 +493,18 @@ main = {
 
 #[test]
 fn persistence_keeps_captures_and_suspended_producers_deferred() {
-    let src = r#"!{ B = "Std/Build.nk" }
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk" }
 constant : Store -> List Nat
 constant = s => [42]
 nested : Drv -> List Nat
 nested = d => [42]
-main = p => {
+main = {
   bytes <- B.persistBytes (pure (PAYLOAD));
   xs <- load bytes;
   pure { default = refStore bytes }
 }"#;
     // A closure can capture an input even if its result is a constant.
-    let captured = src.replace("PAYLOAD", r#"constant (output p.tool "dev")"#);
+    let captured = src.replace("PAYLOAD", r#"constant (output tool "dev")"#);
     let nested = src.replace(
         "PAYLOAD",
         r#"nested (package (B.recipe "inner" "linux" "builder" []))"#,
@@ -521,7 +528,7 @@ main = p => {
     }
     // Exporting the reference alone must not force the encoding computation.
     let suspended = src
-        .replace("PAYLOAD", "utf8Bytes p.tool.out")
+        .replace("PAYLOAD", "utf8Bytes tool.out")
         .replace("xs <- load bytes;", "");
     let g = naktam_nix::lower(&checked(&suspended)).unwrap();
     assert!(g.deferred.is_none());
@@ -569,16 +576,16 @@ main = {body}"#
     ] {
         assert_eq!(run(invalid), "Nothing", "{invalid}");
     }
-    let v = checked("main = p => utf8Bytes p.tool.out");
+    let v = checked(r#"!{ tool : Drv = "tool" } main = utf8Bytes tool.out"#);
     assert!(format!("{:#}", evaluate(&v).unwrap_err()).contains("context-free"));
 }
 
 #[test]
 fn task_batches_keep_independent_dependencies() {
-    let src = r#"!{ T = "Std/Task.nk" }
-main = p => {
-  tasks = T.map (name => readText (output p.tool name)) (T.parallelBy (x => x) "dev" ["out"]);
-  bind (T.sequence tasks) (xs => pure { default = p.tool })
+    let src = r#"!{ tool : Drv = "tool", T = "Std/Task.nk" }
+main = {
+  tasks = T.map (name => readText (output tool name)) (T.parallelBy (x => x) "dev" ["out"]);
+  bind (T.sequence tasks) (xs => pure { default = tool })
 }"#;
     let graph = naktam_nix::lower(&checked(src)).unwrap();
     let frontier = graph.deferred.unwrap();
@@ -605,7 +612,7 @@ fn ordinary_bytes_validate_and_clip() {
 #[test]
 fn ordinary_bytes_differential() {
     use std::{fs, process::Command};
-    let defs = r#"!{ X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk" }
+    let defs = r#"!{ tool : Drv = "tool", X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk" }
 transform : X.Bytes -> Build X.Bytes
 transform = input => {
   pair = { original = input, n = X.length input + 184467440737095516170 };
@@ -616,7 +623,7 @@ transform = input => {
 }
 "#;
     let src = format!(
-        r#"{defs}main = p => bind (X.persist (bind (X.read (output p.tool "dev")) transform)) (r => pure {{ default = refStore r, alias = refStore r }})"#
+        r#"{defs}main = bind (X.persist (bind (X.read (output tool "dev")) transform)) (r => pure {{ default = refStore r, alias = refStore r }})"#
     );
     let graph = naktam_nix::lower(&checked(&src)).unwrap();
     assert_eq!(graph.outputs["default"], graph.outputs["alias"]);
@@ -651,11 +658,11 @@ transform = input => {
 
 #[test]
 fn products_forward_names_and_keep_generated_sources_opaque() {
-    let src = r#"!{ B = "Std/Build.nk", C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk" }
-main = p => {
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk" }
+main = {
   host = T.Linux T.X86_64;
-  cc = C.ccAt host (T.Linux T.AArch64) (P.bin (P.store p.tool) "cross-gcc") C.defaults;
-  source = B.select B.file p.tool "dev";
+  cc = C.ccAt host (T.Linux T.AArch64) (P.bin (P.store tool) "cross-gcc") C.defaults;
+  source = B.select B.file tool "dev";
   bind (C.generated C.C "A" source) (input => bind (C.compileStoredPIC cc input) (obj =>
     bind (C.linkShared cc "linked" [obj]) (lib => pure (Exports [B.exportRef "file" source,
       B.exportRef "first" obj, B.exportRef "alias" obj, B.exportRef "default" lib]))))
@@ -742,12 +749,12 @@ fn persisted_member_job_needs_only_the_selected_directory() {
     use std::{fs, process::Command};
     // The index chooses another member at runtime, not another output.
     // Reading it must not turn a local byte writer into an RPC generator.
-    let src = r#"!{ X = "Std/Bytes.nk" }
-main = p => {
+    let src = r#"!{ tool : Drv = "tool", X = "Std/Bytes.nk" }
+main = {
   job = {
-    index <- X.readMember (output p.tool "dev") ["index"];
+    index <- X.readMember (output tool "dev") ["index"];
     name = foldMaybe "missing" (s => s) (X.decodeUtf8 index);
-    X.readMember (output p.tool "dev") ["include", name]
+    X.readMember (output tool "dev") ["include", name]
   };
   saved <- X.persist job;
   pure { default = refStore saved }
@@ -787,13 +794,13 @@ main = p => {
 
 #[test]
 fn workspace_sequencing_and_lifetime() {
-    let defs = r#"!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
+    let defs = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
         T = "Std/Platform.nk", Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
 env = B.environment Perm.build (T.Linux T.X86_64) ""
-main = p => bind (B.construct env "example" (w => {
+main = bind (B.construct env "example" (w => {
     write = F.writeText w (P.file P.work "file") "contents";
     unused = F.mkdir w (P.dir P.work "unused");
-    command = Cmd.execute w (Cmd.command (P.storeExecutable p.tool) []) [];
+    command = Cmd.execute w (Cmd.command (P.storeExecutable tool) []) [];
 "#;
     let lower = |body: &str| {
         naktam_nix::lower(&checked(&format!(
@@ -810,8 +817,8 @@ main = p => bind (B.construct env "example" (w => {
         .collect::<Vec<_>>();
     assert_eq!(ops, ["write", "run", "write"]);
     for body in [
-        "B.then write (readText (output p.tool \"out\"))",
-        "B.then write (F.readMember (output p.tool \"dev\") [\"x\"])",
+        "B.then write (readText (output tool \"out\"))",
+        "B.then write (F.readMember (output tool \"dev\") [\"x\"])",
         "B.construct env \"foreign\" (other => write)",
         "persistBytes (B.then write (pure []))",
     ] {
@@ -832,11 +839,11 @@ fn install(path: &std::path::Path, native: &naktam_eval::Native) {
 #[test]
 fn discovered_worker_uses_plain_codec_and_explicit_arguments() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let src = r#"!{ P = "Std/Persist.nk", L = "Std/List.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk", L = "Std/List.nk" }
 count : List Text -> List Store -> Build Nat
 count = labels => inputs => pure (L.sum (L.map (x => L.length (utf8Bytes x)) labels))
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   r <- P.persist (P.worker count [label] []);
   pure { default = refStore r }
 }"#;
@@ -880,7 +887,7 @@ main = { r <- P.persist (pure 3); pure { default = refStore r } }"#,
 
     // A locally captured label cannot be silently dropped by closure conversion.
     let local = src.replace("P.worker count [label]", "P.worker (countWith label) []")
-        .replace("main = p", "countWith : Text -> List Text -> List Store -> Build Nat\ncountWith = x => labels => count [x]\nmain = p");
+        .replace("main =", "countWith : Text -> List Text -> List Store -> Build Nat\ncountWith = x => labels => count [x]\nmain =");
     let fallback = naktam_nix::lower(&checked(&local)).unwrap();
     assert_eq!(
         fallback
@@ -900,19 +907,20 @@ fn independent_products_agree_in_text_and_native_continuations() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     // The outer pair is a suspended Both. The inner pair is created only
     // inside the continuation, exercising the native independent host tag.
-    let src = r#"main = p => {
+    let src = r#"!{ tool : Drv = "tool" }
+main = {
   job = {
-    outer <- independent (readText (output p.tool "dev")) (readText (output p.tool "out"));
+    outer <- independent (readText (output tool "dev")) (readText (output tool "out"));
     inner <- independent (pure outer.second) (pure outer.first);
     pure "${inner.first}:${inner.second}"
   };
   result <- persistText job;
   pure { default = result }
 }"#;
-    let named = r#"!{ B = "Std/Build.nk" }
-main = p => {
+    let named = r#"!{ tool : Drv = "tool", B = "Std/Build.nk" }
+main = {
   job = {
-    values <- B.collect { headers = readText (output p.tool "dev"), program = readText (output p.tool "out") };
+    values <- B.collect { headers = readText (output tool "dev"), program = readText (output tool "out") };
     result <- B.collect { label = B.pure values.program, suffix = B.pure values.headers };
     pure "${result.label}:${result.suffix}"
   };
@@ -969,12 +977,12 @@ main = p => {
 #[test]
 fn native_workspace_sequences_capture_once_and_preserves_bytes() {
     use std::{fs, process::Command};
-    let src = r#"!{ B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk",
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk",
         T = "Std/Platform.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk", Cmd = "Std/Process.nk" }
-main = p => {
+main = {
     env = B.environment Perm.build (T.Linux T.X86_64) "";
     job = B.workspaceBytes env "capture" (w => {
-        sh = P.storeExecutable p.tool;
+        sh = P.storeExecutable tool;
         file = P.file P.work "log";
         append = Cmd.execute w (Cmd.command sh ["-c", "printf a >> log"]) [];
         unused = Cmd.execute w (Cmd.command sh ["-c", "exit 19"]) [];
@@ -1060,10 +1068,10 @@ fn native_map_probe_after_replacement_handles_both_branches() {
     use std::{fs, process::Command};
     // Probe follows the deleted transfer tag in the continuation ABI. Keep
     // the key dynamic so dispatch happens in the generated builder.
-    let program = checked(
+    let program = abi::verify_map(
         r#"check : Maybe Drv -> List Nat
 check = \{ Nothing => [0]; Just _ => [1]; }
-main = p => {
+main = {
   job = {
     key <- readText (output p.tool "dev");
     changed = override p { tool = p.tool };
@@ -1072,7 +1080,9 @@ main = p => {
   file <- persistBytes job;
   pure { default = file }
 }"#,
-    );
+        vec!["tool".into()],
+    )
+    .unwrap();
     let graph = naktam_eval::graph(&program).unwrap();
     let [node] = graph.nodes.as_slice() else {
         panic!()
@@ -1108,10 +1118,10 @@ main = p => {
 fn native_operator_capture_preserves_selected_output() {
     use std::{fs, process::Command};
     let program = checked(
-        r#"!{ F = "Std/Function.nk", M = "Std/Monad.nk" }
-main = p => {
+        r#"!{ tool : Drv = "tool", F = "Std/Function.nk", M = "Std/Monad.nk" }
+main = {
   _+_ = _*_;
-  source = output p.tool "dev" F.& readText;
+  source = output tool "dev" F.& readText;
   job = source M.>>= (s => pure (\{ True => [6 + 7]; False => [0]; } (s == "yes" || False)));
   file <- persistBytes job;
   pure { default = file }
@@ -1153,7 +1163,8 @@ fn native_continuation_runs_scoped_methods_and_state_traversal() {
     let state = include_str!("../../../examples/monads/State.nk")
         .split("main =")
         .next()
-        .unwrap();
+        .unwrap()
+        .replace("!{", r#"!{ tool : Drv = "tool","#);
     let src = format!(
         r#"{state}
 Offset : Type -> Type
@@ -1170,8 +1181,8 @@ transform = xs => {{
     );
     let expected = eval(&format!("{src}main = transform [1, 2, 3]"));
     let program = checked(&format!(
-        r#"{src}main = p => {{
-      job = {{ bytes <- readBytes (output p.tool "dev"); pure (transform bytes) }};
+        r#"{src}main = {{
+      job = {{ bytes <- readBytes (output tool "dev"); pure (transform bytes) }};
       file <- persistBytes job;
       pure {{ default = file }}
     }}"#
@@ -1210,9 +1221,10 @@ transform = xs => {{
 fn native_recipe_decodes_an_environment_after_a_deferred_read() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
     let program = checked(
-        r#"main = p => {
-  body <- readText (output p.tool "dev");
-  vars = { FROM = p.tool.out, DATA = body };
+        r#"!{ tool : Drv = "tool" }
+main = {
+  body <- readText (output tool "dev");
+  vars = { FROM = tool.out, DATA = body };
   pure { default = drv { name = "generated", system = "os", builder = "cmd", args = [], env = vars } }
 }"#,
     );
@@ -1270,24 +1282,27 @@ esac
 fn staged_projection_uses_the_row_of_each_closure_instance() {
     use naktam_db::lock::Object;
     use std::{fs, process::Command};
-    let src = r#"read = (row : { src : Store, selected : Store, ignored : Store }) => {
+    let src = r#"!{ src : Store = "src", a : Store = "a", b : Store = "b", other : Store = "other" }
+read = (row : { src : Store, selected : Store, ignored : Store }) => {
   _ <- readText row.src;
   readText row.selected
 }
-main = p => {
-  pair = independent (read { src = p.src, selected = p.a, ignored = p.other })
-                     (read { src = p.src, selected = p.b, ignored = p.other });
+main = {
+  pair = independent (read { src = src, selected = a, ignored = other })
+                     (read { src = src, selected = b, ignored = other });
   job = bind pair (x => pure (utf8Bytes "${x.first}:${x.second}"));
   file <- persistBytes job;
   pure { default = file }
 }"#;
     let keys = ["src", "other", "b", "a"].map(String::from);
-    let mut p = naktam_db::compile(src.into(), keys.to_vec()).unwrap();
-    for k in keys {
-        p.stores
-            .insert(k, Object::Store("symbolic".into()).store_input().unwrap());
-    }
-    let g = naktam_eval::graph(&verify(p).unwrap()).unwrap();
+    let pins = keys
+        .into_iter()
+        .map(|k| (k, Object::Store("symbolic".into())))
+        .collect();
+    let g = naktam_eval::graph(
+        &verify(naktam_db::compile_with_inputs(src.into(), &pins).unwrap()).unwrap(),
+    )
+    .unwrap();
     let [node] = g.nodes.as_slice() else {
         panic!("expected one writer")
     };
@@ -1316,28 +1331,32 @@ main = p => {
 fn mixed_product_slots_survive_native_continuation_capture() {
     use naktam_db::lock::Object;
     use std::{fs, process::Command};
-    let src = r#"main = p => {
+    let src = r#"!{ src : Store = "src", header : Store = "header" }
+main = {
   job = {
-    a <- readText p.src;
-    b <- readText p.header;
-    c <- readText p.src;
+    a <- readText src;
+    b <- readText header;
+    c <- readText src;
     pure (utf8Bytes "${a}:${b}:${c}")
   };
   file <- persistBytes job;
   pure { default = file, alias = file }
 }"#;
-    let mut p = naktam_db::compile(src.into(), vec!["src".into(), "header".into()]).unwrap();
-    let header = Object::Output {
-        drv: "symbolic".into(),
-        name: "dev".into(),
-    };
-    p.stores
-        .insert("header".into(), header.store_input().unwrap());
-    p.stores.insert(
-        "src".into(),
-        Object::Store("symbolic".into()).store_input().unwrap(),
-    );
-    let graph = naktam_eval::graph(&verify(p).unwrap()).unwrap();
+    let pins = [
+        ("src".into(), Object::Store("symbolic".into())),
+        (
+            "header".into(),
+            Object::Output {
+                drv: "symbolic".into(),
+                name: "dev".into(),
+            },
+        ),
+    ]
+    .into();
+    let graph = naktam_eval::graph(
+        &verify(naktam_db::compile_with_inputs(src.into(), &pins).unwrap()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(graph.outputs["default"], graph.outputs["alias"]);
     let [node] = graph.nodes.as_slice() else {
         panic!()
@@ -1369,11 +1388,11 @@ fn mixed_product_slots_survive_native_continuation_capture() {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn persistence_site_names_are_not_part_of_producer_identity() {
-    let src = r#"!{ P = "Std/Persist.nk" }
-main = p => {
-  label <- readText (output p.tool "dev");
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk" }
+main = {
+  label <- readText (output tool "dev");
   render = source => { text <- readText source; pure "${label}:${text}" };
-  page <- P.persist (render (output p.tool "out"));
+  page <- P.persist (render (output tool "out"));
   pure { default = refStore page }
 }"#;
     let images = |name: &str| {
@@ -1400,10 +1419,10 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn residual_images_ignore_unrelated_declarations() {
-    let src = r#"!{ IMPORTS C = "Std/Codec.nk", B = "Std/Build.nk" }
+    let src = r#"!{ tool : Drv = "tool", IMPORTS C = "Std/Codec.nk", B = "Std/Build.nk" }
 DECLARATIONS
-main = p => {
-  r <- JOB (readText (output p.tool "dev"));
+main = {
+  r <- JOB (readText (output tool "dev"));
   pure { default = refStore r }
 }"#;
     let image = |imports: &str, declarations: &str, job: &str| {
@@ -1454,23 +1473,24 @@ fn worker_images_ignore_unrelated_imports_and_keep_capture_order() {
     let jobs = [
         r#"render : Text -> Text -> Build Text
 render = a => b => pure "${a}:${b}"
-main = p => {
-  a <- readText (output p.tool "dev");
-  b <- readText (output p.tool "out");
+main = {
+  a <- readText (output tool "dev");
+  b <- readText (output tool "out");
   r <- P.persist (render a b);
   pure { default = refStore r }
 }"#,
         r#"render : List Text -> List Store -> Build Text
 render = labels => sources => pure (foldList (x => rest => "${x}:${rest}") "" labels)
-main = p => {
-  a <- readText (output p.tool "dev");
+main = {
+  a <- readText (output tool "dev");
   r <- P.persist (P.worker render [a] []);
   pure { default = refStore r }
 }"#,
     ];
     for (i, job) in jobs.iter().enumerate() {
         let images = |extra: &str| {
-            let src = format!("!{{ {extra} P = \"Std/Persist.nk\" }}\n{job}");
+            let src =
+                format!("!{{ tool : Drv = \"tool\", {extra} P = \"Std/Persist.nk\" }}\n{job}");
             let graph = naktam_nix::lower(&checked(&src)).unwrap();
             let native = graph.generator.unwrap().native.unwrap();
             let mut workers = native.worker_images();
@@ -1514,13 +1534,13 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn worker_identity_does_not_depend_on_which_globals_discovery_forced() {
-    let src = r#"!{ P = "Std/Persist.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk" }
 decorate : Text -> Text
 decorate = x => "${x}v"
 render : Text -> Build Text
 render = x => pure (decorate x)
-main = p => {
-  label <- readText (output p.tool KEY);
+main = {
+  label <- readText (output tool KEY);
   result <- P.persist (render label);
   pure { default = refStore result }
 }"#;
@@ -1544,12 +1564,12 @@ main = p => {
 #[test]
 fn inferred_workers_keep_record_captures_and_plain_wire_bytes() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let src = r#"!{ P = "Std/Persist.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk" }
 render : { source : Store, title : Text } -> Build Text
 render = doc => { body <- readText doc.source; pure "${doc.title}:${body}" }
-main = p => {
-  title <- readText (output p.tool "dev");
-  r <- P.persist (render { source = output p.tool "out", title });
+main = {
+  title <- readText (output tool "dev");
+  r <- P.persist (render { source = output tool "out", title });
   pure { default = refStore r }
 }"#;
     let graph = naktam_nix::lower(&checked(src)).unwrap();
@@ -1638,7 +1658,7 @@ main = { r <- P.persist (pure "é\0:body"); pure { default = refStore r } }"#
     let unused = src
         .replace("pure \"${doc.title}:${body}\"", "pure body")
         .replace("title : Text", "title : Store")
-        .replace(", title });", r#", title = output p.tool "absent" });"#);
+        .replace(", title });", r#", title = output tool "absent" });"#);
     let worker = registered_worker(&unused, "body");
     assert_eq!(worker["env"]["naktamCaptureShape"], "73");
     assert_eq!(worker["args"][1], "/nix/store/tool-out");
@@ -1648,13 +1668,13 @@ main = { r <- P.persist (pure "é\0:body"); pure { default = refStore r } }"#
 #[test]
 fn inferred_workers_respect_codec_choices_and_keep_unsupported_jobs_checked() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let src = r#"!{ P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { encode = x => utf8Bytes "wire" }
 compute : Text -> Build Text
 compute = x => pure "source:${x}"
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   r <- P.persist @{Build Text} @{Ref Text} ?{P.using codec} (compute label);
   pure { default = refStore r }
 }"#;
@@ -1721,8 +1741,8 @@ main = { r <- P.persist (pure "wire"); pure { default = refStore r } }"#,
 
     let custom = src
         .replace(
-            "main = p",
-            "chosen : P.Persistent (Ref Text) (Build Text)\nchosen = P.using codec\nmain = p",
+            "main =",
+            "chosen : P.Persistent (Ref Text) (Build Text)\nchosen = P.using codec\nmain =",
         )
         .replace("?{P.using codec}", "?{chosen}");
     let local = src
@@ -1753,11 +1773,11 @@ main = { r <- P.persist (pure "wire"); pure { default = refStore r } }"#,
             "label <-",
             "before = x => pure (computeText x);\n  label <-",
         )
-        .replace("main = p", "computeText = (x : Text) => x\nmain = p")
+        .replace("main =", "computeText = (x : Text) => x\nmain =")
         .replace("(compute label)", "(before label)");
     let conditional = src.replace(
         "(compute label)",
-        r#"((\{ True => readText (output p.tool "absent"); False => pure label; }) False)"#,
+        r#"((\{ True => readText (output tool "absent"); False => pure label; }) False)"#,
     );
     let bare = src.replace("(compute label)", "(pure label)");
     for fallback in [custom, nested, opaque, earlier, conditional, bare] {
@@ -1932,14 +1952,14 @@ esac
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn inferred_worker_does_not_capture_an_erased_record_index() {
-    let src = r#"!{ P = "Std/Persist.nk" }
+    let src = r#"!{ tool : Drv = "tool", other : Drv = "other", P = "Std/Persist.nk" }
 Title : Drv -> Type
 Title = tag => Text
 render : { title : Text } -> Text
 render = doc => "${doc.title}!"
-main = p => {
-  label <- readText (output p.tool "dev");
-  title : Title p.other = label;
+main = {
+  label <- readText (output tool "dev");
+  title : Title other = label;
   result <- P.persist (pure (render { title }));
   pure { default = refStore result }
 }"#;
@@ -1947,7 +1967,7 @@ main = p => {
         verify(naktam_db::compile(src, vec!["tool".into(), "other".into()]).unwrap()).unwrap()
     };
     let indexed = compile(src.into());
-    let plain = compile(src.replace("title : Title p.other", "title : Text"));
+    let plain = compile(src.replace("title : Title other", "title : Text"));
     let code = |program| {
         let generator = naktam_eval::graph(program).unwrap().generator.unwrap();
         assert_eq!(
@@ -1963,7 +1983,7 @@ main = p => {
         code(&indexed) == code(&plain),
         "record index changed generated code"
     );
-    // A spurious reference to p would make the job require a KnownMap
+    // Capturing the private input binder would make the job require a KnownMap
     // capture, falling back to checked execution instead of a Text worker.
     let worker = registered_verified_worker_with_input(&indexed, b"", "discovered!");
     assert_eq!(worker["env"]["naktamCaptureShape"], "74");
@@ -1972,7 +1992,7 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn inferred_workers_project_the_selected_reference_column_only() {
-    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { decode = bytes => Just "selected" }
 book : List { alternative : Ref Text, page : Ref Text, title : Text } -> Build Text
@@ -1980,11 +2000,11 @@ book = rows => {
   pages <- B.traverse (row => load row.page) rows;
   pure (foldList (page => rest => "${page}${rest}") "" pages)
 }
-main = p => {
-  name <- readText (output p.tool "dev");
+main = {
+  name <- readText (output tool "dev");
   save = title => {
-    page <- pure (B.reference codec (output p.tool "dev"));
-    alternative <- pure (B.reference C.text (output p.tool "missing"));
+    page <- pure (B.reference codec (output tool "dev"));
+    alternative <- pure (B.reference C.text (output tool "missing"));
     pure { title, page, alternative }
   };
   saved <- B.traverse save [name];
@@ -2024,8 +2044,8 @@ main = p => {
         "other <- B.traverse (row => load row.alternative) rows; pages <-",
     );
     let raw = src.replace(
-        r#"B.reference codec (output p.tool "dev")"#,
-        r#"TextRef (output p.tool "dev")"#,
+        r#"B.reference codec (output tool "dev")"#,
+        r#"TextRef (output tool "dev")"#,
     );
     for fallback in [branch, twice, raw] {
         let graph = naktam_nix::lower(&checked(&fallback)).unwrap();
@@ -2048,14 +2068,14 @@ fn inferred_ref_inputs_preserve_the_producing_decoder() {
     // A valid C.text file containing "body". Decoding by type instead of by
     // provenance would incorrectly return "body" rather than "custom".
     let input = b"N\x01K\x01\x01\x01\x01\x01\0b\x01o\x01d\x01y\x01\0";
-    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { decode = bytes => Just "custom" }
 consume : Ref Text -> Build Text
 consume = r => load r
-main = p => {
-  label <- readText (output p.tool "dev");
-  page <- pure (B.reference codec (output p.tool "dev"));
+main = {
+  label <- readText (output tool "dev");
+  page <- pure (B.reference codec (output tool "dev"));
   result <- P.persist (consume page);
   pure { default = refStore result }
 }"#;
@@ -2071,7 +2091,7 @@ main = p => {
     // producer is the ordinary writer, not a second computation worker.
     let bound = src
         .replace(
-            r#"pure (B.reference codec (output p.tool "dev"))"#,
+            r#"pure (B.reference codec (output tool "dev"))"#,
             "P.persist @{Build Text} @{Ref Text} ?{P.using codec} (pure label)",
         )
         .replace(
@@ -2086,7 +2106,7 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn reference_readers_follow_higher_order_calls_and_require_agreement() {
-    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { decode = bytes => Just "custom" }
 choose : Store -> Text -> Build (Ref Text)
@@ -2099,9 +2119,9 @@ collect = get => label => {
   page <- get label;
   P.persist (load page)
 }
-main = p => {
-  label <- readText (output p.tool "dev");
-  source = output p.tool "dev";
+main = {
+  label <- readText (output tool "dev");
+  source = output tool "dev";
   result <- collect (choose source) label;
   pure { default = refStore result }
 }"#;
@@ -2154,15 +2174,15 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn inferred_ref_inputs_require_a_known_uniform_wire() {
-    let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 consume : List (Ref Text) -> Build Text
 consume = pages => {
   texts <- B.traverse load pages;
   pure (foldList (x => xs => "${x}${xs}") "" texts)
 }
-main = p => {
-  label <- readText (output p.tool "dev");
-  source = output p.tool "out";
+main = {
+  label <- readText (output tool "dev");
+  source = output tool "out";
   local : C.Codec Text = override C.text { decode = bytes => Just label };
   save = (x : Text) => pure (REF);
   pages <- B.traverse save [label, ""];
@@ -2189,16 +2209,16 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn inferred_worker_registration_preserves_context_and_named_dependencies() {
-    let src = r#"!{ P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { encode = x => utf8Bytes "wire" }
 render : { source : Store, title : Text } -> Build Text
 render = doc => { body <- readText doc.source; pure "${doc.title}:${body}" }
-main = p => {
-  label <- readText (output p.tool "dev");
-  header = output p.tool "dev";
+main = {
+  label <- readText (output tool "dev");
+  header = output tool "dev";
   result <- P.persist @{Build Text} @{Ref Text} ?{P.using codec} (render {
-    source = output p.tool "out", title = "${label}:${header}\0tail"
+    source = output tool "out", title = "${label}:${header}\0tail"
   });
   pure { default = refStore result, alias = refStore result }
 }"#
@@ -2217,25 +2237,25 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn inferred_workers_close_lexical_functions_and_inline_jobs() {
-    let src = r#"!{ P = "Std/Persist.nk", B = "Std/Build.nk" }
-main = p => {
-  label <- readText (output p.tool "dev");
-  unused = output p.tool "missing";
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk", B = "Std/Build.nk" }
+main = {
+  label <- readText (output tool "dev");
+  unused = output tool "missing";
   prefix = "${label}:";
   decorate = x => "${prefix}${x}:${label}";
   render = source => { body <- readText source; pure (decorate body) };
-  source = output p.tool "out";
+  source = output tool "out";
   ready = { body <- readText source; pure (decorate body) };
   captured = (ignored : Text) => { body <- readText source; pure (decorate body) };
   result <- P.persist (JOB);
   pure { default = refStore result, alias = refStore result }
 }"#;
     for job in [
-        r#"render (output p.tool "out")"#,
+        r#"render (output tool "out")"#,
         "ready",
         "captured label",
-        r#"B.map (x => decorate x) (readText (output p.tool "out"))"#,
-        r#"{ body <- readText (output p.tool "out"); pure (decorate body) }"#,
+        r#"B.map (x => decorate x) (readText (output tool "out"))"#,
+        r#"{ body <- readText (output tool "out"); pure (decorate body) }"#,
     ] {
         let worker = registered_worker(&src.replace("JOB", job), "discovered:body:discovered");
         // One Store and one copy of label, even though both decorate and
@@ -2254,11 +2274,11 @@ main = p => {
 #[test]
 fn inferred_worker_data_layouts_keep_lists_booleans_and_large_naturals() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-    let src = r#"!{ P = "Std/Persist.nk", L = "Std/List.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk", L = "Std/List.nk" }
 count : List Nat -> Bool -> Build Nat
 count = xs => enabled => pure ((\{ True => L.sum (L.map (x => x - x) xs) + L.length xs; False => 0; }) enabled)
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   r <- P.persist (count [0, 256] (label == "yes"));
   pure { default = refStore r }
 }"#;
@@ -2316,16 +2336,16 @@ main = { r <- P.persist (pure 3); pure { default = refStore r } }"#,
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn interface_persistence_infers_independent_workers() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 compute : Text -> Build Text
 compute = label => pure "value:${label}"
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   result <- I.persist (I.stored "default" (I.Framed C.text)) (compute label);
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }"#;
     let binary = src
-        .replace("!{ I =", "!{ X = \"Std/Bytes.nk\", I =")
+        .replace("!{", "!{ X = \"Std/Bytes.nk\",")
         .replace(
             "compute : Text -> Build Text",
             "compute : Text -> Build X.Bytes",
@@ -2368,7 +2388,7 @@ fn interface_workers_preserve_representation_bytes_and_named_inputs() {
         ("I.RawBytes", "X.Bytes", "X.read source", "bytes"),
         ("I.Framed C.binary", "X.Bytes", "X.read source", "bytes"),
     ] {
-        let header = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk" }
+        let header = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk" }
 codec : C.Codec Text
 codec = override C.text { encode = text => utf8Bytes "custom" }
 bytes : X.Bytes
@@ -2378,9 +2398,9 @@ bytes = (\{ Just value => value; Nothing => X.empty; }) (X.fromOctets [0, 255, 1
             r#"{header}
 compute : Store -> Build {ty}
 compute = source => {read}
-main = p => {{
-  label <- readText (output p.tool "dev");
-  result <- I.persist (I.stored "default" ({format})) (compute (output p.tool "dev"));
+main = {{
+  label <- readText (output tool "dev");
+  result <- I.persist (I.stored "default" ({format})) (compute (output tool "dev"));
   pure (Exports [I.export (I.stored "default" ({format})) result])
 }}"#
         );
@@ -2400,8 +2420,8 @@ main = {{
             .replace("compute : Store", &format!("compute : I.Saved {ty} ({format})"))
             .replace(&format!("compute = source => {read}"), "compute = saved => I.load saved")
             .replace(
-                "(compute (output p.tool \"dev\"))",
-                &format!(r#"(compute (I.get (I.stored "page" ({format})) {{ page = output p.tool "dev" }}))"#),
+                "(compute (output tool \"dev\"))",
+                &format!(r#"(compute (I.get (I.stored "page" ({format})) {{ page = output tool "dev" }}))"#),
             );
         let frame = |bytes: &[u8]| {
             bytes
@@ -2432,14 +2452,14 @@ main = {{
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn interface_saved_inputs_restore_the_checked_format() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { decode = bytes => Just "custom" }
 consume : I.Saved Text (I.Framed codec) -> Build Text
 consume = saved => I.load saved
-main = p => {
-  label <- readText (output p.tool "dev");
-  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output p.tool "dev" });
+main = {
+  label <- readText (output tool "dev");
+  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output tool "dev" });
   result <- I.persist (I.stored "default" (I.Framed C.text)) (consume saved);
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }"#;
@@ -2459,7 +2479,7 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn interface_saved_lists_and_projected_fields_select_only_their_stores() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", B = "Std/Build.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk", B = "Std/Build.nk" }
 codec : C.Codec Text
 codec = override C.text { decode = bytes => Just "selected" }
 consume : List (I.Saved Text (I.Framed codec)) -> Build Text
@@ -2467,9 +2487,9 @@ consume = refs => {
   values <- B.traverse I.load refs;
   pure (foldList (value => rest => "${value}${rest}") "" values)
 }
-main = p => {
-  label <- readText (output p.tool "dev");
-  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output p.tool "dev" });
+main = {
+  label <- readText (output tool "dev");
+  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output tool "dev" });
   result <- I.persist (I.stored "default" (I.Framed C.text)) (consume [saved]);
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }"#;
@@ -2486,7 +2506,7 @@ main = p => {
         )
         .replace(
             "(consume [saved])",
-            "(consume [{ ignored = output p.tool \"absent\", page = saved }])",
+            "(consume [{ ignored = output tool \"absent\", page = saved }])",
         ),
     ] {
         let worker = registered_worker_with_input(&source, input, "selected");
@@ -2513,19 +2533,19 @@ fn interface_workers_keep_loading_errors_in_the_worker() {
         ),
     ] {
         let src = format!(
-            r#"!{{ I = "Std/Interface.nk", C = "Std/Codec.nk" }}
+            r#"!{{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }}
 consume : I.Saved Text ({format}) -> Build Text
 consume = saved => I.load saved
-main = p => {{
-  label <- readText (output p.tool "dev");
-  saved <- pure (I.get (I.stored "page" ({format})) {{ page = output p.tool "dev" }});
+main = {{
+  label <- readText (output tool "dev");
+  saved <- pure (I.get (I.stored "page" ({format})) {{ page = output tool "dev" }});
   result <- I.persist (I.stored "default" (I.Framed C.text)) (consume saved);
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }}"#
         );
         let wrapped = src.replace(
-            "main = p",
-            "save : Build Text -> Build (I.Saved Text (I.Framed C.text))\nsave = I.persist (I.stored \"default\" (I.Framed C.text))\nmain = p",
+            "main =",
+            "save : Build Text -> Build (I.Saved Text (I.Framed C.text))\nsave = I.persist (I.stored \"default\" (I.Framed C.text))\nmain =",
         ).replace(
             "result <- I.persist (I.stored \"default\" (I.Framed C.text))",
             "result <- save",
@@ -2564,11 +2584,11 @@ main = p => {{
 
 #[test]
 fn interface_persistence_keeps_runtime_formats_and_functions_checked() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 compute : Text -> Build Text
 compute = label => pure "value:${label}"
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   format <- pure (I.Framed C.text);
   result <- I.persist (I.stored "default" format) (compute label);
   pure (Exports [I.export (I.stored "default" format) result])
@@ -2607,13 +2627,13 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_persistence_wrappers_keep_independent_workers() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 compute : Text -> Build Text
 compute = label => pure "value:${label}"
 save : Build Text -> Build (I.Saved Text (I.Framed C.text))
 save = job => I.persist (I.stored "default" (I.Framed C.text)) job
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   result <- SAVE (compute label);
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }"#;
@@ -2645,13 +2665,13 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_wrappers_follow_aliases_chains_and_local_bindings() {
-    let header = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let header = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 field = I.stored "default" (I.Framed C.text)
 compute : Text -> Build Text
 compute = label => pure "value:${label}"
 "#;
-    let body = r#"main = p => {
-  label <- readText (output p.tool "dev");
+    let body = r#"main = {
+  label <- readText (output tool "dev");
   LOCAL
   result <- CALL (compute label);
   pure (Exports [I.export field result])
@@ -2702,16 +2722,16 @@ compute = label => pure "value:${label}"
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_wrappers_preserve_saved_readers_and_named_dependencies() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { decode = bytes => Just "decoded" }
 save : Build Text -> Build (I.Saved Text (I.Framed C.text))
 save = job => I.persist (I.stored "default" (I.Framed C.text)) job
 consume : I.Saved Text (I.Framed codec) -> Build Text
 consume = saved => { a <- I.load saved; b <- I.load saved; pure "${a}:${b}" }
-main = p => {
-  label <- readText (output p.tool "dev");
-  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output p.tool "dev" });
+main = {
+  label <- readText (output tool "dev");
+  saved <- pure (I.get (I.stored "page" (I.Framed codec)) { page = output tool "dev" });
   result <- save (consume saved);
   pure (Exports [I.export (I.stored "default" (I.Framed C.text)) result])
 }"#;
@@ -2729,14 +2749,14 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_wrappers_keep_sequencing_branches_and_runtime_callbacks_checked() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", B = "Std/Build.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk", B = "Std/Build.nk" }
 field = I.stored "default" (I.Framed C.text)
 compute : Text -> Build Text
 compute = label => pure "value:${label}"
 save : Build Text -> Build (I.Saved Text (I.Framed C.text))
 save = job => BODY
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   LOCAL
   result <- CALL (compute label);
   pure (Exports [I.export field result])
@@ -2801,7 +2821,7 @@ fn forwarding_wrappers_preserve_raw_framed_and_binary_bytes() {
             &b"\0\xff\x01"[..],
         ),
     ] {
-        let header = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk" }
+        let header = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk" }
 bytes : X.Bytes
 bytes = (\{ Just value => value; Nothing => X.empty; }) (X.fromOctets [0, 255, 1])
 "#;
@@ -2811,9 +2831,9 @@ save : Build {ty} -> Build (I.Saved {ty} ({format}))
 save = I.persist (I.stored "default" ({format}))
 compute : Store -> Build {ty}
 compute = source => {read}
-main = p => {{
-  label <- readText (output p.tool "dev");
-  result <- save (compute (output p.tool "dev"));
+main = {{
+  label <- readText (output tool "dev");
+  result <- save (compute (output tool "dev"));
   pure (Exports [I.export (I.stored "default" ({format})) result])
 }}"#
         );
@@ -2836,16 +2856,16 @@ main = {{
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_plain_persistence_preserves_the_codec() {
-    let src = r#"!{ P = "Std/Persist.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text
 codec = override C.text { encode = value => utf8Bytes "wire" }
 save : Build Text -> Build (Ref Text)
 save = job => P.persist @{Build Text} @{Ref Text} ?{P.using codec} job
 compute : Store -> Build Text
 compute = source => readText source
-main = p => {
-  label <- readText (output p.tool "dev");
-  result <- save (compute (output p.tool "dev"));
+main = {
+  label <- readText (output tool "dev");
+  result <- save (compute (output tool "dev"));
   pure { default = refStore result }
 }"#;
     let worker = registered_worker(src, "wire");
@@ -2858,7 +2878,7 @@ main = p => {
 fn forwarding_alias_analysis_preserves_long_chains() {
     let signature = "Build Text -> Build (I.Saved Text (I.Framed C.text))";
     let mut src = format!(
-        r#"!{{ I = "Std/Interface.nk", C = "Std/Codec.nk" }}
+        r#"!{{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }}
 field = I.stored "default" (I.Framed C.text)
 save0 : {signature}
 save0 = I.persist field
@@ -2870,8 +2890,8 @@ save0 = I.persist field
     src.push_str(
         r#"compute : Text -> Build Text
 compute = label => pure "value:${label}"
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   result <- save23 (compute label);
   pure (Exports [I.export field result])
 }"#,
@@ -2902,15 +2922,15 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_wrappers_do_not_demand_discarded_arguments() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 field = I.stored "default" (I.Framed C.text)
 save : Store -> Build Text -> Build (I.Saved Text (I.Framed C.text))
 save = ignored => job => I.persist field job
 compute : Store -> Build Text
 compute = source => readText source
-main = p => {
-  label <- readText (output p.tool "dev");
-  result <- save (output p.tool "absent") (compute (output p.tool "dev"));
+main = {
+  label <- readText (output tool "dev");
+  result <- save (output tool "absent") (compute (output tool "dev"));
   pure (Exports [I.export field result])
 }"#;
     let worker = registered_worker(src, "body");
@@ -2925,7 +2945,7 @@ main = p => {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn forwarding_worker_specializations_are_local_to_each_call() {
-    let src = r#"!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 field = I.stored "default" (I.Framed C.text)
 save : Build Text -> Build (I.Saved Text (I.Framed C.text))
 save = job => I.persist field job
@@ -2933,8 +2953,8 @@ first : Text -> Build Text
 first = label => pure "first:${label}"
 second : Text -> Build Text
 second = label => pure "second:${label}"
-main = p => {
-  label <- readText (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
   a <- SAVE (first label);
   b <- SAVE (second label);
   pure (Exports [I.export (I.stored "a" (I.Framed C.text)) a,
@@ -2982,12 +3002,12 @@ plainReference = source => pure (B.reference C.text source)
     let root = ws.put(
         &mut db,
         "Main.nk".into(),
-        r#"!{ H = "ReaderHelper.nk", P = "Std/Persist.nk" }
+        r#"!{ tool : Drv = "tool", H = "ReaderHelper.nk", P = "Std/Persist.nk" }
 consume : Ref Text -> Build Text
 consume = page => load page
-main = p => {
-  label <- readText (output p.tool "dev");
-  page <- H.reference (output p.tool "dev");
+main = {
+  label <- readText (output tool "dev");
+  page <- H.reference (output tool "dev");
   result <- P.persist (consume page);
   pure { default = refStore result }
 }"#
@@ -3004,12 +3024,12 @@ main = p => {
         serde_json::json!(["dev"])
     );
 
-    let matching = r#"!{ H = "ReaderHelper.nk", P = "Std/Persist.nk" }
+    let matching = r#"!{ tool : Drv = "tool", H = "ReaderHelper.nk", P = "Std/Persist.nk" }
 consume : Ref Text -> Build Text
 consume = page => load page
-main = p => {
-  label <- readText (output p.tool "dev");
-  source = output p.tool "dev";
+main = {
+  label <- readText (output tool "dev");
+  source = output tool "dev";
   page <- (\{ True => H.reference source; False => H.reference source; }) (label == "discovered");
   result <- P.persist (consume page);
   pure { default = refStore result }
@@ -3034,12 +3054,12 @@ main = p => {
         "matching imported reader paths should preserve the worker"
     );
 
-    let conflicting = r#"!{ H = "ReaderHelper.nk", P = "Std/Persist.nk" }
+    let conflicting = r#"!{ tool : Drv = "tool", H = "ReaderHelper.nk", P = "Std/Persist.nk" }
 consume : Ref Text -> Build Text
 consume = page => load page
-main = p => {
-  label <- readText (output p.tool "dev");
-  source = output p.tool "dev";
+main = {
+  label <- readText (output tool "dev");
+  source = output tool "dev";
   page <- (\{ True => H.reference source; False => H.plainReference source; }) (label == "discovered");
   result <- P.persist (consume page);
   pure { default = refStore result }
@@ -3068,8 +3088,9 @@ main = p => {
 #[test]
 fn deferred_single_reference_has_only_the_default_selection() {
     let program = checked(
-        r#"main = p => {
-  value <- readText (output p.tool "dev");
+        r#"!{ tool : Drv = "tool" }
+main = {
+  value <- readText (output tool "dev");
   store (pure value)
 }"#,
     );
@@ -3089,9 +3110,9 @@ fn deferred_single_reference_has_only_the_default_selection() {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn native_continuation_publishes_a_single_persisted_reference() {
-    let src = r#"!{ P = "Std/Persist.nk" }
-main = p => {
-  title <- readText (output p.tool "dev");
+    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk" }
+main = {
+  title <- readText (output tool "dev");
   P.persist (pure "${title}!")
 }"#;
     // Run the generator's default selection and the captured worker without Nix.

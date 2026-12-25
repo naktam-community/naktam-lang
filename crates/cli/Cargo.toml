@@ -17,3 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 tempfile.workspace = true
+
+[dev-dependencies]
+naktam-core.workspace = true
+naktam-syntax.workspace = true

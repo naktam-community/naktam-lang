@@ -20,7 +20,7 @@ DIAMONDS = JOB + '''step = (i : Nat) => (previous : Drv) => {
 }
 main = {
   root = foldNat base step SIZE;
-  { base, default = root, alias = root }
+  pure { base, default = root, alias = root }
 }
 '''
 # Generate the names in the program rather than timing a large parser input.
@@ -29,7 +29,7 @@ WIDE = '!{ L = "Std/List.nk" }\n' + JOB + '''step = (i : Nat) => (xs : List Text
 main = {
   consumer = name => ExportDrv name (job name [base.out, base.out]);
   names = foldNat ["x"] step SIZE;
-  Exports (listCons (ExportDrv "base" base) (L.map consumer names))
+  pure (Exports (listCons (ExportDrv "base" base) (L.map consumer names)))
 }
 '''
 

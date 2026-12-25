@@ -288,15 +288,11 @@ fn load(
     ws.load(db, &file, &Default::default());
     let bundle = naktam_db::link(db, ws, root);
     let verified = bundle.verify_with_diagnostics(verbose)?;
-    let inputs = if bundle.artifact_keys.is_empty() {
-        inputs
-    } else {
-        bundle
-            .artifact_keys
-            .iter()
-            .map(|(local, key)| (local.clone(), inputs[key].clone()))
-            .collect()
-    };
+    let inputs = bundle
+        .artifact_keys
+        .iter()
+        .map(|(local, key)| (local.clone(), inputs[key].clone()))
+        .collect();
     snapshot.apply(bundle, ws.libraries(db), &inputs)?;
     Ok((bundle, inputs, verified))
 }

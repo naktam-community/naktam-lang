@@ -1,3 +1,4 @@
+mod abi;
 use anyhow::Result;
 use naktam_verify::{Verified, verify};
 
@@ -152,17 +153,17 @@ fn packages_are_known_maps_with_checked_keys_and_values() {
     let src = r#"
 replace : Packages ["cc"] -> KnownMap Drv ["cc"]
 replace = p => override p { cc = p.cc }
-main : KnownMap Drv ["cc"] -> Nat
-main = p => foldMaybe 0 (d => 1) ((replace p)["cc"])
+main = foldMaybe 0 (d => 1) ((replace p)["cc"])
 "#;
-    let run = |s: &str| verify(naktam_db::compile(s.into(), vec!["cc".into()])?);
+    let run = |s: &str| abi::verify_map(s, vec!["cc".into()]);
     assert_eq!(naktam_eval::evaluate(&run(src).unwrap()).unwrap(), "1");
-    assert!(checked(src).is_err());
+    assert!(abi::verify_map(src, vec![]).is_err());
     assert!(run(&src.replace("cc =", "missing =")).is_err());
     assert!(run(&src.replace("p.cc", "1")).is_err());
     assert!(
-        run(r#"main : KnownMap Nat ["cc"] -> Nat
-main = p => p.cc"#)
+        run(r#"read : KnownMap Nat ["cc"] -> Nat
+read = q => q.cc
+main = read p"#)
         .is_err()
     );
 }
@@ -218,7 +219,7 @@ fn partial_output_calls_share_their_producer_and_preserve_context() {
 select = output lib
 headers = select "dev"
 app = drv { name = "app", system = "os", builder = "x", args = [headers, select "out"] }
-main = { headers = headers, app = app }"#).unwrap();
+main = pure { headers = headers, app = app }"#).unwrap();
     assert_eq!(v.host_layouts()["output"], [true, true]);
     let full = naktam_eval::graph(&v).unwrap();
     assert_eq!(
@@ -255,12 +256,13 @@ update : (n : Nat) -> ?{Member "a" (keys (n / 2))} -> Tools n -> Tools n
 update = n => p => override p { a = p.a }
 manifest : Drv -> List Text
 manifest = d => ["a"]
-main : Packages (manifest (drv { name = "index", system = "os", builder = "x", args = [] })) -> { default : Drv }
-main = p => { default = (override p { a = (update 0 p).a }).a }"#;
-    let v = verify(naktam_db::compile(src.into(), vec!["a".into()]).unwrap()).unwrap();
+run : Packages (manifest (drv { name = "index", system = "os", builder = "x", args = [] })) -> { default : Drv }
+run = p => { default = (override p { a = (update 0 p).a }).a }
+main = pure (run p)"#;
+    let v = abi::verify_map(src, vec!["a".into()]).unwrap();
     let graph = naktam_eval::graph(&v).unwrap();
     assert!(graph.nodes.is_empty());
-    assert!(v.definitions()["main"].references_global("manifest"));
+    assert!(v.definitions()["run"].references_global("manifest"));
     assert_eq!(
         graph.outputs["default"],
         naktam_eval::Ref::Input("a".into())
@@ -297,12 +299,12 @@ fn known_map_replace_accepts_a_proven_key_but_lookup_needs_no_proof() {
     let src = r#"!{ K = "Std/KnownMap.nk" }
 redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks} -> Drv -> Packages ks -> Packages ks
 redirect = key => d => p => K.replace key d p
-main = p => {
+main = {
   changed = redirect "a" p.b p;
   read = (k : Text) => foldMaybe p.a (v => v) (K.lookup k changed);
-  { hit = read "a", miss = read "missing", original = p.a }
+  pure { hit = read "a", miss = read "missing", original = p.a }
 }"#;
-    let run = |s: &str| verify(naktam_db::compile(s.into(), vec!["a".into(), "b".into()])?);
+    let run = |s: &str| abi::verify_map(s, vec!["a".into(), "b".into()]);
     let graph = naktam_eval::graph(&run(src).unwrap()).unwrap();
     assert_eq!(graph.outputs["hit"], graph.inputs["b"]);
     assert_eq!(graph.outputs["miss"], graph.inputs["a"]);
@@ -323,18 +325,13 @@ functions = m => override m { f = x => x + 1 }
 lists : KnownMap (List Text) ["xs"] -> KnownMap (List Text) ["xs"]
 lists = m => override m { xs = [] }
 make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
-main = p => {
+main = {
   shared = make "shared";
   patch = { a = shared, b = shared, c = make "unused" };
   m = override p patch;
-  { left = m.a, right = m.b, original = p.a }
+  pure { left = m.a, right = m.b, original = p.a }
 }"#;
-    let run = |s: &str| {
-        verify(naktam_db::compile(
-            s.into(),
-            vec!["a".into(), "b".into(), "c".into()],
-        )?)
-    };
+    let run = |s: &str| abi::verify_map(s, vec!["a".into(), "b".into(), "c".into()]);
     let v = run(src).unwrap();
     let graph = naktam_eval::graph(&v).unwrap();
     assert_eq!(graph.outputs["left"], graph.outputs["right"]);
@@ -357,8 +354,8 @@ fn wide_map_patches_follow_both_branches_of_the_product() {
         .map(|(k, v)| format!("{k} = p.{v}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let src = format!("main = p => override p {{ {fields} }}");
-    let v = verify(naktam_db::compile(src, keys.clone()).unwrap()).unwrap();
+    let src = format!("main = pure (override p {{ {fields} }})");
+    let v = abi::verify_map(&src, keys.clone()).unwrap();
     assert!(v.definitions()["main"].references_global("#product.Branch"));
     let graph = naktam_eval::graph(&v).unwrap();
     for (k, v) in keys.iter().zip(keys.iter().rev()) {
@@ -379,11 +376,11 @@ fn formal_mixed_entry_products() {
     .map(str::to_owned)
     .collect();
     for src in [
-        "main = p => p",
-        "main : @{a : Type} -> a -> a\nmain = p => p",
+        "main = pure p",
+        "id : @{a : Type} -> a -> a\nid = x => x\nmain = pure (id p)",
     ] {
         keys.rotate_right(3);
-        let mut p = naktam_db::compile(src.into(), keys.clone()).unwrap();
+        let mut p = abi::fixture(src, keys.clone()).unwrap();
         let kinds = [
             "drv", "dev", "store", "bin", "store", "drv", "out", "drv", "drv", "store", "drv",
         ];
@@ -454,13 +451,13 @@ fn formal_map_reads_and_replacements() {
     ] {
         let src = format!(
             r#"{imports}
-main = p => {{
+main = {{
   m = {expression};
   read = (k : Text) => \{{ Just v => v; Nothing => m.c; }} m[k];
-  {{ a = read "a", b = read "b", c = read "c", absent = read "absent", static = m.a }}
+  pure {{ a = read "a", b = read "b", c = read "c", absent = read "absent", static = m.a }}
 }}"#
         );
-        let v = verify(naktam_db::compile(src, inputs()).unwrap()).unwrap();
+        let v = abi::verify_map(&src, inputs()).unwrap();
         let graph = naktam_eval::graph(&v).unwrap();
         assert!(graph.nodes.is_empty());
         for (field, key, expected) in [
@@ -488,14 +485,15 @@ manifest : Drv -> List Text
 manifest = d => ["a", "b"]
 key : Drv -> Text
 key = d => "a"
-main : Packages (manifest (make "index")) -> { default : Drv }
-main = p => {
+run : Packages (manifest (make "index")) -> { default : Drv }
+run = p => {
   updated = override p { a = p.b };
   { default = \{ Just value => value; Nothing => p.a; } updated[key (make "key")] }
-}"#;
+}
+main = pure (run p)"#;
     for (key, want) in [("a", "b"), ("missing", "a")] {
         let src = src.replace(r#"d => "a""#, &format!("d => \"{key}\""));
-        let v = verify(naktam_db::compile(src, vec!["a".into(), "b".into()]).unwrap()).unwrap();
+        let v = abi::verify_map(&src, vec!["a".into(), "b".into()]).unwrap();
         let graph = naktam_eval::graph(&v).unwrap();
         assert_eq!(graph.nodes.len(), 1);
         assert_eq!(graph.nodes[0].name, "key");
@@ -552,7 +550,7 @@ main = result.count + result.value"#;
 #[test]
 fn inserted_fields_remain_lazy_when_selecting_a_different_output() {
     let src = r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
-main = insert "extra" (make "inserted") { default = make "original" }"#;
+main = pure (insert "extra" (make "inserted") { default = make "original" })"#;
     let v = checked(src).unwrap();
     for (key, name) in [("default", "original"), ("extra", "inserted")] {
         let graph = naktam_eval::selected_graph(&v, key).unwrap();
@@ -574,7 +572,7 @@ fn overlay_checks_large_schedules_and_does_not_force_unselected_bindings() {
     assert_eq!(eval(&src), "255");
     let v = checked(
         r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
-main = overlay { default = make "old" } { default = make "new", spare = make "unused" }"#,
+main = pure (overlay { default = make "old" } { default = make "new", spare = make "unused" })"#,
     )
     .unwrap();
     let graph = naktam_eval::selected_graph(&v, "default").unwrap();
@@ -752,12 +750,14 @@ main = id (get (Just (f n)))";
 }
 #[test]
 fn reusable_specs_and_overrides_preserve_context() {
-    let source = r#"main = pkgs => {
+    let source = r#"!{ hello : Drv = "hello", other : Drv = "other", shell : Drv = "shell" }
+main = {
+       pkgs = { hello, other, shell };
        deps = override pkgs { hello = pkgs.other };
        spec = { name = "base", builder = pkgs.shell.out, system = "x86_64-linux", args = ["-c", "true"], env = { GREETER = "${deps.hello.out}/bin/hello" } };
        first = package (override spec { name = "first" });
        second = drv (override spec { name = "second", env = { GREETER = first.out } });
-       { default = second, first = first }
+       pure { default = second, first = first }
     }"#;
     let run = |s: &str| {
         verify(naktam_db::compile(
@@ -821,7 +821,7 @@ collection = (arg : Drv) => {
 }
 main = {
   pkgs = collection (make "arg");
-  merge pkgs { default = pkgs.app }
+  pure (merge pkgs { default = pkgs.app })
 }
 "#,
     )
@@ -1052,7 +1052,7 @@ headers = output dep "dev"
 vars = R.insert "Z" "-I${headers}/include" { A = dep.out }
 spec = { name = "app", system = "os", builder = "cmd", args = ["run"], env = vars }
 app = drv spec
-main = { default = app, dep = dep }"#;
+main = pure { default = app, dep = dep }"#;
     let v = checked(src).unwrap();
     // A noncanonical environment needs neither conversion nor repacking.
     let ("#nix.environment", [layout, _, spec]) = v.definitions()["app"].named() else {
@@ -1093,7 +1093,7 @@ main = { default = app, dep = dep }"#;
 fn environment_policy_covers_both_branches_and_empty_products() {
     let run = |vars: &str| {
         checked(&format!(
-            r#"main = {{ default = drv {{ name = "x", system = "os", builder = "cmd", args = [], env = {{ {vars} }} }} }}"#
+            r#"main = pure {{ default = drv {{ name = "x", system = "os", builder = "cmd", args = [], env = {{ {vars} }} }} }}"#
         ))
     };
     let empty = run("").unwrap();
@@ -1131,7 +1131,7 @@ fixed = drv (merge base { sha256 = "digest" })
 vars = { FROM = plain.out, EXTRA = "ok" }
 withEnv = package (merge base { env = vars })
 both = drv (merge base { env = vars, sha256 = "digest" })
-main = { a = plain, b = fixed, c = withEnv, d = both }"#;
+main = pure { a = plain, b = fixed, c = withEnv, d = both }"#;
     let v = checked(src).unwrap();
     for (name, adapter) in [
         ("plain", "#nix.plain"),

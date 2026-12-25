@@ -173,7 +173,7 @@ def check_standalone(cli, root):
     args_bin = root / 'args'
     for entry in ['ExportStore "default" (refStore exe)', 'ExportRef "default" exe']:
         selected.write_text('''!{ M = "Std/Machine.nk" }
-main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)])) (exe =>
+main = bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)])) (exe =>
   pure (Exports [ENTRY]))
 '''.replace('ENTRY', entry))
         args = json.loads(subprocess.check_output([cli, 'native', selected, '--output', args_bin], env={'PATH': ''}))
@@ -183,9 +183,9 @@ main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.by
     bad = root / 'bad.nk'
     for source, error in [
         ('main = True', b'expected'),
-        ('main = x => pure (Exports [])', b'`default`'),
+        ('main = pure (Exports [])', b'`default`'),
         ('main = bind (store (pure "text")) (r => pure (Exports [ExportStore "default" (refStore r)]))', b'M.publish'),
-        ('main = p => pure (Exports [ExportDrv "default" p.other])', b'use build'),
+        ('!{ other : Drv = "other" } main = pure (Exports [ExportDrv "default" other])', b'use build'),
     ]:
         bad.write_text(source)
         result = subprocess.run([cli, 'native', bad, 'other', '--output', program],

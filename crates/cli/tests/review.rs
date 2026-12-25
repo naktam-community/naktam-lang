@@ -1,3 +1,4 @@
+mod abi;
 mod offline;
 use offline::{ROOT, read, run};
 use serde_json::{Value, json};
@@ -14,16 +15,17 @@ fn compare(a: &str, b: &str, pins: &str) -> Value {
 
 #[test]
 fn staged_field_capture_is_independent_of_aliases_and_unused_inputs() {
-    let src = r#"main = p => {
-  text <- readText p.src;
-  pure { default = p.cc, alias = p.cc }
+    let src = r#"!{ src : Store = "src", cc : Store = "cc", other : Store = "other" }
+main = {
+  text <- readText src;
+  pure { default = cc, alias = cc }
 }"#;
     let pins = "src=store:/nix/store/source\ncc=drv:/nix/store/compiler.drv^dev\nother=store:/nix/store/unused";
-    for input in ["p.src", "p.cc"] {
-        let inline = src.replace("p.src", input);
+    for input in ["src", "cc"] {
+        let inline = src.replace("readText src", &format!("readText {input}"));
         let bound = inline
-            .replace("p.cc", "cc")
-            .replace("text <-", "cc = p.cc; text <-");
+            .replace("= cc", "= bound")
+            .replace("text <-", "bound = cc; text <-");
         let report = compare(&inline, &bound, pins);
         assert_eq!(
             report["deferred"]["generator"]["status"], "unchanged",
@@ -57,8 +59,8 @@ fn staged_field_capture_is_independent_of_aliases_and_unused_inputs() {
     );
     // A field mentioned in a runtime alternative is no longer unrelated.
     let branch = src.replace(
-        "alias = p.cc",
-        r#"alias = (\{ True => p.cc; False => p.other; }) (text == "A")"#,
+        "alias = cc",
+        r#"alias = (\{ True => cc; False => other; }) (text == "A")"#,
     );
     fs::write(dir.join("main.nk"), branch).unwrap();
     let graph = read(dir, &["graph"]);
@@ -69,18 +71,14 @@ fn staged_field_capture_is_independent_of_aliases_and_unused_inputs() {
 
 #[test]
 fn staged_map_capture_distinguishes_literal_and_runtime_probes() {
-    let required = "src=drv:/nix/store/source.drv\ncc=drv:/nix/store/compiler.drv\nfallback=drv:/nix/store/fallback.drv";
-    let pins = format!("{required}\nother=drv:/nix/store/unused.drv");
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    fs::write(dir.join("naktam.lock"), format!("# naktam.lock v3\n{pins}")).unwrap();
-    let src = r#"main = p => {
+    let src = r#"main = {
   name <- readText (output p.src "dev");
   pure { default = RESULT }
 }"#;
+    let keys = ["cc", "fallback", "other", "src"].map(String::from);
     let args = |program: &str| {
-        fs::write(dir.join("main.nk"), program).unwrap();
-        read(dir, &["graph"])["generator"]["args"].clone()
+        let v = abi::verify_map(program, keys.to_vec()).unwrap();
+        serde_json::to_value(naktam_eval::graph(&v).unwrap().generator.unwrap().args).unwrap()
     };
     let read_src = json!([{"Named":{"drv":{"Input":"src"},"name":"dev"}}]);
     let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
@@ -90,41 +88,19 @@ fn staged_map_capture_distinguishes_literal_and_runtime_probes() {
         args(&src.replace("RESULT", "p.cc, alias = p.cc")),
         json!([read_src, cc])
     );
-    let report = compare(
-        &src.replace("RESULT", "p.cc"),
-        &src.replace("RESULT", "cc")
-            .replace("name <-", "cc = p.cc; name <-"),
-        &pins,
-    );
-    assert_eq!(
-        report["deferred"]["generator"]["status"], "unchanged",
-        "{report}"
-    );
     let probe = |key| src.replace("RESULT", &format!("foldMaybe p.fallback (d => d) p[{key}]"));
     assert_eq!(args(&probe(r#""cc""#)), json!([read_src, fallback, cc]));
     let missing = probe(r#""absent""#);
     assert_eq!(args(&missing), json!([read_src, fallback]));
-    // Removing an unrelated key changes the verified manifest index but
-    // not the executable probe. Supplying the missing key does change it.
-    let added = format!("{pins}\nabsent=drv:/nix/store/added.drv");
-    for (contents, status) in [
-        (required, "unchanged"),
-        (added.as_str(), "directly_changed"),
-    ] {
-        fs::write(
-            dir.join("other.lock"),
-            format!("# naktam.lock v3\n{contents}"),
-        )
-        .unwrap();
-        let report = read(
-            dir,
-            &["diff", ".", ".", "--right-inputs", "other.lock", "--json"],
-        );
-        assert_eq!(
-            report["deferred"]["generator"]["status"], status,
-            "{report}"
-        );
-    }
+    // A hit must capture the additional producer, unlike a literal miss.
+    let mut extended = keys.to_vec();
+    extended.push("absent".into());
+    let v = abi::verify_map(&missing, extended).unwrap();
+    let captured = naktam_eval::graph(&v).unwrap().generator.unwrap().args;
+    assert_eq!(
+        serde_json::to_value(captured).unwrap(),
+        json!([read_src, fallback, producer("absent")])
+    );
     let all = json!([read_src, cc, fallback, producer("other"), producer("src")]);
     assert_eq!(args(&probe("name")), all);
     assert_eq!(
@@ -156,21 +132,22 @@ fn staged_selection_reuses_only_an_independently_captured_output() {
         fs::write(dir.join("main.nk"), program).unwrap();
         read(dir, &["graph"])["generator"]["args"].clone()
     };
-    let src = r#"main = p => {
-  key <- readText (output p.cc "dev");
+    let src = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+main = {
+  key <- readText (output cc "dev");
   pure { default = RESULT }
 }"#;
     let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
     let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
-    let inline = src.replace("RESULT", r#"output p.cc "dev""#);
+    let inline = src.replace("RESULT", r#"output cc "dev""#);
     assert_eq!(args(&inline), json!([dev]));
     // The same selection can be suspended or already forced by the read.
     let alias = src
         .replace("RESULT", "headers")
-        .replace("key <-", r#"headers = output p.cc "dev"; key <-"#);
+        .replace("key <-", r#"headers = output cc "dev"; key <-"#);
     for bound in [
         alias.clone(),
-        alias.replace(r#"(output p.cc "dev")"#, "headers"),
+        alias.replace(r#"(output cc "dev")"#, "headers"),
     ] {
         let report = compare(&inline, &bound, pins);
         assert_eq!(
@@ -180,18 +157,19 @@ fn staged_selection_reuses_only_an_independently_captured_output() {
     }
     // A later sibling can supply the selection too, independent of the
     // order in which the two branches are compiled.
-    let both = r#"main = p => {
-  left = { _ <- readText (output p.other "out"); pure (output p.cc "dev") };
-  pair <- independent left (readText (output p.cc "dev"));
+    let both = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+main = {
+  left = { _ <- readText (output other "out"); pure (output cc "dev") };
+  pair <- independent left (readText (output cc "dev"));
   pure { default = pair.first }
 }"#;
     assert_eq!(args(both), json!([[{"Output":{"Input":"other"}}], dev]));
     // Keep the producer, not a mandatory selection, for every unknown case.
     for expr in [
-        r#"output p.cc "out""#,
-        "output p.cc key",
-        "p.cc",
-        r#"(\{ True => output p.cc "dev"; False => output p.cc "absent"; }) (key == "ok")"#,
+        r#"output cc "out""#,
+        "output cc key",
+        "cc",
+        r#"(\{ True => output cc "dev"; False => output cc "absent"; }) (key == "ok")"#,
     ] {
         assert_eq!(
             args(&src.replace("RESULT", expr)),
@@ -199,7 +177,7 @@ fn staged_selection_reuses_only_an_independently_captured_output() {
         );
     }
     assert_eq!(
-        args(&src.replace("RESULT", r#"output p.other "dev""#)),
+        args(&src.replace("RESULT", r#"output other "dev""#)),
         json!([dev, producer("other")])
     );
 }
@@ -207,20 +185,21 @@ fn staged_selection_reuses_only_an_independently_captured_output() {
 #[test]
 fn staged_record_indices_are_not_dependencies_but_labels_and_values_are() {
     let pins = "cc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv";
-    let indexed = r#"Artifact : Drv -> Type
+    let indexed = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+Artifact : Drv -> Type
 Artifact = d => Store
-main = p => {
-  dev : Artifact p.other = output p.cc "dev";
+main = {
+  dev : Artifact other = output cc "dev";
   _ <- readText dev;
   pure { default = dev }
 }"#;
-    let plain = indexed.replace("dev : Artifact p.other", "dev : Store");
+    let plain = indexed.replace("dev : Artifact other", "dev : Store");
     let diff = |right: &str| compare(&plain, right, pins)["deferred"]["generator"].clone();
     let same = diff(indexed);
     assert_eq!(same["status"], "unchanged", "{same}");
     let renamed = diff(&indexed.replace("default = dev", "headers = dev"));
     assert_eq!(renamed["difference"]["field"], "native.code", "{renamed}");
-    let redirected = diff(&indexed.replace("default = dev", r#"default = output p.other "dev""#));
+    let redirected = diff(&indexed.replace("default = dev", r#"default = output other "dev""#));
     assert_eq!(redirected["status"], "directly_changed", "{redirected}");
 }
 
@@ -234,32 +213,33 @@ fn staged_calls_drop_only_verified_erased_arguments() {
         fs::write(dir.join("main.nk"), program).unwrap();
         read(dir, &["graph"])["generator"]["args"].clone()
     };
-    let src = r#"same : (d : Drv) -> d === d
+    let src = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+same : (d : Drv) -> d === d
 same = d => Refl
 Artifact : Drv -> Type
 Artifact = d => Store
 select : @{d : Drv} -> Store -> Store
 select = ignored => output d "dev"
-main = p => {
-  other = p.other;
-  dev = output p.cc "dev";
+main = {
+  alias = other;
+  dev = output cc "dev";
   _ <- readText dev;
   RESULT
 }"#;
     let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
     for result in [
-        "pure { default = transport (d => Store) (same other) dev }",
-        "move = transport (d => Store) (same other); pure { default = move dev }",
-        "pair <- independent @{Artifact other} @{Store} (pure dev) (pure dev); pure { default = pair.first }",
+        "pure { default = transport (d => Store) (same alias) dev }",
+        "move = transport (d => Store) (same alias); pure { default = move dev }",
+        "pair <- independent @{Artifact alias} @{Store} (pure dev) (pure dev); pure { default = pair.first }",
     ] {
         let program = src.replace("RESULT", result);
         assert_eq!(args(&program), json!([dev]), "{result}");
         // An inline projection still has to prove membership, but neither
         // naming the producer nor changing the erased index adds an edge.
         let inline = src
-            .replace("  other = p.other;\n", "")
-            .replace("RESULT", &result.replace("other", "p.other"));
-        for variant in [inline, program.replace("p.other", "p.cc")] {
+            .replace("  alias = other;\n", "")
+            .replace("RESULT", &result.replace("alias", "other"));
+        for variant in [inline, program.replace("alias = other", "alias = cc")] {
             let report = compare(&program, &variant, pins);
             assert_eq!(
                 report["deferred"]["generator"]["status"], "unchanged",
@@ -285,8 +265,9 @@ fn wide_staged_rows_preserve_the_demanded_fields_or_the_whole_row() {
     // The first read may leave the input row entirely suspended. The local
     // product is also lazy, with fields on both sides of the input fork.
     let graph = |result: &str| {
-        let src = r#"main = p => {
-  r = { left = p.b, right = p.k, unused = p.d };
+        let src = r#"!{ a : Store = "a", b : Store = "b", c : Store = "c", d : Store = "d", e : Store = "e", f : Store = "f", g : Store = "g", h : Store = "h", i : Store = "i", j : Store = "j", k : Store = "k", l : Store = "l" }
+main = {
+  r = { left = b, right = k, unused = d };
   start <- store (pure "start");
   _ <- load start;
   pure RESULT
@@ -301,7 +282,7 @@ fn wide_staged_rows_preserve_the_demanded_fields_or_the_whole_row() {
             [{"Output":{"Node":0}}], [{"Store":"b"}], [{"Store":"k"}]
         ])
     );
-    let all = graph("p");
+    let all = graph("{ a, b, c, d, e, f, g, h, i, j, k, l }");
     assert_eq!(all.as_array().unwrap().len(), 13);
     for key in 'a'..='l' {
         assert!(all.as_array().unwrap().contains(&json!([{"Store":key}])));
@@ -369,7 +350,7 @@ fn relocated_libraries_renamed_locals_and_reordered_allocations_are_not_changes(
     let dir = temp.path();
     fs::write(
         dir.join("main.nk"),
-        "!{ L = \"Recipes/Plan.nk\" }\nmain = L.plan",
+        "!{ L = \"Recipes/Plan.nk\" }\nmain = pure L.plan",
     )
     .unwrap();
     let a = r#"a = drv { name = "one", system = "x", builder = "cmd", args = [] }"#;
@@ -415,10 +396,11 @@ fn binding_changes_propagate_only_through_typed_edges() {
     let dir = temp.path();
     fs::write(
         dir.join("main.nk"),
-        r#"main = p => {
-      app = drv { name = "app", system = "x", builder = p.tool.out, args = [] },
+        r#"!{ tool : Drv = "tool", headers : Store = "headers", data : Store = "data", unused : Drv = "unused" }
+main = pure {
+      app = drv { name = "app", system = "x", builder = tool.out, args = [] },
       literal = drv { name = "data", system = "x", builder = "cmd", args = ["/nix/store/a"] },
-      headers = p.headers, data = p.data
+      headers = headers, data = data
     }"#,
     )
     .unwrap();
@@ -441,20 +423,18 @@ fn binding_changes_propagate_only_through_typed_edges() {
 
 #[test]
 fn typed_selections_ordered_argv_and_environment_matter() {
-    let src = r#"main = p => {
-      app = drv { name = "box", system = "x", builder = "cmd", args = [output p.tool "dev"] },
+    let src = r#"!{ tool : Drv = "tool", src : Store = "src" }
+main = pure {
+      app = drv { name = "box", system = "x", builder = "cmd", args = [output tool "dev"] },
       order = drv { name = "box", system = "x", builder = "cmd", args = ["a", "b"] },
-      env = drv { name = "box", system = "x", builder = "cmd", args = [], env = { TOOL = p.src.path } },
-      default = p.tool, old = p.src
+      env = drv { name = "box", system = "x", builder = "cmd", args = [], env = { TOOL = src.path } },
+      default = tool, old = src
     }"#;
     let changed = src
         .replace("\"dev\"", "\"out\"")
         .replace("\"a\", \"b\"", "\"b\", \"a\"")
-        .replace("p.src.path", "\"/nix/store/source\"")
-        .replace(
-            "default = p.tool, old",
-            "default = output p.tool \"out\", new",
-        );
+        .replace("src.path", "\"/nix/store/source\"")
+        .replace("default = tool, old", "default = output tool \"out\", new");
     let result = compare(
         src,
         &changed,
@@ -504,7 +484,8 @@ fn executable_contents_omitted_by_graph_are_observable() {
 #[test]
 fn compare_generator_worker_and_frontier_without_predicting_exports() {
     let pins = "src=store:/nix/store/missing";
-    let src = r#"main = p => { label <- readText p.src; x <- store (pure "red${label}"); pure { default = refStore x } }"#;
+    let src = r#"!{ src : Store = "src" }
+main = { label <- readText src; x <- store (pure "red${label}"); pure { default = refStore x } }"#;
     let change = compare(src, &src.replace("red", "blue"), pins);
     assert_eq!(
         change["deferred"]["generator"]["difference"]["field"],
@@ -514,18 +495,23 @@ fn compare_generator_worker_and_frontier_without_predicting_exports() {
     assert_eq!(change["deferred"]["exports"], "unresolved");
     let same = compare(
         src,
-        &format!("unused = 3\n{}", src.replace("label", "color")),
+        &src.replace("label", "color")
+            .replace("main =", "unused = 3\nmain ="),
         pins,
     );
     assert_eq!(same["deferred"]["generator"]["status"], "unchanged");
     assert_eq!(same["deferred"]["exports"], "unresolved");
-    let mixed = compare("main = p => { known = p.src }", src, pins);
+    let mixed = compare(
+        "!{ src : Store = \"src\" } main = pure { known = src }",
+        src,
+        pins,
+    );
     assert_eq!(mixed["exports"]["known"]["status"], "unresolved");
-    let worker = r#"!{ P = "Std/Persist.nk" }
+    let worker = r#"!{ src : Store = "src", P = "Std/Persist.nk" }
 job : List Text -> List Store -> Build Nat
 job = texts => stores => pure 12
-main = p => {
-  label <- readText p.src;
+main = {
+  label <- readText src;
   r <- P.persist (P.worker job [label] []);
   pure { default = refStore r }
 }"#;
@@ -541,14 +527,17 @@ fn a_preselected_input_is_the_same_edge_as_selecting_its_producer() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     for (side, pin, expr) in [
-        ("left", "", "output p.tool \"dev\""),
-        ("right", "^dev", "p.tool"),
+        ("left", "", "output tool \"dev\""),
+        ("right", "^dev", "tool"),
     ] {
         let project = dir.join(side);
         fs::create_dir(&project).unwrap();
         fs::write(
             project.join("main.nk"),
-            format!("main = p => {{ default = {expr} }}"),
+            format!(
+                r#"!{{ tool : {} = "tool" }} main = pure {{ default = {expr} }}"#,
+                if pin.is_empty() { "Drv" } else { "Store" }
+            ),
         )
         .unwrap();
         fs::write(
@@ -572,7 +561,7 @@ fn a_preselected_input_is_the_same_edge_as_selecting_its_producer() {
 
 #[test]
 fn frontier_read_kind_and_fixed_output_identities_matter() {
-    let src = "main = p => { x <- readText p.src; pure { default = p.src } }";
+    let src = "!{ src : Store = \"src\" } main = { x <- readText src; pure { default = src } }";
     let result = compare(
         src,
         &src.replace("readText", "readBytes"),
@@ -580,7 +569,7 @@ fn frontier_read_kind_and_fixed_output_identities_matter() {
     );
     assert_eq!(result["deferred"]["frontier"]["status"], "directly_changed");
     assert_eq!(result["deferred"]["exports"], "unresolved");
-    let src = r#"main = { default = drv { name = "source", system = "x", builder = "cmd", args = [], sha256 = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }"#;
+    let src = r#"main = pure { default = drv { name = "source", system = "x", builder = "cmd", args = [], sha256 = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }"#;
     let result = compare(src, &src.replace("sha256-A", "sha256-B"), "");
     assert_eq!(
         result["exports"]["default"]["difference"]["field"],
@@ -633,12 +622,13 @@ fn why_follows_the_actual_catalog_variant_not_its_display_name() {
 fn why_finds_shortest_or_all_paths_and_groups_repeated_uses() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    fs::write(dir.join("main.nk"),r#"main = p => {
-      lib = drv { name = "library", system = "x", builder = p.cc.out, args = [], outputs = ["dev", "out"] };
+    fs::write(dir.join("main.nk"),r#"!{ cc : Drv = "cc", data : Store = "data" }
+main = {
+      lib = drv { name = "library", system = "x", builder = cc.out, args = [], outputs = ["dev", "out"] };
       a = drv { name = "same", system = "x", builder = "cmd", args = [lib.out] };
       b = drv { name = "same", system = "x", builder = "cmd", args = [output lib "dev"] };
       app = drv { name = "app", system = "x", builder = a.out, args = [b.out, b.out], env = { LIB = lib.out } };
-      { app, a, b, lib, alias = lib, headers = output lib "dev", data = p.data }
+      pure { app, a, b, lib, alias = lib, headers = output lib "dev", data = data }
     }"#).unwrap();
     fs::write(
         dir.join("naktam.lock"),
@@ -715,7 +705,7 @@ fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
     .unwrap();
     fs::write(
         dir.join("main.nk"),
-        "!{ R = \"Recipes/Job.nk\" }\nmain = p => R.job p.src",
+        "!{ R = \"Recipes/Job.nk\", src : Store = \"src\" }\nmain = R.job src",
     )
     .unwrap();
     let args = [
@@ -753,7 +743,8 @@ fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
     let uses = report["generator_paths"][0][0]["uses"].as_array().unwrap();
     assert!(uses.iter().any(|u| u["field"] == "readText"));
     assert!(uses.iter().any(|u| u["field"] == "native.captures[0]"));
-    fs::write(dir.join("main.nk"),r#"main = p => { default = drv {name = "literal", system = "x", builder = "cmd", args = ["/nix/store/missing"]} }"#).unwrap();
+    fs::write(dir.join("main.nk"),r#"!{ src : Store = "src" }
+main = pure { default = drv {name = "literal", system = "x", builder = "cmd", args = ["/nix/store/missing"]} }"#).unwrap();
     assert_eq!(read(dir, &args)["status"], "no_path");
 }
 
@@ -766,10 +757,11 @@ fn a_selected_alias_only_explains_its_own_output() {
         "# naktam.lock v2\ncc=drv:/nix/store/cc.drv\n",
     )
     .unwrap();
-    fs::write(dir.join("main.nk"), r#"main = p => {
-      lib = drv { name = "library", system = "x", builder = p.cc.out, args = [], outputs = ["dev", "out"] };
+    fs::write(dir.join("main.nk"), r#"!{ cc : Drv = "cc" }
+main = {
+      lib = drv { name = "library", system = "x", builder = cc.out, args = [], outputs = ["dev", "out"] };
       dev = output lib "dev";
-      { headers = dev,
+      pure { headers = dev,
         build = drv { name = "build", system = "x", builder = "cmd", args = [dev] },
         run = drv { name = "run", system = "x", builder = "cmd", args = [lib.out] },
         both = drv { name = "both", system = "x", builder = "cmd", args = [dev, lib.out] } }
@@ -794,7 +786,7 @@ fn all_reports_both_flags_even_when_the_summary_is_identical() {
     let dir = temp.path();
     let src = r#"main = {
       z = drv { name = "zlib", system = "x", builder = "gcc", args = ["-O3", "-static-libgcc"] };
-      { default = drv { name = "png", system = "x", builder = "gcc", args = [z.out] } }
+      pure { default = drv { name = "png", system = "x", builder = "gcc", args = [z.out] } }
     }"#;
     let one = src.replace("-O3", "-O2");
     fs::write(dir.join("base.nk"), src).unwrap();
@@ -834,7 +826,7 @@ fn all_follows_multiple_changed_branches_once_and_keeps_local_edits() {
       a = drv { name = "same", system = "x", builder = "cmd", args = [base.out, "a1"] };
       b = drv { name = "same", system = "x", builder = "cmd", args = [base.out, "b1"] };
       top = drv { name = "top", system = "x", builder = "cmd", args = [a.out, b.out, a.out, "last"] };
-      { default = top, alias = top }
+      pure { default = top, alias = top }
     }"#;
     fs::write(dir.join("a.nk"), src).unwrap();
     fs::write(
@@ -875,7 +867,7 @@ fn all_keeps_selector_and_occurrence_changes_beside_a_sharing_split() {
       a = drv { name = "pair", system = "x", builder = "cmd", args = [], outputs = ["dev", "out"] };
       b = a;
       dev = output a "dev";
-      { default = drv { name = "app", system = "x", builder = "cmd", args = [a.out, b.out, "pre${a.out}post"] } }
+      pure { default = drv { name = "app", system = "x", builder = "cmd", args = [a.out, b.out, "pre${a.out}post"] } }
     }"#;
     let modified = src.replace("b = a;", "b = drv { name = \"pair\", system = \"x\", builder = \"cmd\", args = [], outputs = [\"dev\", \"out\"] };")
         .replace("pre${a.out}post", "start${dev}end");
@@ -900,10 +892,14 @@ fn all_never_turns_deferred_exports_into_known_additions_or_removals() {
         "# naktam.lock v3\nsrc=store:/nix/store/missing\n",
     )
     .unwrap();
-    let src = "main = p => { x <- readText p.src; pure { default = p.src } }";
+    let src = "!{ src : Store = \"src\" } main = { x <- readText src; pure { default = src } }";
     fs::write(dir.join("a.nk"), src).unwrap();
     fs::write(dir.join("b.nk"), src.replace("readText", "readBytes")).unwrap();
-    fs::write(dir.join("static.nk"), "main = p => { known = p.src }").unwrap();
+    fs::write(
+        dir.join("static.nk"),
+        "!{ src : Store = \"src\" } main = pure { known = src }",
+    )
+    .unwrap();
     for file in ["b.nk", "static.nk"] {
         let report = read(dir, &["diff", "a.nk", file, "--all", "--json"]);
         assert_eq!(report["deferred"]["exports"], "unresolved");
@@ -921,11 +917,12 @@ fn all_never_turns_deferred_exports_into_known_additions_or_removals() {
 fn all_expands_new_recipes_but_not_an_extra_alias_or_a_reordered_graph() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let src = r#"main = p => {
-      lib = drv { name = "lib", system = "x", builder = p.cc.out, args = [] };
-      { lib }
+    let src = r#"!{ cc : Drv = "cc" }
+main = {
+      lib = drv { name = "lib", system = "x", builder = cc.out, args = [] };
+      pure { lib }
     }"#;
-    let added = src.replace("{ lib }", r#"{ lib, alias = lib, new = drv { name = "app", system = "x", builder = p.cc.out, args = [lib.out] } }"#);
+    let added = src.replace("{ lib }", r#"{ lib, alias = lib, new = drv { name = "app", system = "x", builder = cc.out, args = [lib.out] } }"#);
     fs::write(dir.join("a.nk"), src).unwrap();
     fs::write(dir.join("b.nk"), added).unwrap();
     fs::write(
@@ -973,7 +970,7 @@ fn sharing_paths_preserve_interpolated_part_positions() {
       leaf = text => drv { name = "pair", system = "x", builder = text, args = [] };
       a = leaf "cmd";
       b = a;
-      { default = drv { name = "client", system = "x", builder = "cmd", args = ["prefix${a.out}:${b.out}"] } }
+      pure { default = drv { name = "client", system = "x", builder = "cmd", args = ["prefix${a.out}:${b.out}"] } }
     }"#;
     let result = compare(src, &src.replace("b = a;", "b = leaf \"cmd\";"), "");
     assert_eq!(

@@ -94,19 +94,20 @@ choose : Text -> Drv -> Drv -> Store
 choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
 { headers, alias, select, library, choose }"#;
     write(d, "lib/src/Api.nk", api);
-    let source = r#"main = p => {
-  key <- readText (V.headers p.cc);
+    let source = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+main = {
+  key <- readText (V.headers cc);
   pure { default = VIEW }
 }"#;
-    let direct = r#"output p.cc "dev""#;
+    let direct = r#"output cc "dev""#;
     write(
         d,
         "app/direct.nk",
         &source
             .replace("VIEW", direct)
-            .replace("V.headers p.cc", direct),
+            .replace("V.headers cc", direct),
     );
-    let source = format!("!{{ V = \"Views/Api.nk\" }}\n{source}");
+    let source = source.replace("!{", r#"!{ V = "Views/Api.nk","#);
     let entry = "app/main.nk";
     let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
     let producer = |key: &str| json!([{"Producer":{"Input":key}}]);
@@ -115,12 +116,12 @@ choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
         read(d, &["graph", entry])["generator"]["args"].clone()
     };
     for program in [
-        source.replace("VIEW", "V.headers p.cc"),
-        source.replace("VIEW", "V.alias p.cc"),
-        source.replace("VIEW", r#"V.select "dev" p.cc"#),
+        source.replace("VIEW", "V.headers cc"),
+        source.replace("VIEW", "V.alias cc"),
+        source.replace("VIEW", r#"V.select "dev" cc"#),
         source
             .replace("key <-", r#"get = V.select "dev"; key <-"#)
-            .replace("VIEW", "get p.cc"),
+            .replace("VIEW", "get cc"),
     ] {
         assert_eq!(graph(&program), json!([dev]), "{program}");
         let diff = read(d, &["diff", "app/direct.nk", entry, "--json"]);
@@ -130,17 +131,17 @@ choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
     }
     // Neither the signature nor an earlier call determines the selection.
     let args = |view: &str| graph(&source.replace("VIEW", view));
-    assert_eq!(args("V.library p.cc"), json!([dev, producer("cc")]));
-    assert_eq!(args("V.select key p.cc"), json!([dev, producer("cc")]));
-    assert_eq!(args("V.alias p.other"), json!([dev, producer("other")]));
+    assert_eq!(args("V.library cc"), json!([dev, producer("cc")]));
+    assert_eq!(args("V.select key cc"), json!([dev, producer("cc")]));
+    assert_eq!(args("V.alias other"), json!([dev, producer("other")]));
     assert_eq!(
-        args("V.choose key p.cc p.other"),
+        args("V.choose key cc other"),
         json!([dev, producer("cc"), producer("other")])
     );
 
     // A provider can give its result type a name. The source lock must
     // notice the edit even when the generated code has no use for it.
-    assert_eq!(args("V.headers p.cc"), json!([dev]));
+    assert_eq!(args("V.headers cc"), json!([dev]));
     assert!(run(d, &["freeze", entry]).status.success());
     let named = api.replace(
         "headers : Drv -> Store",
@@ -158,7 +159,7 @@ choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
         "{diff}"
     );
     write(d, "lib/src/Api.nk", &named.replace(r#""dev""#, r#""out""#));
-    assert_eq!(args("V.headers p.cc"), json!([[{"Output":{"Input":"cc"}}]]));
+    assert_eq!(args("V.headers cc"), json!([[{"Output":{"Input":"cc"}}]]));
 }
 
 #[test]
@@ -244,8 +245,7 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
 fn manifest_matches_explicit_library_in_review() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    let source =
-        "!{ P = \"Pkg/Api.nk\" }\nmain = inputs => { default = P.forward inputs.compiler }";
+    let source = "!{ P = \"Pkg/Api.nk\", compiler : Drv = \"compiler\" }\nmain = pure { default = P.forward compiler }";
     write(d, "left/main.nk", source);
     write(d, "right/main.nk", source);
     write(d, "lib/Api.nk", "forward = (d : Drv) => d\n{ forward }");

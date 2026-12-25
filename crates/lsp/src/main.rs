@@ -252,6 +252,7 @@ fn checked_scope(
     let mut skip = 0;
     let mut arm_scopes = Vec::new();
     let mut scopes = vec![BTreeMap::new()];
+    let mut import_map = None;
     let mut pending = vec![None];
     let mut goal = None;
     let mut ty = None;
@@ -308,6 +309,10 @@ fn checked_scope(
                 }
                 scopes.pop();
                 pending.pop();
+                // Remember just the import map: the rest may be incomplete.
+                if scopes.len() == 1 && ts[0].1 == "!{" && x == "}" {
+                    import_map.get_or_insert(&text[..=pos]);
+                }
             }
             ";" => {
                 if let Some((depth, original)) = arm_scopes.last()
@@ -323,6 +328,26 @@ fn checked_scope(
             "=" if scopes.len() == 1 => {
                 scopes[0].clear();
                 ty = p.and_then(|p| p.types.get(prev?));
+                if prev == Some("main") {
+                    if let Some(map) = import_map
+                        && let Ok(file) = naktam_syntax::parse(map)
+                    {
+                        use naktam_syntax::ArtifactType;
+                        for spec in file.imports.into_iter().filter_map(|i| i.artifact) {
+                            let ty = match spec.ty {
+                                ArtifactType::Store => Var("Store".into()).into(),
+                                ArtifactType::Drv => Var("Drv".into()).into(),
+                                ArtifactType::Ref(a) => Expr::from(Var("Ref".into())).app(a),
+                            };
+                            scopes[0].insert(spec.local, ty);
+                        }
+                    }
+                    if let Some(Pi(_, binder, _, result)) = ty.map(|ty| &ty.kind)
+                        && binder == "#inputs"
+                    {
+                        ty = Some(result);
+                    }
+                }
                 goal = ty.cloned();
             }
             _ if next == Some(":") && matches!(prev, Some("{" | ";")) => {
@@ -402,7 +427,6 @@ fn answer(
     text: &str,
     at: usize,
     p: Option<&Program>,
-    keys: &[String],
     aliases: impl Iterator<Item = String>,
     report: &Analysis,
 ) -> Value {
@@ -443,9 +467,6 @@ fn answer(
         }
         if let Some(t) = goal {
             fields(&t, ty, &mut names)
-        }
-        if names.is_empty() {
-            names.extend(keys.iter().cloned())
         }
     } else {
         names.extend(naktam_verify::prelude_names());
@@ -725,7 +746,6 @@ impl Server {
                 text,
                 at,
                 doc.last.as_ref(),
-                doc.src.keys(&self.db),
                 bundle.exports.keys().chain(&bundle.unqualified).cloned(),
                 report,
             )
@@ -1315,7 +1335,6 @@ main = sum (transform NatSucc [1])"#;
             text,
             text.len(),
             None,
-            &[],
             std::iter::empty(),
             &Analysis::default(),
         );
@@ -1517,7 +1536,6 @@ f = x => y => y.size"#;
                     &input,
                     input.len(),
                     Some(&p),
-                    &[],
                     std::iter::empty(),
                     &Analysis::default()
                 ),
@@ -1536,7 +1554,6 @@ f = x => y => y.size"#;
                 text,
                 text.len() - 5,
                 Some(&program),
-                &[],
                 std::iter::empty(),
                 &Analysis::default()
             ),

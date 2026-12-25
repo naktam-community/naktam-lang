@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 pub fn elaborate(file: &naktam_syntax::File, keys: Vec<String>) -> Result<Program, Diagnostic> {
     elaborate_objects(file, keys, Stores::new())
 }
+/// Only the linker can introduce this binder: `#` is not a source identifier.
+pub fn imported_body(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        Lambda(Mode::Explicit, LambdaBinder::Name(n), None, body) if n == "#inputs" => Some(body),
+        _ => None,
+    }
+}
+
 /// Symbolic domain shared by inferred entries and signed artifact imports.
 pub fn input_type(keys: &[String], stores: &Stores) -> Expr {
     if stores.is_empty() {
@@ -79,14 +87,12 @@ pub fn elaborate_objects(
                             "recursive definition `{n}` requires a signature"
                         )));
                     }
-                    if n == "main"
-                        && let Lambda(Mode::Explicit, _, None, _) = &e.kind
-                    {
+                    if n == "main" && imported_body(e).is_some() {
                         types.insert(
                             n.clone(),
                             Pi(
                                 Mode::Explicit,
-                                String::new(),
+                                "#inputs".into(),
                                 Box::new(input_type(&keys, &stores)),
                                 Box::new(Hole.into()),
                             )

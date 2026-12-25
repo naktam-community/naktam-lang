@@ -41,7 +41,7 @@ fn versioned_diagnostics_and_goal_hover() {
     );
     send(
         json!({"method":"textDocument/didOpen","params":{"textDocument":{
-            "uri":example,"version":1,"text":"main = pkgs => { default = pkgs.hello }"
+            "uri":example,"version":1,"text":"!{ hello : Drv = \"hello\" }\nmain = pure { default = hello }"
         }}}),
     );
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
@@ -53,15 +53,15 @@ fn versioned_diagnostics_and_goal_hover() {
     let lock = dir.path().join("naktam.lock");
     let mixed = format!("file://{}/main.nk", dir.path().display());
     std::fs::write(&lock, "# naktam.lock v2\nsrc=store:/nix/store/file\n").unwrap();
-    let text = "main = p => p.src.path";
+    let text = "!{ src : Store = \"src\" }\nmain = src.path";
     send(
         json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":mixed,"version":1,"text":text}}}),
     );
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
     send(
-        json!({"id":100,"method":"textDocument/hover","params":{"textDocument":{"uri":mixed},"position":{"line":0,"character":15}}}),
+        json!({"id":100,"method":"textDocument/hover","params":{"textDocument":{"uri":mixed},"position":{"line":1,"character":8}}}),
     );
-    assert_eq!(recv()["result"]["contents"]["value"], "p.src : Store");
+    assert_eq!(recv()["result"]["contents"]["value"], "src : Store");
     std::fs::write(&lock, "# naktam.lock v1\nsrc=/nix/store/file.drv\n").unwrap();
     send(json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}));
     assert!(
@@ -72,13 +72,29 @@ fn versioned_diagnostics_and_goal_hover() {
     );
     std::fs::write(&lock, "# naktam.lock v2\nsrc=drv:/nix/store/file.drv^dev\n").unwrap();
     send(
-        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":2},"contentChanges":[{"text":"main = p => p.src."}]}}),
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":2},"contentChanges":[{"text":"!{ src : Store = \"src\" }\nmain = src."}]}}),
     );
     assert_eq!(recv()["params"]["version"], 2);
     send(
-        json!({"id":101,"method":"textDocument/completion","params":{"textDocument":{"uri":mixed},"position":{"line":0,"character":18}}}),
+        json!({"id":101,"method":"textDocument/completion","params":{"textDocument":{"uri":mixed},"position":{"line":1,"character":11}}}),
     );
     assert_eq!(recv()["result"], json!([{"label":"path"}]));
+    // Lock keys are not fields of an unknown receiver. Only local import
+    // names are in scope in main, even during an incomplete edit.
+    for (version, body) in [(3, "unknown."), (4, "inp")] {
+        let text = format!("!{{ inputFile : Store = \"src\" }}\nmain = {body}");
+        send(
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":version},"contentChanges":[{"text":text}]}}),
+        );
+        assert_eq!(recv()["params"]["version"], version);
+        send(
+            json!({"id":102,"method":"textDocument/completion","params":{"textDocument":{"uri":mixed},"position":{"line":1,"character":7 + body.len()}}}),
+        );
+        let result = recv();
+        let labels = result["result"].as_array().unwrap();
+        assert!(!labels.contains(&json!({"label":"src"})));
+        assert_eq!(labels.contains(&json!({"label":"inputFile"})), version == 4);
+    }
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":mixed}}}));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
 

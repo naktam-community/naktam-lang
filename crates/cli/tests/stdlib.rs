@@ -1014,22 +1014,24 @@ row = R.insert "name" 42 R.empty
 }
 
 #[test]
-fn mixed_input_products_leave_main_callable_at_its_declared_type() {
+fn mixed_input_products_support_signed_and_inferred_computations() {
     use naktam_db::lock::Object;
-    let source = r#"!{ R = "Std/RecordGadt.nk" }
-main : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
-main = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }
-again : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
-again = main"#;
+    let source = r#"!{ tool : Drv = "tool", headers : Store = "headers", R = "Std/RecordGadt.nk" }
+main : Build { tool : Drv, headers : Store }
+forward : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
+forward = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }
+main = pure (forward { tool, headers })"#;
     let check = |text: &str| {
-        let mut p = naktam_db::compile(text.into(), vec!["tool".into(), "headers".into()])?;
         let headers = Object::Output {
             drv: "symbolic".into(),
             name: "dev".into(),
         };
-        p.stores
-            .insert("headers".into(), headers.store_input().unwrap());
-        verify(p)
+        let pins = [
+            ("headers".into(), headers),
+            ("tool".into(), Object::Drv("symbolic".into())),
+        ]
+        .into();
+        verify(naktam_db::compile_with_inputs(text.into(), &pins)?)
     };
     let signature = source.lines().nth(1).unwrap();
     for text in [source.to_owned(), source.replace(signature, "")] {
@@ -1058,11 +1060,11 @@ again = main"#;
 
 #[test]
 fn object_ports_distinguish_absence_from_invalid_bindings() {
-    let src = r#"!{ I = "Std/Interface.nk" }
+    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk" }
 port = I.stored "index" I.RawText
-main = p => {
-  item = ExportStore "index" (output p.tool "dev");
-  other = ExportDrv "unused" p.tool;
+main = {
+  item = ExportStore "index" (output tool "dev");
+  other = ExportDrv "unused" tool;
   choice <- I.optional port (Exports [other, item]);
   (\{
     Nothing => pure (Exports []);
@@ -1086,7 +1088,7 @@ main = p => {
     assert!(graph("[other]").unwrap().outputs.is_empty());
     for (entries, expected) in [
         ("[item, item]", "duplicate Store at index"),
-        (r#"[ExportDrv "index" p.tool]"#, "expected Store at index"),
+        (r#"[ExportDrv "index" tool]"#, "expected Store at index"),
     ] {
         let err = graph(entries).unwrap_err().to_string();
         assert!(err.contains(expected), "{err}");
@@ -1095,15 +1097,15 @@ main = p => {
 
 #[test]
 fn gadt_rows_keep_the_producer_and_named_output() {
-    let src = r#"!{ R = "Std/RecordGadt.nk" }
-main = p => {
-  base = R.insert "source" p.tool R.empty;
-  xs = R.insert "headers" (output p.tool "dev") base;
-  fields = R.add "source" p.tool (R.add "headers" (output p.tool "dev") R.start);
+    let src = r#"!{ tool : Drv = "tool", R = "Std/RecordGadt.nk" }
+main = {
+  base = R.insert "source" tool R.empty;
+  xs = R.insert "headers" (output tool "dev") base;
+  fields = R.add "source" tool (R.add "headers" (output tool "dev") R.start);
   ordered = R.finish @{["headers", "name", "source"]} (R.add "name" "old" fields);
   changed = R.put "name" "new" ordered;
   selected = (\{ { source, headers } => { ref = source, path = headers }; }) changed;
-  { first = R.get "headers" xs,
+  pure { first = R.get "headers" xs,
     second = output (R.get "source" xs) "dev",
     third = R.get "headers" ordered,
     fourth = output (R.get "source" ordered) "dev",
@@ -1132,7 +1134,7 @@ producer = package { name = "producer", system = "os", builder = "cmd", args = [
 headers : Text
 headers = output producer "dev"
 spec = { name = "consumer", system = "os", builder = "cmd", args = [headers] }
-main = { result = package (R.insert "env" { INCLUDE = headers } spec) }"#;
+main = pure { result = package (R.insert "env" { INCLUDE = headers } spec) }"#;
     let graph = naktam_eval::graph(&check(src).unwrap()).unwrap();
     assert_eq!(graph.nodes.len(), 2);
     let consumer = &graph.nodes[1];
@@ -1159,12 +1161,12 @@ fn record_and_build_helpers_enforce_evidence_and_keep_dependencies() {
 main = Record.withVersion "new" { version = "old" }"#,
         "cannot establish evidence",
     );
-    let src = r#"!{ B = "Std/Build.nk" }
-main = pkgs => {
-  r = B.bash pkgs.bash "x86_64-linux" "base" "echo hi";
-  spec = B.appendArgs [pkgs.tool.out] (B.rename "changed" r);
-  { first = package (B.withEnv { TOOL = pkgs.tool.out } spec),
-    second = B.runCommand pkgs "x86_64-linux" "second" "echo test" }
+    let src = r#"!{ bash : Drv = "bash", tool : Drv = "tool", B = "Std/Build.nk" }
+main = {
+  r = B.bash bash "x86_64-linux" "base" "echo hi";
+  spec = B.appendArgs [tool.out] (B.rename "changed" r);
+  pure { first = package (B.withEnv { TOOL = tool.out } spec),
+    second = B.runCommand bash "x86_64-linux" "second" "echo test" }
 }"#;
     let compile = |s: &str| {
         verify(naktam_db::compile(
@@ -1192,8 +1194,8 @@ main = pkgs => {
     );
     reject(
         r#"!{ Build = "Std/Build.nk" }
-main = p => Build.runCommand p "x86_64-linux" "test" "echo hi""#,
-        "Member \"bash\"",
+main = Build.runCommand 1 "x86_64-linux" "test" "echo hi""#,
+        "expected Drv",
     );
 }
 
@@ -1253,7 +1255,7 @@ fn path_roots_and_kinds_survive_command_and_edit_construction() {
         r#"B.process "system" "name" (C.command (P.tool "cc") [])"#,
         r#"(d : Drv) => F.Write (P.file (P.store d) "input") "text""#,
     ] {
-        reject(&format!("{imports}main = {expr}"), "Type mismatch");
+        reject(&format!("{imports}attempt = {expr}"), "Type mismatch");
     }
 }
 
@@ -1284,12 +1286,12 @@ main = EXPR"#;
 #[test]
 fn direct_process_needs_no_shell_and_keeps_context_in_each_argument() {
     use naktam_eval::{Part, Ref};
-    let src = r#"!{ P = "Std/Path.nk", C = "Std/Process.nk", B = "Std/Build.nk" }
-main = inputs => {
-  tool = P.bin (P.store inputs.tool) "generator";
-  file = P.file (P.store inputs.data) "input with spaces";
-  cmd = C.command tool ["", "$(literal)", P.render file];
-  { default = package (B.process "x86_64-linux" "generated" cmd) }
+    let src = r#"!{ tool : Drv = "tool", data : Drv = "data", P = "Std/Path.nk", C = "Std/Process.nk", B = "Std/Build.nk" }
+main = {
+  generator = P.bin (P.store tool) "generator";
+  file = P.file (P.store data) "input with spaces";
+  cmd = C.command generator ["", "$(literal)", P.render file];
+  pure { default = package (B.process "x86_64-linux" "generated" cmd) }
 }"#;
     let v = verify(naktam_db::compile(src.into(), vec!["tool".into(), "data".into()]).unwrap())
         .unwrap();
@@ -1337,7 +1339,7 @@ main = EXPR"#;
         "C.link cross out first [] []",
         r#"(d : Drv) => C.link cc out first [] [C.library arm (P.file (P.store d) "lib.a")]"#,
     ] {
-        reject(&src(expr), "AArch64");
+        reject(&src(expr).replace("main =", "attempt ="), "AArch64");
     }
     for expr in [
         "C.link cc out [] [] []",
@@ -1406,11 +1408,13 @@ main = EXPR"#;
     }
     reject(&src("Lib.Archive foreign inputs"), "AArch64");
     reject(
-        &src("(objs : Lib.Stored host C.Ordinary) => Lib.sharedStored names cc Lib.defaults objs"),
+        &src("(objs : Lib.Stored host C.Ordinary) => Lib.sharedStored names cc Lib.defaults objs")
+            .replace("main =", "attempt ="),
         "Std.C.PIC",
     );
     reject(
-        &src("(objs : Lib.Stored host C.PIC) => Lib.archiveStored names foreign objs"),
+        &src("(objs : Lib.Stored host C.PIC) => Lib.archiveStored names foreign objs")
+            .replace("main =", "attempt ="),
         "AArch64",
     );
     let with_math = argv("Lib.Dependent cc Lib.defaults inputs [C.math host]");
@@ -1732,12 +1736,19 @@ main = {expr}"#
         assert!(format!("{failure:#}").contains(error), "{failure:#}");
     }
     for expr in [
-        "inputs => M.compile [] [inputs.tool.out] [M.run M.arg]",
-        "inputs => M.compile [] [] [M.run (M.string inputs.tool.out)]",
-        r#"inputs => bind (M.publish "tool" (M.compile [] [inputs.tool.out] [M.run M.arg]))
+        "M.compile [] [tool.out] [M.run M.arg]",
+        "M.compile [] [] [M.run (M.string tool.out)]",
+        r#"bind (M.publish "tool" (M.compile [] [tool.out] [M.run M.arg]))
              (r => pure (Exports [ExportStore "default" (refStore r)]))"#,
     ] {
-        let program = verify(naktam_db::compile(src(expr), vec!["tool".into()]).unwrap()).unwrap();
+        let program = verify(
+            naktam_db::compile(
+                src(expr).replace("!{", r#"!{ tool : Drv = "tool","#),
+                vec!["tool".into()],
+            )
+            .unwrap(),
+        )
+        .unwrap();
         let failure = naktam_eval::executable(&program).unwrap_err();
         assert!(
             format!("{failure:#}").contains("context-free text"),
@@ -1762,7 +1773,7 @@ fn workspaces_require_permission_and_writable_paths() {
         format!(
             r#"!{{ P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
   B = "Std/Build.nk", Perm = "Std/Permission.nk" }}
-main = (d : Drv) => (w : B.Workspace Perm.build) => (none : B.Workspace Perm.none) => {body}"#
+attempt = (d : Drv) => (w : B.Workspace Perm.build) => (none : B.Workspace Perm.none) => {body}"#
         )
     };
     for expr in [

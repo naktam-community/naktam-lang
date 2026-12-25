@@ -47,7 +47,7 @@ cat >consumer.nk <<'NK'
 !{ Mem = "Std/Memory.nk", M = "Std/Machine.nk", B = "Std/Build.nk", Cmd = "Std/Process.nk",
    T = "Std/Platform.nk", Perm = "Std/Permission.nk", File = "Std/LinuxFile.nk" }
 
-main = inputs => {
+main = {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   program = M.compile Mem.functions ["ok"] [File.writeFrom File.stdout M.arg (M.constant 2)];
   bind (M.publish "say" program) (exe => bind (load exe) (path => {
@@ -79,11 +79,11 @@ main = {
 }
 NK
 cat >legacy.nk <<'NK'
-!{ B = "Std/Build.nk" }
-main = p => {
-  spec = B.bash p.shell "x86_64-linux" "record-pair" "echo body > $out; echo header > $dev";
+!{ shell : Drv = "shell", B = "Std/Build.nk" }
+main = {
+  spec = B.bash shell "x86_64-linux" "record-pair" "echo body > $out; echo header > $dev";
   producer = package (B.withOutputs ["out", "dev"] spec);
-  { default = output producer "out", header = output producer "dev", producer }
+  pure { default = output producer "out", header = output producer "dev", producer }
 }
 NK
 for entry in legacy record; do
@@ -95,17 +95,18 @@ echo 'derivation record and named selection interchange passed'
 echo payload > source.txt
 src=$(nix store add source.txt)
 cat >a/main.nk <<'NK'
-!{ B = "Std/Build.nk" }
-main = p => {
-  spec = B.bash p.shell "x86_64-linux" "naktam-split" "echo body > $out; echo header > $dev";
+!{ shell : Drv = "shell", source : Store = "source", data : Store = "data", B = "Std/Build.nk" }
+main = {
+  spec = B.bash shell "x86_64-linux" "naktam-split" "echo body > $out; echo header > $dev";
   split = drv (B.withOutputs ["out", "dev"] (B.withEnv { LABEL = "split" } spec));
-  { split = split, header = output split "dev", source = p.source, shell = p.shell, data = p.data }
+  pure { split = split, header = output split "dev", source = source, shell = shell, data = data }
 }
 NK
 "$cli" add a/main.nk shell="$shell" source="store:$src" data="store:$shell" --manifest objects.lock >a.json
 rm -r a
 cat >b/main.nk <<'NK'
-main = p => p
+!{ split : Drv = "split", header : Store = "header", source : Store = "source", shell : Drv = "shell", data : Store = "data" }
+main = pure { split, header, source, shell, data }
 NK
 "$cli" add b/main.nk --inputs objects.lock --manifest again.lock >b.json
 cmp a.json b.json
@@ -114,13 +115,14 @@ cmp objects.lock again.lock
 [[ $("$cli" build b/main.nk --inputs objects.lock --output data) == "$shell" ]]
 [[ $(cat "$("$cli" build b/main.nk --inputs objects.lock --output header)") == header && -L result-dev ]]
 cat >b/main.nk <<'NK'
-main = p => {
+!{ split : Drv = "split", header : Store = "header", source : Store = "source", shell : Drv = "shell", data : Store = "data" }
+main = {
   app = drv {
-    name = "naktam-objects", system = "x86_64-linux", builder = "${p.shell.out}/bin/bash",
-    args = ["-ec", "echo $(<${p.header}) $(<${p.source}) > $out", p.header, output p.split "dev"],
-    env = { source = p.source.path, file = p.data.path },
+    name = "naktam-objects", system = "x86_64-linux", builder = "${shell.out}/bin/bash",
+    args = ["-ec", "echo $(<${header}) $(<${source}) > $out", header, output split "dev"],
+    env = { source = source.path, file = data.path },
   };
-  { default = app, source = p.source }
+  pure { default = app, source = source }
 }
 NK
 "$cli" add b/main.nk --inputs objects.lock --manifest final.lock >final.json
@@ -164,8 +166,8 @@ message=$(nix store add message.txt)
 "$cli" add "$formats/write.nk" source="store:$message" --manifest formats.lock >formats.json
 cp "$formats/Fields.nk" "$formats/read.nk" b/
 cat >b/forward.nk <<'NK'
-!{ I = "Std/Interface.nk", F = "Fields.nk" }
-main = p => pure (Exports [I.export F.raw (I.get F.raw p), I.export F.framed (I.get F.framed p)])
+!{ raw : Store = "raw", framed : Store = "framed", I = "Std/Interface.nk", F = "Fields.nk" }
+main = pure (Exports [I.export F.raw (I.get F.raw { raw }), I.export F.framed (I.get F.framed { framed })])
 NK
 "$cli" add b/forward.nk --inputs formats.lock --manifest returned.lock >returned.json
 cmp formats.lock returned.lock
@@ -186,9 +188,9 @@ grep -q 'invalid persisted data' error
 
 # An unused import must not change the native builder or its derivation.
 cat >b/stable.nk <<'NK'
-!{ C = "Std/Codec.nk", B = "Std/Build.nk" }
-main = p => {
-  r <- B.persist C.text (readText p.source);
+!{ source : Store = "source", C = "Std/Codec.nk", B = "Std/Build.nk" }
+main = {
+  r <- B.persist C.text (readText source);
   pure { framed = refStore r }
 }
 NK
@@ -199,11 +201,11 @@ cmp stable.lock stable-import.lock
 cmp "$framed" "$("$cli" build b/stable-import.nk source="store:$message" --output framed)"
 
 cat >b/bytes.nk <<'NK'
-!{ I = "Std/Interface.nk", C = "Std/Codec.nk" }
+!{ input : Store = "raw", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 raw = I.stored "raw" I.RawBytes
 framed = I.stored "framed" (I.Framed C.binary)
-main = p => {
-  encoded <- I.persist framed (I.load (I.get raw p));
+main = {
+  encoded <- I.persist framed (I.load (I.get raw { raw = input }));
   decoded <- I.persist raw (I.load encoded);
   pure (Exports [I.export raw decoded, I.export framed encoded])
 }
@@ -233,9 +235,9 @@ index=$("$cli" build b/main.nk --inputs typed.lock --output index)
 # neither the provider code nor the representation of the persisted index.
 cp "$root/tests/build/Index.nk" b/
 cat >b/main.nk <<'NK'
-!{ B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
-main = p => {
-  r = I.get Index.index p;
+!{ index : Store = "index", B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
+main = {
+  r = I.get Index.index { index };
   join = xs => foldList (x => y => "${x}${y}") "" xs;
   result <- store (B.map join (I.load r));
   pure (Exports [B.exportRef "default" result, I.export Index.index r])
@@ -254,11 +256,11 @@ echo 'typed persistence and invalid input rejection passed'
 # independent producer is exported as a Drv, a selection always as a Store.
 "$cli" add "$root/tests/build/products.nk" shell="$shell" --manifest products.lock >products.json
 cat >b/main.nk <<'NK'
-!{ B = "Std/Build.nk" }
-main = p => {
-  header = B.provided B.file p.header;
-  pure (Exports [B.exportRef "header" header, ExportStore "runtime" p.runtime,
-    ExportDrv "data" p.data, ExportDrv "tool" p.tool, ExportDrv "default" p.default])
+!{ header : Store = "header", runtime : Store = "runtime", data : Drv = "data", tool : Drv = "tool", default : Drv = "default", B = "Std/Build.nk" }
+main = {
+  file = B.provided B.file header;
+  pure (Exports [B.exportRef "header" file, ExportStore "runtime" runtime,
+    ExportDrv "data" data, ExportDrv "tool" tool, ExportDrv "default" default])
 }
 NK
 "$cli" add b/main.nk --inputs products.lock --manifest returned.lock >returned.json
@@ -296,11 +298,11 @@ echo 'local and generated source compilation passed'
 # A captured result larger than a single Linux argv slot stays in the
 # workspace's native buffers, including embedded zeroes.
 cat >b/main.nk <<'NK'
-!{ B = "Std/Build.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+!{ tools : Drv = "tools", B = "Std/Build.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
    Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
-main = p => {
+main = {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
-  cmd = Cmd.command (P.bin (P.store p.tools) "head") ["-c", "150000", "/dev/zero"];
+  cmd = Cmd.command (P.bin (P.store tools) "head") ["-c", "150000", "/dev/zero"];
   bind (B.workspaceBytes env "large-capture" (w => Cmd.capture w cmd [])) (r => pure { default = refStore r })
 }
 NK

@@ -1,3 +1,4 @@
+mod abi;
 use anyhow::Result;
 fn eval(s: &str) -> Result<String> {
     let p = naktam_db::compile(s.into(), vec![])?;
@@ -18,7 +19,7 @@ main = { as = rec export module; x = { rec = as, import = module }; x.rec + x.im
 #[test]
 fn matching_lambda_checks_both_branches_but_builds_only_one() {
     let src = r#"make = (name : Text) => drv { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
-main = { default = \{ True => make "yes"; False => make "no"; } (2 == 2) }"#;
+main = pure { default = \{ True => make "yes"; False => make "no"; } (2 == 2) }"#;
     for (condition, name) in [("2 == 2", "yes"), ("2 == 3", "no")] {
         let p = naktam_db::compile(src.replace("2 == 2", condition), vec![]).unwrap();
         let graph = naktam_eval::graph(&naktam_verify::verify(p).unwrap()).unwrap();
@@ -97,19 +98,19 @@ fn greeting_requires_its_imports_and_ignores_unrelated_pins() {
     assert_eq!(program.entry_type().unwrap().named().0, "Build");
 }
 #[test]
-fn entry_requires_evidence_even_for_an_unused_key() {
-    let source = r#"main : @{keys : List Text} -> ?{Requires ["gcc"] keys} -> Packages keys -> Nat
-main = pkgs => 5"#;
-    assert!(eval(source).is_err());
-    let v = naktam_verify::verify(naktam_db::compile(source.into(), vec!["gcc".into()]).unwrap())
-        .unwrap();
+fn helper_requires_evidence_even_for_an_unused_key() {
+    let source = r#"use : @{keys : List Text} -> ?{Requires ["gcc"] keys} -> Packages keys -> Nat
+use = pkgs => 5
+main = use p"#;
+    assert!(abi::verify_map(source, vec![]).is_err());
+    let v = abi::verify_map(source, vec!["gcc".into()]).unwrap();
     assert_eq!(naktam_eval::evaluate(&v).unwrap(), "5");
 }
 #[test]
 fn dynamic_package_lookup() {
-    let s = r#"main = p => \{ Nothing => 0; Just d => 1; } p["bash"]"#;
+    let s = r#"main = \{ Nothing => 0; Just d => 1; } p["bash"]"#;
     for (keys, want) in [(vec![], "0"), (vec!["bash".into()], "1")] {
-        let v = naktam_verify::verify(naktam_db::compile(s.into(), keys).unwrap()).unwrap();
+        let v = abi::verify_map(s, keys).unwrap();
         assert_eq!(naktam_eval::evaluate(&v).unwrap(), want)
     }
 }
@@ -125,4 +126,60 @@ fn dependent_pairs() {
     let s = "p : Sigma Nat (n => n > 0)\np = certify 7\nmain = fst p";
     assert_eq!(eval(s).unwrap(), "7");
     assert!(eval(&s.replace("certify 7", "certify 0")).is_err());
+}
+
+#[test]
+fn main_never_receives_an_implicit_manifest() {
+    for source in [
+        "main = pkgs => pure pkgs",
+        "main : Packages [] -> Build Nat\nmain = p => pure 1",
+        "f : Packages [] -> Build Nat\nf = p => pure 1\nmain = f",
+        r"main = \{ _ => pure 1; }",
+        r#"!{ cc : Drv = "cc" }
+main = p => pure cc"#,
+        r#"!{ cc : Drv = "cc" }
+f : Nat -> Build Nat
+f = n => pure n
+main = { alias = f; alias }"#,
+        r#"!{ cc : Drv = "cc" }
+main : Nat -> Build Drv
+main = n => pure cc"#,
+    ] {
+        let keys = if source.starts_with('!') {
+            vec!["cc".into()]
+        } else {
+            vec![]
+        };
+        let p = naktam_db::compile(source.into(), keys).unwrap();
+        let Err(e) = naktam_verify::verify(p) else {
+            panic!("accepted {source}")
+        };
+        assert!(
+            e.to_string().contains("main = computation"),
+            "{source}: {e}"
+        );
+    }
+    assert_eq!(eval("f = x => x + 1\nmain = f 2").unwrap(), "3");
+}
+
+#[test]
+fn only_imports_select_pins_and_only_builds_construct_graphs() {
+    let compile = |s: &str| naktam_db::compile(s.into(), vec!["cc".into()]);
+    let err = compile(
+        r#"!{ cc : Drv = "missing" }
+main = pure cc"#,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("missing artifact input `missing`"));
+    let v = naktam_verify::verify(compile("main = pure (Exports [])").unwrap()).unwrap();
+    assert!(v.input_keys().is_empty());
+    assert!(naktam_eval::graph(&v).unwrap().inputs.is_empty());
+    let v = naktam_verify::verify(compile("main = { answer = 42 }").unwrap()).unwrap();
+    assert!(naktam_eval::evaluate(&v).unwrap().contains("42"));
+    assert!(
+        naktam_eval::graph(&v)
+            .unwrap_err()
+            .to_string()
+            .contains("Build")
+    );
 }

@@ -57,7 +57,19 @@ Records are [checked GADT products](../crates/verify/src/product.nk), including 
 
 The evaluator, text specializer and native continuations use the [same constructor layout](../crates/eval/src/residual/product.rs) to return an ordinary `{ first, second }` product from `independent`. Both requests remain dependencies, but projecting one field need not force the other pure payload.
 
-Mixed input records use the [same constructor builder](../crates/core/src/product.rs) as source literals. The entry call supplies this product to `main` directly. Its leaves are symbolic input slots, numbered before sorting the record fields. Replay checks their exact wiring and types. Execution fills the slots from the verified manifest; it does not reconstruct a second record or query a store. Derivation-only inputs still use `Packages`, and an explicit `Objects` domain still receives the sorted export list.
+The linker selects only declared artifact imports, sharing one symbolic slot
+per quoted lock key. It wraps the body and any signature of `main` with a
+private `#inputs` binder. Only that binder receives an entry argument;
+source-level functions never do. Without imports the entry has no argument,
+even when the lock is nonempty.
+
+Derivation-only slots use `Packages`. Mixed input records use the [same
+constructor builder](../crates/core/src/product.rs) as source literals. Their
+symbolic slots are numbered before sorting the record fields. Replay checks
+the exact wiring and types. Execution fills the slots from the verified
+manifest without querying a store. Graph construction checks the replayed
+result type for `Build` before evaluation, since a completed computation may
+already have reduced to its payload.
 
 `KnownMap` replacement accepts a product directly. The [shared layout](../crates/verify/src/layout.nk) derives the keys and the required type of every field from one layout. The layout and the proof that the keys already exist are erased. Both runtimes read the actual cell labels and copy bindings without forcing their values.
 

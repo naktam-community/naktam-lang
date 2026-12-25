@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from forward import forward
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'pkgs/main.nk'
@@ -47,7 +49,7 @@ def check_preservation(call, standard):
     print('composition: independent package, reordered jobs and selected outputs passed')
 
 
-def check_substitutions(call, standard, forward):
+def check_substitutions(call, standard, work):
     def register(entry):
         return json.loads(call(CLI, 'add', PROJECT.with_name(entry + '.nk'),
                                '--manifest', entry + '.lock'))
@@ -59,7 +61,7 @@ def check_substitutions(call, standard, forward):
     assert local == {**standard, 'libpng': shared['libpng'], 'zlib-custom': shared['zlib']}
     assert variants == {'zlib': standard['zlib'], 'libpng': standard['libpng'],
                         'zlib-custom': shared['zlib'], 'libpng-custom': shared['libpng']}
-    assert json.loads(call(CLI, 'add', forward, '--inputs', 'variants.lock')) == variants
+    assert json.loads(call(CLI, 'add', *forward(work, 'variants.lock'))) == variants
 
     # The client has its own plan and no relative imports into the catalog.
     client = ROOT / 'examples/downstream/main.nk'
@@ -129,12 +131,11 @@ def verify(work):
     assert len(direct) == 15
     pins = dict(line.split('=drv:') for line in (PROJECT.parent / 'naktam.lock').read_text().splitlines()[1:])
     bench.compare_sources(direct, None, pins)
-    forward = work / 'forward.nk'
-    forward.write_text('main = inputs => inputs\n')
-    assert json.loads(call(CLI, 'add', forward, '--inputs', 'software.lock')) == exports
+
+    assert json.loads(call(CLI, 'add', *forward(work, 'software.lock'))) == exports
 
     def realize(name):
-        return Path(call(CLI, 'build', forward, '--inputs', 'software.lock', '--output', name))
+        return Path(call(CLI, 'build', *forward(work, 'software.lock'), '--output', name))
 
     tree = realize('tree')
     assert 'tree' in call(tree / 'bin/tree', '--version').lower()
@@ -154,7 +155,7 @@ def verify(work):
     for path, dep in [(png, z), (vorbis, ogg)]:
         assert (path / 'nix-support/propagated-build-inputs').read_text().split() == [str(dep)]
     check_preservation(call, exports)
-    check_substitutions(call, exports, forward)
+    check_substitutions(call, exports, work)
     bench.smoke(CLI, direct, products, None)
     xx = realize('xxhash')
     for file in ['include/xxh3.h', 'include/xxhash.h', 'lib/libxxhash.so', 'share/man/man1/xxhsum.1.gz']:

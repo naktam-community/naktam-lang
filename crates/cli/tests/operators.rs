@@ -139,7 +139,7 @@ fn boolean_branches_skip_discarded_graph_arguments() {
         let src = format!(
             r#"make = (name : Text) => drv {{ name, system = "os", builder = "cmd", args = [] }}
 use = (d : Drv) => True
-main = {{ choice = {test}; {{ default = make "kept" }} }}"#
+main = {{ choice = {test}; pure {{ default = make "kept" }} }}"#
         )
         .replace("rhs", "(use (make \"skipped\"))");
         let graph = naktam_eval::graph(&check(&src).unwrap()).unwrap();

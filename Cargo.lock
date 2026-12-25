@@ -474,9 +474,11 @@ name = "naktam-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "naktam-core",
  "naktam-db",
  "naktam-eval",
  "naktam-nix",
+ "naktam-syntax",
  "naktam-verify",
  "serde",
  "serde_json",

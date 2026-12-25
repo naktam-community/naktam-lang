@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from forward import forward
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/modules'
@@ -49,8 +51,6 @@ allow-import-from-derivation = false'''
 
     sources = call('nix', 'store', 'add', PROJECT / 'src')
     modules = tmp / 'modules.txt'
-    forward = tmp / 'forward.nk'
-    forward.write_text('main = inputs => inputs\n')
     fixtures = ROOT / 'tests/build'
 
     def save(name, data):
@@ -58,15 +58,15 @@ allow-import-from-derivation = false'''
         src.write_bytes(data)
         pin = 'store:' + call('nix', 'store', 'add', src)
         call(CLI, 'add', fixtures / 'snapshot.nk', 'source=' + pin, '--manifest', 'targets.lock')
-        manifest = artifact(call(CLI, 'build', forward, '--inputs', 'targets.lock', '--output', 'manifest'))
-        exports = json.loads(call(CLI, 'add', forward, '--inputs', manifest))
+        manifest = artifact(call(CLI, 'build', *forward(tmp, 'targets.lock'), '--output', 'manifest'))
+        exports = json.loads(call(CLI, 'add', *forward(tmp, manifest)))
         assert exports['source'] == pin
         producer = exports['default']
         assert producer.startswith('drv:') and producer.endswith('.drv^out')
         writer = show(producer[4:-4])
         assert writer['inputs'] == {'drvs': {}, 'srcs': [Path(writer['builder']).name]}
         assert not writer['args'] and writer['env']['passAsFile'] == 'naktamData'
-        build = [CLI, 'build', forward, '--inputs', manifest]
+        build = [CLI, 'build', *forward(tmp, manifest)]
         output = call(*build)
         assert artifact(output).read_bytes() == data
         # Contextual text must keep the new writer's selection visible to
@@ -98,10 +98,10 @@ allow-import-from-derivation = false'''
 
     pin = tree_pin()
     call(CLI, 'add', member, pin, '--manifest', 'targets.lock')
-    path = call(CLI, 'build', forward, '--inputs', 'targets.lock', '--output', 'manifest')
+    path = call(CLI, 'build', *forward(tmp, 'targets.lock'), '--output', 'manifest')
     manifest = store / path.lstrip('/')
     assert not manifest.is_symlink()
-    assert json.loads(call(CLI, 'add', forward, '--inputs', manifest)) == {'default': saved}
+    assert json.loads(call(CLI, 'add', *forward(tmp, manifest))) == {'default': saved}
     other = tmp / 'other.nk'
     other.write_text(member.read_text().replace('data.bin', 'absent.bin'))
 
@@ -132,7 +132,7 @@ allow-import-from-derivation = false'''
     print('member: nested binary read, shared writer, missing file and symlink rejection', flush=True)
 
     copy = tmp / 'copy.nk'
-    copy.write_text('main = p => bind (store (readText p.manifest)) (r => pure { default = refStore r })\n')
+    copy.write_text('!{ manifest : Store = "manifest" } main = bind (store (readText manifest)) (r => pure { default = refStore r })\n')
     static = [PROJECT / 'static.nk', f'cc=store:{CC}', f'sources=store:{sources}']
     graph = json.loads(call(CLI, 'graph', *static))
     assert 'deferred' not in graph and len(graph['nodes']) == 5
@@ -168,15 +168,15 @@ allow-import-from-derivation = false'''
     # c are used; rebinding b or naming c before the read changes neither its
     # code nor its input edges. Changing c must still redirect the result.
     direct, bound = tmp / 'direct.nk', tmp / 'bound.nk'
-    direct.write_text('main = p => { _ <- readText p.a; pure { default = p.c } }\n')
-    bound.write_text('main = p => { c = p.c; _ <- readText p.a; pure { default = c } }\n')
+    direct.write_text('!{ a : Store = "a", c : Store = "c" } main = { _ <- readText a; pure { default = c } }\n')
+    bound.write_text('!{ a : Store = "a", c : Store = "c" } main = { alias = c; _ <- readText a; pure { default = alias } }\n')
 
     def register(entry, bindings):
         return json.loads(call(CLI, 'add', entry, '--inputs', bindings, '--manifest', 'projection.lock'))['manifest']
 
     def selected_objects():
-        path = call(CLI, 'build', forward, '--inputs', 'projection.lock', '--output', 'manifest')
-        return json.loads(call(CLI, 'add', forward, '--inputs', artifact(path)))
+        path = call(CLI, 'build', *forward(tmp, 'projection.lock'), '--output', 'manifest')
+        return json.loads(call(CLI, 'add', *forward(tmp, artifact(path))))
 
     generator = register(direct, old)
     assert register(bound, old) == register(direct, new) == generator
@@ -187,9 +187,8 @@ allow-import-from-derivation = false'''
     assert register(direct, redirected) != generator
     print('projection: inline and bound fields shared a generator across an unrelated edit', flush=True)
 
-    # All bare producers give main a KnownMap. The selector names the one
-    # object that changed. Literal reads should ignore that edit; a lookup
-    # by the file's contents must see it, even alongside a literal probe.
+    # The selector names the one object that changed. Importing it should
+    # not affect a generator until the continuation actually uses it.
     selector = tmp / 'selector.nk'
     selector.write_text('main = { r <- store (pure "b"); pure { default = refStore r } }\n')
     source = json.loads(call(CLI, 'add', selector))['default'].removesuffix('^out')
@@ -200,16 +199,18 @@ allow-import-from-derivation = false'''
 
     first, second = object_map('first.lock', before), object_map('second.lock', after)
     lookup = tmp / 'lookup.nk'
-    literal = '''main = p => {
-  key <- readText (output p.selector "out");
-  pure { default = p.c, hit = foldMaybe p.a (d => d) p["c"], miss = foldMaybe p.a (d => d) p["missing"] }
+    literal = r'''!{ a : Drv = "a", b : Drv = "b", c : Drv = "c", selector : Drv = "selector" }
+main = {
+  key <- readText (output selector "out");
+  lookup = (name : Text) => (\{ True => Just c; False => Nothing; }) (name == "c");
+  pure { default = c, hit = foldMaybe a (d => d) (lookup "c"), miss = foldMaybe a (d => d) (lookup "missing") }
 }'''
     lookup.write_text(literal)
     assert register(lookup, first) == register(lookup, second)
     expected = {'default': before['object-C'], 'hit': before['object-C'], 'miss': before['object-A']}
     assert selected_objects() == expected
-    lookup.write_text(literal.replace('default = p.c', '''default = foldMaybe p.a (d => d) p[key],
-         replaced = (override p { c = p.a }).c'''))
+    lookup.write_text(literal.replace('default = c', r'''default = (\{ True => b; False => a; }) (key == "b"),
+         replaced = (override { a, b, c } { c = a }).c'''))
     assert register(lookup, first) != register(lookup, second)
     assert selected_objects() == dict(expected, default=after['object-B'], replaced=before['object-A'])
     print('map: literal hit and miss shared the generator; a runtime key selected the new object', flush=True)
@@ -245,7 +246,7 @@ allow-import-from-derivation = false'''
                                     env=env, text=True, capture_output=True)
             assert result.returncode == 0, result.stderr
             assert artifact(result.stdout.strip()).read_text() == f'{expected}\n'
-            select = [CLI, 'build', forward, '--inputs', 'library.lock', '--output']
+            select = [CLI, 'build', *forward(tmp, 'library.lock'), '--output']
             dev = call(*select, 'headers')
             assert artifact(dev).read_text() == ''.join(f'int module_{k}(void);\n' for k in 'ABC')
             exe = call(CLI, 'build', *consumer)
@@ -302,12 +303,12 @@ allow-import-from-derivation = false'''
         assert generator['env']['naktamClient'] == str(CLIENT)
         assert 'naktamLibraries' not in generator['env']
         assert artifact(generator['builder']).read_bytes().startswith(b'\x7fELF')
-        assert json.loads(call(CLI, 'add', forward, '--inputs', 'targets.lock')) == targets
+        assert json.loads(call(CLI, 'add', *forward(tmp, 'targets.lock'))) == targets
         manifest = artifact(call(CLI, 'build', copy, '--inputs', 'targets.lock'))
-        exports = json.loads(call(CLI, 'add', forward, '--inputs', manifest))
+        exports = json.loads(call(CLI, 'add', *forward(tmp, manifest)))
         assert set(exports) == {'index', 'default', *('object-' + k for k in names)}
         assert exports['index'].endswith('.drv^out')
-        assert artifact(call(CLI, 'build', forward, '--inputs', manifest)) == linked
+        assert artifact(call(CLI, 'build', *forward(tmp, manifest))) == linked
         objects = {k: exports['object-' + k] for k in names}
         deps = show(exports['default'])['inputs']['drvs']
         assert set(deps) == {Path(path).name for path in objects.values()}
@@ -335,13 +336,13 @@ allow-import-from-derivation = false'''
     def first_resume(entry, count, expected, *args):
         batch = json.loads(call(CLI, 'add', fixtures / entry, f'input=store:{src}',
                                 *args, '--manifest', 'batch.lock'))
-        path = call(CLI, 'build', forward, '--inputs', 'batch.lock', '--output', 'manifest')
+        path = call(CLI, 'build', *forward(tmp, 'batch.lock'), '--output', 'manifest')
         manifest = store / path.lstrip('/')
         for _ in range(count):
             assert manifest.is_symlink(), manifest
             manifest = store / os.readlink(manifest).lstrip('/')
         assert not manifest.is_symlink(), 'independent reads resumed separately'
-        assert artifact(call(CLI, 'build', forward, '--inputs', manifest)).read_text() == expected
+        assert artifact(call(CLI, 'build', *forward(tmp, manifest))).read_text() == expected
         root = batch['manifest'].removeprefix('drv:').removesuffix('^out')
         selector = call('nix', 'build', '--no-link', '--print-out-paths', root)
         child, = edges(selector)
@@ -367,12 +368,13 @@ allow-import-from-derivation = false'''
     # its selection, whether we name it first or select it again in the body.
     pair = f'drv:/nix/store/{producer}'
     pins = write_pins(tmp / 'pair.lock', [f'pair={pair}'])
-    inline = '''main = p => {
-  key <- readText (output p.pair "dev");
-  pure { default = output p.pair "dev" }
+    inline = '''!{ pair : Drv = "pair" }
+main = {
+  key <- readText (output pair "dev");
+  pure { default = output pair "dev" }
 }'''
     direct.write_text(inline)
-    bound.write_text('main = p => { dev = output p.pair "dev"; _ <- readText dev; pure { default = dev } }')
+    bound.write_text('!{ pair : Drv = "pair" } main = { dev = output pair "dev"; _ <- readText dev; pure { default = dev } }')
     views = tmp / 'Views.nk'
     views.write_text('''select : Text -> Drv -> Store
 select = name => d => output d name
@@ -381,8 +383,8 @@ headers = select "dev"
 { headers, select }
 ''')
     viewed = tmp / 'viewed.nk'
-    imports = '!{ V = "Views.nk" }\n'
-    viewed.write_text(imports + inline.replace('output p.pair "dev"', 'V.headers p.pair'))
+    with_views = inline.replace('!{', '!{ V = "Views.nk",')
+    viewed.write_text(with_views.replace('output pair "dev"', 'V.headers pair'))
     generator = register(direct, pins)
     assert generator == register(bound, pins) == register(viewed, pins)
     views.write_text(views.read_text().replace('headers : Drv -> Store',
@@ -391,15 +393,16 @@ headers = select "dev"
     assert selected_objects() == {'default': pair + '^dev'}
     # A partially applied transport must still forward the payload. An
     # ordinary implicit argument, unlike its proof, selects a live output.
-    bound.write_text('''same : (d : Drv) -> d === d
+    bound.write_text('''!{ pair : Drv = "pair" }
+same : (d : Drv) -> d === d
 same = d => Refl
 sibling : @{d : Drv} -> Store -> Store
 sibling = ignored => output d "out"
-main = p => {
-  d = p.pair;
+main = {
+  d = pair;
   dev = output d "dev";
   _ <- readText dev;
-  move = transport (d => Store) (sym (same p.pair));
+  move = transport (d => Store) (sym (same pair));
   both <- independent (pure (move dev)) (pure (sibling @{d} dev));
   pure { default = both.first, sibling = both.second }
 }''')
@@ -407,9 +410,9 @@ main = p => {
     assert selected_objects() == {'default': pair + '^dev', 'sibling': pair + '^out'}
     # The absent output must never become an eager requirement. A dynamic
     # name can still select the other output from the very same producer.
-    viewed.write_text(imports + inline.replace('default = output p.pair "dev"', r'''
-    default = (\{ True => V.headers p.pair; False => V.select "absent" p.pair; }) (key == "B"),
-    sibling = V.select ((\{ True => "out"; False => "dev"; }) (key == "B")) p.pair'''))
+    viewed.write_text(with_views.replace('default = output pair "dev"', r'''
+    default = (\{ True => V.headers pair; False => V.select "absent" pair; }) (key == "B"),
+    sibling = V.select ((\{ True => "out"; False => "dev"; }) (key == "B")) pair'''))
     register(viewed, pins)
     assert selected_objects() == {'default': pair + '^dev', 'sibling': pair + '^out'}
     print('selection: imported views reused dev, selected out dynamically, left absent undemanded', flush=True)

@@ -908,13 +908,13 @@ main = {
     assert!(graph.contains("message"));
     assert!(graph.contains("numbers"));
 
-    let contract = r#"!{ P = "Std/Producer.nk", B = "Std/Build.nk" }
+    let contract = r#"!{ z : Drv = "z", P = "Std/Producer.nk", B = "Std/Build.nk" }
 layout = {
   shared = P.field (P.outputs ["out", "dev"]) "shared" "out" B.directory;
   P.contract (P.field shared "headers" "dev" B.directory)
 }
-main = inputs => {
-  z = P.assume layout inputs.z;
+main = {
+  z = P.assume layout z;
   pure { default = z.drv, headers = refStore z.headers, shared = refStore z.shared }
 }"#;
     let verified =

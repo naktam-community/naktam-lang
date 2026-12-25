@@ -224,24 +224,19 @@ pub(super) fn bundle(
         .visit(path, Input::Workspace(src), None, None)
         .and_then(|()| {
             let mut file = parse(db, src).clone()?;
-            let (keys, stores) = if linker.artifact_keys.is_empty() {
-                (src.keys(db).clone(), src.stores(db).clone())
-            } else {
-                let stores = linker
-                    .artifact_keys
-                    .iter()
-                    .filter_map(|(slot, key)| {
-                        Some((slot.clone(), src.stores(db).get(key)?.clone()))
-                    })
-                    .collect();
-                let keys: Vec<_> = linker.artifact_keys.keys().cloned().collect();
+            let stores = linker
+                .artifact_keys
+                .iter()
+                .filter_map(|(slot, key)| Some((slot.clone(), src.stores(db).get(key)?.clone())))
+                .collect();
+            let keys: Vec<_> = linker.artifact_keys.keys().cloned().collect();
+            if !keys.is_empty() {
                 // The user signs the computation, not the linker-supplied
-                // manifest lambda. Keep explicit legacy function signatures.
+                // manifest lambda.
                 for item in &mut linker.items {
                     use naktam_core::ExprKind::Pi;
                     if let ItemKind::Signature(name, ty) = &mut item.kind
                         && name == "main"
-                        && !matches!(ty.kind, Pi(..))
                     {
                         *ty = Pi(
                             Mode::Explicit,
@@ -252,8 +247,7 @@ pub(super) fn bundle(
                         .into();
                     }
                 }
-                (keys, stores)
-            };
+            }
             file.items = linker.items;
             file.imports.clear();
             file.exports.clear();
@@ -545,17 +539,13 @@ fn lower_artifact_entry(
         if !locals.insert(&spec.local) {
             return Err(error(format!("duplicate artifact import `{}`", spec.local)));
         }
-        // Legacy Drv/Store imports also accept an explicit local-name override.
-        let key = if keys.contains(&spec.key) {
-            &spec.key
-        } else if !matches!(spec.ty, ArtifactType::Ref(_)) && keys.contains(&spec.local) {
-            &spec.local
-        } else {
+        let key = &spec.key;
+        if !keys.contains(key) {
             return Err(error(format!(
                 "missing artifact input `{}` for `{}`",
                 spec.key, spec.local
             )));
-        };
+        }
         match (&spec.ty, stores.get(key)) {
             (ArtifactType::Drv, Some(_)) => {
                 return Err(error(format!(
@@ -638,7 +628,7 @@ mod tests {
         let mut db = Database::default();
         let ws = Workspace::new(&db, Default::default());
         let text = r#"!{ note : Ref Text = "doc" }
-main = { default = note }"#;
+main = pure { default = note }"#;
         let root = ws.put(&mut db, "main.nk".into(), text.into(), vec![]);
         let keys = vec!["doc".into(), "unused".into()];
         for kind in [StoreInput::Direct, StoreInput::Selected("manual".into())] {

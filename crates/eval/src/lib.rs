@@ -607,17 +607,19 @@ fn captures_artifacts(program: &Verified) -> bool {
     dependent.contains("main")
 }
 fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
+    // A completed Build may already have reduced to its payload. Check the
+    // replayed entry type before evaluation, including for selected exports.
+    let ty = program.entry_type().context("missing result type")?;
+    let ("Build", [payload]) = ty.named() else {
+        bail!("construction requires main : Build a; use `main = pure ...` to forward values")
+    };
     let mut m = Machine {
         demand: output.is_some() || captures_artifacts(program),
         ..Machine::default()
     };
     let result = m.result(program)?;
     if let Build(c) = &result {
-        let ty = program.entry_type().context("missing result type")?;
-        let ("Build", [result]) = ty.named() else {
-            bail!("expected Build result")
-        };
-        match result.named() {
+        match payload.named() {
             ("Ref", [_]) => {
                 if let Some(name) = output {
                     ensure!(
@@ -654,7 +656,7 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         let selected = output.is_none_or(|name| name == k);
         // Still reject a record containing non-objects. If
         // normalization left a field type undecided, check it at runtime.
-        if !selected && known_object(program, k) {
+        if !selected && known_object(payload, k) {
             continue;
         }
         let value = m.force(v)?;
@@ -680,16 +682,10 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
     })
 }
 
-fn known_object(program: &Verified, key: &str) -> bool {
-    let ty = program.entry_type().map(|t| match t.named() {
-        ("Build", [inner]) => inner,
-        _ => t,
-    });
-    match ty.map(T::named) {
-        Some(("KnownMap", [ty, _])) => is_output_type(ty),
-        Some(("#product.Row", [_, payload])) => {
-            payload.product_field(key).is_some_and(is_output_type)
-        }
+fn known_object(payload: &T, key: &str) -> bool {
+    match payload.named() {
+        ("KnownMap", [ty, _]) => is_output_type(ty),
+        ("#product.Row", [_, fields]) => fields.product_field(key).is_some_and(is_output_type),
         _ => false,
     }
 }

@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+from forward import forward
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'target/debug/naktam'
 PROJECT = ROOT / 'examples/documents'
@@ -65,8 +67,6 @@ allow-import-from-derivation = false'''
         file.write_text(contents)
         return f'{name}=store:' + call('nix', 'store', 'add', file)
 
-    forward = tmp / 'forward.nk'
-    forward.write_text('main = inputs => inputs\n')
     manifest = tmp / 'exports.lock'
     sources = {name: (PROJECT / f'{name.lower()}.txt').read_text() for name in 'ABC'}
     description = (PROJECT / 'collection.txt').read_text()
@@ -101,7 +101,7 @@ allow-import-from-derivation = false'''
         if dynamic:
             project.append(pin('collection', description if names == 'ABC' else names))
         targets = json.loads(call(CLI, 'add', *project, '--manifest', manifest))
-        assert json.loads(call(CLI, 'add', forward, '--inputs', manifest)) == targets
+        assert json.loads(call(CLI, 'add', *forward(tmp, manifest))) == targets
         exports = targets
         if dynamic:
             # One request runs discovery and all pending reads. The manifest is
@@ -110,12 +110,12 @@ allow-import-from-derivation = false'''
             assert target.endswith('.drv^out^out')
             path = call('nix', 'build', '--no-link', '--print-out-paths', target)
             generated = artifact(path)
-            exports = json.loads(call(CLI, 'add', forward, '--inputs', generated, '--manifest', manifest))
+            exports = json.loads(call(CLI, 'add', *forward(tmp, generated), '--manifest', manifest))
             # Even for predeclared candidates the generator only reads the
             # index, never the selected page payloads or the finished book.
             index = exports.get('index', '')[4:-4]
             assert all('-naktam-exports.drv' in drv or drv == index for drv in built), built
-            assert json.loads(call(CLI, 'add', forward, '--inputs', manifest)) == exports
+            assert json.loads(call(CLI, 'add', *forward(tmp, manifest))) == exports
             if case == 'remove B':
                 assert decode(artifact(call(CLI, 'build', *project))) == expected['default']
 

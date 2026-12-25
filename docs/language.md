@@ -1427,7 +1427,8 @@ main = {
 Write a construction as one `Build` computation. Put its external inputs in
 the import map. The manifest supplies their identities; unrelated bindings
 are not visible. Ordinary functions such as `Recipe.greeting` can still take
-parameters. Older function entries remain supported for compatibility.
+parameters. `main` itself cannot be a function, even when its type is
+inferred from another definition. Use `pure` to forward an existing value.
 
 On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `overlay` takes every field from the right and keeps the other fields from the left. `merge` and `insert` require [fresh labels](../crates/verify/src/product.nk); they produce the canonical layout. Use `R.insert` when extending an abstract row whose layout is not yet known.
 
@@ -1459,7 +1460,7 @@ redirect = key => d => p => K.replace key d p
 Replacing a missing key fails checking. `K.replace` is implemented in
 Naktam as `override m (R.insert key value R.empty)` using `Std.Record`.
 
-`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept one `Ref a` or a record of references, optionally wrapped in `Build`. `Objects` and records with `Drv` or `Store` fields remain supported. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
+`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands require a `Build` computation returning a `Ref a`, an `Objects` collection or a record of `Ref`, `Drv` or `Store` values. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 
 `env` is an ordinary GADT record. You can extend it with `R.insert` or
 pass a computed record directly, without sorting its fields. The checker

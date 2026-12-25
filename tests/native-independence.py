@@ -41,12 +41,12 @@ def test(tmp):
         root = tmp / project
         root.mkdir()
         src = root / 'main.nk'
-        src.write_text('''!{ X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk",
+        src.write_text('''!{ source : Store = "source", X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk",
     P = "Std/Path.nk", F = "Std/File.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
-main = p => {
+main = {
   repeat = n => x => foldNat X.empty (i => acc => X.append x acc) n;
   twice = repeat 2;
-  job = X.persist (B.map twice (X.read p.source));
+  job = X.persist (B.map twice (X.read source));
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   direct = B.workspace env "minimal" P.File (w => F.outputText w P.outputFile "hello");
   bind job (r => bind direct (file => pure (Exports [B.exportRef "default" r, B.exportRef "file" file])))

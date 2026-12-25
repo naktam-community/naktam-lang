@@ -432,7 +432,8 @@ projects omit `collection`; `add` returns the identities directly.
 [tests/documents.py](../tests/documents.py) compares each variant with its
 own ABC baseline, reusing one private store. It checks full `.drv` paths,
 `^out` selections, realized paths, decoded values and Nix build events. It
-also checks compatibility with older manifest-forwarding programs. Run `make test-dynamic` for
+also generates a consumer with explicit typed imports for each manifest and
+checks that forwarding preserves every identity. Run `make test-dynamic` for
 the full suite, or `python3 tests/documents.py` after building the debug CLI
 on a [provisioned runner](../BUILD.md#verification). The log records the
 actual identities, reused keys and staging builds for each case.

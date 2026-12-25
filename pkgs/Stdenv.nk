@@ -85,8 +85,8 @@ plan = src => {
 }
 
 NativeTools = Boot.Tools
-nativeTools : @{keys : List Text} -> ?{Requires Boot.required keys} -> Packages keys -> NativeTools
-nativeTools = inputs => Boot.fromInputs inputs
+nativeTools : Boot.Pins -> NativeTools
+nativeTools = Boot.fromDrvs
 
 -- The provider manifest and check helpers stay in the initial runtime. Only
 -- buildTool extends the search path, with the exact program it installed.

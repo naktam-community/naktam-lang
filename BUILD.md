@@ -33,8 +33,13 @@ Here `main` has type `Build { original : Ref Text, default : Ref Text }`.
 values, not implicit actions. Bind jobs explicitly with `<-` or use
 [`B.collect`](#select-or-collect-named-jobs) for independent jobs.
 
-Declare external inputs in `!{ ... }`, not as parameters of `main`. For computed export
-names, return `Exports` with a list of `ExportRef key ref`, `ExportDrv key drv`
+Declare external inputs in `!{ ... }`. The quoted key must exist in the
+manifest; the local name is not a fallback key. Construction commands require
+`main : Build a`. They neither apply a function to the manifest nor lift a
+bare result into `Build`. Pure values still work with `check` and `eval`.
+
+For computed export names, return `Exports` with a list of
+`ExportRef key ref`, `ExportDrv key drv`
 or `ExportStore key store`. Keys must be plain text, unique and valid manifest
 keys. Use `pure` to return an ordinary record of identities from `Build`.
 
@@ -142,28 +147,20 @@ main = {
 This generator takes `source` and
 `compiler` once each. Writing `cc = compiler;` before the read and using
 `cc` afterwards gives the same generator. A named output such as `dev`
-keeps its selection. Changing an unrelated binding changes the manifest of
-inputs, not the generator's dependencies.
+keeps its selection. A lock entry that isn't imported doesn't enter the
+program or its graph. An imported binding is part of the graph's input set,
+but only the dependencies of the continuation cross the read.
 
-In older projects that accept a derivation-only input parameter `p`,
-that parameter is a `KnownMap`. Suppose `key <- readText (output p.source "dev")` starts the
-build. The initial dependency is still `source^dev`. What crosses the read
-depends on how the continuation uses `p`:
+Suppose `source` and `compiler` are imported as `Drv`, and the job starts
+with `key <- readText (output source "dev")`. The first dependency is
+`source^dev`. The [closure compiler](crates/eval/src/residual/lexical.rs)
+tracks which additional identities the rest of the job needs:
 
 | Use after the read | Additional producers captured |
 |---|---|
-| `output p.source "dev"` | None; reuses `source^dev` |
-| `output p.source "out"` or `output p.source key` | `source`, without demanding another output up front |
-| `p.compiler` | `compiler` |
-| `foldMaybe p.fallback (d => d) p["compiler"]` | `fallback` and, if present, `compiler` |
-| `foldMaybe p.fallback (d => d) p[key]` | Every producer in `p` |
-
-The [closure compiler](crates/eval/src/residual/lexical.rs) follows direct
-projections only when the artifact is already known. A literal lookup keeps
-the checked hit and miss branches; only that use needs a single entry or
-none. A runtime key or passing the whole collection still requires the full
-collection. The compiler never forces a pending override to predict its
-result or substitutes the original input for a replacement.
+| `output source "dev"` | None; reuses `source^dev` |
+| `output source "out"` or `output source key` | `source`, without demanding another output up front |
+| `compiler` | `compiler` |
 
 A literal `output` can reuse a selection that the job already needs, even
 in another arm of `independent`. Both the producer and the output name must
@@ -173,14 +170,14 @@ read; choosing a member at runtime does not require a request for another
 output. An output mentioned only in an untaken branch stays undemanded.
 
 The provider can put `headers = d => output d "dev"` in a separate
-[source package](docs/usage.md#share-source-packages). Using `V.headers p.cc`
+[source package](docs/usage.md#share-source-packages). Using `V.headers cc`
 both for the read and afterwards gives the same generator as writing
-`output p.cc "dev"` twice. The compiler follows checked forwarding calls
+`output cc "dev"` twice. The compiler follows checked forwarding calls
 and aliases, not just the `Drv -> Store` signature. It cannot predict a
 selection made by a runtime callback. The provider's source still belongs
 in `naktam.sources` even when a refactor leaves the generator unchanged.
 
-For a returned record such as `pure { default = V.headers p.cc }`, naming
+For a returned record such as `pure { default = V.headers cc }`, naming
 the field's `Store` type `Artifact` in the provider also leaves the generator
 unchanged. The checker verifies the whole record. During native compilation,
 the generator and inferred workers skip the type arguments that the record
@@ -261,7 +258,7 @@ To [read inside a directory](tests/build/member.nk), pass the directory's
 `Store` and a nonempty list of relative names, not a rendered path:
 
 ```haskell
-bytes <- X.readMember (output p.tool "dev") ["include", "data.bin"];
+bytes <- X.readMember (output tool "dev") ["include", "data.bin"];
 saved <- X.persist (pure bytes);
 ```
 
@@ -459,7 +456,7 @@ main = {
 
 [Static](examples/modules/static.nk) and [discovered](examples/modules/main.nk)
 names feed one [project](examples/modules/Modules.nk) as `Build (List Text)`:
-`pure names` or `bind (readText p.modules) Modules.parse`. Both persist and
+`pure names` or `bind (readText modules) Modules.parse`. Both persist and
 load a typed index and export it alongside the objects and library. For a
 closed, pure byte payload the evaluator can reuse the encoded octets on
 read, without skipping the decoder or replacing the index producer. A

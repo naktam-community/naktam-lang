@@ -220,8 +220,8 @@ ok : cases === [True, False, False, False, False, True, True]
 ok = Refl
 main = cases"#;
     assert_eq!(eval(src), "[True, False, False, False, False, True, True]");
-    for comparison in [r#""" == p.cc.out"#, r#""a${p.cc.out}" == "b""#] {
-        let src = format!("main = p => {comparison}");
+    for comparison in [r#""" == cc.out"#, r#""a${cc.out}" == "b""#] {
+        let src = format!(r#"!{{ cc : Drv = "cc" }} main = {comparison}"#);
         let v = verify(naktam_db::compile(src, vec!["cc".into()]).unwrap()).unwrap();
         let err = naktam_eval::evaluate(&v).unwrap_err();
         assert!(format!("{err:#}").contains("context-free text"), "{err:#}");

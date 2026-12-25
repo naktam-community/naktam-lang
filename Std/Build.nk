@@ -132,8 +132,8 @@ fetchurl = name => url => sha256 => package {
   env = { url = url }, sha256 = sha256,
 }
 
-runCommand : @{keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Object.Producer
-runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
+runCommand : Object.Producer -> Text -> Text -> Text -> Object.Producer
+runCommand = shell => system => name => script => package (bash shell system name script)
 
 {
   ArtifactSpec = ArtifactSpec, file = file, executable = executable, directory = directory,

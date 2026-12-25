@@ -3,7 +3,10 @@
 use super::*;
 
 fn reject(src: &str, change: impl FnOnce(&mut Checker), message: &str) {
-    let p = bundled(src).unwrap();
+    reject_program(bundled(src).unwrap(), change, message);
+}
+
+fn reject_program(p: Program, change: impl FnOnce(&mut Checker), message: &str) {
     let mut base = Checker::default();
     base.prelude();
     let mut core = base.prelude_context();
@@ -578,19 +581,13 @@ f = \{ Leaf => 0; Step x tail => g tail; }";
 
 #[test]
 fn entry_uses_the_actual_input_set_and_package_evidence() {
-    reject(
-        "main = pkgs => 1",
+    reject_program(
+        linked_fixture("main = 1"),
         |core| core.entry = Some(call("main", [c("True")])),
         "invalid entry",
     );
-    let src = "main = pkgs => 1";
-    reject(
-        src,
-        |core| core.entry = Some(call("main", [c("True")])),
-        "invalid entry",
-    );
-    reject(
-        src,
+    reject_program(
+        linked_fixture("main = 1"),
         |core| {
             let Lam(i, name, body) = core.defs.get_mut("main").unwrap() else {
                 unreachable!()
@@ -1954,7 +1951,7 @@ fn replay_rejects_forged_store_handles_and_changed_input_kinds() {
     );
     let mut base = Checker::default();
     base.prelude();
-    let mut p = bundled("main = inputs => inputs").unwrap();
+    let mut p = linked_fixture("main = 1");
     p.keys = vec!["data".into(), "tool".into()];
     p.stores.insert("data".into(), StoreInput::Direct);
     let mut core = base.prelude_context();
@@ -1971,7 +1968,14 @@ fn replay_rejects_forged_store_handles_and_changed_input_kinds() {
 #[test]
 fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
     use naktam_core::StoreInput;
-    let mut p = bundled("main = p => p\nafter : Store -> Store\nafter = x => x").unwrap();
+    let mut p = linked_fixture("main = 1\nafter : Store -> Store\nafter = x => x");
+    let ItemKind::Def(_, main) = &mut p.items[0].kind else {
+        panic!()
+    };
+    let E::Lambda(_, _, _, body) = &mut main.kind else {
+        panic!()
+    };
+    **body = E::Var("#inputs".into()).into();
     p.keys = vec!["src".into(), "tool".into(), "headers".into()];
     p.stores.insert("src".into(), StoreInput::Direct);
     p.stores
