@@ -74,7 +74,8 @@ recipe cannot forge an identity or change an already created reference.
 The qualified spelling `B.Drv` avoids ambiguity with the old prelude `Drv`,
 which still denotes a producer handle in existing programs. `B.Recipe` is an
 alias for `B.Drv`. See the [greeting example](examples/main.nk) and the
-[identity design](docs/DERIVATIONS.md).
+[identity design](docs/DERIVATIONS.md). The [redesign roadmap](docs/DERIVATIONS-ROADMAP.md)
+tracks extended recipes and removal of the public identity aliases.
 
 ## Execution contract
 

@@ -1,6 +1,9 @@
 # Separating derivation descriptions and identities
 
-## Design
+See the [remaining redesign roadmap](DERIVATIONS-ROADMAP.md) for the next
+steps and their acceptance tests.
+
+## Implemented boundary
 
 A user should be able to write an ordinary record, pass it through functions,
 change its arguments, and *then* create one producer. Conversely, given an
@@ -17,13 +20,13 @@ that file or allow unrelated outputs to be spliced into a producer.
   operation registers or realizes anything. An immutable `Ref` is the result,
   not a way to recover or edit the original recipe.
 * The runtime still needs opaque leaves: a direct artifact cannot be used as
-  a producer, and naming a path cannot grant either capability. Replace the
-  two host carriers with one private family `Handle : Kind -> Type` indexed by
-  a checked enumeration `Artifact | Producer`. Only the host family is assumed.
+  a producer, and naming a path cannot grant either capability. The two former
+  host carriers now share one private family `Handle : Kind -> Type` indexed
+  by a checked enumeration `Artifact | Producer`. Only the host family is assumed.
   A bare `Handle` is not an object type. There is no cast or eliminator for it.
-  Legacy `Store` and `Drv` are checked type definitions for the two fibers;
-  old programs need not change. Import the record by qualification or explicit
-  selection instead of changing the meaning of existing unqualified `Drv`.
+  The prelude still names the two fibers `Store` and `Drv`. Until those
+  aliases are removed, qualify the recipe as `B.Drv` or import the record
+  explicitly from `Std.Build`.
 * Keep host operation arities, symbolic slot order, typed constructor layouts,
   manifest versions and the native wire format. The index is part of a type,
   not a new operand. Exact slot checking must still distinguish two inputs of

@@ -98,7 +98,7 @@ package. The compiler's `pkgs/` stays self-contained for compatibility tests.
 | --- | --- |
 | Computation | [Values, persistence and reuse in a document pipeline](docs/computation.md) |
 | CLI and examples | [Inputs, manifests, named outputs and workspaces](docs/usage.md) |
-| Writing constructions | [Build, typed references, files and processes](BUILD.md) |
+| Writing constructions | [Build, typed references, files and processes](BUILD.md) · [Derivation redesign roadmap](docs/DERIVATIONS-ROADMAP.md) |
 | Language | [Grammar, types, evidence and modules](docs/language.md) · [Standard library](docs/language.md#standard-library) |
 | Editor | [Diagnostics and `naktam-lsp`](docs/language.md#diagnostics-and-editor) |
 | Packages | [Bootstrap inputs, recipes and benchmarks](docs/catalog.md) |
