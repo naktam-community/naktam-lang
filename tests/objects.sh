@@ -59,6 +59,39 @@ main = inputs => {
 NK
 [[ $(cat "$("$cli" build consumer.nk)") == 'ok' ]]
 echo 'native executable interchange passed'
+# A checked record and a legacy package with the same fields must register
+# the same producer. Both named references retain their own selection.
+cat >record.nk <<'NK'
+!{ B = "Std/Build.nk", P = "Std/Producer.nk", Path = "Std/Path.nk",
+   tools : Ref (Path.Path Path.Store Path.Directory) = "shell" }
+layout = {
+  pair = P.field (P.outputs ["out", "dev"]) "body" "out" B.file;
+  P.contract (P.field pair "header" "dev" B.file)
+}
+main = {
+  root <- load tools;
+  spec : B.Drv = {
+    name = "record-pair", system = "x86_64-linux", builder = Path.render (Path.bin root "bash"),
+    args = ["-c", "echo body > $out; echo header > $dev"],
+  };
+  pair <- P.derive layout spec;
+  pure { default = pair.body, header = pair.header, producer = pair.drv }
+}
+NK
+cat >legacy.nk <<'NK'
+!{ B = "Std/Build.nk" }
+main = p => {
+  spec = B.bash p.shell "x86_64-linux" "record-pair" "echo body > $out; echo header > $dev";
+  producer = package (B.withOutputs ["out", "dev"] spec);
+  { default = output producer "out", header = output producer "dev", producer }
+}
+NK
+for entry in legacy record; do
+  "$cli" add "$entry.nk" shell="$shell" --manifest "$entry.lock" >"$entry.json"
+done
+cmp legacy.lock record.lock
+[[ $(cat "$("$cli" build record.nk shell="$shell" --output header)") == header ]]
+echo 'derivation record and named selection interchange passed'
 echo payload > source.txt
 src=$(nix store add source.txt)
 cat >a/main.nk <<'NK'

@@ -1,0 +1,2 @@
+-- An index, never a constructor for an identity or a proof of availability.
+Kind ::= { Artifact : Kind; Producer : Kind; }

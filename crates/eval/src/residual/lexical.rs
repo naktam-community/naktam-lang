@@ -57,11 +57,10 @@ fn literal_probe(t: &T) -> Option<LiteralProbe<'_>> {
         let T::Lam(b, _, body) = t else { return None };
         Some((b.id, body))
     }
-    let (T::Ann(adapter, _), [T::Const(ty), T::Local(id, _), T::Text(key), rest @ ..]) = t.split()
-    else {
+    let (T::Ann(adapter, _), [ty, T::Local(id, _), T::Text(key), rest @ ..]) = t.split() else {
         return None;
     };
-    if ty != "Drv" {
+    if !ty.is_producer() {
         return None;
     }
     let (a, body) = binder(adapter)?;

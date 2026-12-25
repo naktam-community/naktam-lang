@@ -621,17 +621,19 @@ impl Checker {
                 Ok((value, self.zonk(&field)))
             }
             (GADT_ROW, _) => Err(self.error(e, format!("missing field `{k}` in {ty}"))),
-            ("Drv", []) if k == "out" && !pattern => Ok((
+            _ if ty.is_producer() && k == "out" && !pattern => Ok((
                 call("#nix.render", [call("output", [v, Text("out".into())])]),
                 c("Text"),
             )),
-            ("Drv", []) if !pattern => Err(self.error(
+            _ if ty.is_producer() && !pattern => Err(self.error(
                 e,
                 format!(
                     "cannot project `{k}` from Drv; select a named output with `output d \"{k}\"`"
                 ),
             )),
-            ("Store", []) if k == "path" && !pattern => Ok((call("#nix.render", [v]), c("Text"))),
+            _ if ty.is_artifact() && k == "path" && !pattern => {
+                Ok((call("#nix.render", [v]), c("Text")))
+            }
             _ if pattern => Err(self.error(
                 e,
                 format!("record pattern requires a record with field `{k}`, found {ty}"),

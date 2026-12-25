@@ -1,4 +1,4 @@
-!{ R = "Std/RecordGadt.nk", M = "Std/Monad.nk", X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
+!{ Object = "Std/Object.nk", R = "Std/RecordGadt.nk", M = "Std/Monad.nk", X = "Std/Bytes.nk", S = "Std/Scope.nk", Perm = "Std/Permission.nk", C = "Std/Codec.nk", List = "Std/List.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- Composition is independent of recipe shape and of when values become known.
 pure : @{a : Type} -> a -> Build a
@@ -36,20 +36,24 @@ reference = codec => source => DataRef source (C.decode codec)
 persist : @{a : Type} -> C.Codec a -> Build a -> Build (Ref a)
 persist = codec => m => bind (persistBytes (map (C.encode codec) m)) (s => pure (reference codec s))
 
--- Build specs are ordinary records until passed to package.
-Recipe : Type
-Recipe = { name : Text, system : Text, builder : Text, args : List Text }
+-- A derivation description is data. Only deriving it allocates a producer.
+Drv : Type
+Drv = { name : Text, system : Text, builder : Text, args : List Text }
 
-recipe : Text -> Text -> Text -> List Text -> Recipe
+-- Keep existing recipe annotations definitionally equal.
+Recipe : Type
+Recipe = Drv
+
+recipe : Text -> Text -> Text -> List Text -> Drv
 recipe = name => system => builder => args => { name = name, system = system, builder = builder, args = args }
 
-rename : Text -> Recipe -> Recipe
+rename : Text -> Drv -> Drv
 rename = name => r => override r { name = name }
 
-appendArgs : List Text -> Recipe -> Recipe
+appendArgs : List Text -> Drv -> Drv
 appendArgs = args => r => override r { args = List.append r.args args }
 
-withEnv : @{ks : List Text} -> @{r : Type} -> R.Row ks r -> Recipe
+withEnv : @{ks : List Text} -> @{r : Type} -> R.Row ks r -> Drv
         -> { name : Text, system : Text, builder : Text, args : List Text, env : R.Row ks r }
 withEnv = env => r => merge r { env = env }
 
@@ -73,11 +77,14 @@ directory = Path.artifact
 provided : @{a : Type} -> ArtifactSpec a -> Store -> Ref a
 provided = view => source => ProvidedRef source view
 
-select : @{a : Type} -> ArtifactSpec a -> Drv -> Text -> Ref a
+select : @{a : Type} -> ArtifactSpec a -> Object.Producer -> Text -> Ref a
 select = view => d => key => provided view (output d key)
 
-publish : @{a : Type} -> ArtifactSpec a -> Build Drv -> Build (Ref a)
+publish : @{a : Type} -> ArtifactSpec a -> Build Object.Producer -> Build (Ref a)
 publish = view => job => map (d => ProductRef d view) job
+
+derive : @{a : Type} -> ArtifactSpec a -> Drv -> Build (Ref a)
+derive = view => spec => pure (ProductRef (package spec) view)
 
 -- Export whole producers for independently published defaults. Keep a
 -- named selection or externally supplied store as the original Store.
@@ -91,10 +98,10 @@ withBindings : @{caps : Perm.Effects} -> S.Environment caps -> List Process.Bind
 withBindings = env => vars => S.withBindings env (Process.bindings vars)
 
 constructOutputs : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> List Text
-                 -> (S.Workspace caps -> Build a) -> Build Drv
+                 -> (S.Workspace caps -> Build a) -> Build Object.Producer
 constructOutputs = env => name => keys => body => S.publish env name keys "outputs" (w => then (body w) (pure []))
 
-construct : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> (S.Workspace caps -> Build a) -> Build Drv
+construct : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> (S.Workspace caps -> Build a) -> Build Object.Producer
 construct = env => name => constructOutputs env name ["out"]
 
 workspace : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text -> (kind : Path.Kind)
@@ -112,20 +119,20 @@ destination : @{kind : Path.Kind} -> Path.Path Path.Output kind -> Text
 destination = S.destination
 
 -- Direct execution: the program receives $out in its environment.
-process : Text -> Text -> Process.Command Path.Store -> Recipe
+process : Text -> Text -> Process.Command Path.Store -> Drv
 process = system => name => cmd => recipe name system (Path.render cmd.executable) cmd.args
 
-bash : Drv -> Text -> Text -> Text -> Recipe
+bash : Object.Producer -> Text -> Text -> Text -> Drv
 bash = shell => system => name => script => recipe name system "${shell.out}/bin/bash" ["-c", script]
 
 -- A flat file checked by the store. No shell, curl or nixpkgs input.
-fetchurl : Text -> Text -> Text -> Drv
+fetchurl : Text -> Text -> Text -> Object.Producer
 fetchurl = name => url => sha256 => package {
   name = name, system = "builtin", builder = "builtin:fetchurl", args = [],
   env = { url = url }, sha256 = sha256,
 }
 
-runCommand : @{keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Drv
+runCommand : @{keys : List Text} -> ?{Member "bash" keys} -> Packages keys -> Text -> Text -> Text -> Object.Producer
 runCommand = pkgs => system => name => script => package (bash pkgs.bash system name script)
 
 {
@@ -140,7 +147,7 @@ runCommand = pkgs => system => name => script => package (bash pkgs.bash system 
   -- Re-export the checked cases for dictionary search at the call site.
   collect = R.collectBuilds, collectEnd = R.collectEnd,
   collectCell = R.collectCell, collectFork = R.collectFork,
-  Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
+  Drv, derive, Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
   destination = destination, process = process,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,
   runCommand = runCommand, fetchurl = fetchurl,

@@ -38,6 +38,39 @@ names, return `Exports` with a list of `ExportRef key ref`, `ExportDrv key drv`
 or `ExportStore key store`. Keys must be plain text, unique and valid manifest
 keys. Returning an ordinary record of identities needs no explicit `pure`.
 
+## Derivation records
+
+Import `Drv` from `Std.Build` to describe a recipe. A record can be edited
+and reused before it is turned into a producer. For example:
+
+```haskell
+!{ { Drv, derive, file } = "Std/Build.nk", P = "Std/Path.nk",
+   tools : Ref (P.Path P.Store P.Directory) = "bash" }
+
+greeting : Text -> Drv
+greeting = shell => {
+  name = "greeting", system = "x86_64-linux", builder = shell,
+  args = ["-c", "echo hello > $out"],
+}
+
+main = {
+  root <- load tools;
+  spec = greeting (P.render (P.bin root "bash"));
+  derive file (override spec { name = "hello" })
+}
+```
+
+`derive file` returns `Build (Ref (P.Path P.Store P.File))`. The CLI can
+forward the producer; `load` on this reference gives a path to its `out`.
+For multiple outputs, `Std.Producer.derive layout spec` allocates one producer
+with the output names from `layout` and projects its checked views. Editing a
+recipe cannot forge an identity or change an already created reference.
+
+The qualified spelling `B.Drv` avoids ambiguity with the old prelude `Drv`,
+which still denotes a producer handle in existing programs. `B.Recipe` is an
+alias for `B.Drv`. See the [greeting example](examples/main.nk) and the
+[identity design](docs/DERIVATIONS.md).
+
 ## Execution contract
 
 | Form | Meaning |
@@ -45,9 +78,9 @@ keys. Returning an ordinary record of identities needs no explicit `pure`.
 | `a` | An ordinary checked value, including functions and structured data |
 | `Build a` | A computation describing how to obtain an `a` |
 | `Ref a` | A persistent identity with a checked interpretation, not its contents |
-| `Store` | An immutable external artifact, direct or a selected output |
-| `Drv` | An external construction, possibly with several outputs |
-| `B.Recipe` | An inspectable specification, not a registered producer |
+| `B.Drv` (also `B.Recipe`) | A checked recipe record, not a registered producer |
+| `Store` (legacy) | A direct artifact or selected output identity |
+| `Drv` (legacy prelude) | A producer identity, possibly with several outputs |
 | `Objects` | The named interchange collection of `Store` and `Drv` identities |
 | `Producer contract` | A checked logical product layout projected from one `Drv` |
 | `Job contract` | A suspended package construction, not yet published |

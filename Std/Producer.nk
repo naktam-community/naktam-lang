@@ -31,4 +31,12 @@ Producer = layout => row
 assume : @{names : List Text} -> @{row : Type} -> (layout : Contract names row) -> Drv -> Producer layout
 assume = \{ Layout project => project; }
 
-{ Fields, outputs, field, Contract, contract, Producer, assume }
+-- Use the same physical output list for allocation and checked projection.
+derive : @{names : List Text} -> @{row : Type} -> (layout : Contract names row)
+       -> B.Drv -> Build (Producer layout)
+derive = layout => spec => {
+  producer = package (B.withOutputs names spec);
+  pure (assume layout producer)
+}
+
+{ Fields, outputs, field, Contract, contract, Producer, assume, derive }

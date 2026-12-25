@@ -76,6 +76,17 @@ static PULL: LazyLock<Program> = LazyLock::new(|| {
     foundation(include_str!("pull.nk"), Some("#index")).expect("bundled inverse wrappers")
 });
 
+// Only embedded declarations can name the identity family or its indices.
+static IDENTITY_KIND: LazyLock<Program> = LazyLock::new(|| {
+    foundation(include_str!("identity.nk"), Some("#identity")).expect("identity kind")
+});
+fn identity_bindings() -> BTreeMap<String, String> {
+    ["Kind", "Artifact", "Producer", "Handle"]
+        .into_iter()
+        .map(|name| (name.into(), format!("#identity.{name}")))
+        .collect()
+}
+
 // Sorts are not first-class universe parameters. Link the same ordinary
 // declarations at each supported sort, then check every instance in full.
 fn library() -> anyhow::Result<Program> {
@@ -83,6 +94,7 @@ fn library() -> anyhow::Result<Program> {
     let mut prelude = naktam_syntax::parse(include_str!("prelude.nk"))?;
     let mut names = BTreeMap::from([("quotient".into(), naktam_core::compact::QUOTIENT.into())]);
     names.insert("nonzero".into(), "#order.nonzero".into());
+    names.extend(identity_bindings());
     Resolver::new(0, names, BTreeMap::new()).items(&mut prelude)?;
     let mut index = naktam_syntax::parse(include_str!("index.nk"))?;
     let mut names = declarations(&index, Some("#index"));
@@ -421,8 +433,8 @@ impl Checker {
         let fields = match shape.named() {
             ("KnownMap", [_, List(xs)]) => labels(xs),
             (records::GADT_ROW, [List(xs), _]) => labels(xs),
-            ("Drv", []) => vec!["out".into()],
-            ("Store", []) => vec!["path".into()],
+            _ if shape.is_producer() => vec!["out".into()],
+            _ if shape.is_artifact() => vec!["path".into()],
             _ => vec![],
         };
         self.report.info.push(Info {
@@ -466,10 +478,16 @@ impl Checker {
             .expect("incompatible host representation");
         self.arithmetic()
             .unwrap_or_else(|e| panic!("invalid natural arithmetic: {e:#}"));
-        self.assume(
-            &naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures"),
-        )
-        .expect("invalid primitive signatures");
+        *self = self
+            .checked_library(&IDENTITY_KIND)
+            .expect("invalid identity kind");
+        let mut primitives =
+            naktam_syntax::parse(include_str!("primitives.nk")).expect("bundled signatures");
+        naktam_elab::resolve::Resolver::new(0, identity_bindings(), BTreeMap::new())
+            .items(&mut primitives)
+            .expect("private identity names");
+        self.assume(&primitives)
+            .expect("invalid primitive signatures");
         self.assume(&comparison_file(include_str!("scalars.nk")).expect("scalar operations"))
             .expect("invalid scalar operations");
         *self = self

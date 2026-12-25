@@ -1,5 +1,14 @@
 # Compiler and trust boundaries
 
+## Derivation descriptions and references
+
+`Std.Build.Drv` is a checked recipe record, not a primitive. The compiler
+links the [identity kind](../crates/verify/src/identity.nk) before assuming
+one private family over it. The checked aliases `Store` and `Drv` denote its
+artifact and producer cases for existing code. Replay constructs each input
+type from the private index, not the spelling in the program. See the
+[design and formal comparison](DERIVATIONS.md).
+
 ## What belongs in the core?
 
 **A name being available without an import does not make it a primitive.** If a definition can be written and checked in Naktam, put it in `Std` by default. The [initial data declarations](../crates/verify/src/data.nk) and [implicit prelude](../crates/verify/src/prelude.nk) supply definitions every module needs. For example:

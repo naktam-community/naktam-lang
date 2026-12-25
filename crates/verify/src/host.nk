@@ -3,9 +3,9 @@
 node : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
      -> (name : Text) -> (system : Text) -> (builder : Text)
      -> List Text -> Row (labels layout) (Payload Text layout)
-     -> Maybe Text -> List Text -> Drv
-render : Store -> Text
+     -> Maybe Text -> List Text -> Handle Producer
+render : Handle Artifact -> Text
 -- One private handler for checked workspace callbacks.
 workspace : Text -> Text -> List Text -> Text -> Text
-               -> ((Text -> List Text -> List Text -> List Nat -> Build (List Nat)) -> Build (List Nat)) -> Build Drv
-publishImage : Text -> NativeImage -> List Text -> Build Drv
+               -> ((Text -> List Text -> List Text -> List Nat -> Build (List Nat)) -> Build (List Nat)) -> Build (Handle Producer)
+publishImage : Text -> NativeImage -> List Text -> Build (Handle Producer)

@@ -16,7 +16,7 @@ fn shape(ty: &T, out: &mut Vec<u8>, record: bool) -> Option<()> {
         ("Text", []) => out.push(b't'),
         ("Nat", []) => out.push(b'n'),
         ("Bool", []) => out.push(b'b'),
-        ("Store", []) => out.push(b's'),
+        _ if ty.is_artifact() => out.push(b's'),
         ("List", [a]) => {
             out.push(b'l');
             shape(a, out, false)?;
@@ -192,7 +192,7 @@ impl<'p> Compiler<'_, 'p> {
                     };
                     ty = result;
                 }
-                if !matches!(ty.named(), ("Store", [])) {
+                if !ty.is_artifact() {
                     return None;
                 }
             }

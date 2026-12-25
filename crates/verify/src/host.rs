@@ -23,6 +23,7 @@ fn build_files() -> anyhow::Result<Interface> {
         .flat_map(|f| declarations(f, Some("#nix")))
         .collect();
     names.extend(product_host_bindings());
+    names.extend(identity_bindings());
     names.insert("hasPrefix".into(), "#cmp.hasPrefix".into());
     let mut resolver = Resolver::new(0, names, BTreeMap::new());
     for file in &mut files {
@@ -73,7 +74,7 @@ impl Checker {
                 anyhow::bail!("missing input for `{name}`")
             };
             anyhow::ensure!(
-                result == c("Drv") && prefix.iter().all(|(mode, ..)| *mode != Mode::Explicit),
+                result.is_producer() && prefix.iter().all(|(mode, ..)| *mode != Mode::Explicit),
                 "invalid build adapter `{name}`"
             );
             let Some(keys) = product_keys(domain) else {

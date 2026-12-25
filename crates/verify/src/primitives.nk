@@ -1,18 +1,17 @@
 -- Trusted signatures only. Put checked definitions in prelude.nk.
 Text : Type
-Drv : Type
-Store : Type
-output : Drv -> Text -> Store
+Handle : Kind -> Type
+output : Handle Producer -> Text -> Handle Artifact
 KnownMap : Type -> List Text -> Type
 NativeImage : Type
 imageChunks : NativeImage -> List Text
 Build : Type -> Type
 pure : @{a : Type} -> a -> Build a
 bind : @{a : Type} -> @{b : Type} -> Build a -> (a -> Build b) -> Build b
-readText : Store -> Build Text
+readText : Handle Artifact -> Build Text
 failBuild : @{a : Type} -> Text -> Build a
-persistText : Build Text -> Build Store
-readBytes : Store -> Build (List Nat)
-persistBytes : Build (List Nat) -> Build Store
+persistText : Build Text -> Build (Handle Artifact)
+readBytes : Handle Artifact -> Build (List Nat)
+persistBytes : Build (List Nat) -> Build (Handle Artifact)
 utf8Bytes : Text -> List Nat
 decodeUtf8 : List Nat -> Maybe Text

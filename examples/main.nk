@@ -1,4 +1,4 @@
-!{ B = "Std/Build.nk" }
+!{ { Drv, derive, file } = "Std/Build.nk", P = "Std/Path.nk" }
 
 makeGreeting : @{keys : List Text}
             -> ?{Requires ["bash", "hello"] keys}
@@ -9,39 +9,29 @@ makeGreeting = pkgs => {
   shell = "${pkgs.bash.out}/bin/bash";
   hello = "${pkgs.hello.out}/bin/hello";
 
-  drv {
+  {
     name = "greeting",
     system = "x86_64-linux",
     builder = shell,
-
-    args = [
-      "-c",
-      "${hello} > $out",
-    ],
+    args = ["-c", "${hello} > $out"],
   }
 }
 
 main = pkgs => {
-  greeting = makeGreeting pkgs;
-  shell = "${pkgs.bash.out}/bin/bash";
-
-  final = drv {
+  greeting <- derive file (makeGreeting pkgs);
+  path <- load greeting;
+  final <- derive file {
     name = "final-greeting",
     system = "x86_64-linux",
-    builder = shell,
-
+    builder = "${pkgs.bash.out}/bin/bash",
     args = [
       "-c",
       """
       while IFS= read -r line; do
         printf '%s\n' "$line"
-      done < ${greeting.out} > "$out"
+      done < ${P.render path} > "$out"
       """,
     ],
   };
-
-  {
-    default = ProductRef final B.file,
-    greeting = ProductRef greeting B.file,
-  }
+  pure { default = final, greeting }
 }

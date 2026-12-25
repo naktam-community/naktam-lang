@@ -241,6 +241,16 @@ impl<P: Phase> Term<P> {
             ("", xs)
         }
     }
+    // Recognize the checked compatibility spelling before normalization and
+    // the exact private family application afterwards. Not a conversion rule.
+    pub fn is_artifact(&self) -> bool {
+        matches!(self, Const(n) if n == "Store")
+            || matches!(self.named(), ("#identity.Handle", [Const(kind)]) if kind == "#identity.Artifact")
+    }
+    pub fn is_producer(&self) -> bool {
+        matches!(self, Const(n) if n == "Drv")
+            || matches!(self.named(), ("#identity.Handle", [Const(kind)]) if kind == "#identity.Producer")
+    }
     /// Inspect the payload of a normalized checked product, not its index.
     pub fn product_field(&self, key: &str) -> Option<&Self> {
         match self.named() {
@@ -446,6 +456,8 @@ impl<P: Phase> fmt::Display for Term<P> {
             Lam(_, n, b) => write!(f, "{n} => {b}"),
             Ann(x, _) => x.fmt(f),
             Certificate(_) => write!(f, "#proof"),
+            App(..) if self.is_artifact() => write!(f, "Store"),
+            App(..) if self.is_producer() => write!(f, "Drv"),
             App(g, xs) => {
                 if let Some((x, y)) = self.comparison() {
                     return write!(f, "{x} == {y}");
@@ -516,7 +528,10 @@ impl<P: Phase> fmt::Display for Term<P> {
                 };
                 write!(f, "{g}")?;
                 for x in xs {
-                    if matches!(x, App(..) | Lam(..) | Pi(..)) {
+                    if matches!(x, App(..) | Lam(..) | Pi(..))
+                        && !x.is_producer()
+                        && !x.is_artifact()
+                    {
                         write!(f, " ({x})")?
                     } else {
                         write!(f, " {x}")?

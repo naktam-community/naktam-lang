@@ -63,24 +63,35 @@ pub struct SealedBatch {
     pub fresh: Id,
 }
 
+// Reconstruct the actual indexed host type, not a surface alias. The two
+// indices are ordinary constructors admitted before the host signatures.
+fn input_handle(artifact: bool) -> Term {
+    call(
+        "#identity.Handle",
+        [c(if artifact {
+            "#identity.Artifact"
+        } else {
+            "#identity.Producer"
+        })],
+    )
+}
+
 // Preserve indexed map membership for derivation-only collections. A
 // mixed collection has the type of an ordinary sorted product literal.
 pub fn inputs(keys: &[String], stores: &Stores) -> Term {
     if !stores.is_empty() {
         let fields = keys
             .iter()
-            .map(|key| {
-                (
-                    key.clone(),
-                    c(naktam_core::objects::field_type(stores, key)),
-                )
-            })
+            .map(|key| (key.clone(), input_handle(stores.contains_key(key))))
             .collect();
         return product::row_type(fields, |_| false);
     }
     call(
         "KnownMap",
-        [c("Drv"), List(keys.iter().cloned().map(Text).collect())],
+        [
+            input_handle(false),
+            List(keys.iter().cloned().map(Text).collect()),
+        ],
     )
 }
 
@@ -556,10 +567,9 @@ impl Kernel {
                         "reserved input slot"
                     );
                     for (slot, key) in slots.iter().zip(keys) {
-                        self.env.globals.insert(
-                            slot.clone(),
-                            c(naktam_core::objects::field_type(stores, key)),
-                        );
+                        self.env
+                            .globals
+                            .insert(slot.clone(), input_handle(stores.contains_key(key)));
                     }
                     let checked = self.check(arg, &a);
                     for slot in slots {

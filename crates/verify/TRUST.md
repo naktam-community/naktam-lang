@@ -416,7 +416,7 @@ the host interface to 31 assumptions and 21 executable bindings. Once the
 last mixed input adapter was gone, the private schema library, its `Schema`
 and `Record` carriers and the `#row.schemaKeys` and `#row.write` operations
 could all be deleted. The [registry](../kernel/src/interface.rs) now admits
-**27 assumptions**, with **21 executable bindings** and **two host reductions**.
+**26 assumptions**, with **21 executable bindings** and **two host reductions**.
 The four integer and two list shortcuts are unchanged.
 
 Neither draft nor executable [core syntax](../core/src/term.rs) has `Row`,
@@ -837,7 +837,7 @@ Rust decoder, input fulfillment or Naktam elaboration.
 
 At bootstrap replay derives a mask from every assumed telescope, including
 all-explicit and type-only signatures. The [interface](../kernel/src/interface.rs)
-classifies six carriers and twenty-one executable operations. Bootstrap
+classifies five carriers and twenty-one executable operations. Bootstrap
 rejects unknown names before publishing a batch, then checks completeness,
 uniqueness and explicit operand counts against the executable ABI.
 The [evaluator](../eval/src/host.rs) receives operation tags and checked
@@ -861,6 +861,16 @@ modes. The inventory test checks ordered modes. Neither justifies the host
 implementations or establish that each assumed telescope is appropriate.
 
 ## Build boundary
+
+The [identity change](../../docs/DERIVATIONS.md) replaces two carrier
+assumptions with one family. [Kind](src/identity.nk) is an ordinary replayed
+two-constructor inductive. Only the private `#identity.Handle` family is
+assumed. `Drv` (producer) and `Store` (artifact) are checked compatibility
+aliases in [the prelude](src/prelude.nk), not constructors or host signatures.
+Do not confuse the producer alias with `Std.Build.Drv`, an editable recipe
+record. The family has no eliminator or conversion rule. Its argument slot
+is type-level only: the 21 executable masks and the native ABI are unchanged.
+The raw types in the frozen inventory use the family and indices directly.
 
 The [elaborator](src/host.rs) indexes [checked adapters](src/build.nk) by
 the exact field names of their input GADT products. Only this private library
@@ -994,11 +1004,10 @@ table is a regression check, not an input to replay.
 | `KnownMap` | `EE` | Carrier of host inputs with an element type and a possibly abstract manifest. |
 | `#map.probe` | `IIEEEEE` | Observe an input binding or refute membership at the actual key. |
 | `#map.replace` | `IIIPEE` | Replace existing bindings with a homogeneous product while retaining the manifest. |
-| `Drv` | `-` | Opaque handle for a host input or a registered graph node. |
+| `#identity.Handle` | `E` | Opaque family over the checked producer and artifact kinds; no runtime operation or public constructor. |
 | `#nix.node` | `IPEEEEEEE` | Construct a graph node with a homogeneous text product and checked environment keys. |
-| `Store` | `-` | Opaque direct artifact or symbolic producer output. |
-| `output` | `EE` | Select a named output of a Drv, never a guessed concrete path. |
-| `#nix.render` | `E` | Render a Store as contextual text without dropping its dependencies. |
+| `output` | `EE` | Select a named output of a producer, never a guessed concrete path. |
+| `#nix.render` | `E` | Render an artifact as contextual text without dropping its dependencies. |
 | `NativeImage` | `-` | Opaque representation of a compiled image. |
 | `linuxX86_64` | `EE` | Pass the arity and a list of product routines with product tokens to the machine-code backend. |
 | `imageChunks` | `E` | Expose the backend's image representation as transportable text chunks. |
@@ -1031,7 +1040,7 @@ literal representations and primitive reductions below.
 | Arithmetic, text and lists | The literal representation, compact optimizations above, `Text`, the scalar operations and their reductions. `+`, `-`, `*`, `quotient`, `divide`, `foldNat`, `foldList` and `listCons` are checked definitions. |
 | Evidence | Ordinary typing and conversion check expanded terms. Search and expansion supply no judgments. |
 | Known maps | `KnownMap` and the two host operations described above. Derivation-only inputs use `KnownMap Drv`; mixed inputs use checked product terms with exact symbolic slot wiring. |
-| Build boundary | `Drv`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
+| Build boundary | `#identity.Handle`, the input map and the node/output interface above. Recipe shapes, defaults and environment policy are Naktam code. The host preserves contextual text and validates concrete store attributes. |
 | Native boundary | `NativeImage`, `linuxX86_64` and `imageChunks` give types to opaque host operations. The kernel does not establish machine-code correctness or sandbox behavior. |
 
 The [evaluator](../eval/src/lib.rs), [native compiler](../native/src/lib.rs) and

@@ -1404,6 +1404,12 @@ main = pure index
 
 ### Construction functions
 
+`Std.Build` exports `Drv`, an ordinary record with `name`, `system`, `builder`
+and `args`. Use `B.derive B.file spec` to obtain a `Build` of a typed file
+reference. The [greeting](../examples/main.nk) selects `Drv` from `Std.Build`
+explicitly. Without this import, legacy `Drv` still denotes a producer identity,
+not an editable description. See [derivation records](../BUILD.md#derivation-records).
+
 [examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 
 ```haskell

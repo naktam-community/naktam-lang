@@ -1915,6 +1915,31 @@ fn manifest_proofs_share_suffixes_instead_of_repeating_them() {
 }
 
 #[test]
+fn replay_distinguishes_handle_indices_even_with_the_same_runtime_arity() {
+    reject(
+        r#"select : Drv -> Store
+select = d => output d "dev""#,
+        |core| {
+            let Lam(i, _, body) = core.defs.get_mut("select").unwrap() else {
+                panic!()
+            };
+            **body = Local(*i, "d".into());
+        },
+        "expected Store",
+    );
+    reject(
+        "keep : Drv -> Drv\nkeep = d => d",
+        |core| {
+            let Lam(_, _, body) = core.defs.get_mut("keep").unwrap() else {
+                panic!()
+            };
+            **body = call("output", [(**body).clone(), Text("out".into())]);
+        },
+        "expected Drv",
+    );
+}
+
+#[test]
 fn replay_rejects_forged_store_handles_and_changed_input_kinds() {
     use naktam_core::StoreInput;
     replace(

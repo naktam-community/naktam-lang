@@ -695,5 +695,5 @@ fn known_object(program: &Verified, key: &str) -> bool {
 }
 
 fn is_output_type(ty: &T) -> bool {
-    matches!(ty.named(), ("Drv" | "Store", []) | ("Ref", [_]))
+    ty.is_artifact() || ty.is_producer() || matches!(ty.named(), ("Ref", [_]))
 }

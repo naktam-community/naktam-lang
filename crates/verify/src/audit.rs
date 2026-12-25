@@ -161,6 +161,25 @@ fn execution_order_and_manifest_are_replay_outputs() {
 }
 
 #[test]
+fn identity_kinds_are_checked_and_legacy_names_are_not_host_carriers() {
+    let mut env = Checker::default();
+    env.prelude();
+    assert_eq!(
+        env.families["#identity.Kind"],
+        ["#identity.Artifact", "#identity.Producer"]
+    );
+    for (name, kind) in [
+        ("Store", "#identity.Artifact"),
+        ("Drv", "#identity.Producer"),
+    ] {
+        assert!(interface::primitive(name).is_none());
+        assert!(!env.host_layouts.contains_key(name));
+        assert_eq!(env.nf(&c(name)), call("#identity.Handle", [c(kind)]));
+    }
+    assert!(!env.families.contains_key("#identity.Handle"));
+}
+
+#[test]
 fn host_registry_rejects_extra_missing_or_incompatible_operations() {
     let mut env = Checker::default();
     env.prelude();

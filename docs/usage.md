@@ -430,7 +430,8 @@ cd ..
 ## Pin a project's inputs
 
 `main = inputs => inputs` forwards the exact objects it receives, with no
-new graph nodes. `Drv` describes a construction; `Store` refers to an immutable
+new graph nodes. In legacy input signatures `Drv` identifies a producer
+(unlike the `Std.Build.Drv` recipe record); `Store` refers to an immutable
 artifact, either a direct store object or a producer's selected output.
 Derivation-only inputs retain `Packages keys`. Mixed inputs use a record
 with the actual field types. Text cannot create either kind of reference.

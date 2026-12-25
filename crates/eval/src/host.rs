@@ -188,7 +188,7 @@ mod tests {
         for (name, mask) in program.host_layouts() {
             if matches!(
                 name.as_str(),
-                "Build" | "Text" | "KnownMap" | "Drv" | "Store" | "NativeImage"
+                "Build" | "Text" | "KnownMap" | "#identity.Handle" | "NativeImage"
             ) {
                 assert!(!m.globals.contains_key(name));
                 continue;

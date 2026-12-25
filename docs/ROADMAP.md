@@ -138,8 +138,8 @@ shortcuts changed in this step.
 **Primitive records removed.** The private schema library and its four
 remaining assumptions (`Schema`, `Record`, `#row.schemaKeys`, `#row.write`)
 are gone. No `Row`, `Record` or `Proj` variant remains in the core. The
-[registry](../crates/kernel/src/interface.rs) now has **27 assumptions,
-21 executable bindings and two host reductions**. Only plain text prefix
+[registry](../crates/kernel/src/interface.rs) now has **26 assumptions,
+21 executable bindings and two host reductions** after [unifying the identity carriers](DERIVATIONS.md). Only plain text prefix
 and concatenation reduce at the host boundary. The four integer and two
 list shortcuts are unchanged. See the [trust inventory](../crates/verify/TRUST.md#removal-of-primitive-records)
 and [rule audit](../crates/kernel/AUDIT.md#removal-of-primitive-records).

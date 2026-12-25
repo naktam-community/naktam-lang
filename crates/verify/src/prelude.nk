@@ -1,3 +1,9 @@
+-- Compatibility types for existing sources. Neither is a host carrier.
+Store : Type
+Store = Handle Artifact
+Drv : Type
+Drv = Handle Producer
+
 -- Keep the familiar interfaces. The general iterator only gets the folded
 -- child; the recursor also supplies its predecessor.
 foldNat : @{a : Type} -> a -> (Nat -> a -> a) -> Nat -> a

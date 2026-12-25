@@ -25,10 +25,7 @@ enum Argument<'a> {
 // Rendering is one-way. Leave a real application for replay rather than
 // making Store definitionally equal to Text during conversion.
 fn renders_store(actual: &Term, expected: &Term) -> bool {
-    matches!(
-        (actual.named(), expected.named()),
-        (("Store", []), ("Text", []))
-    )
+    actual.is_artifact() && matches!(expected.named(), ("Text", []))
 }
 
 impl Checker {

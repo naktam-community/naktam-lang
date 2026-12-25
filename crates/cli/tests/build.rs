@@ -3096,3 +3096,50 @@ main = p => {
     // Run the generator's default selection and the captured worker without Nix.
     registered_worker_with_input(src, b"", "discovered!");
 }
+
+#[test]
+fn derivation_records_are_editable_but_not_producer_identities() {
+    let src = r#"!{ B = "Std/Build.nk" }
+spec : B.Drv
+spec = { name = "original", system = "os", builder = "cmd", args = [] }
+main = B.derive B.file (override spec { name = "edited" })"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].name, "edited");
+    assert_eq!(graph.outputs["default"], Export::Drv(Ref::Node(0)));
+    let head = src.split_once("main =").unwrap().0;
+    for bad in [
+        "output spec \"out\"",
+        "ProductRef spec B.file",
+        "TextRef spec",
+        "readText spec",
+    ] {
+        let program = naktam_db::compile(format!("{head}main = {bad}"), vec![]).unwrap();
+        assert!(verify(program).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn named_derivation_views_share_one_producer() {
+    let src = r#"!{ B = "Std/Build.nk", P = "Std/Producer.nk" }
+layout = {
+  base = P.field (P.outputs ["out", "dev"]) "runtime" "out" B.directory;
+  P.contract (P.field base "headers" "dev" B.directory)
+}
+main = {
+  pair <- P.derive layout (B.recipe "pair" "os" "cmd" []);
+  pure { default = pair.runtime, headers = pair.headers }
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].outputs, ["out", "dev"]);
+    for (field, name) in [("default", "out"), ("headers", "dev")] {
+        assert_eq!(
+            graph.outputs[field],
+            Export::Selected {
+                drv: Ref::Node(0),
+                name: name.into()
+            }
+        );
+    }
+}
