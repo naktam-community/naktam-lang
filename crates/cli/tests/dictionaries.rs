@@ -407,6 +407,24 @@ fn blocks_have_sequential_scope_and_never_lift_or_mix() {
 }
 
 #[test]
+fn nested_argument_mismatches_are_not_block_errors() {
+    for src in [
+        r#"main = { x <- Just (1 + "bad"); pure x }"#,
+        r#"main = { x <- Just 1; pure (x + "bad") }"#,
+    ] {
+        let err = verify(naktam_db::compile(src.into(), vec![]).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("Type mismatch: expected Nat, found Text"),
+            "{err}"
+        );
+        assert!(!err.contains("expects a computation"), "{err}");
+        assert!(!err.contains("use explicit `pure`"), "{err}");
+    }
+}
+
+#[test]
 fn editor_exposes_selected_dictionary_and_result_not_generated_binders() {
     let src = "main = { x <- Just 2; pure x }";
     let report = analyze(&naktam_db::compile(src.into(), vec![]).unwrap());

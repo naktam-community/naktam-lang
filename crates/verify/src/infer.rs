@@ -224,7 +224,9 @@ impl Checker {
                 let a = ann.unwrap_or_else(|| self.implicit(&c("Type")));
                 let want = m.clone().app(a.clone());
                 let value = self.check(&binding.value, &want).map_err(|mut d| {
-                    if d.message.starts_with("Type mismatch") {
+                    // Only a mismatch on the whole RHS implicates the bind.
+                    // Preserve errors in arguments of an otherwise valid call.
+                    if d.span == binding.value.span && d.message.starts_with("Type mismatch") {
                         d.message = format!("`<-` expects a computation with the same constructor and result annotation: {}", d.message);
                     }
                     d
@@ -261,7 +263,7 @@ impl Checker {
         }
         let target = computation.as_ref().map(|(_, _, target)| target);
         let (mut body, mut ty) = self.judge(last, target.or(expected)).map_err(|mut d| {
-            if computation.is_some() && d.message.starts_with("Type mismatch") {
+            if computation.is_some() && d.span == last.span && d.message.starts_with("Type mismatch") {
                 d.message += "; a monadic block must end in the same computation; use explicit `pure` for a value";
             }
             d
