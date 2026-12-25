@@ -66,7 +66,7 @@ allow-import-from-derivation = false'''
         return f'{name}=store:' + call('nix', 'store', 'add', file)
 
     forward = tmp / 'forward.nk'
-    forward.write_text('main : Objects -> Build Objects\nmain = pure\n')
+    forward.write_text('main = pure (Exports [])\n')
     manifest = tmp / 'exports.lock'
     sources = {name: (PROJECT / f'{name.lower()}.txt').read_text() for name in 'ABC'}
     description = (PROJECT / 'collection.txt').read_text()

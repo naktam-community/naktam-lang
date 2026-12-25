@@ -859,20 +859,18 @@ impl Checker {
                     let mut obligations = infer::Arguments::default();
                     let (entry, fun) = self.instantiate(c(n), ty.clone(), &mut obligations)?;
                     let Pi(Mode::Explicit, i, _, a, b) = fun else {
-                        return Err(bad("main must accept a package collection".into()));
+                        return Err(bad(
+                            "main must accept the declared construction inputs".into()
+                        ));
                     };
-                    let argument = if self.nf(&a) == c("Objects") {
-                        c("#objects")
+                    if !self.unify(&a, inputs) {
+                        return Err(bad(format!("main expects {a}, provided {inputs}")));
+                    }
+                    let argument = if inputs.named().0 == records::GADT_ROW {
+                        naktam_core::product::input_argument(keys, inputs.clone())
+                            .ok_or_else(|| bad("invalid mixed input layout".into()))?
                     } else {
-                        if !self.unify(&a, inputs) {
-                            return Err(bad(format!("main expects {a}, provided {inputs}")));
-                        }
-                        if inputs.named().0 == records::GADT_ROW {
-                            naktam_core::product::input_argument(keys, inputs.clone())
-                                .ok_or_else(|| bad("invalid mixed input layout".into()))?
-                        } else {
-                            c("#inputs")
-                        }
+                        c("#inputs")
                     };
                     let (entry, result) = self.instantiate(
                         entry.app(argument.clone()),

@@ -14,10 +14,19 @@ pub struct File {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Import {
+    /// A source module's dotted path. Artifact imports leave this empty.
     pub name: String,
     /// A namespace, `_`, or a flat pattern over the public export names.
     pub binding: Pattern,
+    /// A typed artifact imported from the project lock, if present.
+    pub artifact: Option<ArtifactImport>,
     pub span: Span,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArtifactImport {
+    pub local: String,
+    pub key: String,
+    pub ty: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternField {
@@ -366,44 +375,97 @@ impl<'a> Parser<'a> {
         ensure!(ident(self.peek()), "expected identifier");
         Ok(self.bump().into())
     }
-    fn pattern_name(&mut self) -> Result<Pattern> {
-        let span = self.token_span();
-        Ok(Pattern::variable(self.name()?, span))
-    }
     fn imports(&mut self) -> Result<Vec<Import>> {
         let mut imports = vec![];
         if self.eat("!{") {
             while !self.eat("}") {
                 // Export names are static references, not runtime values.
                 // Even an uppercase rename is a binding, never a constructor test.
-                let binding = if self.peek() == "{" {
-                    self.record_pattern(Self::pattern_name)?
+                if self.peek() == "{" {
+                    let binding = self.record_pattern(Self::name_pattern)?;
+                    self.need("=")?;
+                    let path = self
+                        .peek()
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix(".nk\""));
+                    let Some(path) = path else {
+                        bail!("expected a quoted .nk module path")
+                    };
+                    let span = self.token_span();
+                    ensure!(
+                        path.split('/').all(module_component)
+                            && !path.strip_prefix("Std/").is_some_and(|s| s.contains('/')),
+                        "expected a relative module path with identifier components or Std/NAME.nk"
+                    );
+                    let name = path.replace('/', ".");
+                    self.bump();
+                    imports.push(Import {
+                        name,
+                        binding,
+                        artifact: None,
+                        span,
+                    });
                 } else {
-                    self.pattern_name()?
-                };
-                self.need("=")?;
-                // Static components give each path one dotted spelling. Never
-                // accept absolute paths, traversal, escapes or interpolation.
-                let path = self
-                    .peek()
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix(".nk\""));
-                let Some(path) = path else {
-                    bail!("expected a quoted .nk module path")
-                };
-                ensure!(
-                    path.split('/').all(module_component)
-                        && !path.strip_prefix("Std/").is_some_and(|s| s.contains('/')),
-                    "expected a relative module path with identifier components or Std/NAME.nk"
-                );
-                let name = path.replace('/', ".");
-                let span = self.token_span();
-                self.bump();
-                imports.push(Import {
-                    name,
-                    binding,
-                    span,
-                });
+                    let local_span = self.token_span();
+                    let local = self.name()?;
+                    let span = local_span;
+                    if self.eat(":") {
+                        let ty = self.name()?;
+                        ensure!(
+                            matches!(ty.as_str(), "Drv" | "Store"),
+                            "artifact imports must have type Drv or Store"
+                        );
+                        self.need("=")?;
+                        let key = self
+                            .peek()
+                            .strip_prefix('"')
+                            .and_then(|s| s.strip_suffix('"'))
+                            .ok_or_else(|| anyhow::anyhow!("expected a quoted lock name"))?;
+                        ensure!(
+                            !key.is_empty()
+                                && !key.starts_with('-')
+                                && !key.contains(['=', '\r', '\n', '\0']),
+                            "invalid artifact lock name"
+                        );
+                        self.bump();
+                        imports.push(Import {
+                            name: String::new(),
+                            binding: Pattern::variable(local.clone(), span.clone()),
+                            artifact: Some(ArtifactImport {
+                                local,
+                                key: key.into(),
+                                ty,
+                            }),
+                            span,
+                        });
+                    } else {
+                        let binding = Pattern::variable(local, span.clone());
+                        self.need("=")?;
+                        // Static components give each path one dotted spelling. Never
+                        // accept absolute paths, traversal, escapes or interpolation.
+                        let path = self
+                            .peek()
+                            .strip_prefix('"')
+                            .and_then(|s| s.strip_suffix(".nk\""));
+                        let Some(path) = path else {
+                            bail!("expected a quoted .nk module path")
+                        };
+                        let span = self.token_span();
+                        ensure!(
+                            path.split('/').all(module_component)
+                                && !path.strip_prefix("Std/").is_some_and(|s| s.contains('/')),
+                            "expected a relative module path with identifier components or Std/NAME.nk"
+                        );
+                        let name = path.replace('/', ".");
+                        self.bump();
+                        imports.push(Import {
+                            name,
+                            binding,
+                            artifact: None,
+                            span,
+                        });
+                    }
+                }
                 if !self.eat(",") {
                     self.need("}")?;
                     break;
@@ -411,6 +473,10 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(imports)
+    }
+    fn name_pattern(&mut self) -> Result<Pattern> {
+        let span = self.token_span();
+        Ok(Pattern::variable(self.name()?, span))
     }
     fn adjacent(&self) -> bool {
         self.i > 0 && self.ts[self.i - 1].kind != 1
@@ -1086,6 +1152,24 @@ mod tests {
                 "{path}"
             );
         }
+    }
+    #[test]
+    fn typed_artifact_imports_are_lock_declarations() {
+        let src = r#"!{ Compiler : Drv = "gcc", Headers : Store = "headers" }
+main = { default = Compiler, headers = Headers }"#;
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        assert_eq!(file.imports.len(), 2);
+        let compiler = file.imports[0].artifact.as_ref().unwrap();
+        assert_eq!(
+            (&compiler.local, &compiler.key, &compiler.ty),
+            (&"Compiler".into(), &"gcc".into(), &"Drv".into())
+        );
+        let headers = file.imports[1].artifact.as_ref().unwrap();
+        assert_eq!(
+            (&headers.local, &headers.key, &headers.ty),
+            (&"Headers".into(), &"headers".into(), &"Store".into())
+        );
     }
     #[test]
     fn module_maps_are_lossless_and_words_are_ordinary_names() {

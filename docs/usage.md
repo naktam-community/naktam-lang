@@ -27,7 +27,7 @@ naktam native examples/native.nk --output ./hello-native
 ./hello-native   # Hello, Naktam!
 ```
 
-The example uses `main : Objects -> Build Objects`. `M.compile` produces a
+The example uses a named construction export. `M.compile` produces a
 program; `M.publish` describes an immutable executable and `B.exportRef`
 exports its producer as `default`. `naktam inspect examples/native.nk` shows
 the producer. With Nix, `naktam build examples/native.nk` realizes the same

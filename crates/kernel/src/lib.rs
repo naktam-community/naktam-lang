@@ -537,9 +537,7 @@ impl Kernel {
             };
             if mode == Mode::Explicit {
                 ensure!(!supplied, "invalid entry argument");
-                if arg == &c("#objects") {
-                    self.convert(&a, &c("Objects"))?;
-                } else if stores.is_empty() {
+                if stores.is_empty() {
                     ensure!(arg == &c("#inputs"), "invalid entry argument");
                     self.convert(&a, &packages)?;
                 } else {

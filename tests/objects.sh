@@ -33,7 +33,7 @@ workspace=$("$cli" build "$root/examples/workspace.nk")
 # producer and realize exactly the bytes extracted without a store.
 "$cli" native "$root/examples/native.nk" --output ./hello-native >args.json
 "$cli" add "$root/examples/native.nk" --manifest native.lock >native.json
-printf 'main : Objects -> Build Objects\nmain = pure\n' >forward.nk
+printf 'main = pure (Exports [])\n' >forward.nk
 "$cli" add forward.nk --inputs native.lock >forward.json
 cmp native.json forward.json
 native=$("$cli" build forward.nk --inputs native.lock)
@@ -44,7 +44,7 @@ cat >consumer.nk <<'NK'
 !{ Mem = "Std/Memory.nk", M = "Std/Machine.nk", B = "Std/Build.nk", Cmd = "Std/Process.nk",
    T = "Std/Platform.nk", Perm = "Std/Permission.nk", File = "Std/LinuxFile.nk" }
 
-main : Objects -> Build Objects
+main = pure (Exports [])
 main = inputs => {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   program = M.compile Mem.functions ["ok"] [File.writeFrom File.stdout M.arg (M.constant 2)];
@@ -112,7 +112,7 @@ echo 'mixed object interchange passed'
 # Build boundaries introduce producers, not host reads. The next project can
 # forward the two named selections using the ordinary manifest adapter.
 "$cli" add "$root/examples/persist.nk" source="store:$src" --manifest text.lock >text.json
-printf 'main : Objects -> Build Objects\nmain = pure\n' >b/main.nk
+printf 'main = pure (Exports [])\n' >forward.nk
 "$cli" add b/main.nk --inputs text.lock --manifest forwarded.lock >forwarded.json
 cmp text.lock forwarded.lock
 [[ $(cat "$("$cli" build b/main.nk --inputs forwarded.lock)") == 'copy: source: payload' ]]

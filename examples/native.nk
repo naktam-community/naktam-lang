@@ -5,6 +5,5 @@ hello = {
   M.compile Mem.functions [] [File.writeFrom File.stdout message (Mem.strlen message)]
 }
 
-main : Objects -> Build Objects
-main = inputs => bind (M.publish "hello" hello) (exe =>
+main = bind (M.publish "hello" hello) (exe =>
   pure (Exports [B.exportRef "default" exe]))

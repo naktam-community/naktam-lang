@@ -477,6 +477,7 @@ dependencies = [
  "naktam-db",
  "naktam-eval",
  "naktam-nix",
+ "naktam-syntax",
  "naktam-verify",
  "serde",
  "serde_json",

@@ -580,13 +580,8 @@ f = \{ Leaf => 0; Step x tail => g tail; }";
 fn entry_uses_the_actual_input_set_and_package_evidence() {
     reject(
         "main = pkgs => 1",
-        |core| core.entry = Some(call("main", [c("#objects")])),
-        "expected Objects",
-    );
-    reject(
-        "main : Objects -> Build Objects\nmain = pure",
-        |core| core.entry = Some(call("main", [c("#inputs")])),
-        "found Objects",
+        |core| core.entry = Some(call("main", [c("True")])),
+        "invalid entry",
     );
     let src = "main = pkgs => 1";
     reject(

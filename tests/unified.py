@@ -130,7 +130,7 @@ def verify(work):
     pins = dict(line.split('=drv:') for line in (PROJECT.parent / 'naktam.lock').read_text().splitlines()[1:])
     bench.compare_sources(direct, None, pins)
     forward = work / 'forward.nk'
-    forward.write_text('main : Objects -> Build Objects\nmain = pure\n')
+    forward.write_text('main = pure (Exports [])\n')
     assert json.loads(call(CLI, 'add', forward, '--inputs', 'software.lock')) == exports
 
     def realize(name):

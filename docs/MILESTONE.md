@@ -36,7 +36,7 @@ subsequent load never re-executes the workspace in a discovery prefix.
   with locations for main and directly referenced project definitions.
 - **Standalone publication:** `Std.Machine.publish` wraps a private
   `#nix.publishImage` execution telescope (31 → 32 signatures, 21 → 22
-  executable tags). `examples/native.nk` now uses `Objects -> Build Objects`.
+  executable tags). Construction examples now use named module exports.
   Standalone extraction and explicit store realization share the same ELF.
 
 ## Verification

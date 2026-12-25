@@ -381,7 +381,6 @@ fn formal_mixed_entry_products() {
     for src in [
         "main = p => p",
         "main : @{a : Type} -> a -> a\nmain = p => p",
-        "main : Objects -> Objects\nmain = p => p",
     ] {
         keys.rotate_right(3);
         let mut p = naktam_db::compile(src.into(), keys.clone()).unwrap();
@@ -402,12 +401,8 @@ fn formal_mixed_entry_products() {
         let v = verify(p).unwrap();
         assert_eq!(v.input_keys(), keys);
         let entry = v.entry().unwrap();
-        if src.contains("Objects") {
-            assert!(entry.references_global("#objects"));
-        } else {
-            assert!(entry.references_global("#product.Join"));
-            assert!(!entry.references_global("#inputs"));
-        }
+        assert!(entry.references_global("#product.Join"));
+        assert!(!entry.references_global("#inputs"));
         let graph = naktam_eval::graph(&v).unwrap();
         assert!(graph.nodes.is_empty());
         assert_eq!(graph.inputs, graph.outputs);

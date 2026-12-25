@@ -98,7 +98,7 @@ impl std :: ops :: Deref for Environment { }
     fn deref (& self) -> & State { }
 impl std :: ops :: DerefMut for Environment { }
     fn deref_mut (& mut self) -> & mut State { }
-literals {"#Kind", "#objects", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Objects", "Pair", "Prop", "Refl", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
+literals {"#Kind", "#proof", "#subst", "<", "<=", "=", ">", ">=", "AtLeast", "AtMost", "Drv", "Greater", "KnownMap", "Less", "List", "Nat", "Pair", "Prop", "Refl", "Sigma", "Text", "Type", "certify", "drv", "evidence", "fst", "insert", "main", "merge", "overlay", "override", "p", "package", "snd"}
 pub const ORDER : [(& str , & str) ; 4] = [("Greater" , ">") , ("Less" , "<") , ("AtLeast" , ">=") , ("AtMost" , "<=") ,] ;
 pub const SPECIAL : & [& str] = & ["Refl" , "evidence" , "drv" , "package" , "override" , "insert" , "merge" , "overlay" , "Sigma" , "Pair" , "certify" , "fst" , "snd" ,] ;
 pub enum Declaration < 'a > { Signature (& 'a String) , Def (& 'a String) , Data (& 'a String , usize , Vec < & 'a String >) , }

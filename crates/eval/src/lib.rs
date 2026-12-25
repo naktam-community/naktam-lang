@@ -508,30 +508,7 @@ impl<'p> Machine<'p> {
         }
         if let Some(entry) = verified.entry() {
             let inputs = symbolic_inputs(verified);
-            if entry
-                .named()
-                .1
-                .iter()
-                .any(|arg| matches!(arg,T::Const(name) if name=="#objects"))
-            {
-                let entries = inputs
-                    .into_iter()
-                    .map(|(key, object)| {
-                        let tag = if matches!(object, Export::Drv(_)) {
-                            "ExportDrv"
-                        } else {
-                            "ExportStore"
-                        };
-                        Ctor(
-                            tag.into(),
-                            0,
-                            vec![Str(Rc::new(vec![Part::Literal(key)])), Object(object)],
-                        )
-                    })
-                    .collect();
-                let objects = Ctor("Exports".into(), 0, vec![Seq(Rc::new(entries))]);
-                self.globals.insert("#objects".into(), Rc::new(objects));
-            } else if !verified.stores().is_empty() {
+            if !verified.stores().is_empty() {
                 // The checked entry builds the product. Supply just the
                 // symbolic leaves in manifest order, not sorted field order.
                 for (i, key) in verified.input_keys().iter().enumerate() {

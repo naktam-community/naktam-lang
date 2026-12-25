@@ -1318,6 +1318,30 @@ selected names, write a final record such as `{ listMap, sum }`.
 | `!{ {...} = "Std/List.nk" }` | All public names, without a prefix |
 | `!{ _ = "Std/List.nk" }` | None |
 
+Construction modules can declare immutable artifact inputs in the same map.
+These entries are not source modules and are resolved from the entry file's
+`naktam.lock`:
+
+```haskell
+!{
+  Compiler : Drv = "compiler",
+  Headers : Store = "headers",
+}
+
+main = {
+  default = Compiler,
+  headers = Headers,
+}
+```
+
+The name on the left is the local binding; the quoted name is the lock entry.
+`Drv` imports preserve producer identity, while `Store` imports preserve the
+direct artifact identity. The checker derives the entry product from these
+declarations, so a construction module does not need an `Objects` parameter.
+Extra lock entries are not silently made visible to a typed construction
+module. The CLI still selects a named export with `--output`, defaulting to
+`default`.
+
 Every direct import still makes its exported dictionary implementations
 available to search, regardless of name selection. Use `_` for an
 instance-only import. **Migration:** replace an old `_ = "Lib.nk"` open

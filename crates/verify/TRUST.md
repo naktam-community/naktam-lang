@@ -189,8 +189,7 @@ bodies. Replay rejects duplicate input keys and an entry application without
 not source metadata. `Verified::program` remains available for inspection.
 
 For a derivation-only manifest, `#inputs` still denotes the entire indexed
-map. `#objects` requests the explicit `Objects` representation. Otherwise,
-when a manifest includes a `Store`, the [entry checker](../kernel/src/lib.rs)
+map. When a manifest includes a `Store`, the [entry checker](../kernel/src/lib.rs)
 checks a product built over one symbolic handle per input. The user's `main`
 retains its original signature and body. The [shared term builder](../core/src/product.rs)
 fixes each `#input:i` by manifest position, not sorted label position. Replay
@@ -1010,7 +1009,7 @@ come from the local telescope. This check excludes direct proof postulates,
 not every inconsistent assumption: an arbitrary data-producing function
 could still have an uninhabited result. The exact types and implementations
 of these interfaces remain trusted. The sorts, equality rules, entry value
-markers `#inputs` / `#objects`, mixed input slots and computation rules are
+the `#inputs` marker, mixed input slots and computation rules are
 not extra signature declarations; their obligations are described above and below.
 
 ### Trusted rules and execution dependencies

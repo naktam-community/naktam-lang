@@ -390,10 +390,10 @@ transform = x => { ys = L.map (wrap "✓") [x,x]; foldList (a => b => "${a}${b}"
 
 #[test]
 fn objects_identity_and_composition() {
-    for body in ["pure", "xs => bind (pure xs) pure"] {
-        let src = format!("main : Objects -> Build Objects\nmain = {body}");
+    for body in ["pure tool", "bind (pure tool) pure"] {
+        let src = format!("!{{ tool : Drv = \"tool\" }}\nmain = {{ default = {body} }}");
         let g = naktam_nix::lower(&checked(&src)).unwrap();
-        assert_eq!(g.inputs, g.outputs);
+        assert_eq!(g.outputs["default"], g.inputs["tool"]);
         assert!(g.nodes.is_empty());
     }
 }

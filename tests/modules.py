@@ -50,7 +50,7 @@ allow-import-from-derivation = false'''
     sources = call('nix', 'store', 'add', PROJECT / 'src')
     modules = tmp / 'modules.txt'
     forward = tmp / 'forward.nk'
-    forward.write_text('main : Objects -> Build Objects\nmain = pure\n')
+    forward.write_text('main = pure (Exports [])\n')
     fixtures = ROOT / 'tests/build'
 
     def save(name, data):

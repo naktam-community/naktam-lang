@@ -171,7 +171,7 @@ def check_standalone(cli, root):
     assert graph['nodes'][0]['published'] == {'args': []}
     selected = root / 'selected.nk'
     selected.write_text('''!{ M = "Std/Machine.nk" }
-main : Objects -> Build Objects
+main = pure (Exports [])
 main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)])) (exe =>
   pure (Exports [ExportStore "default" (refStore exe)]))
 ''')
@@ -183,7 +183,7 @@ main = inputs => bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.by
     bad = root / 'bad.nk'
     for source, error in [
         ('main = True', b'expected'),
-        ('main : Objects -> Build Objects\nmain = x => pure (Exports [])', b'`default`'),
+        ('main = pure (Exports [])\nmain = x => pure (Exports [])', b'`default`'),
         ('main = bind (store (pure "text")) (r => pure (Exports [ExportStore "default" (refStore r)]))', b'M.publish'),
         ('main = p => pure (Exports [ExportDrv "default" p.other])', b'use build'),
     ]:

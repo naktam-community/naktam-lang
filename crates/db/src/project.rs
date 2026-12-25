@@ -1,8 +1,9 @@
 //! Import resolution is pure over a set of Salsa inputs. File I/O happens at the
 //! CLI/editor boundary only.
 use super::*;
-use naktam_core::{ExprKind::Var, ItemKind, Span};
+use naktam_core::{Expr, ExprKind::Var, ItemKind, Mode, Span};
 use naktam_elab::resolve::{Exports, Resolver, declarations, shift};
+use naktam_syntax::{BindingKind, BlockBinding, LambdaBinder};
 use naktam_verify::{Analysis, Verified};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -223,11 +224,8 @@ pub(super) fn bundle(
             file.items = linker.items;
             file.imports.clear();
             file.exports.clear();
-            let mut program = naktam_elab::elaborate_objects(
-                &file,
-                src.keys(db).clone(),
-                src.stores(db).clone(),
-            )?;
+            let (keys, stores) = artifact_shape(&file, src.keys(db), src.stores(db));
+            let mut program = naktam_elab::elaborate_objects(&file, keys, stores)?;
             program.dictionary_imports = linker.direct;
             program.export_refs = linker.export_refs;
             Ok(program)
@@ -238,6 +236,39 @@ pub(super) fn bundle(
         exports: linker.aliases,
         unqualified: linker.unqualified,
     }
+}
+
+fn artifact_shape(
+    file: &naktam_syntax::File,
+    fallback_keys: &[String],
+    fallback_stores: &naktam_core::Stores,
+) -> (Vec<String>, naktam_core::Stores) {
+    let artifacts = file
+        .imports
+        .iter()
+        .filter_map(|i| i.artifact.as_ref())
+        .collect::<Vec<_>>();
+    if artifacts.is_empty() {
+        return (fallback_keys.to_vec(), fallback_stores.clone());
+    }
+    let keys = artifacts
+        .iter()
+        .map(|a| a.local.clone())
+        .collect::<Vec<_>>();
+    let stores = artifacts
+        .iter()
+        .filter(|a| a.ty == "Store")
+        .map(|a| {
+            (
+                a.local.clone(),
+                fallback_stores
+                    .get(&a.key)
+                    .cloned()
+                    .unwrap_or(naktam_core::StoreInput::Direct),
+            )
+        })
+        .collect();
+    (keys, stores)
 }
 enum Input {
     Workspace(Source),
@@ -286,6 +317,48 @@ impl Linker<'_> {
             }
             d
         })?;
+        let artifacts = if namespace.is_none() {
+            file.imports
+                .iter()
+                .filter_map(|i| i.artifact.clone())
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        if !artifacts.is_empty() {
+            for item in &mut file.items {
+                if let ItemKind::Def(name, body) = &mut item.kind
+                    && name == "main"
+                {
+                    let original = std::mem::replace(body, Expr::from(Var("main".into())));
+                    let original = build_record(original);
+                    let aliases = artifacts
+                        .iter()
+                        .map(|a| BlockBinding {
+                            kind: BindingKind::Value,
+                            name: a.local.clone(),
+                            annotation: None,
+                            value: Expr::from(naktam_core::ExprKind::Field(
+                                Box::new(Expr::from(Var("inputs".into()))),
+                                a.local.clone(),
+                            )),
+                            name_span: 0..0,
+                            operator_span: 0..0,
+                            span: 0..0,
+                        })
+                        .collect();
+                    *body = Expr::from(naktam_core::ExprKind::Lambda(
+                        Mode::Explicit,
+                        LambdaBinder::Name("inputs".into()),
+                        None,
+                        Box::new(Expr::from(naktam_core::ExprKind::Block(
+                            aliases,
+                            Box::new(original),
+                        ))),
+                    ));
+                }
+            }
+        }
         let mut names = declarations(&file, namespace);
         // Never install the raw handler in the public prelude. Only the
         // embedded, checked capability wrappers can reference it, not a
@@ -312,6 +385,9 @@ impl Linker<'_> {
         }
         let mut imports = BTreeMap::new();
         for imp in &file.imports {
+            if imp.artifact.is_some() {
+                continue;
+            }
             let mut span = imp.span.clone();
             shift(&mut span, base);
             let (dep, source, module_name) = if imp.name.starts_with("Std.") {
@@ -479,6 +555,48 @@ impl Linker<'_> {
         self.exports.insert(path.into(), exported);
         self.visiting.remove(path);
         Ok(())
+    }
+}
+
+/// The public construction form is a record of Build values. Internally the
+/// evaluator has one Build frontier, so lower the record to a sequential Build
+/// of the final immutable product row before ordinary elaboration.
+fn build_record(expr: Expr) -> Expr {
+    use naktam_core::ExprKind;
+    match expr.kind {
+        ExprKind::Block(bindings, body) => {
+            Expr::from(ExprKind::Block(bindings, Box::new(build_record(*body))))
+        }
+        ExprKind::Record(false, fields) if !fields.is_empty() => {
+            let values = fields
+                .iter()
+                .map(|(name, _)| (name.clone(), Expr::from(Var(name.clone()))))
+                .collect::<Vec<_>>();
+            let mut result = Expr::from(ExprKind::App(
+                Box::new(Expr::from(Var("pure".into()))),
+                Box::new(Expr::from(ExprKind::Record(false, values))),
+            ));
+            for (name, value) in fields.into_iter().rev() {
+                let continuation = Expr::from(ExprKind::Lambda(
+                    Mode::Explicit,
+                    LambdaBinder::Name(name),
+                    None,
+                    Box::new(result),
+                ));
+                result = Expr::from(ExprKind::App(
+                    Box::new(Expr::from(ExprKind::App(
+                        Box::new(Expr::from(Var("bind".into()))),
+                        Box::new(value),
+                    ))),
+                    Box::new(continuation),
+                ));
+            }
+            result
+        }
+        _ => Expr {
+            kind: expr.kind,
+            ..expr
+        },
     }
 }
 #[cfg(test)]

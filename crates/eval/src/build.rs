@@ -149,7 +149,7 @@ pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
         }
         return Ok(Rc::new(outputs));
     }
-    bail!("main must return a record of derivations or store objects, or Objects")
+    bail!("main must return a record of derivations or store objects")
 }
 
 pub(super) fn deferred(c: &Computation<'_>) -> Result<Frontier> {
