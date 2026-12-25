@@ -1,0 +1,50 @@
+# Separating derivation descriptions and identities
+
+## Design
+
+A user should be able to write an ordinary record, pass it through functions,
+change its arguments, and *then* create one producer. Conversely, given an
+imported `.drv` there may be no recipe available to the checker. Treating an
+editable record as the identity of a producer would either require reading
+that file or allow unrelated outputs to be spliced into a producer.
+
+* `Std.Build.Drv` is the four-field recipe record. `Recipe` remains a spelling
+  for the same type. Environment, fixed-output and output-list extensions use
+  the existing checked record adapters. The record has no identity field.
+* `B.derive view description` creates one producer and returns a `Build (Ref a)`.
+  For named outputs `Std.Producer.derive layout description` uses the contract's
+  output names, creates one producer, and projects every view from it. Neither
+  operation registers or realizes anything. An immutable `Ref` is the result,
+  not a way to recover or edit the original recipe.
+* The runtime still needs opaque leaves: a direct artifact cannot be used as
+  a producer, and naming a path cannot grant either capability. Replace the
+  two host carriers with one private family `Handle : Kind -> Type` indexed by
+  a checked enumeration `Artifact | Producer`. Only the host family is assumed.
+  A bare `Handle` is not an object type. There is no cast or eliminator for it.
+  Legacy `Store` and `Drv` are checked type definitions for the two fibers;
+  old programs need not change. Import the record by qualification or explicit
+  selection instead of changing the meaning of existing unqualified `Drv`.
+* Keep host operation arities, symbolic slot order, typed constructor layouts,
+  manifest versions and the native wire format. The index is part of a type,
+  not a new operand. Exact slot checking must still distinguish two inputs of
+  the same kind. The opaque family is not a data codec or a new trust rule.
+
+## Review before changing the frozen inventory
+
+The [trust inventory](../crates/verify/TRUST.md) and [rule audit](../crates/kernel/AUDIT.md)
+require closed host types, erasure masks derived from their telescopes, and
+replay of the exact mixed input product. Recipe policy and the two index
+constructors can be checked. The identity family cannot be implemented as a
+public record of strings: it has to carry an external identity without any
+constructor from ordinary program data. No additional computation, conversion,
+proof or host operation is needed. Recheck the index declaration before
+assuming the family; check the compatibility definitions before using them.
+
+The [Lean comparison](../formal/Naktam/Identity.lean) models arbitrary direct
+identities, producers and labels. It compares the old disjoint union against
+the two indexed fibers in both directions. Selection recovers exactly the
+producer and label, and a selected artifact is not a whole producer even for
+`out`. This is a model of the interface, not a proof of the Rust decoder,
+compiler, execution backend or integrity of concrete paths. Replay mutations
+must separately reject altered kinds and forged values. Inspect the frozen
+signatures, test static and deferred paths and run the formal gate.

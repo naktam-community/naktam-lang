@@ -35,6 +35,12 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
 
 ## What the proofs establish
 
+- **Construction identities.** [Identity](Naktam/Identity.lean) compares a sum
+  of two opaque object classes with an indexed family over two kinds. The
+  two translations are inverses. Named selection preserves its producer and
+  label, and an artifact is never a whole producer. This models interchange
+  identities, not concrete path validation, host operations or Rust execution.
+
 - **Binders.** [Syntax](Naktam/Syntax.lean) and
   [substitution](Naktam/Substitution.lean) use simultaneous replacements.
   Under a binder, slot zero stays fixed and every replacement shifts. The

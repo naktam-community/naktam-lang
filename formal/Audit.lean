@@ -64,6 +64,10 @@ open Naktam
 #print axioms Payload.observation
 #print axioms Host.partial_apply
 #print axioms Host.operand_count
+#print axioms Identity.decode_encode
+#print axioms Identity.encode_decode
+#print axioms Identity.selection
+#print axioms Identity.distinct
 #print axioms Handler.partial_apply
 #print axioms Handler.observation
 

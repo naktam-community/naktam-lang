@@ -1,4 +1,5 @@
 import Naktam.Canonical
+import Naktam.Identity
 import Naktam.Arithmetic
 import Naktam.Laws
 import Naktam.Soundness
