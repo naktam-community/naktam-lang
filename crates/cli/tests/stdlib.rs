@@ -1829,3 +1829,54 @@ main = 0"#
         "Type mismatch",
     );
 }
+
+#[test]
+fn text_builders_keep_empty_fields_and_decimal_carries() {
+    assert_eq!(
+        eval(
+            r#"!{ T = "Std/Text.nk", L = "Std/List.nk" }
+main = [T.join "," [], T.join "," ["one"], T.join ":" ["", "a", "", ""],
+        T.join "/" (L.map T.decimal [0, 9, 10, 99, 100, 1024])]"#,
+        ),
+        r#"["", "one", ":a::", "0/9/10/99/100/1024"]"#
+    );
+}
+
+#[test]
+fn text_join_retains_named_outputs_in_fields_and_separator() {
+    use naktam_eval::{Part, Ref};
+    let src = r#"!{ B = "Std/Build.nk", T = "Std/Text.nk" }
+main = {
+  dep = B.allocate evidence { name = "lib", system = "x86_64-linux", builder = "cc",
+                              args = [], outputs = ["out", "dev"] };
+  joined = T.join (output dep "dev").path [dep.out, "", dep.out];
+  pure { default = B.allocate evidence (B.recipe "x86_64-linux" "app" "cc" [joined]) }
+}"#;
+    let graph = naktam_eval::graph(&check(src).unwrap()).unwrap();
+    let parts: Vec<_> = graph.nodes[1].args[0]
+        .iter()
+        .filter(|p| !matches!(p, Part::Literal(_)))
+        .cloned()
+        .collect();
+    let dev = Part::Named {
+        drv: Ref::Node(0),
+        name: "dev".into(),
+    };
+    let out = Part::Output(Ref::Node(0));
+    assert_eq!(parts, [out.clone(), dev.clone(), dev, out]);
+}
+
+#[test]
+fn record_encoders_visit_wide_rows_and_require_every_field() {
+    let src = r#"!{ R = "Std/RecordGadt.nk", T = "Std/Text.nk", L = "Std/List.nk" }
+number : R.Encode Nat Text
+number = { encode = T.decimal }
+flag : R.Encode Bool Text
+flag = { encode = \{ True => "yes"; False => "no"; } }
+main = {
+  row = { a = 1, b = True, c = 2, d = False, e = 3, f = 4, g = 5, h = 6, i = 7 };
+  T.join "," (L.map (x => "${x.key}=${x.value}") (R.fields Text row))
+}"#;
+    assert_eq!(eval(src), r#""a=1,b=yes,c=2,d=no,e=3,f=4,g=5,h=6,i=7""#);
+    reject(&src.replace("i = 7", "i = Just 7"), "no implementation");
+}

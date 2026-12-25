@@ -262,7 +262,37 @@ collectBuilds : @{ks : List Text} -> @{xs : Type} -> @{ys : Type} -> ?{d : Colle
              -> Row ks xs -> Build (Row ks ys)
 collectBuilds = \{ Wrap jobs => { results <- gather d jobs; pure (Wrap results) }; }
 
+-- Lower a heterogeneous record to labelled values in a chosen target
+-- language. Callers supply an encoder per field type; traversal knows the
+-- checked labels and layout, but never the target's quoting or syntax.
+Encode : Type -> Type -> Type
+Encode = a => b => { encode : a -> b }
+
+Entries : Type -> Type
+Entries = b => List { key : Text, value : b }
+
+Fields : Type -> Type -> Type
+Fields = b => r => { entries : r -> Entries b }
+
+fieldsEnd : @{b : Type} -> Fields b End
+fieldsEnd = { entries = xs => [] }
+
+fieldsCell : @{b : Type} -> @{k : Text} -> @{a : Type} -> @{r : Type}
+          -> ?{d : Encode a b} -> ?{tail : Fields b r} -> Fields b (Cell k a r)
+fieldsCell = { entries = xs =>
+  listCons { key = k, value = d.encode (first xs) } (tail.entries (rest xs)) }
+
+fieldsFork : @{b : Type} -> @{l : Type} -> @{r : Type}
+          -> ?{left : Fields b l} -> ?{right : Fields b r} -> Fields b (Fork l r)
+fieldsFork = { entries = xs =>
+  L.append (left.entries (leftPart xs)) (right.entries (rightPart xs)) }
+
+fields : (b : Type) -> @{ks : List Text} -> @{r : Type} -> ?{d : Fields b r}
+      -> Row ks r -> Entries b
+fields = b => xs => d.entries (unpack xs)
+
 { Collect, collectEnd, collectCell, collectFork, collectBuilds,
+  Encode, Entries, Fields, fieldsEnd, fieldsCell, fieldsFork, fields,
   Row = Row, End = End, Cell = Cell, Path = Path, Here = Here, There = There,
   SkipProof = SkipProof, InLeft = InLeft, InRight = InRight,
   Fresh = Fresh, empty = empty, insert = insertField, get = get, getAt = getAt,

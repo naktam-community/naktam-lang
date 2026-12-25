@@ -1,0 +1,28 @@
+!{ L = "Std/List.nk", M = "Std/Maybe.nk" }
+
+-- Inspect the spine, never the text. Empty fields count, and references
+-- in the separator and in the fields retain their dependency context.
+join : Text -> List Text -> Text
+join = sep => \{
+  ListNil => "";
+  ListCons x xs => {
+    tail = foldList (y => rest => "${sep}${y}${rest}") "" xs;
+    "${x}${tail}"
+  };
+}
+
+-- Least significant ASCII digit first. Each carry consumes a digit;
+-- converting the final list cannot fail because all bytes are 48..57.
+carry : List Nat -> List Nat
+carry = \{
+  ListNil => [49];
+  ListCons x xs => (\{
+    True => listCons 48 (carry xs);
+    False => listCons (x + 1) xs;
+  }) (x == 57);
+}
+
+decimal : Nat -> Text
+decimal = n => M.fromMaybe "" (decodeUtf8 (L.reverse (foldNat [48] (i => carry) n)))
+
+{ join, decimal }

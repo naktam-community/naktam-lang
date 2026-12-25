@@ -1166,6 +1166,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Bool](../Std/Bool.nk) | `not`, `choose`, `and`, `or`, `xor`, `notNot` |
 | [Std.Nat](../Std/Nat.nk) | `succ`, `pred`, `even`, `odd`, `min`, `max`, `pow`, `factorial`, `succPositive` |
 | [Std.List](../Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Maybe` |
+| [Std.Text](../Std/Text.nk) | `join` preserves reference context and empty fields; `decimal` formats small naturals (one fold step per unit, not per digit) |
 | [Std.ListLaws](../Std/ListLaws.nk) | `lengthMap`, `lengthAppend`, `reverseReverse`, `appendAssociative`, `filterAppend`, `foldAppend` |
 | [Std.ListMembership](../Std/ListMembership.nk) | `Elem`, `here`, `there`, `decide`, `contains`, `Included`, `Disjoint`, `Unique` |
 | [Std.Set](../Std/Set.nk) | `Set`, `insert`, `fromList`, `contains`, `union`, `elemUnion`, `Same`, `unionCommutative` |

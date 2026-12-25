@@ -106,6 +106,7 @@ modules!(
     "StrictOrder",
     "Subset",
     "Task",
+    "Text",
     "Toolchain",
     "Traversable",
     "TraversalLaws",
