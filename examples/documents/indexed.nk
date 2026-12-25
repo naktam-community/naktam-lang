@@ -1,8 +1,9 @@
-!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk" }
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
+   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
 
-main = p => {
-  pages <- D.candidates { a = p.a, b = p.b, c = p.c };
-  index <- P.persist (D.discover p.collection);
+main = {
+  pages <- D.candidates { a, b, c };
+  index <- P.persist (D.discover collection);
   names <- load index;
   D.fromPages pages names [B.exportRef "index" index]
 }

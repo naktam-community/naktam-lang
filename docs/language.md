@@ -1258,12 +1258,15 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 For instance, [tests/copy.nk](../tests/copy.nk) uses `cp` itself as the Nix builder. No Bash input is needed:
 
 ```haskell
-!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk" }
-main = inputs => {
-  tools = P.store inputs.coreutils;
+!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk",
+   coreutils : Drv = "coreutils" }
+
+-- cp itself is the builder. Nix resolves the destination, not a shell.
+main = {
+  tools = P.store coreutils;
   source = P.bin tools "true";
   cmd = C.command (P.bin tools "cp") ["--", P.render source, B.destination P.outputFile];
-  { default = package (B.process "x86_64-linux" "copy-true" cmd) }
+  B.derive B.executable (B.process "x86_64-linux" "copy-true" cmd)
 }
 ```
 
@@ -1406,37 +1409,35 @@ main = pure index
 
 `Std.Build` exports `Drv`, an ordinary record with `name`, `system`, `builder`
 and `args`. Use `B.derive B.file spec` to obtain a `Build` of a typed file
-reference. The [greeting](../examples/main.nk) selects `Drv` from `Std.Build`
-explicitly. Without this import, legacy `Drv` still denotes a producer identity,
-not an editable description. See [derivation records](../BUILD.md#derivation-records).
+reference. The [greeting](../examples/main.nk) uses `B.Drv` for the recipe and
+imports `bash` and `hello` as `Drv` producer identities. See [derivation records](../BUILD.md#derivation-records).
 
 [examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 
 ```haskell
-!{ Recipe = "Build.nk" }
+!{ B = "Std/Build.nk", Recipe = "Build.nk", bash : Drv = "bash", hello : Drv = "hello" }
 
-main = pkgs => {
-  recipe = Recipe.greeting pkgs.bash pkgs.hello;
-  result = package (override recipe { name = "modular-greeting" });
-  { modular = result }
+main = {
+  recipe = Recipe.greeting bash hello;
+  result <- B.derive B.file (override recipe { name = "modular-greeting" });
+  pure { modular = result }
 }
 ```
 
-`main` may be a value or a function of construction inputs. The checker verifies a function entry against the **actual input names and kinds**, even for unused requirements. For `Packages keys`, `pkgs.name` requires membership evidence; `pkgs[key]` returns `Maybe Drv`. `override pkgs { hello = pkgs.other }` replaces an existing input with another derivation. On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `overlay` takes every field from the right and keeps the other fields from the left. `merge` and `insert` require [fresh labels](../crates/verify/src/product.nk); they produce the canonical layout. Use `R.insert` when extending an abstract row whose layout is not yet known.
+Write a construction as one `Build` computation. Put its external inputs in
+the import map. The manifest supplies their identities; unrelated bindings
+are not visible. Ordinary functions such as `Recipe.greeting` can still take
+parameters. Older function entries remain supported for compatibility.
 
-If any input is a direct artifact or a selected output, the inferred input
-is an ordinary record. Both kinds have type `Store`. For example, given a
-`tool` derivation and its `dev` output supplied as `headers`, you can write:
+On a record, `override` preserves existing fields and types. A literal replacement uses those field types to check lambdas, empty lists and indexed constructors. `overlay` takes every field from the right and keeps the other fields from the left. `merge` and `insert` require [fresh labels](../crates/verify/src/product.nk); they produce the canonical layout. Use `R.insert` when extending an abstract row whose layout is not yet known.
+
+Forwarding a selected artifact preserves its output label, even when the
+same producer is also forwarded as a whole:
 
 ```haskell
-main : { tool : Drv, headers : Store } -> { default : Store, compiler : Drv }
-main = \{ { tool, headers } => { default = headers, compiler = tool }; }
+!{ tool : Drv = "tool", headers : Store = "headers" }
+main = pure { default = headers, compiler = tool }
 ```
-
-The record type must match the whole input set. `main` remains callable at
-that type from other definitions. Forwarding `headers` keeps the `dev` edge
-without rendering it as text. Use an explicit `Objects` domain to accept a
-collection without fixing its field names.
 
 For a `KnownMap a ks`, the patch is an ordinary GADT record, not a second
 map. Every field must have type `a` and its label must be in `ks`. This
@@ -1445,7 +1446,7 @@ swaps the two inputs without changing `p` or allocating new producers.
 
 When a key is a parameter rather than a literal, use [Std.KnownMap](../Std/KnownMap.nk).
 `K.replace` requires evidence that the key exists; `K.lookup` takes any
-key and returns a `Maybe`. For inputs named `a` and `b`:
+key and returns a `Maybe`. For example, a helper can take a package map explicitly:
 
 ```haskell
 !{ K = "Std/KnownMap.nk" }
@@ -1453,15 +1454,9 @@ key and returns a `Maybe`. For inputs named `a` and `b`:
 redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks}
         -> Drv -> Packages ks -> Packages ks
 redirect = key => d => p => K.replace key d p
-
-main = p => {
-  changed = redirect "a" p.b p;
-  { default = changed.a, original = p.a }
-}
 ```
 
-`default` refers to input `b`; `original` still refers to `a`. Replacing
-`"a"` with a missing key fails checking. `K.replace` is implemented in
+Replacing a missing key fails checking. `K.replace` is implemented in
 Naktam as `override m (R.insert key value R.empty)` using `Std.Record`.
 
 `drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands accept one `Ref a` or a record of references, optionally wrapped in `Build`. `Objects` and records with `Drv` or `Store` fields remain supported. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
@@ -1472,13 +1467,13 @@ requires a known layout, `Text` values and permitted keys. A selected
 output keeps its dependency even if it appears only in the environment:
 
 ```haskell
-!{ R = "Std/Record.nk" }
+!{ R = "Std/Record.nk", lib : Drv = "lib", tool : Drv = "tool" }
 
-main = p => {
-  headers = output p.lib "dev";
+main = {
+  headers = output lib "dev";
   vars = R.insert "INCLUDE" "${headers}/include" { FLAGS = "-O2" };
-  { default = drv { name = "app", system = "x86_64-linux",
-                    builder = p.tool.out, args = [], env = vars } }
+  pure { default = drv { name = "app", system = "x86_64-linux",
+                    builder = tool.out, args = [], env = vars } }
 }
 ```
 
@@ -1486,16 +1481,17 @@ For a fixed-output file, add `sha256 : Text` to the specification (not `env`). `
 
 ```haskell
 !{ Build = "Std/Build.nk" }
-main = { default = Build.fetchurl "hello-2.12.3.tar.gz"
+main = pure { default = Build.fetchurl "hello-2.12.3.tar.gz"
   "https://ftp.gnu.org/gnu/hello/hello-2.12.3.tar.gz"
   "sha256-DV9gFUOC/uELEUocNOeF2LH0kgc64tOm97FHaHs2aqA=" }
 ```
 
-For a simple build, `Build.runCommand` checks that `bash` is among the inputs. For a customizable recipe, use `Build.bash`, then `Build.rename` or `Build.appendArgs`, optionally add `Build.withEnv`, and pass the result to `package`.
+Use `B.bash` with an imported shell to create a recipe. You can edit it
+with `B.rename` or `B.appendArgs` before calling `B.derive`.
 
 ```haskell
-!{ Build = "Std/Build.nk" }
-main = pkgs => { default = Build.runCommand pkgs "x86_64-linux" "hello" "echo hello > $out" }
+!{ B = "Std/Build.nk", bash : Drv = "bash" }
+main = B.derive B.file (B.bash bash "x86_64-linux" "hello" "echo hello > $out")
 ```
 
 ### Publishing a wrapper

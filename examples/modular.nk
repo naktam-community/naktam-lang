@@ -1,7 +1,7 @@
-!{ Recipe = "Build.nk" }
+!{ B = "Std/Build.nk", Recipe = "Build.nk", bash : Drv = "bash", hello : Drv = "hello" }
 
-main = pkgs => {
-  recipe = Recipe.greeting pkgs.bash pkgs.hello;
-  result = package (override recipe { name = "modular-greeting" });
-  { modular = result }
+main = {
+  recipe = Recipe.greeting bash hello;
+  result <- B.derive B.file (override recipe { name = "modular-greeting" });
+  pure { modular = result }
 }

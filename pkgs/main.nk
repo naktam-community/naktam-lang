@@ -1,7 +1,12 @@
-!{ S = "Stdenv.nk", Catalog = "Catalog.nk" }
+!{ Boot = "Bootstrap.nk", Catalog = "Catalog.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Keep typed products until the interchange boundary.
-main = inputs => {
-  p <- Catalog.construct (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  p <- Catalog.construct (Boot.fromDrvs pins);
   pure (Catalog.exports p)
 }

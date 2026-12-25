@@ -1,9 +1,10 @@
 !{ B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
-   Perm = "Std/Permission.nk", T = "Std/Platform.nk" }
+   Perm = "Std/Permission.nk", T = "Std/Platform.nk",
+   shell : Drv = "shell" }
 
-main = p => {
+main = {
   caps = Perm.build;
-  bash = P.bin (P.store p.shell) "bash";
+  bash = P.bin (P.store shell) "bash";
   env = B.environment caps (T.Linux T.X86_64) "";
   bad = Cmd.command bash ["-ec", "printf partial; exit 7"];
   captured = B.workspaceBytes env "unsuccessful" (w => Cmd.capture w bad []);

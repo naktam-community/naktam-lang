@@ -1,12 +1,17 @@
-!{ Catalog = "Packages/Catalog.nk", S = "Packages/Stdenv.nk", Zlib = "Packages/ZlibRecipe.nk" }
+!{ Catalog = "Packages/Catalog.nk", Boot = "Packages/Bootstrap.nk", Zlib = "Packages/ZlibRecipe.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Our application needs only libpng, built against our own zlib plan.
 options = override Zlib.options { flags = ["-O2", "-static-libgcc"] }
 zlib = override Zlib.plan { products = Zlib.productsWith options }
 plans = override Catalog.defaults { zlib }
 
-main = inputs => {
-  jobs <- Catalog.jobsWith plans (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  jobs <- Catalog.jobsWith plans (Boot.fromDrvs pins);
   png <- jobs.libpng;
   pure { default = png.drv }
 }

@@ -1,8 +1,13 @@
-!{ Catalog = "Catalog.nk", S = "Stdenv.nk", Custom = "Custom.nk", B = "Std/Build.nk" }
+!{ Catalog = "Catalog.nk", Boot = "Bootstrap.nk", Custom = "Custom.nk", B = "Std/Build.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Only libpng is taken from the alternative composition.
-main = inputs => {
-  jobs <- Custom.variants (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  jobs <- Custom.variants (Boot.fromDrvs pins);
   products <- B.collect (override jobs.standard { libpng = jobs.custom.libpng });
   z <- jobs.custom.zlib;
   pure (insert "zlib-custom" z.drv (Catalog.exports products))

@@ -1,8 +1,13 @@
-!{ Catalog = "Packages/Catalog.nk", S = "Packages/Stdenv.nk", B = "Std/Build.nk" }
+!{ Catalog = "Packages/Catalog.nk", Boot = "Packages/Bootstrap.nk", B = "Std/Build.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Add a real, unrelated producer rather than an alias of an existing job.
-main = inputs => {
-  about = package (B.bash inputs.bash "x86_64-linux" "catalog-about" "echo independent > $out");
-  packages <- Catalog.construct (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  about = package (B.bash bash "x86_64-linux" "catalog-about" "echo independent > $out");
+  packages <- Catalog.construct (Boot.fromDrvs pins);
   pure (insert "about" about (Catalog.exports packages))
 }

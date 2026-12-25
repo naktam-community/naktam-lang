@@ -1,11 +1,12 @@
 !{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
-   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk",
+   input : Store = "input", shell : Store = "shell" }
 
 -- A blocked left branch can still add producers to the workspace replay
 -- prefix. The independent sibling must not run under a temporary identity.
-main = p => {
+main = {
   caps = Perm.build;
-  bash = P.bin (P.artifact p.shell) "bash";
+  bash = P.bin (P.artifact shell) "bash";
   env = B.environment caps (T.Linux T.X86_64) "";
   echo = name => data => {
     file = P.file P.work "with space";
@@ -13,7 +14,7 @@ main = p => {
     bind (B.workspaceBytes env name (w => B.then (F.writeBytes w file data)
       (Cmd.capture w cmd [Cmd.Set "LABEL" "!"]))) load
   };
-  job = bind (F.readBytes p.input) (bytes => {
+  job = bind (F.readBytes input) (bytes => {
     left = bind (echo "first-effect" bytes) (echo "second-effect");
     pair <- independent left (echo "sibling-effect" bytes);
     pure (X.append pair.first pair.second)

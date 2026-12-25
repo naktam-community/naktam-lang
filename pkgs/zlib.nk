@@ -1,7 +1,12 @@
-!{ Persist = "Std/Persist.nk", Seed = "Seed.nk", S = "Stdenv.nk", Zlib = "ZlibRecipe.nk" }
+!{ Persist = "Std/Persist.nk", Seed = "Seed.nk", Boot = "Bootstrap.nk", Zlib = "ZlibRecipe.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
-main = inputs => {
-  seed <- Seed.build (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  seed <- Seed.build (Boot.fromDrvs pins);
   pkg <- Persist.persist (Zlib.buildJob seed.stage);
   pure { default = pkg.drv }
 }

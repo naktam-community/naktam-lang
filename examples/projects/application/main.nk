@@ -1,4 +1,9 @@
-!{ App = "Application.nk", Png = "Packages/PngInterface.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk" }
+!{ App = "Application.nk", Png = "Packages/PngInterface.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk",
+   compiler : Drv = "compiler", png : Drv = "png",
+   zHeaders : Store = "zHeaders", zShared : Store = "zShared" }
 
-main = p => App.build p.compiler (Png.fromDrv p.png)
-  { headers = I.get Z.headerField p, shared = I.get Z.sharedField p }
+main = {
+  fields = { zHeaders, zShared };
+  App.build compiler (Png.fromDrv png)
+    { headers = I.get Z.headerField fields, shared = I.get Z.sharedField fields }
+}

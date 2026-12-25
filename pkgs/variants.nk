@@ -1,8 +1,13 @@
-!{ S = "Stdenv.nk", Custom = "Custom.nk", B = "Std/Build.nk" }
+!{ Boot = "Bootstrap.nk", Custom = "Custom.nk", B = "Std/Build.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Keep both versions under distinct export names. Only request these jobs.
-main = inputs => {
-  jobs <- Custom.variants (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  jobs <- Custom.variants (Boot.fromDrvs pins);
   libs <- B.collect {
     zlib = jobs.standard.zlib, libpng = jobs.standard.libpng,
     customZlib = jobs.custom.zlib, customPng = jobs.custom.libpng,

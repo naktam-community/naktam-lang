@@ -1,6 +1,7 @@
-!{ S = "Select.nk" }
-main = p => {
-  pair = S.producer p.bash;
+!{ S = "Select.nk",
+   bash : Drv = "bash" }
+main = {
+  pair = S.producer bash;
   other <- store (pure "unrelated");
   files <- S.read pair "dev";
   pure { pair, other = refStore other, first = files.first, default = files.copy }

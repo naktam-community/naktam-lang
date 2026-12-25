@@ -1,8 +1,9 @@
-!{ S = "Select.nk" }
+!{ S = "Select.nk",
+   bash : Drv = "bash" }
 
 -- Swap the two independent computations, not the two reads.
-main = inputs => {
-  pair = S.producer inputs.bash;
+main = {
+  pair = S.producer bash;
   files <- S.read pair "dev";
   independent <- store (pure "unrelated");
   pure {

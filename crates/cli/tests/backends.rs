@@ -518,7 +518,7 @@ fn catalog_requires_explicit_bootstrap_providers() {
         assert!(!result.status.success());
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(
-            error.contains("Requires") && error.contains(missing),
+            error.contains(&format!("missing artifact input `{missing}`")),
             "{error}"
         );
     }

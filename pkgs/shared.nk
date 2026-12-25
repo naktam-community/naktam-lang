@@ -1,7 +1,12 @@
-!{ Catalog = "Catalog.nk", S = "Stdenv.nk", Custom = "Custom.nk" }
+!{ Catalog = "Catalog.nk", Boot = "Bootstrap.nk", Custom = "Custom.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Both consumers and the exported zlib use the same replacement.
-main = inputs => {
-  products <- Catalog.constructWith Custom.plans (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  products <- Catalog.constructWith Custom.plans (Boot.fromDrvs pins);
   pure (Catalog.exports products)
 }

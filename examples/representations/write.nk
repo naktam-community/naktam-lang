@@ -1,8 +1,8 @@
-!{ I = "Std/Interface.nk", F = "Fields.nk" }
+!{ I = "Std/Interface.nk", F = "Fields.nk", source : Ref Text = "source" }
 
-main = p => {
-  source = readText p.source;
-  plain <- I.persist F.raw source;
-  encoded <- I.persist F.framed source;
+main = {
+  text = load source;
+  plain <- I.persist F.raw text;
+  encoded <- I.persist F.framed text;
   pure (Exports [I.export F.raw plain, I.export F.framed encoded])
 }

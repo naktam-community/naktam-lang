@@ -84,13 +84,17 @@ fn negative() {
     }
 }
 #[test]
-fn missing_input() {
-    let p = naktam_db::compile(
-        include_str!("../../../examples/main.nk").into(),
-        vec!["bash".into()],
-    )
-    .unwrap();
-    assert!(naktam_verify::verify(p).is_err())
+fn greeting_requires_its_imports_and_ignores_unrelated_pins() {
+    let source = include_str!("../../../examples/main.nk");
+    let err = naktam_db::compile(source.into(), vec!["bash".into()]).unwrap_err();
+    assert!(
+        err.to_string().contains("missing artifact input `hello`"),
+        "{err}"
+    );
+    let keys = ["hello", "unused", "bash"].map(String::from).to_vec();
+    let program = naktam_verify::verify(naktam_db::compile(source.into(), keys).unwrap()).unwrap();
+    assert_eq!(program.input_keys(), ["bash", "hello"]);
+    assert_eq!(program.entry_type().unwrap().named().0, "Build");
 }
 #[test]
 fn entry_requires_evidence_even_for_an_unused_key() {

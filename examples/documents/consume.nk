@@ -1,7 +1,8 @@
-!{ F = "Interface.nk", I = "Std/Interface.nk" }
+!{ F = "Interface.nk", I = "Std/Interface.nk",
+   default : Store = "default" }
 
-main = p => {
-  source = I.get F.book p;
+main = {
+  source = I.get F.book { default };
   result <- I.persist F.book (I.load source);
   pure (Exports [I.export F.book result])
 }

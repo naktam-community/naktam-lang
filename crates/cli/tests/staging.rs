@@ -1,6 +1,6 @@
 //! Both entries use Modules.project, including the same persist/load boundary.
 mod offline;
-use offline::{ROOT, read};
+use offline::{ROOT, read, run};
 use serde_json::json;
 use std::{fs, path::Path};
 
@@ -47,33 +47,34 @@ modules=store:/nix/store/missing
         &dir,
         &["diff", "static.nk", "main.nk", "--inputs", pins, "--json"],
     );
-    assert_eq!(diff["inputs"], json!({}));
+    // Both projects receive the same lock. Only discovery imports `modules`.
+    assert!(known["inputs"].get("modules").is_none());
+    assert_eq!(diff["inputs"].as_object().unwrap().len(), 1);
+    assert_eq!(diff["inputs"]["modules"]["status"], "added");
     assert_eq!(diff["deferred"]["exports"], "unresolved");
     assert_eq!(diff["exports"].as_object().unwrap().len(), exports.len());
     for key in exports.keys() {
         assert_eq!(diff["exports"][key]["status"], "unresolved");
     }
     let why = |entry| {
-        read(
-            &dir,
-            &[
-                "why",
-                entry,
-                "default",
-                "input:modules",
-                "--all",
-                "--inputs",
-                pins,
-                "--json",
-            ],
-        )
+        [
+            "why",
+            entry,
+            "default",
+            "input:modules",
+            "--all",
+            "--inputs",
+            pins,
+            "--json",
+        ]
     };
-    assert_eq!(why("static.nk")["status"], "no_path");
-    let pending = why("main.nk");
+    let absent = run(&dir, &why("static.nk"));
+    assert!(!absent.status.success());
+    assert!(String::from_utf8_lossy(&absent.stderr).contains("unknown input `modules`"));
+    let pending = read(&dir, &why("main.nk"));
     assert_eq!(pending["status"], "unresolved");
     assert_eq!(pending["paths"], json!([]));
-    // The full input record can also be captured directly. Require the
-    // path through the actual read frontier, not a particular path order.
+    // Require the path through the actual read frontier, not a particular path order.
     assert!(
         pending["generator_paths"]
             .as_array()

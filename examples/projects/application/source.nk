@@ -1,10 +1,15 @@
 !{ App = "Application.nk", Compression = "Compression/Provider.nk", Graphics = "Graphics/Graphics.nk",
-   Seed = "Packages/Seed.nk", Boot = "Packages/Bootstrap.nk" }
+   Seed = "Packages/Seed.nk", Boot = "Packages/Bootstrap.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
-main = inputs => {
-  seed <- Seed.build (Boot.fromInputs inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  seed <- Seed.build (Boot.fromDrvs pins);
   product <- Compression.standard seed.stage;
   z = Compression.views product;
   png <- Graphics.build seed.stage z;
-  App.build inputs.compiler png z
+  App.build compiler png z
 }

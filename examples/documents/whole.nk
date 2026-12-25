@@ -1,3 +1,4 @@
-!{ D = "Documents.nk" }
+!{ D = "Documents.nk",
+   a : Store = "a", b : Store = "b", c : Store = "c" }
 
-main = p => D.whole { a = p.a, b = p.b, c = p.c } ["A", "B", "C"]
+main = D.whole { a, b, c } ["A", "B", "C"]

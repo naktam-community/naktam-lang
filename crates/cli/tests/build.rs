@@ -696,8 +696,9 @@ main = p => {
 
 #[test]
 fn member_reads_retain_the_directory_selection_and_path() {
-    let src =
-        include_str!("../../../tests/build/member.nk").replace("p.tree", "(output p.tool \"dev\")");
+    let src = include_str!("../../../tests/build/member.nk")
+        .replace("tree : Store = \"tree\"", "tool : Drv = \"tool\"")
+        .replace("readMember tree", "readMember (output tool \"dev\")");
     let g = naktam_nix::lower(&checked(&src)).unwrap();
     assert!(g.nodes.is_empty() && g.outputs.is_empty());
     let root = Ref::Input("tool".into());
@@ -730,7 +731,7 @@ fn member_reads_retain_the_directory_selection_and_path() {
         let err = naktam_nix::lower(&checked(&invalid)).unwrap_err();
         assert!(err.to_string().contains("member"), "{parts}: {err:#}");
     }
-    let contextual = src.replace(r#""data.bin""#, "p.tool.out");
+    let contextual = src.replace(r#""data.bin""#, "tool.out");
     let err = naktam_nix::lower(&checked(&contextual)).unwrap_err();
     assert!(format!("{err:#}").contains("context-free"), "{err:#}");
 }

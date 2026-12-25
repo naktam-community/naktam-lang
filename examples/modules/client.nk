@@ -1,17 +1,20 @@
 !{ Lib = "Library.nk", I = "Std/Interface.nk", B = "Std/Build.nk", C = "Std/C.nk", L = "Std/List.nk",
-   Path = "Std/Path.nk", Cmd = "Std/Process.nk", T = "Std/Platform.nk", P = "Std/Persist.nk" }
+   Path = "Std/Path.nk", Cmd = "Std/Process.nk", T = "Std/Platform.nk", P = "Std/Persist.nk",
+   cc : Store = "cc", client : Store = "client", headers : Store = "headers",
+   runtime : Store = "runtime" }
 
 link = gcc => (object : Ref (C.ObjectFile Lib.host C.C C.Ordinary)) => (library : C.SharedLibrary Lib.host C.C) => {
   args = L.append [(refStore object).path, "-o", B.destination Path.outputExecutable] (C.libraryArgs (C.asLibrary library));
   P.direct B.executable (u => pure (B.process (T.system Lib.host) "client" (Cmd.command gcc args)))
 }
 
-main = p => {
-  header <- load (I.get Lib.headers p);
-  library <- load (I.get Lib.runtime p);
-  gcc = Path.bin (Path.artifact p.cc) "gcc";
+main = {
+  libraryFiles = { headers, runtime };
+  header <- load (I.get Lib.headers libraryFiles);
+  library <- load (I.get Lib.runtime libraryFiles);
+  gcc = Path.bin (Path.artifact cc) "gcc";
   options = override C.defaults { flags = ["-include", Path.render header] };
-  source <- C.sourceFile C.C "client" p.client;
+  source <- C.sourceFile C.C "client" client;
   object <- C.compileStored (C.ccAt Lib.host Lib.host gcc options) source;
   program <- P.persist (link gcc object library);
   exe <- load program.product;

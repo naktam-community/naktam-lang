@@ -1,8 +1,13 @@
-!{ Catalog = "Catalog.nk", S = "Stdenv.nk" }
+!{ Catalog = "Catalog.nk", Boot = "Bootstrap.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Select before collecting: only the tool environment, seed and tree.
-main = inputs => {
-  jobs <- Catalog.jobs (S.nativeTools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  jobs <- Catalog.jobs (Boot.fromDrvs pins);
   tree <- jobs.tree;
   pure { default = tree.drv }
 }

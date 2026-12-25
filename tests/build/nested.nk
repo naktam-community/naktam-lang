@@ -1,4 +1,6 @@
-main = p => {
-  double = bind (readText p.input) (s => bind (store (pure "${s}${s}")) (r => load r));
+!{ input : Store = "input" }
+
+main = {
+  double = bind (readText input) (s => bind (store (pure "${s}${s}")) (r => load r));
   bind (store double) (r => pure { default = refStore r })
 }

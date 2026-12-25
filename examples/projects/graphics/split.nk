@@ -1,8 +1,13 @@
-!{ G = "Graphics.nk", Z = "Packages/ZlibInterface.nk", Boot = "Packages/Bootstrap.nk", S = "Packages/Stdenv.nk" }
+!{ G = "Graphics.nk", Z = "Packages/ZlibInterface.nk", S = "Packages/Stdenv.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep", zlib : Drv = "zlib" }
 
 -- External contract: the headers are in dev, the runtime library in out.
-main = p => {
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
   api = S.interface "z" "1" Z.headers;
-  z = Z.split api ["dev", "out"] { headers = "dev", shared = "out" } p.zlib;
-  G.publish (Boot.pins p) { headers = z.headers, shared = z.shared }
+  z = Z.split api ["dev", "out"] { headers = "dev", shared = "out" } zlib;
+  G.publish pins { headers = z.headers, shared = z.shared }
 }

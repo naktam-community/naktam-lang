@@ -1,9 +1,10 @@
-!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk", L = "Std/List.nk" }
+!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk", L = "Std/List.nk",
+   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
 
-main = p => {
-  names <- D.discover p.collection;
+main = {
+  names <- D.discover collection;
   save = title => {
-    doc <- D.document { a = p.a, b = p.b, c = p.c } title;
+    doc <- D.document { a, b, c } title;
     render = source => D.render { title, source };
     P.persist (render doc.source)
   };
@@ -12,7 +13,7 @@ main = p => {
     contents <- B.traverse load inputs;
     pure (D.assemble names contents)
   };
-  collection <- P.persist (book pages);
+  resultBook <- P.persist (book pages);
   exports = L.zipWith (title => B.exportRef "document-${title}") names pages;
-  pure (Exports (listCons (B.exportRef "default" collection) exports))
+  pure (Exports (listCons (B.exportRef "default" resultBook) exports))
 }

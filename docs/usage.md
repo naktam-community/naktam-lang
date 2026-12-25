@@ -429,12 +429,12 @@ cd ..
 
 ## Pin a project's inputs
 
-`main = inputs => inputs` forwards the exact objects it receives, with no
-new graph nodes. In legacy input signatures `Drv` identifies a producer
-(unlike the `Std.Build.Drv` recipe record); `Store` refers to an immutable
-artifact, either a direct store object or a producer's selected output.
-Derivation-only inputs retain `Packages keys`. Mixed inputs use a record
-with the actual field types. Text cannot create either kind of reference.
+Declare each external dependency in the import map. For example,
+`!{ compiler : Drv = "compiler", source : Ref Text = "source" }` binds
+just those two identities in `main`. `main = pure { compiler, source }`
+forwards both without reading a file or creating a producer. `Drv` identifies
+a producer (unlike the `Std.Build.Drv` recipe record). `Store` identifies a
+direct artifact or a selected output. Text cannot create either identity.
 
 Use `naktam lock` with the **complete** set of bindings. Local acquisition must
 be explicit, for example `nix store add ./source.txt`. These are the v2 forms
@@ -468,17 +468,18 @@ The first project need not build its outputs before sharing them:
 
 ```haskell
 -- project-a/main.nk
-!{ B = "Std/Build.nk" }
-main = inputs => {
-  spec = B.bash inputs.bash "x86_64-linux" "example" "echo body > $out; echo header > $dev";
+!{ B = "Std/Build.nk", bash : Drv = "bash", source : Ref Text = "source" }
+main = {
+  spec = B.bash bash "x86_64-linux" "example" "echo body > $out; echo header > $dev";
   lib = drv (B.withOutputs ["out", "dev"] spec);
-  { library = lib, headers = output lib "dev", source = inputs.source }
+  pure { library = lib, headers = output lib "dev", source }
 }
 ```
 
 ```haskell
 -- project-b/main.nk
-main = inputs => { default = inputs.headers, source = inputs.source }
+!{ headers : Ref Text = "headers", source : Ref Text = "source" }
+main = pure { default = headers, source }
 ```
 
 ```sh
@@ -510,7 +511,7 @@ graphs; use manifests for interchange.
 For [typed interchange](../BUILD.md#sharing-a-typed-interface-between-projects),
 both projects can import one checked module declaring `Std.Interface` fields.
 The producer exports a typed reference and the consumer gets the matching
-reference from its input record. This uses the same `--manifest` and `--inputs`
+reference from a record of explicitly imported artifacts. This uses the same `--manifest` and `--inputs`
 commands. A lock carries identities, not executable code or type declarations.
 
 `build` checks the whole program, including unused recipes, then evaluates the requested export (`default` if omitted). It shares the results of top-level definitions, lambda arguments, local bindings and record fields on first use. Lists and constructor arguments are still eager. When the checked result type doesn't establish that a sibling export is an object, the evaluator checks its value too. For static results, `graph`, `emit` and unselected `add` evaluate the full collection; use `graph` to catch runtime errors or invalid derivation attributes in recipes you aren't building.

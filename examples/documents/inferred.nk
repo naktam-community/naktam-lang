@@ -1,5 +1,6 @@
 !{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
-   C = "Std/Codec.nk", L = "Std/List.nk" }
+   C = "Std/Codec.nk", L = "Std/List.nk",
+   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
 
 book : List Text -> List Store -> Build Text
 book = names => inputs => {
@@ -7,15 +8,15 @@ book = names => inputs => {
   pure (D.assemble names contents)
 }
 
-main = p => {
-  names <- D.discover p.collection;
+main = {
+  names <- D.discover collection;
   save = title => {
-    doc <- D.document { a = p.a, b = p.b, c = p.c } title;
+    doc <- D.document { a, b, c } title;
     result <- P.persist (D.render doc);
     pure { title, result }
   };
   pages <- B.traverse save names;
-  collection <- P.persist (book names (L.map (item => refStore item.result) pages));
+  resultBook <- P.persist (book names (L.map (item => refStore item.result) pages));
   exports = L.map (item => B.exportRef "document-${item.title}" item.result) pages;
-  pure (Exports (listCons (B.exportRef "default" collection) exports))
+  pure (Exports (listCons (B.exportRef "default" resultBook) exports))
 }

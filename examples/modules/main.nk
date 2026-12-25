@@ -1,3 +1,4 @@
-!{ Modules = "Modules.nk", C = "Std/C.nk" }
+!{ Modules = "Modules.nk", C = "Std/C.nk",
+   cc : Store = "cc", modules : Store = "modules", sources : Store = "sources" }
 
-main = p => Modules.project p.cc (C.source C.C p.sources) (bind (readText p.modules) Modules.parse)
+main = Modules.project cc (C.source C.C sources) (bind (readText modules) Modules.parse)

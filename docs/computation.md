@@ -141,9 +141,12 @@ program chooses from the supplied stores; the text never becomes a file path.
 The possible pages are known, even though their selection and order are not:
 
 ```haskell
-main = p => {
-  pages <- D.candidates { a = p.a, b = p.b, c = p.c };
-  names <- D.discover p.collection;
+!{ D = "Documents.nk",
+   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
+
+main = {
+  pages <- D.candidates { a, b, c };
+  names <- D.discover collection;
   D.fromPages pages names []
 }
 ```
@@ -429,7 +432,7 @@ projects omit `collection`; `add` returns the identities directly.
 [tests/documents.py](../tests/documents.py) compares each variant with its
 own ABC baseline, reusing one private store. It checks full `.drv` paths,
 `^out` selections, realized paths, decoded values and Nix build events. It
-also forwards manifests through `main = pure`. Run `make test-dynamic` for
+also checks compatibility with older manifest-forwarding programs. Run `make test-dynamic` for
 the full suite, or `python3 tests/documents.py` after building the debug CLI
 on a [provisioned runner](../BUILD.md#verification). The log records the
 actual identities, reused keys and staging builds for each case.

@@ -1,10 +1,11 @@
 !{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
-   T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
+   T = "Std/Platform.nk", Perm = "Std/Permission.nk",
+   input : Store = "input" }
 
 -- This tree does not exist at the initial frontier. Both members must
 -- wait for the same directory output, not two newly registered files.
-main = p => {
-  name <- readText p.input;
+main = {
+  name <- readText input;
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   tree <- B.workspace env name P.Directory (w => {
     _ <- F.directory w P.output;

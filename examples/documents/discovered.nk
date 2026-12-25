@@ -1,7 +1,8 @@
-!{ D = "Documents.nk" }
+!{ D = "Documents.nk",
+   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
 
-main = p => {
-  pages <- D.candidates { a = p.a, b = p.b, c = p.c };
-  names <- D.discover p.collection;
+main = {
+  pages <- D.candidates { a, b, c };
+  names <- D.discover collection;
   D.fromPages pages names []
 }

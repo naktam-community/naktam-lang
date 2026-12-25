@@ -1,11 +1,16 @@
-!{ Packages = "Packages/Library.nk" }
+!{ Packages = "Packages/Library.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
 
 -- Same product as main.nk, using only the public package module.
 options = override Packages.zlibOptions { flags = ["-O2", "-static-libgcc"] }
 plans = override Packages.defaults { zlib = Packages.zlibWith options }
 
-main = inputs => {
-  jobs <- Packages.jobsWith plans (Packages.tools inputs);
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  jobs <- Packages.jobsWith plans (Packages.fromDrvs pins);
   png <- jobs.libpng;
   pure { default = png.drv }
 }

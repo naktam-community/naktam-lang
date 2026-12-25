@@ -1,4 +1,4 @@
-!{ Catalog = "Catalog.nk", S = "Stdenv.nk", Zlib = "ZlibRecipe.nk" }
+!{ Boot = "Bootstrap.nk", Catalog = "Catalog.nk", S = "Stdenv.nk", Zlib = "ZlibRecipe.nk" }
 
 -- Public customization points. Keep source selection, product assembly and
 -- the conversion from provider inputs to native tools inside this library.
@@ -6,4 +6,5 @@ defaults = Catalog.defaults
 zlibOptions = Zlib.options
 zlibWith = options => override Zlib.plan { products = Zlib.productsWith options }
 
-{ defaults, zlibOptions, zlibWith, jobsWith = Catalog.jobsWith, jobs = Catalog.jobs, tools = S.nativeTools }
+{ defaults, zlibOptions, zlibWith, jobsWith = Catalog.jobsWith, jobs = Catalog.jobs, tools = S.nativeTools,
+  fromDrvs = Boot.fromDrvs }

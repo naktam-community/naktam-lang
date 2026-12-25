@@ -1,4 +1,5 @@
-!{ Modules = "Modules.nk", C = "Std/C.nk" }
+!{ Modules = "Modules.nk", C = "Std/C.nk",
+   cc : Store = "cc", sources : Store = "sources" }
 
 names = ["A", "B", "C"]
-main = p => Modules.project p.cc (C.source C.C p.sources) (pure names)
+main = Modules.project cc (C.source C.C sources) (pure names)

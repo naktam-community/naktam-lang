@@ -20,9 +20,15 @@ individually selectable computations. The [tree entry](../pkgs/tree.nk)
 binds only `jobs.tree`. For a subset, select the jobs first:
 
 ```haskell
-!{ Catalog = "Catalog.nk", S = "Stdenv.nk", B = "Std/Build.nk" }
-main = inputs => {
-  jobs <- Catalog.jobs (S.nativeTools inputs);
+!{ Catalog = "Catalog.nk", Boot = "Bootstrap.nk", B = "Std/Build.nk",
+   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep" }
+
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  jobs <- Catalog.jobs (Boot.fromDrvs pins);
   libs <- B.collect { libpng = jobs.libpng, zlib = jobs.zlib };
   pure { default = libs.libpng.drv, zlib = libs.zlib.drv }
 }
@@ -54,7 +60,7 @@ naktam diff examples/downstream/main.nk examples/downstream/public.nk \
 ```
 
 The [downstream client](../examples/downstream/main.nk) imports the catalog,
-standard environment and zlib recipe through `Packages/`. It changes the
+bootstrap providers and zlib recipe through `Packages/`. It changes the
 zlib flags in its own source, passes the replacement to `Catalog.jobsWith`,
 and selects only `jobs.libpng`. No upstream edit or copy is needed.
 

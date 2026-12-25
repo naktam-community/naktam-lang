@@ -113,7 +113,8 @@ allow-import-from-derivation = false'''
     reject_member(other, 'expected regular member file')
     # A name discovered after the first request must pass the same checks.
     dynamic = tmp / 'dynamic-member.nk'
-    dynamic.write_text(member.read_text().replace('bytes <-', 'name <- readText p.name; bytes <-')
+    dynamic.write_text(member.read_text().replace('!{', '!{ filename : Store = "name",')
+                       .replace('bytes <-', 'name <- readText filename; bytes <-')
                        .replace('["include", "data.bin"]', '[name]'))
     name = tmp / 'name'
     name.write_text('include/data.bin')

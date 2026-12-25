@@ -1,7 +1,11 @@
-!{ Boot = "Packages/Bootstrap.nk" }
+!{ bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
+   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
+   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
+   checkGrep : Drv = "checkGrep", zlib : Drv = "zlib" }
 
 -- Forward the two views without rebuilding the producer or losing its identity.
-main = p => {
-  root = output p.zlib "out";
-  insert "zHeaders" root (insert "zShared" root (Boot.pins p))
+main = {
+  pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
+  root = output zlib "out";
+  pure (merge pins { zHeaders = root, zShared = root })
 }

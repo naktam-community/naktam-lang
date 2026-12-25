@@ -1,12 +1,13 @@
-!{ I = "Std/Interface.nk", F = "Fields.nk" }
+!{ I = "Std/Interface.nk", F = "Fields.nk",
+   raw : Store = "raw", framed : Store = "framed" }
 
 -- Compare decoded values, not the two files on disk.
-main = p => {
+main = {
+  inputs = { raw, framed };
   check = {
-    plain <- I.load (I.get F.raw p);
-    decoded <- I.load (I.get F.framed p);
+    plain <- I.load (I.get F.raw inputs);
+    decoded <- I.load (I.get F.framed inputs);
     (\{ True => pure decoded; False => failBuild "different texts"; }) (plain == decoded)
   };
-  result <- store check;
-  pure { default = refStore result }
+  store check
 }

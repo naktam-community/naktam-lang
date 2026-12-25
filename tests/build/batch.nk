@@ -1,10 +1,12 @@
+!{ builder : Store = "builder", input : Store = "input" }
+
 -- The names and paths only become available after the initial read.
 -- Read dev twice, in different formats, and out once. A subsequent load
 -- of the combined value must wait for the first group to finish.
-main = p => {
-  name <- readText p.input;
+main = {
+  name <- readText input;
   pair = drv {
-    name = name, system = "x86_64-linux", builder = p.builder.path, outputs = ["out", "dev"],
+    name = name, system = "x86_64-linux", builder = builder.path, outputs = ["out", "dev"],
     args = ["/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9", "/02qcpld1y6xhs5gz9bchpxaw0xdhmsp5dv88lh25r2ss44kh8dxz"],
   };
   dev = output pair "dev";

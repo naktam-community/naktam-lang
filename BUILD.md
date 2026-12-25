@@ -33,10 +33,10 @@ Here `main` has type `Build { original : Ref Text, default : Ref Text }`.
 values, not implicit actions. Bind jobs explicitly with `<-` or use
 [`B.collect`](#select-or-collect-named-jobs) for independent jobs.
 
-Existing input records and `Packages` remain supported. For computed export
+Declare external inputs in `!{ ... }`, not as parameters of `main`. For computed export
 names, return `Exports` with a list of `ExportRef key ref`, `ExportDrv key drv`
 or `ExportStore key store`. Keys must be plain text, unique and valid manifest
-keys. Returning an ordinary record of identities needs no explicit `pure`.
+keys. Use `pure` to return an ordinary record of identities from `Build`.
 
 ## Derivation records
 
@@ -121,10 +121,10 @@ selected output, dependency context or explicit persistence boundaries.
 
 Start with a pure function. `decorate = s => "module: ${s}"` accepts plain or
 contextual text. A `Store` is different from the text *in* a file. Given a
-store input `p.source`, `readText p.source` describes a `Build Text`.
-`bind (readText p.source) (s => pure (decorate s))` maps the function over
-that computation. `B.map decorate (readText p.source)` is the short form.
-The equivalent block is `{ s <- readText p.source; pure (decorate s) }`.
+typed import `source : Ref Text = "source"`, `load source` describes a `Build Text`.
+`bind (load source) (s => pure (decorate s))` maps the function over
+that computation. `B.map decorate (load source)` is the short form.
+The equivalent block is `{ s <- load source; pure (decorate s) }`.
 A function that itself returns `Build` goes directly after `bind`, or at the
 end of the block without another `pure`. See [scoped dictionaries](docs/language.md#scoped-computational-dictionaries)
 for how the checker selects `bind`.
@@ -132,20 +132,21 @@ for how the checker selects `bind`.
 ### Which inputs cross a read?
 
 ```haskell
-main = p => {
-  _ <- readText p.source;
-  pure { default = p.compiler, alias = p.compiler }
+!{ source : Ref Text = "source", compiler : Drv = "compiler" }
+main = {
+  _ <- load source;
+  pure { default = compiler, alias = compiler }
 }
 ```
 
-For a record of immutable inputs, this generator takes `source` and
-`compiler` once each. Writing `cc = p.compiler;` before the read and using
+This generator takes `source` and
+`compiler` once each. Writing `cc = compiler;` before the read and using
 `cc` afterwards gives the same generator. A named output such as `dev`
 keeps its selection. Changing an unrelated binding changes the manifest of
 inputs, not the generator's dependencies.
 
-If all inputs are bare derivations, `p` is a `KnownMap` rather than a
-record. Suppose `key <- readText (output p.source "dev")` starts the
+In older projects that accept a derivation-only input parameter `p`,
+that parameter is a `KnownMap`. Suppose `key <- readText (output p.source "dev")` starts the
 build. The initial dependency is still `source^dev`. What crosses the read
 depends on how the continuation uses `p`:
 
@@ -209,9 +210,9 @@ subsets. Select a field before binding to request just that job. Use
 `B.collect` when the continuation needs *all* the jobs independently:
 
 ```haskell
-!{ B = "Std/Build.nk" }
-main = p => {
-  jobs = { tool = B.pure p.tool, name = readText (output p.tool "dev") };
+!{ B = "Std/Build.nk", tool : Drv = "tool" }
+main = {
+  jobs = { tool = B.pure tool, name = readText (output tool "dev") };
   values <- B.collect jobs;
   pure (Exports [B.exportDrv values.name values.tool])
 }
@@ -281,14 +282,15 @@ operations needs no tools at all.
 
 ```haskell
 !{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
-   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk",
+   tools : Store = "tools", source : Store = "source" }
 
-main = p => {
+main = {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   file = P.file P.work "input with spaces";
-  check = Cmd.command (P.bin (P.artifact p.tools) "test") ["-s", P.render file];
+  check = Cmd.command (P.bin (P.artifact tools) "test") ["-s", P.render file];
   r <- B.workspace env "checked" P.Directory (w => {
-    _ <- F.importFile w (P.artifact p.source) file;
+    _ <- F.importFile w (P.artifact source) file;
     _ <- Cmd.execute w check [];
     F.install w file (P.file P.output "payload")
   });
@@ -363,11 +365,11 @@ exports `refStore`, including `^out` for a `ProductRef`; use `B.exportDrv`
 and `Producer.assume` instead to exchange a whole derivation.
 
 Use `I.get` on a record when the field is required by the type. If the
-available keys can vary, take `Objects` and use the same port declarations:
+available keys can vary, pass `Objects` to a helper with the same ports:
 
 ```haskell
-main : Objects -> Build Objects
-main = inputs => {
+select : Objects -> Build Objects
+select = inputs => {
   lib <- I.require runtime inputs;
   dev <- I.optional headers inputs;
   extra = (\{ Nothing => []; Just file => [I.export headers file]; }) dev;
@@ -445,10 +447,11 @@ the linking workspace. Use `Lib.Dual` instead if both links are local to
 one workspace and the objects need no identity of their own.
 
 ```haskell
-!{ B = "Std/Build.nk", C = "Std/C.nk" }
-main = p => {
-  cc = C.gcc p.cc;
-  compile = name => bind (C.source C.C p.sources name) (C.compileStoredPIC cc);
+!{ B = "Std/Build.nk", C = "Std/C.nk",
+   compiler : Store = "cc", sources : Store = "sources" }
+main = {
+  cc = C.gcc compiler;
+  compile = name => bind (C.source C.C sources name) (C.compileStoredPIC cc);
   bind (B.traverse compile ["A", "B", "C"]) (objects =>
     bind (C.linkShared cc "modules" objects) (lib => pure { default = refStore lib }))
 }
@@ -479,10 +482,10 @@ suffix in the store.
 | `B.persist codec` | Versioned data file for `codec : C.Codec a` | `load` or `load (B.reference codec source)` |
 
 ```haskell
-!{ B = "Std/Build.nk", C = "Std/Codec.nk" }
-main = p => {
+!{ B = "Std/Build.nk", C = "Std/Codec.nk", source : Ref Text = "source" }
+main = {
   strings = C.list C.text;
-  values = B.map (s => ["copy: ", s]) (readText p.source);
+  values = B.map (s => ["copy: ", s]) (load source);
   join = xs => foldList (x => y => "${x}${y}") "" xs;
   bind (B.persist strings values) (r =>
     bind (store (B.map join (load r))) (s =>
@@ -807,9 +810,10 @@ project() {
 project inspect
 project build
 project add --manifest targets.lock
-printf 'main : Objects -> Build Objects\nmain = pure\n' > forward.nk
-manifest=$(naktam build forward.nk --inputs targets.lock --output manifest)
-naktam build forward.nk --inputs "$manifest" --output object-A
+printf '!{ manifest : Store = "manifest" }\nmain = pure { manifest }\n' > manifest.nk
+manifest=$(naktam build manifest.nk --inputs targets.lock --output manifest)
+printf '!{ object : Drv = "object-A" }\nmain = pure { default = object }\n' > object.nk
+naktam build object.nk --inputs "$manifest"
 ```
 
 ### Library and client interchange

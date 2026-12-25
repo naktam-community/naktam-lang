@@ -1,20 +1,22 @@
 !{ B = "Std/Build.nk", F = "Std/File.nk", C = "Std/C.nk", P = "Std/Path.nk",
-   Perm = "Std/Permission.nk", T = "Std/Platform.nk" }
+   Perm = "Std/Permission.nk", T = "Std/Platform.nk",
+   cc : Drv = "cc",
+   sources : Store = "sources" }
 
 -- Compile a local file with a search-path driver, then link that object
 -- alongside an independently selected source compiled with the store tool.
-main = p => {
+main = {
   caps = Perm.build;
   host = T.Linux T.X86_64;
-  search = P.render (P.dir (P.store p.cc) "bin");
+  search = P.render (P.dir (P.store cc) "bin");
   env = B.environment caps host search;
   driver = C.search host (C.compiler host (P.tool "gcc") C.defaults);
-  direct = C.gcc (output p.cc "out");
+  direct = C.gcc (output cc "out");
   input = C.localSource C.C (C.Unit P.work "Local");
   job = w => C.compileLocal w driver C.PIC input (P.file P.work "Local.o");
   first = C.publishLocal env "local-object" (w => B.then
     (F.writeText w (P.file P.work "Local.c") "int local(void) { return 17; }") (job w));
-  selected = C.selectSource env C.C p.sources "A";
+  selected = C.selectSource env C.C sources "A";
   second = bind (bind selected (C.generated C.C "A")) (C.compileStoredPIC direct);
   bind (B.both first second) (objs =>
     bind (C.linkShared direct "combined" [objs.first, objs.second]) (lib => pure { default = refStore lib }))

@@ -1,29 +1,26 @@
-!{ { Drv, derive, file } = "Std/Build.nk", P = "Std/Path.nk" }
+!{ B = "Std/Build.nk", P = "Std/Path.nk",
+   bash : Drv = "bash", hello : Drv = "hello" }
 
-makeGreeting : @{keys : List Text}
-            -> ?{Requires ["bash", "hello"] keys}
-            -> Packages keys
-            -> Drv
-
-makeGreeting = pkgs => {
-  shell = "${pkgs.bash.out}/bin/bash";
-  hello = "${pkgs.hello.out}/bin/hello";
+makeGreeting : Drv -> Drv -> B.Drv
+makeGreeting = bash => hello => {
+  shell = "${bash.out}/bin/bash";
+  command = "${hello.out}/bin/hello";
 
   {
     name = "greeting",
     system = "x86_64-linux",
     builder = shell,
-    args = ["-c", "${hello} > $out"],
+    args = ["-c", "${command} > $out"],
   }
 }
 
-main = pkgs => {
-  greeting <- derive file (makeGreeting pkgs);
+main = {
+  greeting <- B.derive B.file (makeGreeting bash hello);
   path <- load greeting;
-  final <- derive file {
+  final <- B.derive B.file {
     name = "final-greeting",
     system = "x86_64-linux",
-    builder = "${pkgs.bash.out}/bin/bash",
+    builder = "${bash.out}/bin/bash",
     args = [
       "-c",
       """

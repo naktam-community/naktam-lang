@@ -1,10 +1,11 @@
-!{ B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
+!{ B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk",
+   source : Store = "source" }
 
 -- The intermediate is independently importable; the projection is a raw file.
-main = p => {
+main = {
   split = x => ["loaded: ", x];
   join = xs => foldList (x => y => "${x}${y}") "" xs;
-  index <- I.persist Index.index (B.map split (readText p.source));
+  index <- I.persist Index.index (B.map split (readText source));
   result <- store (B.map join (I.load index));
   pure (Exports [B.exportRef "default" result, I.export Index.index index])
 }
