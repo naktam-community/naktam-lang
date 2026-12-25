@@ -257,6 +257,29 @@ impl<P: Phase> Term<P> {
             _ => None,
         }
     }
+    /// Display a concrete row value in payload order. Don't guess labels for
+    /// an open tail or a computed row, or use the index in place of the cells.
+    pub fn product_values(&self) -> Option<Vec<(&str, &Self)>> {
+        let ("#product.Wrap", [List(keys), _, payload]) = self.named() else {
+            return None;
+        };
+        let mut fields = Vec::with_capacity(keys.len());
+        let mut pending = vec![payload];
+        while let Some(cell) = pending.pop() {
+            match cell.named() {
+                ("#product.Nil", []) => (),
+                ("#product.Join", [_, _, left, right]) => pending.extend([right, left]),
+                ("#product.Cons" | "#product.Prove", [label @ Text(k), _, _, value, tail])
+                    if keys.get(fields.len()) == Some(label) =>
+                {
+                    fields.push((k.as_str(), value));
+                    pending.push(tail);
+                }
+                _ => return None,
+            }
+        }
+        (fields.len() == keys.len()).then_some(fields)
+    }
     pub fn children<'a>(&'a self, mut f: impl FnMut(&'a Self)) {
         match self {
             Pi(_, _, _, a, b) | Ann(a, b) => {
@@ -458,26 +481,29 @@ impl<P: Phase> fmt::Display for Term<P> {
                 {
                     return write!(f, "{a} {op} {b}");
                 }
-                if let ("#product.Row", [List(keys), payload]) = self.named() {
-                    if let Some(fields) = keys
+                let row = match self.named() {
+                    ("#product.Wrap", _) => self.product_values().map(|fields| ("=", fields)),
+                    ("#product.Row", [List(keys), payload]) => keys
                         .iter()
                         .map(|key| {
                             let Text(label) = key else { return None };
-                            Some((label, payload.product_field(label)?))
+                            Some((label.as_str(), payload.product_field(label)?))
                         })
                         .collect::<Option<Vec<_>>>()
-                    {
-                        // Stream field values so a bounded diagnostic writer
-                        // can stop before expanding every nested product.
-                        f.write_str("{ ")?;
-                        for (i, (label, ty)) in fields.into_iter().enumerate() {
-                            if i != 0 {
-                                f.write_str(", ")?;
-                            }
-                            write!(f, "{label} : {ty}")?;
+                        .map(|fields| (":", fields)),
+                    _ => None,
+                };
+                if let Some((separator, fields)) = row {
+                    // Stream field values so a bounded diagnostic writer
+                    // can stop before expanding every nested product.
+                    f.write_str("{ ")?;
+                    for (i, (label, field)) in fields.into_iter().enumerate() {
+                        if i != 0 {
+                            f.write_str(", ")?;
                         }
-                        return f.write_str(" }");
+                        write!(f, "{label} {separator} {field}")?;
                     }
+                    return f.write_str(" }");
                 }
                 // Surface pair operations infer the domain and family.
                 let xs = match (&**g, xs.as_slice()) {
@@ -518,6 +544,26 @@ impl<P: Phase> fmt::Display for Term<P> {
 #[cfg(test)]
 mod canonical_tests {
     use super::*;
+
+    #[test]
+    fn row_display_requires_matching_literal_labels_and_a_closed_spine() {
+        let row = |key: &str, tail| {
+            let label = Text("valid".into());
+            let layout = call("#product.Fact", [label.clone(), c("P"), c("#product.End")]);
+            let cell = call(
+                "#product.Prove",
+                [label, c("P"), c("#product.End"), c("h"), tail],
+            );
+            call(
+                "#product.Wrap",
+                [List(vec![Text(key.into())]), layout, cell],
+            )
+        };
+        assert_eq!(row("valid", c("#product.Nil")).to_string(), "{ valid = h }");
+        for term in [row("wrong", c("#product.Nil")), row("valid", c("tail"))] {
+            assert!(term.to_string().starts_with("#product.Wrap"));
+        }
+    }
 
     #[test]
     fn executable_export_rejects_nested_drafts_even_inside_erased_types() {

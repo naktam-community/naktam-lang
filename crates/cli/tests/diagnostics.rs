@@ -166,6 +166,46 @@ fn alias_mismatch_retains_both_names_and_locates_a_late_nested_field() {
 }
 
 #[test]
+fn record_values_in_type_indices_report_the_conflicting_field() {
+    let fields = (0..32).map(|i| format!("f{i} = {i}, ")).collect::<String>();
+    let types = (0..32).map(|i| format!("f{i} : Nat, ")).collect::<String>();
+    let src = format!(
+        r#"Inputs = {{ {types}z : {{ headers : Text, shared : Text }} }}
+Image : Inputs -> Type
+Image ::= deps => {{ Configured : Image deps; }}
+selected : Image {{ {fields}z = {{ headers = "dev", shared = "out" }} }}
+selected = Configured
+bad : Image {{ {fields}z = {{ headers = "dev", shared = "bin" }} }}
+bad = selected"#
+    );
+    let brief = cli_error(&src, &[]);
+    assert!(
+        brief.contains(r#"z = { headers = "dev", shared = "bin" }"#),
+        "{brief}"
+    );
+    assert!(!brief.contains("#product."), "{brief}");
+    assert!(
+        brief.contains(r#"First difference at .argument 1.z.shared: expected "bin", found "out""#),
+        "{brief}"
+    );
+}
+
+#[test]
+fn indexed_reader_compares_output_names_under_a_common_binder() {
+    let src = r#"Read : { select : Drv -> Store } -> Type
+Read ::= policy => { Accepted : Read policy; }
+provided : Read { select = d => output d "out" }
+provided = Accepted
+wanted : Read { select = tool => output tool "bin" }
+wanted = provided"#;
+    let brief = cli_error(src, &[]);
+    assert!(
+        brief.contains(r#".select.body.argument 2: expected "bin", found "out""#),
+        "{brief}"
+    );
+}
+
+#[test]
 fn each_error_is_bounded_including_long_utf8_source_and_caret() {
     let atom = "🍵".repeat(5000);
     let text = format!("main : Nat\nmain = {{ ignored = \"{atom}\"; True }}");

@@ -161,6 +161,20 @@ impl Checker {
                     }
                 }
                 (App(f, xs), App(g, ys)) if f == g && xs.len() == ys.len() => {
+                    // A record can itself be an index. Count the named field,
+                    // not each intermediate cell and fork, against the depth
+                    // limit. Keep structural reporting for different layouts.
+                    if let Some(left) = a.product_values()
+                        && let Some(right) = b.product_values()
+                        && xs[0] == ys[0]
+                        && self.defeq(&xs[1], &ys[1])
+                    {
+                        for ((key, x), (_, y)) in left.into_iter().zip(right) {
+                            if x != y && !self.defeq(x, y) {
+                                return self.difference(x, y, format!("{path}.{key}"), depth + 1);
+                            }
+                        }
+                    }
                     for (i, (x, y)) in xs.iter().zip(ys).enumerate() {
                         if x != y && !self.defeq(x, y) {
                             let part = match (a.named().0, i) {
@@ -171,6 +185,15 @@ impl Checker {
                             };
                             return self.difference(x, y, format!("{path}.{part}"), depth + 1);
                         }
+                    }
+                }
+                (Lam(i, n, x), Lam(j, _, y)) => {
+                    // A projection can be suspended under a reader callback.
+                    // Compare its body with the same local on both sides.
+                    let rigid = Local(self.id(), if n.is_empty() { "x".into() } else { n.clone() });
+                    let (x, y) = (self.subst(x, *i, &rigid), self.subst(y, *j, &rigid));
+                    if !self.defeq(&x, &y) {
+                        return self.difference(&x, &y, format!("{path}.body"), depth + 1);
                     }
                 }
                 (Pi(m, i, n, x, u), Pi(k, j, _, y, v)) if m == k => {

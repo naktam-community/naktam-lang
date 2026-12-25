@@ -51,8 +51,16 @@ Type mismatch: expected Want, found Got
 First difference at .z.item: expected Bool, found Nat
 ```
 
-Paths can also name a function's domain or result, an application argument
-(numbered from one, including inferred arguments), or an equality endpoint.
+Paths can also name a function's domain, result or lambda body, an application
+argument (numbered from one, including inferred arguments), or an equality
+endpoint. When a record **value** is an argument to a type, the path follows
+its fields too. For example, comparing two selections gives:
+
+```text
+Type mismatch: expected Image ({ headers = "dev", shared = "bin" }), found Image ({ headers = "dev", shared = "out" })
+First difference at .argument 1.shared: expected "bin", found "out"
+```
+
 The first difference is a guide to comparing the reduced types, not a
 proof of inequality. Short expansions may appear below the summary. If a
 further normalization pass makes progress, a reduction-limit note warns
