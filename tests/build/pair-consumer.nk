@@ -1,0 +1,9 @@
+!{ Object = "Std/Object.nk", P = "Std/Producer.nk", Pair = "Pair.nk", Path = "Std/Path.nk",
+   source : Ref Text = "source", whole : Object.ProducerRef = "whole",
+   runtime : Ref (Path.Path Path.Store Path.File) = "runtime",
+   headers : Ref (Path.Path Path.Store Path.File) = "headers" }
+main = {
+  origin = P.fromRef Pair.layout whole;
+  fields <- P.views origin;
+  pure { source, whole, runtime, headers, aliasOut = fields.runtime, aliasDev = fields.headers }
+}

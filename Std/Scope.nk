@@ -1,4 +1,4 @@
-!{ X = "Std/Bytes.nk", P = "Std/Path.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk", L = "Std/List.nk" }
+!{ Object = "Std/Object.nk", X = "Std/Bytes.nk", P = "Std/Path.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk", L = "Std/List.nk" }
 
 Unit ::= { Done : Unit; }
 Environment : Perm.Effects -> Type
@@ -16,9 +16,10 @@ Workspace : Perm.Effects -> Type
 Workspace ::= caps => { Active : List Text -> Handler -> Workspace caps; }
 
 publish : @{caps : Perm.Effects} -> Environment caps -> Text -> List Text -> Text
-        -> (Workspace caps -> Build (List Nat)) -> Build Drv
+        -> (Workspace caps -> Build (List Nat)) -> Build Object.ProducerRef
 publish = \{ Env host search vars => name => outputs => kind => body =>
-  workspaceBuild name (T.system host) outputs search kind (run => body (Active vars run)); }
+  bind (workspaceBuild name (T.system host) outputs search kind (run => body (Active vars run)))
+    (d => pure (Object.producerRef d)); }
 
 perform : @{caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> List Nat -> Build Unit
 perform = \{ Active _ handle => op => args => vars => data => bind (handle op args vars data) (ignored => pure Done); }

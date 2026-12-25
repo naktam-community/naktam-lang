@@ -115,7 +115,7 @@ fn graphics_needs_no_zlib_recipe_and_retains_output_context() {
     copy(
         dir,
         "examples/projects/graphics",
-        &["Graphics.nk", "split.nk", "stores.nk"],
+        &["Graphics.nk", "main.nk", "split.nk", "stores.nk"],
     );
     let packages = dir.join("pkgs");
     fs::create_dir(&packages).unwrap();
@@ -135,6 +135,23 @@ fn graphics_needs_no_zlib_recipe_and_retains_output_context() {
         ),
     ] {
         fs::write(dir.join(name), format!("{PINS}{extra}")).unwrap();
+    }
+    let single = read(
+        dir,
+        &[
+            "graph",
+            "main.nk",
+            "--library",
+            "Packages=pkgs",
+            "--inputs",
+            "producer",
+        ],
+    );
+    for key in ["zHeaders", "zShared"] {
+        assert_eq!(
+            single["outputs"][key],
+            json!({"Selected":{"drv":{"Input":"zlib"}, "name":"out"}})
+        );
     }
     let diff = |right| {
         read(

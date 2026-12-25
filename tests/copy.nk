@@ -1,5 +1,5 @@
-!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk",
-   coreutils : Drv = "coreutils" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk",
+   coreutils : Object.ProducerRef = "coreutils" }
 
 -- cp itself is the builder. Nix resolves the destination, not a shell.
 main = {

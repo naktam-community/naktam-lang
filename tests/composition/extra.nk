@@ -1,13 +1,13 @@
-!{ Catalog = "Packages/Catalog.nk", Boot = "Packages/Bootstrap.nk", B = "Std/Build.nk",
-   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
-   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
-   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
-   checkGrep : Drv = "checkGrep" }
+!{ Object = "Std/Object.nk", Catalog = "Packages/Catalog.nk", Boot = "Packages/Bootstrap.nk", B = "Std/Build.nk",
+   bash : Object.ProducerRef = "bash", compiler : Object.ProducerRef = "compiler", linker : Object.ProducerRef = "linker", libc : Object.ProducerRef = "libc",
+   filesystem : Object.ProducerRef = "filesystem", archive : Object.ProducerRef = "archive", gzip : Object.ProducerRef = "gzip",
+   xz : Object.ProducerRef = "xz", diffutils : Object.ProducerRef = "diffutils", gawk : Object.ProducerRef = "gawk",
+   checkGrep : Object.ProducerRef = "checkGrep" }
 
 -- Add a real, unrelated producer rather than an alias of an existing job.
 main = {
   pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
-  about = package (B.bash bash "x86_64-linux" "catalog-about" "echo independent > $out");
+  about = B.allocate evidence (B.bash bash "x86_64-linux" "catalog-about" "echo independent > $out");
   packages <- Catalog.construct (Boot.fromDrvs pins);
   pure (insert "about" about (Catalog.exports packages))
 }

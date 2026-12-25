@@ -1,13 +1,13 @@
-!{ G = "Graphics.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk",
-   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
-   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
-   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
-   checkGrep : Drv = "checkGrep",
-   zHeaders : Store = "zHeaders", zShared : Store = "zShared" }
+!{ Object = "Std/Object.nk", G = "Graphics.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk",
+   bash : Object.ProducerRef = "bash", compiler : Object.ProducerRef = "compiler", linker : Object.ProducerRef = "linker", libc : Object.ProducerRef = "libc",
+   filesystem : Object.ProducerRef = "filesystem", archive : Object.ProducerRef = "archive", gzip : Object.ProducerRef = "gzip",
+   xz : Object.ProducerRef = "xz", diffutils : Object.ProducerRef = "diffutils", gawk : Object.ProducerRef = "gawk",
+   checkGrep : Object.ProducerRef = "checkGrep",
+   zHeaders : Object.StoreRef = "zHeaders", zShared : Object.StoreRef = "zShared" }
 
 -- Selected outputs and direct stores have the same views, not the same edges.
 main = {
   pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };
-  fields = { zHeaders, zShared };
+  fields = { zHeaders = refStore zHeaders, zShared = refStore zShared };
   G.publish pins { headers = I.get Z.headerField fields, shared = I.get Z.sharedField fields }
 }

@@ -1,4 +1,4 @@
-!{ D = "Std/Persist.nk", TProd = "Std/Producer.nk", Product = "Product.nk", Perm = "Std/Permission.nk",
+!{ Object = "Std/Object.nk", D = "Std/Persist.nk", TProd = "Std/Producer.nk", Product = "Product.nk", Perm = "Std/Permission.nk",
   TC = "Std/Toolchain.nk", ELF = "Std/ELF.nk", Boot = "Bootstrap.nk", Linux = "Linux.nk", Tar = "Std/Archive.nk",
   Export = "CMakeExport.nk", A = "Std/Operation.nk", Runtime = "Runtime.nk",
   Task = "Std/Task.nk", Lib = "Std/Library.nk", C = "Std/C.nk", T = "Std/Platform.nk", Native = "Native.nk",
@@ -9,7 +9,7 @@
 Role ::= { Program : Role; Library : Role; }
 
 -- Only a shared product can be propagated as a runtime library.
-LibraryInput ::= { RuntimeInput : Store -> LibraryInput; }
+LibraryInput ::= { RuntimeInput : Object.Store -> LibraryInput; }
 link : @{name : Text} -> @{stem : Text} -> @{abi : Text} -> Ref (Product.Shared name stem abi) -> LibraryInput
 link = lib => RuntimeInput (refStore lib)
 libPath : LibraryInput -> Text
@@ -117,10 +117,10 @@ lzip = tool => Path.bin (Path.artifact (refStore tool.executable)) "lzip"
 NativeSource : Role -> Text -> Type
 NativeSource ::= role => name => {
   Prepared : Release -> (Path.Path Path.Store Path.File -> Process.Command Path.Search)
-           -> (B.Unit -> Drv) -> NativeSource role name;
+           -> (B.Unit -> Object.ProducerRef) -> NativeSource role name;
 }
 
-download : Release -> B.Unit -> Drv
+download : Release -> B.Unit -> Object.ProducerRef
 download = src => u => B.fetchurl src.file src.url src.sha256
 
 -- Bind one download explicitly for several workspaces. Merely inspecting
@@ -264,7 +264,7 @@ library : Stage Native.host Linux.tools -> @{name : Text} -> @{stem : Text} -> @
         -> LibraryPlan name stem abi headers kind -> Build (Product.Library name stem abi headers kind)
 library = stage => spec => D.persist (libraryJob stage spec)
 
-build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> @{role : Role} -> @{name : Text} -> Plan role name -> { drv : Drv, root : Ref (Path.Path Path.Store Path.Directory) }
+build : { bash : Path.Path Path.Store Path.Executable, stdenv : Path.Path Path.Store Path.Directory } -> @{role : Role} -> @{name : Text} -> Plan role name -> { drv : Object.ProducerRef, root : Ref (Path.Path Path.Store Path.Directory) }
 build = tools => spec => {
   inputs = inputsFor tools.stdenv (release spec.src);
   parallel = P.bit spec.parallel;
@@ -282,8 +282,8 @@ build = tools => spec => {
     NIX_CFLAGS_COMPILE = P.words spec.cflags,
   };
   recipe = B.process (T.system Native.host) "${name}-${env.version}" phases.command;
-  d = package (B.withEnv env recipe);
-  { drv = d, root = B.select B.directory d "out" }
+  d = B.allocate evidence (B.withEnv env recipe);
+  { drv = d, root = B.selectRef B.directory d "out" }
 }
 
 {

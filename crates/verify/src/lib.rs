@@ -52,7 +52,9 @@ const PRELUDE_ALIASES: &[(&str, &str)] = &[
 const EQUALITIES: &[&str] = &["_===_", "_==_", "_!=_"];
 
 fn bundled(source: &str) -> anyhow::Result<Program> {
-    let file = naktam_syntax::parse(source)?;
+    let mut file = naktam_syntax::parse(source)?;
+    naktam_elab::resolve::Resolver::new(0, identity_bindings(), BTreeMap::new())
+        .items(&mut file)?;
     Ok(naktam_elab::elaborate(&file, vec![])?)
 }
 
@@ -81,6 +83,7 @@ fn foundation(source: &str, namespace: Option<&str>) -> anyhow::Result<Program> 
     use naktam_elab::resolve::{Resolver, declarations};
     let mut file = naktam_syntax::parse(source)?;
     let mut names = declarations(&file, namespace);
+    names.extend(identity_bindings());
     names.insert("subst".into(), "#subst".into());
     Resolver::new(0, names, BTreeMap::new()).items(&mut file)?;
     Ok(naktam_elab::elaborate(&file, vec![])?)

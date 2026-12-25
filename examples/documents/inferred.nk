@@ -1,17 +1,17 @@
-!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
+!{ Object = "Std/Object.nk", D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
    C = "Std/Codec.nk", L = "Std/List.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", collection : Object.StoreRef = "collection" }
 
-book : List Text -> List Store -> Build Text
+book : List Text -> List Object.Store -> Build Text
 book = names => inputs => {
   contents <- B.traverse (s => load (B.reference C.text s)) inputs;
   pure (D.assemble names contents)
 }
 
 main = {
-  names <- D.discover collection;
+  names <- D.discover (refStore collection);
   save = title => {
-    doc <- D.document { a, b, c } title;
+    doc <- D.document { a = refStore a, b = refStore b, c = refStore c } title;
     result <- P.persist (D.render doc);
     pure { title, result }
   };

@@ -1,0 +1,7 @@
+!{ B = "Std/Build.nk", P = "Std/Producer.nk" }
+
+layout = {
+  first = P.field (P.outputs ["out", "dev"]) "runtime" "out" B.file;
+  P.contract (P.field first "headers" "dev" B.file)
+}
+{ layout }

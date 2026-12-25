@@ -75,7 +75,6 @@ pub fn simple_type(e: &Expr) -> Option<Expr> {
                     .map(|(k, v)| Some((k.clone(), simple_type(v)?)))
                     .collect::<Option<_>>()?,
             ),
-            App(f, _) if matches!(&f.kind, Var(n) if n == "drv") => Var("Drv".into()),
             Block(_, end) => return simple_type(end),
             _ => return None,
         }

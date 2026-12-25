@@ -17,6 +17,11 @@ impl<'p> Readers<'p> {
         }
     }
 
+    pub(super) fn is_selection(&self, t: &T) -> bool {
+        matches!(t.named(), ("Std.Object.select", [_, _]))
+            && lexical::selected_ref_adapter(self.program)
+    }
+
     pub(super) fn infer(&self, t: &'p T, list: bool, field: Option<&str>) -> Option<Wire<'p>> {
         let index = self.index.get_or_init(|| Index::new(self.program));
         let mut proof = Proof {

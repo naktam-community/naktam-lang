@@ -91,8 +91,9 @@ pub(super) fn resolve<'p>(mut t: &'p T, scope: &Scope<'p>) -> &'p T {
 
 pub(super) struct Reader<'p> {
     list: bool,
-    wire: Wire<'p>,
+    wire: Option<Wire<'p>>,
     saved: bool,
+    artifact: bool,
 }
 
 impl<'p> Reader<'p> {
@@ -103,9 +104,19 @@ impl<'p> Reader<'p> {
         };
         Some(Self {
             list,
-            wire: Wire::closed("Std.Interface.wire", args)?,
+            wire: Some(Wire::closed("Std.Interface.wire", args)?),
             saved: true,
+            artifact: false,
         })
+    }
+
+    pub(super) fn artifact() -> Self {
+        Self {
+            list: false,
+            wire: None,
+            saved: false,
+            artifact: true,
+        }
     }
 
     pub(super) fn infer(t: &'p T, list: bool, scope: &Scope<'p>) -> Option<Self> {
@@ -121,8 +132,9 @@ impl<'p> Reader<'p> {
         let wire = scope.readers.infer(t, list, field)?;
         Some(Self {
             list,
-            wire,
+            wire: Some(wire),
             saved: false,
+            artifact: false,
         })
     }
 
@@ -152,10 +164,13 @@ impl<'p> Reader<'p> {
                 "Std.Interface.restoreSaved"
             };
             let mut restore = c.global(f)?;
-            for arg in self.wire.args {
+            for arg in self.wire.expect("saved readers have a wire").args {
                 restore = call!(Apply, restore, call!(Delay, current(), c.function(arg)?));
             }
             return Ok(call!(Apply, restore, value));
+        }
+        if self.artifact {
+            return Ok(call!(Apply, c.global("Std.Object.artifactRef")?, value));
         }
         let f = if self.list {
             "#worker.restoreList"
@@ -165,7 +180,13 @@ impl<'p> Reader<'p> {
         let restore = call!(Apply, c.global(f)?, call!(Unit));
         Ok(call!(
             Apply,
-            call!(Apply, restore, self.wire.compile(c)?),
+            call!(
+                Apply,
+                restore,
+                self.wire
+                    .expect("inferred readers have a wire")
+                    .compile(c)?
+            ),
             value
         ))
     }

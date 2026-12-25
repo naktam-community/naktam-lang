@@ -1,8 +1,8 @@
-!{ M = "Modules.nk", Lib = "Library.nk", C = "Std/C.nk", L = "Std/List.nk",
+!{ Object = "Std/Object.nk", M = "Modules.nk", Lib = "Library.nk", C = "Std/C.nk", L = "Std/List.nk",
    P = "Std/Persist.nk", Path = "Std/Path.nk", Cmd = "Std/Process.nk",
    B = "Std/Build.nk", Producer = "Std/Producer.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", cc : Store = "cc", client : Store = "client",
-   shell : Store = "shell" }
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", cc : Object.StoreRef = "cc", client : Object.StoreRef = "client",
+   shell : Object.StoreRef = "shell" }
 
 -- The physical split is private to this provider.
 layout = Producer.contract (Producer.field
@@ -14,7 +14,7 @@ main = {
   sources = M.files { a, b, c };
   objects <- M.compileObjects cc sources M.fixed;
   link <- C.sharedCommand (C.gcc cc) (L.map (x => x.object) objects);
-  bash = Path.bin (Path.artifact shell) "bash";
+  bash = Path.bin (Path.artifact (refStore shell)) "bash";
   write = Cmd.command bash ["-ec", "printf '%s' \"$1\" > \"$dev\"", "headers", M.header];
   lib <- P.persist (P.workspace layout Lib.env "modules" (w => {
     _ <- Cmd.execute w link [];

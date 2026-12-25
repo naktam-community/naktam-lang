@@ -1,4 +1,4 @@
-!{ B = "Std/Build.nk", Codec = "Std/Codec.nk", Persist = "Std/Persist.nk", C = "Std/C.nk", P = "Std/Path.nk", L = "Std/List.nk", Bool = "Std/Bool.nk", Task = "Std/Task.nk" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", Codec = "Std/Codec.nk", Persist = "Std/Persist.nk", C = "Std/C.nk", P = "Std/Path.nk", L = "Std/List.nk", Bool = "Std/Bool.nk", Task = "Std/Task.nk" }
 
 -- One ASCII identifier per line. Do not pass config text to the shell or
 -- let a module name choose an arbitrary directory or a compiler option.
@@ -31,7 +31,7 @@ parse = source => {
 }
 
 -- Each source has its own identity. No compilation refers to a parent tree.
-files = (sources : { a : Store, b : Store, c : Store }) => name => (\{
+files = (sources : { a : Object.StoreRef, b : Object.StoreRef, c : Object.StoreRef }) => name => (\{
   True => C.sourceFile C.C name sources.a;
   False => (\{
     True => C.sourceFile C.C name sources.b;
@@ -55,7 +55,7 @@ application = cc => select => names => {
   pure { library = library, objects = objects }
 }
 
-project : Store -> (Text -> Build (C.Input P.Store C.C)) -> Build (List Text) -> Build Objects
+project : Object.StoreRef -> (Text -> Build (C.Input P.Store C.C)) -> Build (List Text) -> Build Objects
 project = cc => select => modules => {
   index <- Persist.persist modules;
   names <- load index;

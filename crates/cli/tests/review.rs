@@ -15,14 +15,17 @@ fn compare(a: &str, b: &str, pins: &str) -> Value {
 
 #[test]
 fn staged_field_capture_is_independent_of_aliases_and_unused_inputs() {
-    let src = r#"!{ src : Store = "src", cc : Store = "cc", other : Store = "other" }
+    let src = r#"!{ Object = "Std/Object.nk", src : Object.StoreRef = "src", cc : Object.StoreRef = "cc", other : Object.StoreRef = "other" }
 main = {
-  text <- readText src;
+  text <- readText (refStore src);
   pure { default = cc, alias = cc }
 }"#;
     let pins = "src=store:/nix/store/source\ncc=drv:/nix/store/compiler.drv^dev\nother=store:/nix/store/unused";
     for input in ["src", "cc"] {
-        let inline = src.replace("readText src", &format!("readText {input}"));
+        let inline = src.replace(
+            "readText (refStore src)",
+            &format!("readText (refStore {input})"),
+        );
         let bound = inline
             .replace("= cc", "= bound")
             .replace("text <-", "bound = cc; text <-");
@@ -132,7 +135,7 @@ fn staged_selection_reuses_only_an_independently_captured_output() {
         fs::write(dir.join("main.nk"), program).unwrap();
         read(dir, &["graph"])["generator"]["args"].clone()
     };
-    let src = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+    let src = r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc", other : Object.ProducerRef = "other" }
 main = {
   key <- readText (output cc "dev");
   pure { default = RESULT }
@@ -157,7 +160,7 @@ main = {
     }
     // A later sibling can supply the selection too, independent of the
     // order in which the two branches are compiled.
-    let both = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+    let both = r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc", other : Object.ProducerRef = "other" }
 main = {
   left = { _ <- readText (output other "out"); pure (output cc "dev") };
   pair <- independent left (readText (output cc "dev"));
@@ -185,15 +188,15 @@ main = {
 #[test]
 fn staged_record_indices_are_not_dependencies_but_labels_and_values_are() {
     let pins = "cc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv";
-    let indexed = r#"!{ cc : Drv = "cc", other : Drv = "other" }
-Artifact : Drv -> Type
-Artifact = d => Store
+    let indexed = r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc", other : Object.ProducerRef = "other" }
+Artifact : Object.ProducerRef -> Type
+Artifact = d => Object.Store
 main = {
   dev : Artifact other = output cc "dev";
   _ <- readText dev;
   pure { default = dev }
 }"#;
-    let plain = indexed.replace("dev : Artifact other", "dev : Store");
+    let plain = indexed.replace("dev : Artifact other", "dev : Object.Store");
     let diff = |right: &str| compare(&plain, right, pins)["deferred"]["generator"].clone();
     let same = diff(indexed);
     assert_eq!(same["status"], "unchanged", "{same}");
@@ -213,12 +216,12 @@ fn staged_calls_drop_only_verified_erased_arguments() {
         fs::write(dir.join("main.nk"), program).unwrap();
         read(dir, &["graph"])["generator"]["args"].clone()
     };
-    let src = r#"!{ cc : Drv = "cc", other : Drv = "other" }
-same : (d : Drv) -> d === d
+    let src = r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc", other : Object.ProducerRef = "other" }
+same : (d : Object.ProducerRef) -> d === d
 same = d => Refl
-Artifact : Drv -> Type
-Artifact = d => Store
-select : @{d : Drv} -> Store -> Store
+Artifact : Object.ProducerRef -> Type
+Artifact = d => Object.Store
+select : @{d : Object.ProducerRef} -> Object.Store -> Object.Store
 select = ignored => output d "dev"
 main = {
   alias = other;
@@ -228,9 +231,9 @@ main = {
 }"#;
     let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
     for result in [
-        "pure { default = transport (d => Store) (same alias) dev }",
-        "move = transport (d => Store) (same alias); pure { default = move dev }",
-        "pair <- independent @{Artifact alias} @{Store} (pure dev) (pure dev); pure { default = pair.first }",
+        "pure { default = transport (d => Object.Store) (same alias) dev }",
+        "move = transport (d => Object.Store) (same alias); pure { default = move dev }",
+        "pair <- independent @{Artifact alias} @{Object.Store} (pure dev) (pure dev); pure { default = pair.first }",
     ] {
         let program = src.replace("RESULT", result);
         assert_eq!(args(&program), json!([dev]), "{result}");
@@ -265,7 +268,7 @@ fn wide_staged_rows_preserve_the_demanded_fields_or_the_whole_row() {
     // The first read may leave the input row entirely suspended. The local
     // product is also lazy, with fields on both sides of the input fork.
     let graph = |result: &str| {
-        let src = r#"!{ a : Store = "a", b : Store = "b", c : Store = "c", d : Store = "d", e : Store = "e", f : Store = "f", g : Store = "g", h : Store = "h", i : Store = "i", j : Store = "j", k : Store = "k", l : Store = "l" }
+        let src = r#"!{ Object = "Std/Object.nk", a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", d : Object.StoreRef = "d", e : Object.StoreRef = "e", f : Object.StoreRef = "f", g : Object.StoreRef = "g", h : Object.StoreRef = "h", i : Object.StoreRef = "i", j : Object.StoreRef = "j", k : Object.StoreRef = "k", l : Object.StoreRef = "l" }
 main = {
   r = { left = b, right = k, unused = d };
   start <- store (pure "start");
@@ -353,8 +356,10 @@ fn relocated_libraries_renamed_locals_and_reordered_allocations_are_not_changes(
         "!{ L = \"Recipes/Plan.nk\" }\nmain = pure L.plan",
     )
     .unwrap();
-    let a = r#"a = drv { name = "one", system = "x", builder = "cmd", args = [] }"#;
-    let b = a.replace("a = drv", "b = drv").replace("one", "two");
+    let a = r#"a = B.allocate evidence { name = "one", system = "x", builder = "cmd", args = [] }"#;
+    let b = a
+        .replace("a = B.allocate evidence", "b = B.allocate evidence")
+        .replace("one", "two");
     for (name, src) in [
         (
             "left",
@@ -364,12 +369,16 @@ fn relocated_libraries_renamed_locals_and_reordered_allocations_are_not_changes(
             "right",
             format!(
                 "unused = 42\nplan = {{\n {b}; {}; {{ second = b, first = renamed }} }}",
-                a.replace("a = drv", "renamed = drv")
+                a.replace("a = B.allocate evidence", "renamed = B.allocate evidence")
             ),
         ),
     ] {
         fs::create_dir(dir.join(name)).unwrap();
-        fs::write(dir.join(name).join("Plan.nk"), format!("{src}\n{{ plan }}")).unwrap();
+        fs::write(
+            dir.join(name).join("Plan.nk"),
+            format!("!{{ B = \"Std/Build.nk\" }}\n{src}\n{{ plan }}"),
+        )
+        .unwrap();
     }
     let result = read(
         dir,
@@ -396,10 +405,10 @@ fn binding_changes_propagate_only_through_typed_edges() {
     let dir = temp.path();
     fs::write(
         dir.join("main.nk"),
-        r#"!{ tool : Drv = "tool", headers : Store = "headers", data : Store = "data", unused : Drv = "unused" }
+        r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", tool : Object.ProducerRef = "tool", headers : Object.StoreRef = "headers", data : Object.StoreRef = "data", unused : Object.ProducerRef = "unused" }
 main = pure {
-      app = drv { name = "app", system = "x", builder = tool.out, args = [] },
-      literal = drv { name = "data", system = "x", builder = "cmd", args = ["/nix/store/a"] },
+      app = B.allocate evidence { name = "app", system = "x", builder = tool.out, args = [] },
+      literal = B.allocate evidence { name = "data", system = "x", builder = "cmd", args = ["/nix/store/a"] },
       headers = headers, data = data
     }"#,
     )
@@ -423,17 +432,17 @@ main = pure {
 
 #[test]
 fn typed_selections_ordered_argv_and_environment_matter() {
-    let src = r#"!{ tool : Drv = "tool", src : Store = "src" }
+    let src = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", tool : Object.ProducerRef = "tool", src : Object.StoreRef = "src" }
 main = pure {
-      app = drv { name = "box", system = "x", builder = "cmd", args = [output tool "dev"] },
-      order = drv { name = "box", system = "x", builder = "cmd", args = ["a", "b"] },
-      env = drv { name = "box", system = "x", builder = "cmd", args = [], env = { TOOL = src.path } },
+      app = B.allocate evidence { name = "box", system = "x", builder = "cmd", args = [(output tool "dev").path] },
+      order = B.allocate evidence { name = "box", system = "x", builder = "cmd", args = ["a", "b"] },
+      env = B.allocate evidence { name = "box", system = "x", builder = "cmd", args = [], env = { TOOL = (refStore src).path } },
       default = tool, old = src
     }"#;
     let changed = src
         .replace("\"dev\"", "\"out\"")
         .replace("\"a\", \"b\"", "\"b\", \"a\"")
-        .replace("src.path", "\"/nix/store/source\"")
+        .replace("(refStore src).path", "\"/nix/store/source\"")
         .replace("default = tool, old", "default = output tool \"out\", new");
     let result = compare(
         src,
@@ -484,8 +493,8 @@ fn executable_contents_omitted_by_graph_are_observable() {
 #[test]
 fn compare_generator_worker_and_frontier_without_predicting_exports() {
     let pins = "src=store:/nix/store/missing";
-    let src = r#"!{ src : Store = "src" }
-main = { label <- readText src; x <- store (pure "red${label}"); pure { default = refStore x } }"#;
+    let src = r#"!{ Object = "Std/Object.nk", src : Object.StoreRef = "src" }
+main = { label <- readText (refStore src); x <- store (pure "red${label}"); pure { default = refStore x } }"#;
     let change = compare(src, &src.replace("red", "blue"), pins);
     assert_eq!(
         change["deferred"]["generator"]["difference"]["field"],
@@ -502,16 +511,16 @@ main = { label <- readText src; x <- store (pure "red${label}"); pure { default 
     assert_eq!(same["deferred"]["generator"]["status"], "unchanged");
     assert_eq!(same["deferred"]["exports"], "unresolved");
     let mixed = compare(
-        "!{ src : Store = \"src\" } main = pure { known = src }",
+        "!{ Object = \"Std/Object.nk\", src : Object.StoreRef = \"src\" } main = pure { known = src }",
         src,
         pins,
     );
     assert_eq!(mixed["exports"]["known"]["status"], "unresolved");
-    let worker = r#"!{ src : Store = "src", P = "Std/Persist.nk" }
-job : List Text -> List Store -> Build Nat
+    let worker = r#"!{ Object = "Std/Object.nk", src : Object.StoreRef = "src", P = "Std/Persist.nk" }
+job : List Text -> List Object.Store -> Build Nat
 job = texts => stores => pure 12
 main = {
-  label <- readText src;
+  label <- readText (refStore src);
   r <- P.persist (P.worker job [label] []);
   pure { default = refStore r }
 }"#;
@@ -535,8 +544,8 @@ fn a_preselected_input_is_the_same_edge_as_selecting_its_producer() {
         fs::write(
             project.join("main.nk"),
             format!(
-                r#"!{{ tool : {} = "tool" }} main = pure {{ default = {expr} }}"#,
-                if pin.is_empty() { "Drv" } else { "Store" }
+                r#"!{{ Object = "Std/Object.nk", tool : {} = "tool" }} main = pure {{ default = {expr} }}"#,
+                if pin.is_empty() { "Object.ProducerRef" } else { "Object.StoreRef" }
             ),
         )
         .unwrap();
@@ -561,7 +570,7 @@ fn a_preselected_input_is_the_same_edge_as_selecting_its_producer() {
 
 #[test]
 fn frontier_read_kind_and_fixed_output_identities_matter() {
-    let src = "!{ src : Store = \"src\" } main = { x <- readText src; pure { default = src } }";
+    let src = "!{ Object = \"Std/Object.nk\", src : Object.StoreRef = \"src\" } main = { x <- readText (refStore src); pure { default = src } }";
     let result = compare(
         src,
         &src.replace("readText", "readBytes"),
@@ -569,7 +578,8 @@ fn frontier_read_kind_and_fixed_output_identities_matter() {
     );
     assert_eq!(result["deferred"]["frontier"]["status"], "directly_changed");
     assert_eq!(result["deferred"]["exports"], "unresolved");
-    let src = r#"main = pure { default = drv { name = "source", system = "x", builder = "cmd", args = [], sha256 = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }"#;
+    let src = r#"!{ B = "Std/Build.nk" }
+main = pure { default = B.allocate evidence { name = "source", system = "x", builder = "cmd", args = [], sha256 = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }"#;
     let result = compare(src, &src.replace("sha256-A", "sha256-B"), "");
     assert_eq!(
         result["exports"]["default"]["difference"]["field"],
@@ -622,12 +632,12 @@ fn why_follows_the_actual_catalog_variant_not_its_display_name() {
 fn why_finds_shortest_or_all_paths_and_groups_repeated_uses() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    fs::write(dir.join("main.nk"),r#"!{ cc : Drv = "cc", data : Store = "data" }
+    fs::write(dir.join("main.nk"),r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", cc : Object.ProducerRef = "cc", data : Object.StoreRef = "data" }
 main = {
-      lib = drv { name = "library", system = "x", builder = cc.out, args = [], outputs = ["dev", "out"] };
-      a = drv { name = "same", system = "x", builder = "cmd", args = [lib.out] };
-      b = drv { name = "same", system = "x", builder = "cmd", args = [output lib "dev"] };
-      app = drv { name = "app", system = "x", builder = a.out, args = [b.out, b.out], env = { LIB = lib.out } };
+      lib = B.allocate evidence { name = "library", system = "x", builder = cc.out, args = [], outputs = ["dev", "out"] };
+      a = B.allocate evidence { name = "same", system = "x", builder = "cmd", args = [lib.out] };
+      b = B.allocate evidence { name = "same", system = "x", builder = "cmd", args = [(output lib "dev").path] };
+      app = B.allocate evidence { name = "app", system = "x", builder = a.out, args = [b.out, b.out], env = { LIB = lib.out } };
       pure { app, a, b, lib, alias = lib, headers = output lib "dev", data = data }
     }"#).unwrap();
     fs::write(
@@ -695,7 +705,8 @@ fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
     fs::create_dir(dir.join("recipes")).unwrap();
     fs::write(
         dir.join("recipes/Job.nk"),
-        r#"job = (source : Store) => {
+        r#"!{ Object = "Std/Object.nk" }
+job = (source : Object.Store) => {
       label <- readText source;
       x <- store (pure "red${label}");
       pure { default = refStore x }
@@ -705,7 +716,7 @@ fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
     .unwrap();
     fs::write(
         dir.join("main.nk"),
-        "!{ R = \"Recipes/Job.nk\", src : Store = \"src\" }\nmain = R.job src",
+        "!{ Object = \"Std/Object.nk\", R = \"Recipes/Job.nk\", src : Object.StoreRef = \"src\" }\nmain = R.job (refStore src)",
     )
     .unwrap();
     let args = [
@@ -743,8 +754,8 @@ fn why_keeps_discovery_separate_and_does_not_infer_edges_from_text() {
     let uses = report["generator_paths"][0][0]["uses"].as_array().unwrap();
     assert!(uses.iter().any(|u| u["field"] == "readText"));
     assert!(uses.iter().any(|u| u["field"] == "native.captures[0]"));
-    fs::write(dir.join("main.nk"),r#"!{ src : Store = "src" }
-main = pure { default = drv {name = "literal", system = "x", builder = "cmd", args = ["/nix/store/missing"]} }"#).unwrap();
+    fs::write(dir.join("main.nk"),r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", src : Object.StoreRef = "src" }
+main = pure { default = B.allocate evidence {name = "literal", system = "x", builder = "cmd", args = ["/nix/store/missing"]} }"#).unwrap();
     assert_eq!(read(dir, &args)["status"], "no_path");
 }
 
@@ -757,14 +768,14 @@ fn a_selected_alias_only_explains_its_own_output() {
         "# naktam.lock v2\ncc=drv:/nix/store/cc.drv\n",
     )
     .unwrap();
-    fs::write(dir.join("main.nk"), r#"!{ cc : Drv = "cc" }
+    fs::write(dir.join("main.nk"), r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", cc : Object.ProducerRef = "cc" }
 main = {
-      lib = drv { name = "library", system = "x", builder = cc.out, args = [], outputs = ["dev", "out"] };
+      lib = B.allocate evidence { name = "library", system = "x", builder = cc.out, args = [], outputs = ["dev", "out"] };
       dev = output lib "dev";
       pure { headers = dev,
-        build = drv { name = "build", system = "x", builder = "cmd", args = [dev] },
-        run = drv { name = "run", system = "x", builder = "cmd", args = [lib.out] },
-        both = drv { name = "both", system = "x", builder = "cmd", args = [dev, lib.out] } }
+        build = B.allocate evidence { name = "build", system = "x", builder = "cmd", args = [dev.path] },
+        run = B.allocate evidence { name = "run", system = "x", builder = "cmd", args = [lib.out] },
+        both = B.allocate evidence { name = "both", system = "x", builder = "cmd", args = [dev.path, lib.out] } }
     }"#).unwrap();
     let via = |from| {
         let report = read(dir, &["why", ".", from, "input:cc", "--json"]);
@@ -784,9 +795,10 @@ main = {
 fn all_reports_both_flags_even_when_the_summary_is_identical() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let src = r#"main = {
-      z = drv { name = "zlib", system = "x", builder = "gcc", args = ["-O3", "-static-libgcc"] };
-      pure { default = drv { name = "png", system = "x", builder = "gcc", args = [z.out] } }
+    let src = r#"!{ B = "Std/Build.nk" }
+main = {
+      z = B.allocate evidence { name = "zlib", system = "x", builder = "gcc", args = ["-O3", "-static-libgcc"] };
+      pure { default = B.allocate evidence { name = "png", system = "x", builder = "gcc", args = [z.out] } }
     }"#;
     let one = src.replace("-O3", "-O2");
     fs::write(dir.join("base.nk"), src).unwrap();
@@ -821,11 +833,12 @@ fn all_reports_both_flags_even_when_the_summary_is_identical() {
 fn all_follows_multiple_changed_branches_once_and_keeps_local_edits() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let src = r#"main = {
-      base = drv { name = "shared", system = "x", builder = "cmd", args = ["base1"] };
-      a = drv { name = "same", system = "x", builder = "cmd", args = [base.out, "a1"] };
-      b = drv { name = "same", system = "x", builder = "cmd", args = [base.out, "b1"] };
-      top = drv { name = "top", system = "x", builder = "cmd", args = [a.out, b.out, a.out, "last"] };
+    let src = r#"!{ B = "Std/Build.nk" }
+main = {
+      base = B.allocate evidence { name = "shared", system = "x", builder = "cmd", args = ["base1"] };
+      a = B.allocate evidence { name = "same", system = "x", builder = "cmd", args = [base.out, "a1"] };
+      b = B.allocate evidence { name = "same", system = "x", builder = "cmd", args = [base.out, "b1"] };
+      top = B.allocate evidence { name = "top", system = "x", builder = "cmd", args = [a.out, b.out, a.out, "last"] };
       pure { default = top, alias = top }
     }"#;
     fs::write(dir.join("a.nk"), src).unwrap();
@@ -863,13 +876,14 @@ fn all_follows_multiple_changed_branches_once_and_keeps_local_edits() {
 fn all_keeps_selector_and_occurrence_changes_beside_a_sharing_split() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let src = r#"main = {
-      a = drv { name = "pair", system = "x", builder = "cmd", args = [], outputs = ["dev", "out"] };
+    let src = r#"!{ B = "Std/Build.nk" }
+main = {
+      a = B.allocate evidence { name = "pair", system = "x", builder = "cmd", args = [], outputs = ["dev", "out"] };
       b = a;
       dev = output a "dev";
-      pure { default = drv { name = "app", system = "x", builder = "cmd", args = [a.out, b.out, "pre${a.out}post"] } }
+      pure { default = B.allocate evidence { name = "app", system = "x", builder = "cmd", args = [a.out, b.out, "pre${a.out}post"] } }
     }"#;
-    let modified = src.replace("b = a;", "b = drv { name = \"pair\", system = \"x\", builder = \"cmd\", args = [], outputs = [\"dev\", \"out\"] };")
+    let modified = src.replace("b = a;", "b = B.allocate evidence { name = \"pair\", system = \"x\", builder = \"cmd\", args = [], outputs = [\"dev\", \"out\"] };")
         .replace("pre${a.out}post", "start${dev}end");
     fs::write(dir.join("a.nk"), src).unwrap();
     fs::write(dir.join("b.nk"), modified).unwrap();
@@ -892,12 +906,12 @@ fn all_never_turns_deferred_exports_into_known_additions_or_removals() {
         "# naktam.lock v3\nsrc=store:/nix/store/missing\n",
     )
     .unwrap();
-    let src = "!{ src : Store = \"src\" } main = { x <- readText src; pure { default = src } }";
+    let src = "!{ Object = \"Std/Object.nk\", src : Object.StoreRef = \"src\" } main = { x <- readText (refStore src); pure { default = src } }";
     fs::write(dir.join("a.nk"), src).unwrap();
     fs::write(dir.join("b.nk"), src.replace("readText", "readBytes")).unwrap();
     fs::write(
         dir.join("static.nk"),
-        "!{ src : Store = \"src\" } main = pure { known = src }",
+        "!{ Object = \"Std/Object.nk\", src : Object.StoreRef = \"src\" } main = pure { known = src }",
     )
     .unwrap();
     for file in ["b.nk", "static.nk"] {
@@ -917,12 +931,12 @@ fn all_never_turns_deferred_exports_into_known_additions_or_removals() {
 fn all_expands_new_recipes_but_not_an_extra_alias_or_a_reordered_graph() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let src = r#"!{ cc : Drv = "cc" }
+    let src = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", cc : Object.ProducerRef = "cc" }
 main = {
-      lib = drv { name = "lib", system = "x", builder = cc.out, args = [] };
+      lib = B.allocate evidence { name = "lib", system = "x", builder = cc.out, args = [] };
       pure { lib }
     }"#;
-    let added = src.replace("{ lib }", r#"{ lib, alias = lib, new = drv { name = "app", system = "x", builder = cc.out, args = [lib.out] } }"#);
+    let added = src.replace("{ lib }", r#"{ lib, alias = lib, new = B.allocate evidence { name = "app", system = "x", builder = cc.out, args = [lib.out] } }"#);
     fs::write(dir.join("a.nk"), src).unwrap();
     fs::write(dir.join("b.nk"), added).unwrap();
     fs::write(
@@ -966,11 +980,12 @@ main = {
 
 #[test]
 fn sharing_paths_preserve_interpolated_part_positions() {
-    let src = r#"main = {
-      leaf = text => drv { name = "pair", system = "x", builder = text, args = [] };
+    let src = r#"!{ B = "Std/Build.nk" }
+main = {
+      leaf = text => B.allocate evidence { name = "pair", system = "x", builder = text, args = [] };
       a = leaf "cmd";
       b = a;
-      pure { default = drv { name = "client", system = "x", builder = "cmd", args = ["prefix${a.out}:${b.out}"] } }
+      pure { default = B.allocate evidence { name = "client", system = "x", builder = "cmd", args = ["prefix${a.out}:${b.out}"] } }
     }"#;
     let result = compare(src, &src.replace("b = a;", "b = leaf \"cmd\";"), "");
     assert_eq!(

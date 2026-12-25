@@ -100,7 +100,7 @@ fn failed_interfaces_publish_neither_prefixes_nor_erasure_masks() {
     let mut host_env = env.prelude_context();
     host_env.globals.remove("output");
     host_env.host_layouts.remove("output");
-    let host = naktam_syntax::parse("output : Drv -> Text -> Store\nbad : 0 === 1").unwrap();
+    let host = naktam_syntax::parse("output : Nat -> Text -> Nat\nbad : 0 === 1").unwrap();
     let err = host_env.assume(&host).unwrap_err();
     assert!(err.to_string().contains("cannot assume a proof"));
     assert!(!host_env.globals.contains_key("output"));
@@ -161,20 +161,17 @@ fn execution_order_and_manifest_are_replay_outputs() {
 }
 
 #[test]
-fn identity_kinds_are_checked_and_legacy_names_are_not_host_carriers() {
+fn identity_kinds_are_checked_and_legacy_names_are_absent() {
     let mut env = Checker::default();
     env.prelude();
     assert_eq!(
         env.families["#identity.Kind"],
         ["#identity.Artifact", "#identity.Producer"]
     );
-    for (name, kind) in [
-        ("Store", "#identity.Artifact"),
-        ("Drv", "#identity.Producer"),
-    ] {
+    for name in ["Store", "Drv"] {
         assert!(interface::primitive(name).is_none());
         assert!(!env.host_layouts.contains_key(name));
-        assert_eq!(env.nf(&c(name)), call("#identity.Handle", [c(kind)]));
+        assert!(!env.globals.contains_key(name));
     }
     assert!(!env.families.contains_key("#identity.Handle"));
 }

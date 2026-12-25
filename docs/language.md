@@ -1245,7 +1245,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Task](../Std/Task.nk) | `Plan`, `serial`, `parallelBy`, `map`, `interpret`, `flatten` |
 | [Std.Process](../Std/Process.nk) | `Command root`, `command`, `append`, `argv`, `Set`, `execute`, `capture` |
 | [Std.File](../Std/File.nk) | `readText`, `readBytes`, `readLocal`, `writeText`, `writeBytes`, `mkdir`, `copy`, `install`, `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |
-| [Std.Producer](../Std/Producer.nk) | `Fields`, `field`, `Contract`, `contract`, `Producer`, `assume` |
+| [Std.Producer](../Std/Producer.nk) | `Fields`, `field`, `Contract`, `contract`, `Producer`, `assume`, `derive`, `views` |
 | [Std.Persist](../Std/Persist.nk) | `Persistent`, `persist`, `Plain`, `using`, `Job`, `workspace`, `direct` |
 | [Std.Build](../Std/Build.nk) | `pure`, `bind`, `map`, `then`, `sequence`, `traverse`, `forEach`, `both`, `environment`, `withBindings`, `construct`, `constructOutputs`, `workspace`, `workspaceBytes`, `publish`, `select`, `provided`, `exportRef`, `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `bash`, `runCommand`, `fetchurl` |
 
@@ -1258,8 +1258,8 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 For instance, [tests/copy.nk](../tests/copy.nk) uses `cp` itself as the Nix builder. No Bash input is needed:
 
 ```haskell
-!{ B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk",
-   coreutils : Drv = "coreutils" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk", C = "Std/Process.nk",
+   coreutils : Object.ProducerRef = "coreutils" }
 
 -- cp itself is the builder. Nix resolves the destination, not a shell.
 main = {
@@ -1415,7 +1415,7 @@ imports `bash` and `hello` as `Drv` producer identities. See [derivation records
 [examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 
 ```haskell
-!{ B = "Std/Build.nk", Recipe = "Build.nk", bash : Drv = "bash", hello : Drv = "hello" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", Recipe = "Build.nk", bash : Object.ProducerRef = "bash", hello : Object.ProducerRef = "hello" }
 
 main = {
   recipe = Recipe.greeting bash hello;
@@ -1436,7 +1436,7 @@ Forwarding a selected artifact preserves its output label, even when the
 same producer is also forwarded as a whole:
 
 ```haskell
-!{ tool : Drv = "tool", headers : Store = "headers" }
+!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", headers : Object.StoreRef = "headers" }
 main = pure { default = headers, compiler = tool }
 ```
 
@@ -1450,17 +1450,17 @@ When a key is a parameter rather than a literal, use [Std.KnownMap](../Std/Known
 key and returns a `Maybe`. For example, a helper can take a package map explicitly:
 
 ```haskell
-!{ K = "Std/KnownMap.nk" }
+!{ Object = "Std/Object.nk", K = "Std/KnownMap.nk" }
 
 redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks}
-        -> Drv -> Packages ks -> Packages ks
+        -> Object.ProducerRef -> Packages ks -> Packages ks
 redirect = key => d => p => K.replace key d p
 ```
 
 Replacing a missing key fails checking. `K.replace` is implemented in
 Naktam as `override m (R.insert key value R.empty)` using `Std.Record`.
 
-`drv` and `package` accept a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands require a `Build` computation returning a `Ref a`, an `Objects` collection or a record of `Ref`, `Drv` or `Store` values. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
+`B.allocate evidence` accepts a literal or computed record with `name`, `system`, `builder` and `args`, plus optional `env` (a record of text values, excluding reserved Nix attributes). Interpolating `${dep.out}` preserves the dependency in the builder, arguments or environment. Construction commands require a `Build` computation returning a `Ref a`, an `Objects` collection or a record of references or producer handles. See the [construction interface](../BUILD.md). For input-addressed builds, `outputs : List Text` declares one or more distinct output names (default `["out"]`). Each gets its own environment variable, which must not be shadowed in `env`.
 
 `env` is an ordinary GADT record. You can extend it with `R.insert` or
 pass a computed record directly, without sorting its fields. The checker
@@ -1468,12 +1468,12 @@ requires a known layout, `Text` values and permitted keys. A selected
 output keeps its dependency even if it appears only in the environment:
 
 ```haskell
-!{ R = "Std/Record.nk", lib : Drv = "lib", tool : Drv = "tool" }
+!{ B = "Std/Build.nk", Object = "Std/Object.nk", R = "Std/Record.nk", lib : Object.ProducerRef = "lib", tool : Object.ProducerRef = "tool" }
 
 main = {
   headers = output lib "dev";
   vars = R.insert "INCLUDE" "${headers}/include" { FLAGS = "-O2" };
-  pure { default = drv { name = "app", system = "x86_64-linux",
+  pure { default = B.allocate evidence { name = "app", system = "x86_64-linux",
                     builder = tool.out, args = [], env = vars } }
 }
 ```
@@ -1491,7 +1491,7 @@ Use `B.bash` with an imported shell to create a recipe. You can edit it
 with `B.rename` or `B.appendArgs` before calling `B.derive`.
 
 ```haskell
-!{ B = "Std/Build.nk", bash : Drv = "bash" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", bash : Object.ProducerRef = "bash" }
 main = B.derive B.file (B.bash bash "x86_64-linux" "hello" "echo hello > $out")
 ```
 

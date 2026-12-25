@@ -68,12 +68,15 @@ main = {
 `derive file` returns `Build (Ref (P.Path P.Store P.File))`. The CLI can
 forward the producer; `load` on this reference gives a path to its `out`.
 For multiple outputs, `Std.Producer.derive layout spec` allocates one producer
-with the output names from `layout` and projects its checked views. Editing a
+with the output names from `layout`. Bind the result as `origin`, then use
+`Producer.views origin` to get the ordinary record of checked selections.
+Both helpers accept `B.withEnv vars spec`; `B.derive` also accepts a `sha256`
+field with or without an environment. Editing a
 recipe cannot forge an identity or change an already created reference.
 
-The qualified spelling `B.Drv` avoids ambiguity with the old prelude `Drv`,
-which still denotes a producer handle in existing programs. `B.Recipe` is an
-alias for `B.Drv`. See the [greeting example](examples/main.nk) and the
+`B.Drv` describes a recipe. Import `Object.ProducerRef` from `Std/Object.nk`
+for a whole producer and `Object.StoreRef` for a selected or direct artifact.
+See the [greeting example](examples/main.nk) and the
 [identity design](docs/DERIVATIONS.md). The [redesign roadmap](docs/DERIVATIONS-ROADMAP.md)
 tracks extended recipes and removal of the public identity aliases.
 
@@ -84,9 +87,9 @@ tracks extended recipes and removal of the public identity aliases.
 | `a` | An ordinary checked value, including functions and structured data |
 | `Build a` | A computation describing how to obtain an `a` |
 | `Ref a` | A persistent identity with a checked interpretation, not its contents |
-| `B.Drv` (also `B.Recipe`) | A checked recipe record, not a registered producer |
-| `Store` (legacy) | A direct artifact or selected output identity |
-| `Drv` (legacy prelude) | A producer identity, possibly with several outputs |
+| `B.Drv` | A checked recipe record, not a registered producer |
+| `Object.StoreRef` | A direct artifact or selected output identity |
+| `Object.ProducerRef` | A producer identity, possibly with several outputs |
 | `Objects` | The named interchange collection of `Store` and `Drv` identities |
 | `Producer contract` | A checked logical product layout projected from one `Drv` |
 | `Job contract` | A suspended package construction, not yet published |
@@ -138,7 +141,7 @@ for how the checker selects `bind`.
 ### Which inputs cross a read?
 
 ```haskell
-!{ source : Ref Text = "source", compiler : Drv = "compiler" }
+!{ Object = "Std/Object.nk", source : Ref Text = "source", compiler : Object.ProducerRef = "compiler" }
 main = {
   _ <- load source;
   pure { default = compiler, alias = compiler }
@@ -208,7 +211,7 @@ subsets. Select a field before binding to request just that job. Use
 `B.collect` when the continuation needs *all* the jobs independently:
 
 ```haskell
-!{ B = "Std/Build.nk", tool : Drv = "tool" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", tool : Object.ProducerRef = "tool" }
 main = {
   jobs = { tool = B.pure tool, name = readText (output tool "dev") };
   values <- B.collect jobs;
@@ -216,7 +219,7 @@ main = {
 }
 ```
 
-Here `values` has type `{ name : Text, tool : Drv }`. The export name is
+Here `values` has type `{ name : Text, tool : Object.ProducerRef }`. The export name is
 unknown until the `dev` read completes. Replacing the last two lines with
 `tool <- jobs.tool; pure { default = tool }` forwards the input immediately.
 Projecting `values.tool` *after* collection would still request the read.
@@ -279,16 +282,16 @@ Only the file and tool installation are inputs. A workspace doing just file
 operations needs no tools at all.
 
 ```haskell
-!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
    Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk",
-   tools : Store = "tools", source : Store = "source" }
+   tools : Object.StoreRef = "tools", source : Object.StoreRef = "source" }
 
 main = {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
   file = P.file P.work "input with spaces";
-  check = Cmd.command (P.bin (P.artifact tools) "test") ["-s", P.render file];
+  check = Cmd.command (P.bin (P.artifact (refStore tools)) "test") ["-s", P.render file];
   r <- B.workspace env "checked" P.Directory (w => {
-    _ <- F.importFile w (P.artifact source) file;
+    _ <- F.importFile w (P.artifact (refStore source)) file;
     _ <- Cmd.execute w check [];
     F.install w file (P.file P.output "payload")
   });
@@ -325,11 +328,11 @@ main = {
 
 `B.workspace env name kind body` checks the final filesystem kind in the
 builder and returns a typed `Ref (Path Store kind)`. `B.publish spec job`
-attaches an interface to an independent `Build Drv` without wrapping its
+attaches an interface to an independent `Build Object.ProducerRef` without wrapping its
 output in a codec or adding another producer. `B.constructOutputs` declares
-multiple outputs on a single producer. `B.select spec d key` preserves a
-specific selection, even `out`. `B.provided spec s` adapts an existing
-`Store`. Examples of specs are `B.file`, `B.executable`, `B.directory` and
+multiple outputs on a single producer. `B.select spec d key` returns `Build (Ref a)` for a
+specific selection, even `out`. `B.selectRef` is its pure counterpart. `B.provided spec s` adapts an existing
+`Object.StoreRef`. Examples of specs are `B.file`, `B.executable`, `B.directory` and
 `C.objectSpec target lang mode`. Declaring a provider's ABI, language or
 relocation mode is an assertion, not a filesystem or binary inspection.
 
@@ -445,8 +448,8 @@ the linking workspace. Use `Lib.Dual` instead if both links are local to
 one workspace and the objects need no identity of their own.
 
 ```haskell
-!{ B = "Std/Build.nk", C = "Std/C.nk",
-   compiler : Store = "cc", sources : Store = "sources" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", C = "Std/C.nk",
+   compiler : Object.StoreRef = "cc", sources : Object.StoreRef = "sources" }
 main = {
   cc = C.gcc compiler;
   compile = name => bind (C.source C.C sources name) (C.compileStoredPIC cc);
@@ -808,9 +811,9 @@ project() {
 project inspect
 project build
 project add --manifest targets.lock
-printf '!{ manifest : Store = "manifest" }\nmain = pure { manifest }\n' > manifest.nk
+printf '!{ Object = "Std/Object.nk", manifest : Object.StoreRef = "manifest" }\nmain = pure { manifest }\n' > manifest.nk
 manifest=$(naktam build manifest.nk --inputs targets.lock --output manifest)
-printf '!{ object : Drv = "object-A" }\nmain = pure { default = object }\n' > object.nk
+printf '!{ Object = "Std/Object.nk", object : Object.ProducerRef = "object-A" }\nmain = pure { default = object }\n' > object.nk
 naktam build object.nk --inputs "$manifest"
 ```
 

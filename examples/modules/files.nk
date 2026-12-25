@@ -1,4 +1,4 @@
-!{ Modules = "Modules.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", cc : Store = "cc" }
+!{ Object = "Std/Object.nk", Modules = "Modules.nk",
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", cc : Object.StoreRef = "cc" }
 
 main = Modules.project cc (Modules.files { a, b, c }) (pure Modules.fixed)

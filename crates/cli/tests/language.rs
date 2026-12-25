@@ -18,7 +18,8 @@ main = { as = rec export module; x = { rec = as, import = module }; x.rec + x.im
 
 #[test]
 fn matching_lambda_checks_both_branches_but_builds_only_one() {
-    let src = r#"make = (name : Text) => drv { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
+    let src = r#"!{ B = "Std/Build.nk" }
+make = (name : Text) => B.allocate evidence { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
 main = pure { default = \{ True => make "yes"; False => make "no"; } (2 == 2) }"#;
     for (condition, name) in [("2 == 2", "yes"), ("2 == 3", "no")] {
         let p = naktam_db::compile(src.replace("2 == 2", condition), vec![]).unwrap();
@@ -135,14 +136,14 @@ fn main_never_receives_an_implicit_manifest() {
         "main : Packages [] -> Build Nat\nmain = p => pure 1",
         "f : Packages [] -> Build Nat\nf = p => pure 1\nmain = f",
         r"main = \{ _ => pure 1; }",
-        r#"!{ cc : Drv = "cc" }
+        r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc" }
 main = p => pure cc"#,
-        r#"!{ cc : Drv = "cc" }
+        r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc" }
 f : Nat -> Build Nat
 f = n => pure n
 main = { alias = f; alias }"#,
-        r#"!{ cc : Drv = "cc" }
-main : Nat -> Build Drv
+        r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc" }
+main : Nat -> Build Object.ProducerRef
 main = n => pure cc"#,
     ] {
         let keys = if source.starts_with('!') {
@@ -166,7 +167,7 @@ main = n => pure cc"#,
 fn only_imports_select_pins_and_only_builds_construct_graphs() {
     let compile = |s: &str| naktam_db::compile(s.into(), vec!["cc".into()]);
     let err = compile(
-        r#"!{ cc : Drv = "missing" }
+        r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "missing" }
 main = pure cc"#,
     )
     .unwrap_err();
@@ -182,4 +183,53 @@ main = pure cc"#,
             .to_string()
             .contains("Build")
     );
+}
+
+#[test]
+fn retired_identity_and_allocation_spellings_do_not_select_builtins() {
+    for ty in ["Drv", "Store", "Nat"] {
+        let src = format!(r#"!{{ tool : {ty} = "cc" }} main = pure tool"#);
+        let program = naktam_db::compile(src, vec!["cc".into()]).unwrap();
+        let error = naktam_verify::verify(program).unwrap_err().to_string();
+        let expected = if ty == "Nat" {
+            "Type mismatch".into()
+        } else {
+            format!("Unknown identifier `{ty}`")
+        };
+        assert!(error.contains(&expected), "{error}");
+    }
+    for name in ["drv", "package"] {
+        let src = format!(
+            r#"main = {name} {{ name = "ok", system = "os", builder = "cmd", args = [] }}"#
+        );
+        let program = naktam_db::compile(src, vec![]).unwrap();
+        let error = naktam_verify::verify(program).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("invalid arguments to `{name}`")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn renamed_store_imports_require_a_checked_reference() {
+    use naktam_db::lock::Object;
+    let pins = [
+        ("data".into(), Object::Store("symbolic".into())),
+        ("other".into(), Object::Drv("unused".into())),
+    ]
+    .into();
+    let check = |ty: &str| {
+        let source = format!(
+            r#"!{{ O = "Std/Object.nk", item : Local = "data" }}
+Local : Type
+Local = O.{ty}
+main = pure item"#
+        );
+        naktam_verify::verify(naktam_db::compile_with_inputs(source, &pins).unwrap())
+    };
+    let program = check("StoreRef").unwrap();
+    assert_eq!(program.input_keys().len(), 1);
+    let error = check("Store").unwrap_err().to_string();
+    assert!(error.contains("expected Local, found Ref"), "{error}");
 }

@@ -651,6 +651,13 @@ impl Checker {
     }
     fn resolve_dictionary(&mut self, id: Id, r: Request) -> Result<()> {
         let mut goal = self.zonk(&r.goal);
+        if let ("Std.Build.Adapter", [row]) = goal.named()
+            && self.nf(row).named().0 == records::GADT_ROW
+        {
+            let adapter = self.recipe_adapter(row, r.span)?;
+            self.solutions.insert(id, adapter);
+            return Ok(());
+        }
         let output = self.indexed_output(&goal);
         if goal.metas() && output.is_none() {
             return Err(Diagnostic::new(

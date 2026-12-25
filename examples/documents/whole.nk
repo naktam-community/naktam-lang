@@ -1,4 +1,4 @@
-!{ D = "Documents.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c" }
+!{ Object = "Std/Object.nk", D = "Documents.nk",
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c" }
 
-main = D.whole { a, b, c } ["A", "B", "C"]
+main = D.whole { a = refStore a, b = refStore b, c = refStore c } ["A", "B", "C"]

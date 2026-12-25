@@ -1,6 +1,6 @@
-!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
    Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk",
-   shell : Drv = "shell" }
+   shell : Object.ProducerRef = "shell" }
 
 main = {
   caps = Perm.build;
@@ -22,10 +22,10 @@ main = {
     Cmd.execute w (Cmd.command bash ["-ec", "printf header > \"$dev\"; printf body > \"$out\""]) [],
   ]);
   bind data (dir => bind executable (exe => bind (load exe) (tool => bind pair (d => {
-    dev = B.select B.file d "dev";
+    dev = B.selectRef B.file d "dev";
     cmd = Cmd.command tool ["a b", "", "$(literal)", (refStore dev).path];
     bind (B.workspace env "result" P.File (w => B.sequence [Cmd.execute w cmd [Cmd.Set "LABEL" "ok:"]])) (result =>
       pure (Exports [B.exportRef "default" result, B.exportRef "tool" exe, B.exportRef "data" dir,
-        B.exportRef "header" dev, B.exportRef "runtime" (B.select B.file d "out")]))
+        B.exportRef "header" dev, B.exportRef "runtime" (B.selectRef B.file d "out")]))
   }))))
 }

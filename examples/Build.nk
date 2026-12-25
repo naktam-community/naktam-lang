@@ -1,7 +1,7 @@
-!{ B = "Std/Build.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", Path = "Std/Path.nk", Process = "Std/Process.nk" }
 
 -- The recipe stays a record until the client has applied its overrides.
-greeting = (shell : Drv) => (tool : Drv) => {
+greeting = (shell : Object.ProducerRef) => (tool : Object.ProducerRef) => {
   hello = Process.command (Path.bin (Path.store tool) "hello") [];
   -- This example targets the legacy Nix expression emitter, so it declares
   -- its Bash recipe explicitly. Native workspaces use Process.capture.

@@ -1,5 +1,5 @@
-!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
-   T = "Std/Platform.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk", hello : Drv = "hello" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk",
+   T = "Std/Platform.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk", hello : Object.ProducerRef = "hello" }
 
 -- Only hello is an external command. Capture and transform its stdout
 -- before installing the result in the same workspace.

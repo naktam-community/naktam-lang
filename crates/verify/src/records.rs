@@ -663,7 +663,6 @@ impl Checker {
                 }
                 self.product_patch(e, n, (l, lt), y, None)
             }
-            ("drv" | "package", [x]) => self.derivation(x),
             _ => Err(self.error(e, format!("invalid arguments to `{n}`"))),
         }
     }

@@ -41,7 +41,7 @@ def test(tmp):
         root = tmp / project
         root.mkdir()
         src = root / 'main.nk'
-        src.write_text('''!{ source : Store = "source", X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk",
+        src.write_text('''!{ Object = "Std/Object.nk", source : Object.StoreRef = "source", X = "Std/Bytes.nk", B = "Std/Build.nk", L = "Std/List.nk",
     P = "Std/Path.nk", F = "Std/File.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
 main = {
   repeat = n => x => foldNat X.empty (i => acc => X.append x acc) n;

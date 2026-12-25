@@ -1,13 +1,13 @@
-!{ builder : Store = "builder", input : Store = "input" }
+!{ Object = "Std/Object.nk", builder : Object.StoreRef = "builder", input : Object.StoreRef = "input", B = "Std/Build.nk" }
 
 main = {
   generate = name => {
-    pair = drv {
-      name = name, system = "x86_64-linux", builder = builder.path, outputs = ["out", "dev"],
+    pair = B.allocate evidence {
+      name = name, system = "x86_64-linux", builder = (refStore builder).path, outputs = ["out", "dev"],
       args = ["/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9", "/02qcpld1y6xhs5gz9bchpxaw0xdhmsp5dv88lh25r2ss44kh8dxz"],
     };
     bind (readText (output pair "dev")) (b => pure "header:${b}")
   };
-  job = bind (readText input) generate;
+  job = bind (readText (refStore input)) generate;
   bind (store job) (r => pure { default = refStore r })
 }

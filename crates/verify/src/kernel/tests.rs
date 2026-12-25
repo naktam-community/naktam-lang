@@ -607,7 +607,7 @@ fn entry_uses_the_actual_input_set_and_package_evidence() {
     replace(
         "main = 1",
         call("drv", [c("#product.Nil")]),
-        "unknown or malformed primitive",
+        "unknown or malformed primitive `drv`",
     );
 }
 
@@ -680,7 +680,7 @@ fn map_replay_checks_keys_element_types_and_the_entire_patch() {
         assert_eq!(**head, c("#map.probe"));
         inputs
     }
-    let get = r#"f : Packages ["cc"] -> Drv
+    let get = r#"f : Packages ["cc"] -> Handle (Producer)
 f = p => p.cc"#;
     // Keep the valid membership proof but change the key at the call,
     // and independently alter the checked template's own probe.
@@ -706,7 +706,7 @@ f = p => p.cc"#;
         "expected KnownMap",
     );
     reject(
-        r#"f : Packages ["cc"] -> Maybe Drv
+        r#"f : Packages ["cc"] -> Maybe (Handle (Producer))
 f = p => p["cc"]"#,
         |core| probe(core)[0] = c("Nat"),
         "expected KnownMap",
@@ -735,7 +735,10 @@ f = p => override p { cc = p.cc }"#;
     // A matching label list alone is insufficient. Forge a well-typed Wrap
     // whose payload uses another label or a different element type. Replay
     // must require the computed payload even with the original proof intact.
-    for (key, ty) in [("ld", c("Drv")), ("cc", c("Nat"))] {
+    for (key, ty) in [
+        ("ld", call("#identity.Handle", [c("#identity.Producer")])),
+        ("cc", c("Nat")),
+    ] {
         reject(
             replace,
             |core| {
@@ -1291,8 +1294,13 @@ fn product_projections_require_the_actual_label_type_and_tail() {
 fn only_checked_adapter_signatures_select_recipe_shapes() {
     let mut env = Checker::default();
     env.prelude();
-    let extra = bundled("pass : (r : { original : Drv }) -> Drv\npass = r => r.original").unwrap();
-    let use_it = bundled("f : Drv -> Drv\nf = d => package { original = d }").unwrap();
+    let extra = bundled(
+        "adapterForTest : (r : { original : Handle Producer }) -> Handle Producer\nadapterForTest = r => r.original",
+    )
+    .unwrap();
+    let use_it =
+        bundled("f : Handle Producer -> Handle Producer\nf = d => adapterForTest { original = d }")
+            .unwrap();
     let mut before = env.prelude_context();
     before.elaborate(&extra);
     assert!(
@@ -1300,27 +1308,42 @@ fn only_checked_adapter_signatures_select_recipe_shapes() {
         "{:?}",
         before.report.errors
     );
-    before.elaborate(&use_it);
-    assert!(!before.report.errors.is_empty());
+    // An ordinary definition with the right signature is not evidence.
+    let row = before.product_type(Fields::from([(
+        "original".into(),
+        call("#identity.Handle", [c("#identity.Producer")]),
+    )]));
+    assert!(before.recipe_adapter(&row, None).is_err());
 
-    // Install the very same definition as a private adapter. Its input
-    // shape is new; neither the elaborator nor replay knows its name.
+    // Install the definition as a checked adapter for its concrete input
+    // shape; replay still checks the resulting ordinary term.
     env.build_adapters(&extra).unwrap();
-    let duplicate =
-        bundled("other : (r : { original : Drv }) -> Drv\nother = r => r.original").unwrap();
+    let evidence = env.recipe_adapter(&row, None).unwrap();
+    assert!(evidence.references_global("adapterForTest"));
+    let duplicate = bundled(
+        "other : (r : { original : Handle Producer }) -> Handle Producer\nother = r => r.original",
+    )
+    .unwrap();
     let err = env.build_adapters(&duplicate).unwrap_err();
     assert!(err.to_string().contains("duplicate build adapter shape"));
     assert!(!env.globals.contains_key("other"));
     let kernel = env.kernel();
     env.elaborate(&use_it);
     assert!(env.report.errors.is_empty(), "{:?}", env.report.errors);
-    assert!(env.defs["f"].references_global("pass"));
+    assert!(env.defs["f"].references_global("adapterForTest"));
     kernel.recheck(&env.submission(&use_it)).unwrap();
 }
 
 #[test]
 fn node_checks_the_environment_product_and_its_actual_keys() {
-    let src = r#"main = drv { name = "base", system = "os", builder = "cmd", args = [], env = { OK = "ok" } }"#;
+    // Resolve only in this fixture: the checked adapter is private to the prelude.
+    let mut file = naktam_syntax::parse(r#"main = environment @{Field "OK" Empty} { name = "base", system = "os", builder = "cmd", args = [], env = { OK = "ok" } }"#).unwrap();
+    let mut names = product_host_bindings();
+    names.insert("environment".into(), "#nix.environment".into());
+    naktam_elab::resolve::Resolver::new(0, names, BTreeMap::new())
+        .items(&mut file)
+        .unwrap();
+    let program = naktam_elab::elaborate(&file, vec![]).unwrap();
     // Try both the checked adapter and a direct host application with the
     // same certificates. Bypassing the adapter must not bypass the policy.
     let inputs = |core: &mut Checker, raw: bool| {
@@ -1352,8 +1375,8 @@ fn node_checks_the_environment_product_and_its_actual_keys() {
     };
     for raw in [false, true] {
         for key in ["out", "__private"] {
-            reject(
-                src,
+            reject_program(
+                program.clone(),
                 |core| {
                     inputs(core, raw);
                     let App(_, xs) = core.defs.get_mut("main").unwrap() else {
@@ -1376,8 +1399,8 @@ fn node_checks_the_environment_product_and_its_actual_keys() {
             forged_row("OK", "OK", c("Nat"), Nat(1u8.into())),
             c("#product.Nil"),
         ] {
-            reject(
-                src,
+            reject_program(
+                program.clone(),
                 |core| {
                     inputs(core, raw);
                     let App(_, xs) = core.defs.get_mut("main").unwrap() else {
@@ -1914,7 +1937,7 @@ fn manifest_proofs_share_suffixes_instead_of_repeating_them() {
 #[test]
 fn replay_distinguishes_handle_indices_even_with_the_same_runtime_arity() {
     reject(
-        r#"select : Drv -> Store
+        r#"select : Handle Producer -> Handle Artifact
 select = d => output d "dev""#,
         |core| {
             let Lam(i, _, body) = core.defs.get_mut("select").unwrap() else {
@@ -1925,7 +1948,7 @@ select = d => output d "dev""#,
         "expected Store",
     );
     reject(
-        "keep : Drv -> Drv\nkeep = d => d",
+        "keep : Handle Producer -> Handle Producer\nkeep = d => d",
         |core| {
             let Lam(_, _, body) = core.defs.get_mut("keep").unwrap() else {
                 panic!()
@@ -1968,7 +1991,8 @@ fn replay_rejects_forged_store_handles_and_changed_input_kinds() {
 #[test]
 fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
     use naktam_core::StoreInput;
-    let mut p = linked_fixture("main = 1\nafter : Store -> Store\nafter = x => x");
+    let mut p =
+        linked_fixture("main = 1\nafter : Handle Artifact -> Handle Artifact\nafter = x => x");
     let ItemKind::Def(_, main) = &mut p.items[0].kind else {
         panic!()
     };
@@ -2008,10 +2032,10 @@ fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
         "{d:?}"
     );
     let mut collision = base.kernel();
-    collision
-        .environment()
-        .globals
-        .insert("#input:1".into(), c("Drv"));
+    collision.environment().globals.insert(
+        "#input:1".into(),
+        call("#identity.Handle", [c("#identity.Producer")]),
+    );
     let d = collision.recheck(&core.submission(&p)).unwrap_err();
     assert!(d.message.contains("reserved input slot"), "{d:?}");
     // Even an exchange of fields with identical types changes the wiring.
@@ -2030,7 +2054,7 @@ fn mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument() {
     let d = base.kernel().recheck(&core.submission(&p)).unwrap_err();
     assert!(d.message.contains("invalid mixed input argument"), "{d:?}");
     p.keys.swap(0, 2);
-    // The following declaration must never see an entry-only Store.
+    // The following declaration must never see an entry-only Handle Artifact.
     let Lam(_, _, body) = core.defs.get_mut("after").unwrap() else {
         panic!()
     };

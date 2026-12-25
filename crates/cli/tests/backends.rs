@@ -25,7 +25,7 @@ fn both_backends_fail_before_touching_the_store_or_emitting_code() {
     for cmd in ["graph", "inspect", "emit", "add", "build"] {
         reject(
             cmd,
-            r#"!{ tool : Drv = "tool" } main = { default = tool }"#,
+            r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool" } main = { default = tool }"#,
             &["tool"],
             "construction requires main : Build",
         );
@@ -49,7 +49,8 @@ fn both_backends_fail_before_touching_the_store_or_emitting_code() {
         );
         reject(
             cmd,
-            r#"main = pure { default = drv { name = "bad.drv", system = "x", builder = "x", args = [] } }"#,
+            r#"!{ B = "Std/Build.nk" }
+main = pure { default = B.allocate evidence { name = "bad.drv", system = "x", builder = "x", args = [] } }"#,
             &[],
             "invalid derivation name",
         );
@@ -58,7 +59,7 @@ fn both_backends_fail_before_touching_the_store_or_emitting_code() {
 
 #[test]
 fn passthrough_needs_no_nodes_and_keeps_the_checked_input_set() {
-    let source = r#"!{ tool : Drv = "tool" } main = pure { default = tool }"#;
+    let source = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool" } main = pure { default = tool }"#;
     let result = run("emit", source, &["unused", "tool"]);
     assert!(result.status.success(), "{:?}", result.stderr);
     let nix = String::from_utf8(result.stdout).unwrap();
@@ -95,7 +96,7 @@ fn project_defaults_and_overrides_work_without_store_access() {
     std::fs::write(dir.path().join("naktam.lock"), "invalid parent lock").unwrap();
     std::fs::write(
         project.join("main.nk"),
-        r#"!{ hello : Drv = "hello" } main = pure { default = hello }"#,
+        r#"!{ Object = "Std/Object.nk", hello : Object.ProducerRef = "hello" } main = pure { default = hello }"#,
     )
     .unwrap();
     let run = |cwd: &std::path::Path, args: &[&str]| {
@@ -549,10 +550,10 @@ fn inspecting_catalog_metadata_does_not_request_downloads() {
     let entry = dir.path().join("metadata.nk");
     std::fs::write(
         &entry,
-        r#"!{ S = "Stdenv.nk", Src = "Sources.nk" }
+        r#"!{ B = "Std/Build.nk", S = "Stdenv.nk", Src = "Sources.nk" }
 main = {
   name = S.version (S.nativeSource Src.zlib);
-  pure { default = drv { name, system = "os", builder = "cmd", args = [] } }
+  pure { default = B.allocate evidence { name, system = "os", builder = "cmd", args = [] } }
 }"#,
     )
     .unwrap();
@@ -651,16 +652,16 @@ fn catalog_substitutions_share_sources_and_select_only_the_requested_provider() 
 #[test]
 fn foreign_products_keep_one_producer_and_exact_selections() {
     let dir = catalog_fixture();
-    let src = r#"!{ Z = "ZlibRecipe.nk", S = "Stdenv.nk", B = "Std/Build.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", Z = "ZlibRecipe.nk", S = "Stdenv.nk", B = "Std/Build.nk" }
 main = {
   api = S.interface "z" "1" ["zlib.h", "zconf.h"];
   keys = { headers = "dev", shared = "out", static = "archive" };
   outputs = ["out", "dev", "archive"];
   provider = Z.foreign api outputs keys;
   recipe = B.recipe "foreign" "x86_64-linux" "builder" [];
-  z = provider (package (B.withOutputs outputs recipe));
-  other = provider (package (B.withOutputs outputs (B.rename "other" recipe)));
-  same = Z.fromStores api (refStore z.shared) (refStore z.shared);
+  z <- provider (B.allocate evidence (B.withOutputs outputs recipe));
+  other <- provider (B.allocate evidence (B.withOutputs outputs (B.rename "other" recipe)));
+  same = Z.fromStores api (Object.artifactRef (refStore z.shared)) (Object.artifactRef (refStore z.shared));
   pure (Exports [B.exportDrv "whole" z.drv, B.exportRef "shared" z.shared, B.exportRef "again" z.shared,
     B.exportRef "headers" z.headers, B.exportRef "static" z.static, B.exportRef "other" other.shared,
     B.exportRef "view" same.headers, B.exportRef "alias" same.shared])
@@ -703,10 +704,10 @@ main = {
 #[test]
 fn package_roles_and_tool_identities_are_checked_before_lowering() {
     let dir = catalog_fixture();
-    let program = r#"!{
-  bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
-  filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
-  xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk", checkGrep : Drv = "checkGrep",
+    let program = r#"!{ Object = "Std/Object.nk",
+  bash : Object.ProducerRef = "bash", compiler : Object.ProducerRef = "compiler", linker : Object.ProducerRef = "linker", libc : Object.ProducerRef = "libc",
+  filesystem : Object.ProducerRef = "filesystem", archive : Object.ProducerRef = "archive", gzip : Object.ProducerRef = "gzip",
+  xz : Object.ProducerRef = "xz", diffutils : Object.ProducerRef = "diffutils", gawk : Object.ProducerRef = "gawk", checkGrep : Object.ProducerRef = "checkGrep",
   Z = "ZlibRecipe.nk", Product = "Product.nk", Png = "PngRecipe.nk", Src = "Sources.nk",
   N = "Native.nk", Seed = "Seed.nk", Lib = "Std/Library.nk", CC = "Std/C.nk",
   T = "Std/Platform.nk", C = "Catalog.nk", S = "Stdenv.nk", P = "Phases.nk", Path = "Std/Path.nk" }
@@ -873,7 +874,7 @@ main = pure { default = B.fetchurl "source" "https://example.org/s" "sha256-DV9g
         }
         reject(
             cmd,
-            r#"!{ hash : Drv = "hash", B = "Std/Build.nk" }
+            r#"!{ Object = "Std/Object.nk", hash : Object.ProducerRef = "hash", B = "Std/Build.nk" }
 main = pure { default = B.fetchurl "source" "url" hash.out }"#,
             &["hash"],
             "context-free text",
@@ -881,13 +882,15 @@ main = pure { default = B.fetchurl "source" "url" hash.out }"#,
     }
     reject(
         "check",
-        r#"main = drv { name = "x", system = "x", builder = "x", args = [], sha256 = 1 }"#,
+        r#"!{ B = "Std/Build.nk" }
+main = B.allocate evidence { name = "x", system = "x", builder = "x", args = [], sha256 = 1 }"#,
         &[],
         "expected Text",
     );
     reject(
         "check",
-        r#"main = drv { name = "x", system = "x", builder = "x", args = [], env = { outputHash = "x" } }"#,
+        r#"!{ B = "Std/Build.nk" }
+main = B.allocate evidence { name = "x", system = "x", builder = "x", args = [], env = { outputHash = "x" } }"#,
         &[],
         "reserved environment",
     );
@@ -940,12 +943,12 @@ main = M.compile [] ["{arg}"] [M.run M.arg, M.ret (M.constant {code})]"#
 
 #[test]
 fn selected_build_checks_the_whole_program_but_forces_only_needed_recipes() {
-    let source = r#"!{ tool : Drv = "tool" }
+    let source = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", tool : Object.ProducerRef = "tool" }
 main = {
       inputs = { tool };
-      broken = drv { name = inputs.tool.out, builder = "x", system = "x", args = [] };
+      broken = B.allocate evidence { name = inputs.tool.out, builder = "x", system = "x", args = [] };
       pkgs = override inputs { tool = broken };
-      pick : Maybe Drv -> Drv = \{ Just d => d; Nothing => inputs.tool; };
+      pick : Maybe Object.ProducerRef -> Object.ProducerRef = \{ Just d => d; Nothing => inputs.tool; };
       pure { good = inputs.tool, default = pick (Just pkgs.tool) }
     }"#;
     let good = &["tool", "--output", "good"];
@@ -966,7 +969,7 @@ main = {
     );
     reject(
         "build",
-        r#"!{ tool : Drv = "tool" } main = pure { good = tool, bad = 1 }"#,
+        r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool" } main = pure { good = tool, bad = 1 }"#,
         good,
         "bad is not a derivation",
     );
@@ -1012,16 +1015,16 @@ fn symbolic_object_graphs_are_typed_shared_and_store_independent() {
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
     };
     let identity = graph(
-        r#"!{ shell : Drv = "shell", file : Store = "file", tool : Store = "tool" } main = pure { shell, file, tool }"#,
+        r#"!{ Object = "Std/Object.nk", shell : Object.ProducerRef = "shell", file : Object.StoreRef = "file", tool : Object.StoreRef = "tool" } main = pure { shell, file, tool }"#,
     );
     assert_eq!(identity["inputs"], identity["outputs"]);
     assert_eq!(identity["nodes"], serde_json::json!([]));
-    let src = r#"!{ shell : Drv = "shell", file : Store = "file", tool : Store = "tool", P = "Std/Path.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", shell : Object.ProducerRef = "shell", file : Object.StoreRef = "file", tool : Object.StoreRef = "tool", P = "Std/Path.nk" }
 main = {
-  lib = drv { name = "library", system = "x", builder = "${shell.out}/bin/sh", args = [], outputs = ["dev", "out"], env = { data = file.path } };
+  lib = B.allocate evidence { name = "library", system = "x", builder = "${shell.out}/bin/sh", args = [], outputs = ["dev", "out"], env = { data = (refStore file).path } };
   dev = output lib "dev";
-  app = drv { name = "app", system = "x", builder = P.render (P.bin (P.artifact tool) "cc"),
-              args = ["-I${dev}/include", file, dev, lib.out] };
+  app = B.allocate evidence { name = "app", system = "x", builder = P.render (P.bin (P.artifact (refStore tool)) "cc"),
+              args = ["-I${dev}/include", (refStore file).path, dev.path, lib.out] };
   pure { headers = dev, app = app, lib = lib }
 }"#;
     let g = graph(src);
@@ -1066,36 +1069,36 @@ main = {
     );
     reject(
         "emit",
-        r#"!{ lib : Drv = "lib" }
+        r#"!{ Object = "Std/Object.nk", lib : Object.ProducerRef = "lib" }
 main = pure { default = output lib "dev" }"#,
         &["lib"],
         "cannot export Store",
     );
     reject(
         "check",
-        "forged : Store\nforged = \"/nix/store/data\"",
+        "!{ Object = \"Std/Object.nk\" }\nforged : Object.Store\nforged = \"/nix/store/data\"",
         pins,
         "expected Store",
     );
     reject(
         "check",
-        r#"!{ file : Store = "file" }
-main = output file "out""#,
+        r#"!{ Object = "Std/Object.nk", file : Object.StoreRef = "file" }
+main = output (refStore file) "out""#,
         pins,
         "expected Drv",
     );
     reject(
         "graph",
-        r#"!{ file : Store = "file" }
-main = pure { fake = file.path }"#,
+        r#"!{ Object = "Std/Object.nk", file : Object.StoreRef = "file" }
+main = pure { fake = (refStore file).path }"#,
         pins,
         "expected a typed Ref a",
     );
     assert!(
         run(
             "eval",
-            r#"!{ file : Store = "file" }
-main = { text = file.path }"#,
+            r#"!{ Object = "Std/Object.nk", file : Object.StoreRef = "file" }
+main = { text = (refStore file).path }"#,
             pins
         )
         .status
@@ -1103,10 +1106,90 @@ main = { text = file.path }"#,
     );
     reject(
         "build",
-        r#"!{ shell : Drv = "shell", file : Store = "file" }
-main = pure { default = shell, ignored = output shell file.path }"#,
+        r#"!{ Object = "Std/Object.nk", shell : Object.ProducerRef = "shell", file : Object.StoreRef = "file" }
+main = pure { default = shell, ignored = output shell (refStore file).path }"#,
         pins,
         "expected shell=/nix/store/",
+    );
+}
+
+#[test]
+fn recipe_dependencies_follow_final_fields_and_preserve_output_kinds() {
+    let source = include_str!("../../../tests/build/recipe-dependencies.nk");
+    let result = run(
+        "graph",
+        source,
+        &[
+            "shell=drv:/nix/store/shell.drv",
+            "source=store:/nix/store/source",
+            "lib=drv:/nix/store/library.drv",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 7);
+    let node = |key: &str| &nodes[graph["outputs"][key]["Node"].as_u64().unwrap() as usize];
+    let full = node("full");
+    let edited = node("edited");
+    assert_eq!(full["name"], "consumer");
+    assert_eq!(node("renamed")["name"], "consumer-renamed");
+    assert_eq!(full["builder"][1]["Output"]["Input"], "shell");
+    for key in ["renamed", "noDev", "fewer", "noSource", "edited"] {
+        assert_eq!(node(key)["builder"], full["builder"], "{key}");
+    }
+    assert_eq!(
+        node("noTool")["builder"],
+        serde_json::json!([{"Literal":"/bin/sh"}])
+    );
+    for key in ["renamed", "noTool", "noDev"] {
+        assert_eq!(node(key)["args"], full["args"], "{key}");
+    }
+    for key in ["renamed", "noTool", "fewer"] {
+        assert_eq!(node(key)["env"], full["env"], "{key}");
+    }
+    let mut args = full["args"].clone();
+    args.as_array_mut().unwrap().remove(2);
+    for key in ["fewer", "noSource"] {
+        assert_eq!(node(key)["args"], args, "{key}");
+    }
+    assert_eq!(node("noDev")["env"]["onlyDev"], edited["env"]["onlyDev"]);
+    assert_eq!(
+        node("noDev")["env"]["sourcePath"],
+        full["env"]["sourcePath"]
+    );
+    assert_eq!(node("noSource")["env"]["onlyDev"], full["env"]["onlyDev"]);
+    assert_eq!(
+        node("noSource")["env"]["sourcePath"],
+        edited["env"]["sourcePath"]
+    );
+    assert_eq!(edited["args"][0], full["args"][0]);
+    assert_eq!(full["args"][0][0]["Output"], graph["outputs"]["forwarded"]);
+    assert_eq!(full["args"][1][0]["Output"], graph["outputs"]["forwarded"]);
+    assert_eq!(full["args"][2][0]["Store"], "source");
+    assert_eq!(full["args"][3][0]["Literal"], "/nix/store/source");
+    assert_eq!(
+        full["env"]["onlyDev"][1]["Named"]["drv"],
+        graph["outputs"]["forwarded"]
+    );
+    assert_eq!(full["env"]["onlyDev"][1]["Named"]["name"], "dev");
+    assert_eq!(full["env"]["sourcePath"][0]["Store"], "source");
+    assert_eq!(edited["args"].as_array().unwrap().len(), 1);
+    assert_eq!(edited["env"]["onlyDev"][0]["Literal"], "literal");
+    assert_eq!(
+        edited["env"]["sourcePath"][0]["Literal"],
+        "/nix/store/source"
+    );
+
+    assert_eq!(graph["outputs"]["forwarded"]["Input"], "lib");
+    assert_eq!(graph["outputs"]["selected"]["Selected"]["name"], "out");
+    assert_eq!(
+        graph["outputs"]["selected"]["Selected"]["drv"],
+        graph["outputs"]["forwarded"]
     );
 }
 
@@ -1195,7 +1278,7 @@ fn inspect_reports_deferred_sites_not_runtime_instances() {
 
 #[test]
 fn inspect_distinguishes_a_writer_from_failed_worker_isolation() {
-    let src = r#"!{ tool : Drv = "tool", P = "Std/Persist.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", P = "Std/Persist.nk" }
 copy : Ref Text -> Build Text
 copy = x => load x
 main = {
@@ -1319,10 +1402,10 @@ fn document_persistence_keeps_only_the_requested_boundaries() {
 
 #[test]
 fn shared_fields_check_both_sides_before_registration() {
-    let interface = r#"!{ data : Store = "index.v1", R = "Std/Record.nk", I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let interface = r#"!{ Object = "Std/Object.nk", data : Object.StoreRef = "index.v1", R = "Std/Record.nk", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 index = I.data "index.v1" (C.list C.text)"#;
     let forward = format!(
-        "{interface}\nmain = pure (Exports [I.export index (I.get index (R.insert \"index.v1\" data R.empty))])"
+        "{interface}\nmain = pure (Exports [I.export index (I.get index (R.insert \"index.v1\" (refStore data) R.empty))])"
     );
     // Only the imported, non-identifier key is linked from a wide, mixed lock.
     let out = run(
@@ -1361,13 +1444,13 @@ index = I.data "index.v1" (C.list C.text)"#;
             if wrong.starts_with("index.v2") {
                 "missing artifact input `index.v1`"
             } else {
-                "declared Store"
+                "expected Std.Object.StoreRef, found Drv"
             },
         );
     }
     reject(
         "add",
-        r#"!{ x : Store = "x", B = "Std/Build.nk", I = "Std/Interface.nk" }
+        r#"!{ Object = "Std/Object.nk", x : Object.StoreRef = "x", B = "Std/Build.nk", I = "Std/Interface.nk" }
 headers = I.artifact "headers" B.file
 main = pure (Exports [I.export headers (B.provided B.executable x)])"#,
         &["x=store:/nix/store/absent"],
@@ -1376,7 +1459,7 @@ main = pure (Exports [I.export headers (B.provided B.executable x)])"#,
     reject(
         "check",
         &format!(
-            "{interface}\nread : Ref Nat -> Build Nat\nread = load\nmain = read (I.get index (R.insert \"index.v1\" data R.empty))"
+            "{interface}\nread : Ref Nat -> Build Nat\nread = load\nmain = read (I.get index (R.insert \"index.v1\" (refStore data) R.empty))"
         ),
         &["index.v1=store:/nix/store/data"],
         r#"Port "index.v1" (Ref (List Text))"#,
@@ -1385,7 +1468,7 @@ main = pure (Exports [I.export headers (B.provided B.executable x)])"#,
 
 #[test]
 fn saved_references_require_the_same_representation_not_the_same_key() {
-    let declarations = r#"!{ plain : Store = "plain", encoded : Store = "encoded", I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let declarations = r#"!{ Object = "Std/Object.nk", plain : Object.StoreRef = "plain", encoded : Object.StoreRef = "encoded", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 raw = I.stored "plain" I.RawText
 framed = I.stored "encoded" (I.Framed C.text)
 alias = I.stored "copy" (I.Framed C.text)"#;
@@ -1398,7 +1481,7 @@ alias = I.stored "copy" (I.Framed C.text)"#;
         &format!(
             r#"{declarations}
 main = {{
-  saved = I.get framed {{ encoded }};
+  saved = I.get framed {{ encoded = refStore encoded }};
   pure (Exports [I.export alias saved, ExportStore "legacy" (refStore (I.reference saved))])
 }}"#
         ),
@@ -1420,12 +1503,12 @@ main = {{
     for body in [
         r#"main = { r <- I.persist raw (pure "x"); pure (Exports [I.export framed r]) }"#,
         r#"main = { r <- store (pure "x"); pure (Exports [I.export raw r]) }"#,
-        "main = pure (Exports [I.export raw (I.get framed { encoded })])",
+        "main = pure (Exports [I.export raw (I.get framed { encoded = refStore encoded })])",
         r#"different = I.stored "other" (I.Framed (override C.text { encode = x => [] }))
-main = pure (Exports [I.export different (I.get framed { encoded })])"#,
+main = pure (Exports [I.export different (I.get framed { encoded = refStore encoded })])"#,
         r#"binary = I.stored "binary" (I.Framed C.binary)
 bytes = I.stored "plain" I.RawBytes
-main = pure (Exports [I.export binary (I.get bytes { plain })])"#,
+main = pure (Exports [I.export binary (I.get bytes { plain = refStore plain })])"#,
     ] {
         reject(
             "add",
@@ -1541,7 +1624,7 @@ fn catalog_graph_needs_no_store_or_toolchain() {
 
 #[test]
 fn inspect_workspace_describes_argv_without_running_it() {
-    let src = r#"!{ tool : Drv = "tool", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+    let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
     Cmd = "Std/Process.nk", Perm = "Std/Permission.nk" }
 main = {
   env = B.environment Perm.build (T.Linux T.X86_64) "";
@@ -1570,7 +1653,7 @@ main = {
 
 #[test]
 fn inspect_reports_checked_forwarding_wrappers_without_store_access() {
-    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 field = I.stored "default" (I.Framed C.text)
 compute : Text -> Build Text
 compute = label => pure "value:${label}"
@@ -1637,10 +1720,10 @@ main = {
 
 #[test]
 fn typed_reference_fields_are_valid_cli_outputs() {
-    let source = r#"!{ B = "Std/Build.nk" }
-producer = drv { name = "ref-output", system = "x86_64-linux", builder = "cmd", args = [] }
-selected = B.provided B.file (output producer "out")
-whole = ProductRef producer B.file
+    let source = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
+producer = B.allocate evidence { name = "ref-output", system = "x86_64-linux", builder = "cmd", args = [] }
+selected = B.selectRef B.file producer "out"
+whole = ProductRef producer (s => B.file (Object.artifactRef s))
 main = pure { selected, whole }
 "#;
     let result = run("graph", source, &[]);
@@ -1671,7 +1754,7 @@ main = pure { selected, whole }
 
 #[test]
 fn build_computations_can_return_named_typed_references() {
-    let source = r#"!{ data : Drv = "data", B = "Std/Build.nk" }
+    let source = r#"!{ Object = "Std/Object.nk", data : Object.ProducerRef = "data", B = "Std/Build.nk" }
 main = bind (readText (output data "out")) (text =>
   bind (store (B.pure text)) (data => B.pure { default = data }))
 "#;
@@ -1762,8 +1845,8 @@ main = { copy <- store (load src); pure { default = copy, original = src } }"#;
 
 #[test]
 fn custom_reference_readers_are_checked_and_do_not_run_on_forwarding() {
-    let source = r#"!{ A = "Std/Artifact.nk", src : Ref Nat = "data" }
-reader : A.Reader Store Nat
+    let source = r#"!{ Object = "Std/Object.nk", A = "Std/Artifact.nk", src : Ref Nat = "data" }
+reader : A.Reader Object.Store Nat
 reader = A.Decode (xs => Nothing)
 main = pure src"#;
     let inputs = &["data=store:/nix/store/data"];
@@ -1886,4 +1969,38 @@ main = pure page"#;
         pins,
         "Ref a",
     );
+}
+
+#[test]
+fn only_whole_product_references_can_supply_a_producer() {
+    let src = r#"!{ P = "Std/Producer.nk", B = "Std/Build.nk", Object = "Std/Object.nk",
+  input : Object.ProducerRef = "input" }
+layout = P.contract (P.field (P.outputs ["out", "dev"]) "header" "dev" B.file)
+main = {
+  origin = P.fromRef layout input;
+  fields <- P.views origin;
+  pure { whole = fields.drv, header = fields.header }
+}"#;
+    let result = run("graph", src, &["input=drv:/nix/store/pkg.drv"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(graph["nodes"], serde_json::json!([]));
+    assert_eq!(graph["outputs"]["whole"]["Input"], "input");
+    assert_eq!(graph["outputs"]["header"]["Selected"]["name"], "dev");
+    for pin in [
+        "input=drv:/nix/store/pkg.drv^out",
+        "input=drv:/nix/store/pkg.drv^dev",
+        "input=store:/nix/store/pkg",
+    ] {
+        reject(
+            "graph",
+            src,
+            &[pin],
+            "expected Std.Object.ProducerRef, found Ref",
+        );
+    }
 }

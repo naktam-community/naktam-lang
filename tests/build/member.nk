@@ -1,5 +1,5 @@
-!{ X = "Std/Bytes.nk",
-   tree : Store = "tree" }
+!{ Object = "Std/Object.nk", X = "Std/Bytes.nk",
+   tree : Object.StoreRef = "tree" }
 main = {
   bytes <- X.readMember tree ["include", "data.bin"];
   saved <- X.persist (pure bytes);

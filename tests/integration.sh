@@ -56,7 +56,8 @@ done
 # A Naktam literal must never be executed as a Nix interpolation. Check the
 # entire derivation, including escape sequences and an environment key.
 cat > "$tmp/literal.nk" <<'NK'
-main = pure { default = drv {
+!{ B = "Std/Build.nk" }
+main = pure { default = B.allocate evidence {
   name = "literal", system = "x86_64-linux", builder = "/bin/false",
   args = ["\${throw \"oops\"}", "\t\r\n\\\"🍵", "$"], env = { let = "\${1 + 1}" },
 } }
@@ -83,8 +84,8 @@ SH
 !{ B = "Std/Build.nk" }
 main = {
   src = B.fetchurl "example.tar.gz" "https://example.invalid/a" "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-  other = package (B.recipe "independent" "x86_64-linux" "/bin/false" []);
-  app = package (B.recipe "consumer" "x86_64-linux" "/bin/false" [src.out]);
+  other = B.allocate evidence (B.recipe "independent" "x86_64-linux" "/bin/false" []);
+  app = B.allocate evidence (B.recipe "consumer" "x86_64-linux" "/bin/false" [src.out]);
   pure { default = app, other = other }
 }
 NK
@@ -111,7 +112,7 @@ python3 pkgs/bench.py --cli "$cli" --verify
 mkdir "$tmp/phase"
 cp pkgs/Phases.nk "$tmp/phase/"
 cat > "$tmp/phase/main.nk" <<'NK'
-!{ tools : Drv = "tools", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Ph = "Phases.nk" }
+!{ Object = "Std/Object.nk", tools : Object.ProducerRef = "tools", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Ph = "Phases.nk" }
 main = {
   root = P.store tools;
   dir = P.dir P.work "space here";
@@ -124,7 +125,7 @@ main = {
   ];
   flags = Ph.Configure ["a b", "", "edits"] ["V=$(literal) *"];
   phases = Ph.prepare (P.bin root "bash") flags Nothing changes;
-  pure { default = package (B.process "x86_64-linux" "fixture" phases.command) }
+  pure { default = B.allocate evidence (B.process "x86_64-linux" "fixture" phases.command) }
 }
 NK
 cat > "$tmp/phase/setup" <<'SH'

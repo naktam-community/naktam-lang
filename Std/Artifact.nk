@@ -1,19 +1,25 @@
+!{ O = "Std/Object.nk" }
 -- The manifest determines the source kind, the caller the interpretation.
 -- A reader can choose a view or decoder but cannot replace the identity.
 Reader : Type -> Type -> Type
 Reader ::= {
-  RawText : Reader Store Text;
-  Decode : @{a : Type} -> (List Nat -> Maybe a) -> Reader Store a;
-  View : @{a : Type} -> (Store -> a) -> Reader Store a;
-  Product : @{a : Type} -> (Store -> a) -> Reader Drv a;
+  RawText : Reader O.Store Text;
+  Identity : Reader O.Store O.Store;
+  Decode : @{a : Type} -> (List Nat -> Maybe a) -> Reader O.Store a;
+  View : @{a : Type} -> (O.Store -> a) -> Reader O.Store a;
+  Product : @{a : Type} -> (O.Store -> a) -> Reader O.Producer a;
 }
 
-text : Reader Store Text
+text : Reader O.Store Text
 text = RawText
+
+identity : Reader O.Store O.Store
+identity = Identity
 
 attach : @{source : Type} -> @{a : Type} -> Reader source a -> source -> Ref a
 attach = \{
-  RawText => TextRef;
+  RawText => s => TextRef s;
+  Identity => O.artifactRef;
   Decode decode => s => DataRef s decode;
   View view => s => ProvidedRef s view;
   Product view => d => ProductRef d view;
@@ -22,4 +28,4 @@ attach = \{
 reference : @{a : Type} -> @{source : Type} -> ?{r : Reader source a} -> source -> Ref a
 reference = attach r
 
-{ Reader, RawText, Decode, View, Product, text, reference }
+{ Reader, RawText, Identity, Decode, View, Product, text, identity, reference }

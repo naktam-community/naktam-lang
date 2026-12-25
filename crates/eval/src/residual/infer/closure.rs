@@ -137,6 +137,9 @@ impl<'p> Plan<'p> {
                         .with_context(|| format!("cannot recover a closed format for {ty}"))?,
                 )
             }
+            ("Ref", [_]) | ("Std.Object.StoreRef", []) if scope.readers.is_selection(t) => {
+                Some(Reader::artifact())
+            }
             ("Ref", [_]) => Some(
                 Reader::infer(t, false, scope)
                     .with_context(|| format!("cannot recover a closed reader for {ty}"))?,

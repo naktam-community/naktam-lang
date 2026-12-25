@@ -1,6 +1,6 @@
-!{ B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
    Perm = "Std/Permission.nk", T = "Std/Platform.nk",
-   shell : Drv = "shell" }
+   shell : Object.ProducerRef = "shell" }
 
 main = {
   caps = Perm.build;

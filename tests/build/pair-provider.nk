@@ -1,0 +1,9 @@
+!{ P = "Std/Producer.nk", B = "Std/Build.nk", Pair = "Pair.nk",
+   source : Ref Text = "source" }
+main = {
+  origin <- P.derive Pair.layout (B.recipe "typed-pair" "x86_64-linux" "/bin/sh" []);
+  fields <- P.views origin;
+  whole = fields.drv;
+  pure { source, whole, runtime = fields.runtime,
+         headers = fields.headers, aliasOut = fields.runtime, aliasDev = fields.headers }
+}

@@ -1,7 +1,7 @@
 # Separating derivation descriptions and identities
 
-See the [remaining redesign roadmap](DERIVATIONS-ROADMAP.md) for the next
-steps and their acceptance tests.
+See the [redesign roadmap](DERIVATIONS-ROADMAP.md) for the implementation
+steps and their acceptance results.
 
 ## Implemented boundary
 
@@ -11,12 +11,13 @@ imported `.drv` there may be no recipe available to the checker. Treating an
 editable record as the identity of a producer would either require reading
 that file or allow unrelated outputs to be spliced into a producer.
 
-* `Std.Build.Drv` is the four-field recipe record. `Recipe` remains a spelling
-  for the same type. Environment, fixed-output and output-list extensions use
+* `Std.Build.Drv` is the four-field recipe record.
+  Environment, fixed-output and output-list extensions use
   the existing checked record adapters. The record has no identity field.
 * `B.derive view description` creates one producer and returns a `Build (Ref a)`.
   For named outputs `Std.Producer.derive layout description` uses the contract's
-  output names, creates one producer, and projects every view from it. Neither
+  output names and creates one opaque producer. `Std.Producer.views` projects
+  every field from that producer; a projected row cannot substitute for it. Neither
   operation registers or realizes anything. An immutable `Ref` is the result,
   not a way to recover or edit the original recipe.
 * The runtime still needs opaque leaves: a direct artifact cannot be used as
@@ -24,9 +25,9 @@ that file or allow unrelated outputs to be spliced into a producer.
   host carriers now share one private family `Handle : Kind -> Type` indexed
   by a checked enumeration `Artifact | Producer`. Only the host family is assumed.
   A bare `Handle` is not an object type. There is no cast or eliminator for it.
-  The prelude still names the two fibers `Store` and `Drv`. Until those
-  aliases are removed, qualify the recipe as `B.Drv` or import the record
-  explicitly from `Std.Build`.
+  Import `Object.ProducerRef` for a producer or `Object.StoreRef` for an
+  artifact. The latter is `Ref Object.Store`; `refStore` exposes the handle
+  at a raw reader boundary. An artifact pin cannot be imported as a raw handle.
 * Keep host operation arities, symbolic slot order, typed constructor layouts,
   manifest versions and the native wire format. The index is part of a type,
   not a new operand. Exact slot checking must still distinguish two inputs of

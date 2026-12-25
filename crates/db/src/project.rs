@@ -3,7 +3,7 @@
 use super::*;
 use naktam_core::{Expr, ExprKind::Var, ItemKind, Mode, Span};
 use naktam_elab::resolve::{Exports, Resolver, declarations, shift};
-use naktam_syntax::{ArtifactType, BindingKind, BlockBinding, LambdaBinder};
+use naktam_syntax::{BindingKind, BlockBinding, LambdaBinder};
 use naktam_verify::{Analysis, Verified};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -317,7 +317,7 @@ impl Linker<'_> {
             && let Input::Workspace(root) = &src
         {
             self.artifact_keys =
-                lower_artifact_entry(&mut file, root.keys(self.db), root.stores(self.db))?;
+                lower_artifact_entry(&mut file, root.keys(self.db), &root.stores(self.db))?;
         }
         let mut names = declarations(&file, namespace);
         // Never install the raw handler in the public prelude. Only the
@@ -325,6 +325,13 @@ impl Linker<'_> {
         // workspace source with a similar name or URI.
         if matches!(src, Input::Standard(_)) && namespace == Some("Std.RecordGadt") {
             names.extend(naktam_verify::product_bindings());
+        }
+        if matches!(src, Input::Standard(_)) && namespace == Some("Std.Object") {
+            names.extend([
+                ("IdentityHandle".into(), "#identity.Handle".into()),
+                ("ArtifactKind".into(), "#identity.Artifact".into()),
+                ("ProducerKind".into(), "#identity.Producer".into()),
+            ]);
         }
         if matches!(src, Input::Standard(_)) && matches!(namespace, Some("Std.Scope" | "Std.Bytes"))
         {
@@ -525,7 +532,7 @@ fn lower_artifact_entry(
     keys: &[String],
     stores: &naktam_core::Stores,
 ) -> Result<BTreeMap<String, String>, Diagnostic> {
-    use naktam_core::ExprKind::{Block, Field, Lambda, Selection};
+    use naktam_core::ExprKind::{App, Block, Field, Lambda, Var};
     let mut aliases = Vec::new();
     let mut locals = BTreeSet::new();
     let mut slots = BTreeMap::new();
@@ -546,40 +553,28 @@ fn lower_artifact_entry(
                 spec.key, spec.local
             )));
         }
-        match (&spec.ty, stores.get(key)) {
-            (ArtifactType::Drv, Some(_)) => {
-                return Err(error(format!(
-                    "artifact `{}` is declared Drv but the lock entry is a Store/output",
-                    spec.local
-                )));
-            }
-            (ArtifactType::Store, None) => {
-                return Err(error(format!(
-                    "artifact `{}` is declared Store but the lock entry is a Drv",
-                    spec.local
-                )));
-            }
-            _ => (),
-        }
         // Two readers of one lock key refer to one symbolic input. Use the
         // first local spelling as its graph name, even for non-identifier keys.
         let slot = slots
             .entry(key.clone())
             .or_insert_with(|| spec.local.clone());
         let mut value = Expr::from(Field(Box::new(Var("#inputs".into()).into()), slot.clone()));
-        if let ArtifactType::Ref(ty) = &spec.ty {
+        // Always attach a reader to artifact pins, including selected outputs.
+        // The result annotation infers the payload through ordinary type aliases.
+        // Whole producers pass through unless an explicit Ref requests a view.
+        if stores.contains_key(key)
+            || matches!(&spec.ty.kind, App(head, _) if matches!(&head.kind, Var(name) if name == "Ref"))
+        {
             reader_site.get_or_insert_with(|| span.clone());
             let mut reader = Expr::from(Var("Std.Artifact.reference".into()));
             reader.span = Some(span.clone());
-            value = reader
-                .app(Selection(Mode::Implicit, Box::new(ty.clone())).into())
-                .app(value);
+            value = reader.app(value);
         }
         value.span = Some(span.clone());
         aliases.push(BlockBinding {
             kind: BindingKind::Value,
             name: spec.local.clone(),
-            annotation: None,
+            annotation: Some(spec.ty.clone()),
             value,
             name_span: span.clone(),
             operator_span: span.clone(),
@@ -627,7 +622,7 @@ mod tests {
         use naktam_core::StoreInput;
         let mut db = Database::default();
         let ws = Workspace::new(&db, Default::default());
-        let text = r#"!{ note : Ref Text = "doc" }
+        let text = r#"!{ note : Ref (Text) = "doc" }
 main = pure { default = note }"#;
         let root = ws.put(&mut db, "main.nk".into(), text.into(), vec![]);
         let keys = vec!["doc".into(), "unused".into()];
@@ -645,7 +640,12 @@ main = pure { default = note }"#;
         }
         root.update_keys(&mut db, keys);
         let error = &check_project(&db, ws, root).errors[0];
-        assert!(error.message.contains("Reader Drv Text"));
+        assert!(
+            error
+                .message
+                .contains("no implementation of Std.Artifact.Reader"),
+            "{error:?}"
+        );
         assert_eq!(&text[error.span.clone().unwrap()], "note");
     }
 

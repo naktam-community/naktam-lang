@@ -1,0 +1,37 @@
+!{ Object = "Std/Object.nk", B = "Std/Build.nk",
+  shell : Object.ProducerRef = "shell",
+  source : Object.StoreRef = "source",
+  lib : Object.ProducerRef = "lib"
+}
+main = {
+  dev = output lib "dev";
+  spec = {
+    name = "consumer",
+    system = "os",
+    builder = "${(Object.default shell).path}/bin/sh",
+    args = [(Object.default lib).path, (Object.default lib).path, (refStore source).path, "/nix/store/source"],
+    env = { onlyDev = "${dev}", sourcePath = (refStore source).path },
+    outputs = ["out"]
+  };
+  make = name => B.allocate evidence (override spec { name = name });
+  full = make "consumer";
+  renamed = make "consumer-renamed";
+  noDev = B.allocate evidence (override spec { name = "consumer-noDev", env = { onlyDev = "literal", sourcePath = (refStore source).path } });
+  fewer = B.allocate evidence (override spec { name = "consumer-fewer", args = [(Object.default lib).path, (Object.default lib).path, "/nix/store/source"] });
+  noSource = B.allocate evidence (override spec { name = "consumer-noSource",
+    args = [(Object.default lib).path, (Object.default lib).path, "/nix/store/source"],
+    env = { onlyDev = "${dev}", sourcePath = "/nix/store/source" }
+  });
+  noTool = B.allocate evidence (override spec { name = "consumer-noTool", builder = "/bin/sh" });
+  edited = B.allocate evidence (override spec {
+    name = "consumer-edited",
+    args = [(Object.default lib).path],
+    env = { onlyDev = "literal", sourcePath = "/nix/store/source" }
+  });
+  pure {
+    full, renamed, noDev, fewer, noSource, noTool,
+    edited,
+    forwarded = lib,
+    selected = output lib "out"
+  }
+}

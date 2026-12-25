@@ -84,17 +84,18 @@ fn imported_output_views_share_the_callers_selected_artifact() {
         "app/naktam.lock",
         "# naktam.lock v3\ncc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv\n",
     );
-    let api = r#"select : Text -> Drv -> Store
+    let api = r#"!{ Object = "Std/Object.nk" }
+select : Text -> Object.ProducerRef -> Object.Store
 select = name => drvInput => output drvInput name
-headers : Drv -> Store
+headers : Object.ProducerRef -> Object.Store
 headers = d => output d "dev"
 alias = headers
 library = select "out"
-choose : Text -> Drv -> Drv -> Store
+choose : Text -> Object.ProducerRef -> Object.ProducerRef -> Object.Store
 choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
 { headers, alias, select, library, choose }"#;
     write(d, "lib/src/Api.nk", api);
-    let source = r#"!{ cc : Drv = "cc", other : Drv = "other" }
+    let source = r#"!{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc", other : Object.ProducerRef = "other" }
 main = {
   key <- readText (V.headers cc);
   pure { default = VIEW }
@@ -144,8 +145,8 @@ main = {
     assert_eq!(args("V.headers cc"), json!([dev]));
     assert!(run(d, &["freeze", entry]).status.success());
     let named = api.replace(
-        "headers : Drv -> Store",
-        "Artifact : Type\nArtifact = Store\nheaders : Drv -> Artifact",
+        "headers : Object.ProducerRef -> Object.Store",
+        "Artifact : Type\nArtifact = Object.Store\nheaders : Object.ProducerRef -> Artifact",
     );
     write(d, "lib/src/Api.nk", &named);
     fails(
@@ -245,10 +246,14 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
 fn manifest_matches_explicit_library_in_review() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    let source = "!{ P = \"Pkg/Api.nk\", compiler : Drv = \"compiler\" }\nmain = pure { default = P.forward compiler }";
+    let source = "!{ Object = \"Std/Object.nk\", P = \"Pkg/Api.nk\", compiler : Object.ProducerRef = \"compiler\" }\nmain = pure { default = P.forward compiler }";
     write(d, "left/main.nk", source);
     write(d, "right/main.nk", source);
-    write(d, "lib/Api.nk", "forward = (d : Drv) => d\n{ forward }");
+    write(
+        d,
+        "lib/Api.nk",
+        "!{ Object = \"Std/Object.nk\" }\nforward = (d : Object.ProducerRef) => d\n{ forward }",
+    );
     write(
         d,
         "left/naktam.json",

@@ -1,6 +1,6 @@
-!{ input : Store = "input" }
+!{ Object = "Std/Object.nk", input : Object.StoreRef = "input" }
 
 main = {
-  double = bind (readText input) (s => bind (store (pure "${s}${s}")) (r => load r));
+  double = bind (readText (refStore input)) (s => bind (store (pure "${s}${s}")) (r => load r));
   bind (store double) (r => pure { default = refStore r })
 }

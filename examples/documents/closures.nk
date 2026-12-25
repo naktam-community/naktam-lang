@@ -1,10 +1,10 @@
-!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk", L = "Std/List.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
+!{ Object = "Std/Object.nk", D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk", L = "Std/List.nk",
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", collection : Object.StoreRef = "collection" }
 
 main = {
-  names <- D.discover collection;
+  names <- D.discover (refStore collection);
   save = title => {
-    doc <- D.document { a, b, c } title;
+    doc <- D.document { a = refStore a, b = refStore b, c = refStore c } title;
     render = source => D.render { title, source };
     P.persist (render doc.source)
   };

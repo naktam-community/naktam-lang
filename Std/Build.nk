@@ -30,19 +30,16 @@ sequence = M.sequence
 rawBytes : Build (List Nat) -> Build (Ref (List Nat))
 rawBytes = m => bind (persistBytes m) (s => pure (DataRef s Just))
 
-reference : @{a : Type} -> C.Codec a -> Store -> Ref a
+reference : @{a : Type} -> C.Codec a -> Object.Store -> Ref a
 reference = codec => source => DataRef source (C.decode codec)
 
 persist : @{a : Type} -> C.Codec a -> Build a -> Build (Ref a)
-persist = codec => m => bind (persistBytes (map (C.encode codec) m)) (s => pure (reference codec s))
+persist = codec => m => bind (persistBytes (map (C.encode codec) m))
+  (s => pure (reference codec s))
 
 -- A derivation description is data. Only deriving it allocates a producer.
 Drv : Type
 Drv = { name : Text, system : Text, builder : Text, args : List Text }
-
--- Keep existing recipe annotations definitionally equal.
-Recipe : Type
-Recipe = Drv
 
 recipe : Text -> Text -> Text -> List Text -> Drv
 recipe = name => system => builder => args => { name = name, system = system, builder = builder, args = args }
@@ -65,31 +62,45 @@ withOutputs = R.insert "outputs"
 -- A product spec interprets an existing immutable identity; it never
 -- serializes a directory or copies a producer to change its interface.
 ArtifactSpec : Type -> Type
-ArtifactSpec = a => Store -> a
+ArtifactSpec = a => Object.StoreRef -> a
 
 file : ArtifactSpec (Path.Path Path.Store Path.File)
-file = Path.artifact
+file = ref => Path.artifact (refStore ref)
 executable : ArtifactSpec (Path.Path Path.Store Path.Executable)
-executable = Path.artifact
+executable = ref => Path.artifact (refStore ref)
 directory : ArtifactSpec (Path.Path Path.Store Path.Directory)
-directory = Path.artifact
+directory = ref => Path.artifact (refStore ref)
 
-provided : @{a : Type} -> ArtifactSpec a -> Store -> Ref a
-provided = view => source => ProvidedRef source view
+provided : @{a : Type} -> ArtifactSpec a -> Object.StoreRef -> Ref a
+provided = view => source => ProvidedRef (refStore source) (s => view (Object.artifactRef s))
 
-select : @{a : Type} -> ArtifactSpec a -> Object.Producer -> Text -> Ref a
-select = view => d => key => provided view (output d key)
+selectRef : @{a : Type} -> ArtifactSpec a -> Object.ProducerRef -> Text -> Ref a
+selectRef = view => d => key => provided view (Object.select d key)
 
-publish : @{a : Type} -> ArtifactSpec a -> Build Object.Producer -> Build (Ref a)
-publish = view => job => map (d => ProductRef d view) job
+select : @{a : Type} -> ArtifactSpec a -> Object.ProducerRef -> Text -> Build (Ref a)
+select = view => d => key => pure (selectRef view d key)
 
-derive : @{a : Type} -> ArtifactSpec a -> Drv -> Build (Ref a)
-derive = view => spec => pure (ProductRef (package spec) view)
+publish : @{a : Type} -> ArtifactSpec a -> Build Object.ProducerRef -> Build (Ref a)
+publish = view => job => map (d => ProductRef d (s => view (Object.artifactRef s))) job
+
+-- Only the checked recipe adapters can supply this evidence.
+Adapter : Type -> Type
+Adapter ::= spec => { Adapt : (spec -> Object.Producer) -> Adapter spec; }
+
+allocate : @{spec : Type} -> Adapter spec -> spec -> Object.ProducerRef
+allocate = \{ Adapt build => spec => Object.producerRef (build spec); }
+
+derive : @{a : Type} -> ArtifactSpec a -> @{spec : Type} -> ?{ad : Adapter spec}
+       -> spec -> Build (Ref a)
+derive = view => spec => publish view (pure (allocate ad spec))
 
 -- Export whole producers for independently published defaults. Keep a
 -- named selection or externally supplied store as the original Store.
 exportRef : @{a : Type} -> Text -> Ref a -> ObjectEntry
 exportRef = name => r => ExportRef name r
+
+exportProducer : Text -> Object.ProducerRef -> ObjectEntry
+exportProducer = name => producer => ExportDrv name (Object.producerHandle producer)
 
 forEach : @{a : Type} -> @{b : Type} -> (a -> Build b) -> List a -> Build S.Unit
 forEach = M.forEach
@@ -108,12 +119,14 @@ workspace : @{caps : Perm.Effects} -> @{a : Type} -> S.Environment caps -> Text 
           -> (S.Workspace caps -> Build a) -> Build (Ref (Path.Path Path.Store kind))
 workspace = env => name => kind => body => {
   check = (\{ Path.File => "file"; Path.Executable => "executable"; Path.Directory => "directory"; }) kind;
-  publish Path.artifact (S.publish env name ["out"] check (w => then (body w) (pure [])))
+  publish (source => Path.artifact (refStore source))
+    (S.publish env name ["out"] check (w => then (body w) (pure [])))
 }
 
 workspaceBytes : @{caps : Perm.Effects} -> S.Environment caps -> Text -> (S.Workspace caps -> Build X.Bytes) -> Build (Ref X.Bytes)
-workspaceBytes = env => name => body => map (d => DataRef (output d "out") X.fromOctets)
+workspaceBytes = env => name => body => bind
   (S.publish env name ["out"] "bytes" (w => map X.toOctets (body w)))
+  (d => pure (DataRef (refStore (Object.select d "out")) X.fromOctets))
 
 destination : @{kind : Path.Kind} -> Path.Path Path.Output kind -> Text
 destination = S.destination
@@ -122,22 +135,22 @@ destination = S.destination
 process : Text -> Text -> Process.Command Path.Store -> Drv
 process = system => name => cmd => recipe name system (Path.render cmd.executable) cmd.args
 
-bash : Object.Producer -> Text -> Text -> Text -> Drv
-bash = shell => system => name => script => recipe name system "${shell.out}/bin/bash" ["-c", script]
+bash : Object.ProducerRef -> Text -> Text -> Text -> Drv
+bash = shell => system => name => script => recipe name system "${(Object.default shell).path}/bin/bash" ["-c", script]
 
 -- A flat file checked by the store. No shell, curl or nixpkgs input.
-fetchurl : Text -> Text -> Text -> Object.Producer
-fetchurl = name => url => sha256 => package {
+fetchurl : Text -> Text -> Text -> Object.ProducerRef
+fetchurl = name => url => sha256 => allocate evidence {
   name = name, system = "builtin", builder = "builtin:fetchurl", args = [],
   env = { url = url }, sha256 = sha256,
 }
 
-runCommand : Object.Producer -> Text -> Text -> Text -> Object.Producer
-runCommand = shell => system => name => script => package (bash shell system name script)
+runCommand : Object.ProducerRef -> Text -> Text -> Text -> Object.ProducerRef
+runCommand = shell => system => name => script => allocate evidence (bash shell system name script)
 
 {
   ArtifactSpec = ArtifactSpec, file = file, executable = executable, directory = directory,
-  provided = provided, select = select, publish = publish, exportDrv = ExportDrv, exportRef = exportRef,
+  provided = provided, selectRef = selectRef, select = select, publish = publish, exportDrv = ExportDrv, exportRef = exportRef, exportProducer = exportProducer,
   Environment = S.Environment, environment = S.environment, Workspace = S.Workspace, Unit = S.Unit, done = S.done, withBindings = withBindings,
   construct = construct, constructOutputs = constructOutputs, workspace = workspace, workspaceBytes = workspaceBytes, forEach = forEach,
   Build = Build, Ref = Ref, load = load, artifact = refStore,
@@ -147,7 +160,7 @@ runCommand = shell => system => name => script => package (bash shell system nam
   -- Re-export the checked cases for dictionary search at the call site.
   collect = R.collectBuilds, collectEnd = R.collectEnd,
   collectCell = R.collectCell, collectFork = R.collectFork,
-  Drv, derive, Recipe = Recipe, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
+  Drv, Adapter, allocate, derive, recipe = recipe, rename = rename, withOutputs = withOutputs, output = output,
   destination = destination, process = process,
   appendArgs = appendArgs, withEnv = withEnv, bash = bash,
   runCommand = runCommand, fetchurl = fetchurl,

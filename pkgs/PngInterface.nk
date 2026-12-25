@@ -1,8 +1,8 @@
-!{ Product = "Product.nk", Lib = "Std/Library.nk" }
+!{ Object = "Std/Object.nk", Product = "Product.nk", Lib = "Std/Library.nk" }
 
 headers = ["png.h", "pngconf.h", "pnglibconf.h"]
 Libpng = Product.Library "libpng" "png16" "16" headers Lib.Shared
-fromDrv : Drv -> Libpng
+fromDrv : Object.ProducerRef -> Build Libpng
 fromDrv = Product.library "libpng" "png16" "16" headers Lib.Shared
 
 { headers, Libpng, fromDrv }

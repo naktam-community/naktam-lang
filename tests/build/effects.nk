@@ -1,12 +1,12 @@
-!{ B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
    Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk",
-   input : Store = "input", shell : Store = "shell" }
+   input : Object.StoreRef = "input", shell : Object.StoreRef = "shell" }
 
 -- A blocked left branch can still add producers to the workspace replay
 -- prefix. The independent sibling must not run under a temporary identity.
 main = {
   caps = Perm.build;
-  bash = P.bin (P.artifact shell) "bash";
+  bash = P.bin (P.artifact (refStore shell)) "bash";
   env = B.environment caps (T.Linux T.X86_64) "";
   echo = name => data => {
     file = P.file P.work "with space";

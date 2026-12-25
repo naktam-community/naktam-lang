@@ -26,13 +26,7 @@ pub struct Import {
 pub struct ArtifactImport {
     pub local: String,
     pub key: String,
-    pub ty: ArtifactType,
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ArtifactType {
-    Drv,
-    Store,
-    Ref(Expr),
+    pub ty: Expr,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternField {
@@ -418,12 +412,7 @@ impl<'a> Parser<'a> {
                     let local = self.name()?;
                     let span = local_span;
                     if self.eat(":") {
-                        let ty = match self.name()?.as_str() {
-                            "Drv" => ArtifactType::Drv,
-                            "Store" => ArtifactType::Store,
-                            "Ref" => ArtifactType::Ref(self.expr(APPLICATION + 1)?),
-                            _ => bail!("artifact imports must have type Ref a, Drv or Store"),
-                        };
+                        let ty = self.field_type()?;
                         self.need("=")?;
                         let key = self
                             .peek()
@@ -510,6 +499,13 @@ impl<'a> Parser<'a> {
             return operator::by_symbol(symbol.text).map(|op| (op, true));
         }
         operator::by_symbol(self.peek()).map(|op| (op, false))
+    }
+    fn field_type(&mut self) -> Result<Expr> {
+        let outer = self.in_field_type;
+        self.in_field_type = true;
+        let ty = self.expr(0);
+        self.in_field_type = outer;
+        ty
     }
     fn expr(&mut self, min: u8) -> Result<Expr> {
         self.chain(min, None)
@@ -920,11 +916,7 @@ impl<'a> Parser<'a> {
             let name_span = self.token_span();
             let name = self.name()?;
             let mut annotation = if self.eat(":") {
-                let outer = self.in_field_type;
-                self.in_field_type = true;
-                let t = self.expr(0)?;
-                self.in_field_type = outer;
-                Some(t)
+                Some(self.field_type()?)
             } else {
                 None
             };
@@ -1161,37 +1153,29 @@ mod tests {
         }
     }
     #[test]
-    fn typed_artifact_imports_are_lock_declarations() {
-        let src = r#"!{ Compiler : Drv = "gcc", Headers : Store = "headers" }
-main = { default = Compiler, headers = Headers }"#;
-        let file = parse(src).unwrap();
-        assert_eq!(file.tree.to_string(), src);
-        assert_eq!(file.imports.len(), 2);
-        let compiler = file.imports[0].artifact.as_ref().unwrap();
-        assert_eq!(
-            (&compiler.local, &compiler.key, &compiler.ty),
-            (&"Compiler".into(), &"gcc".into(), &ArtifactType::Drv)
-        );
-        let headers = file.imports[1].artifact.as_ref().unwrap();
-        assert_eq!(
-            (&headers.local, &headers.key, &headers.ty),
-            (&"Headers".into(), &"headers".into(), &ArtifactType::Store)
-        );
+    fn artifact_import_types_are_ordinary_expressions() {
+        for ty in [
+            "Ref Text",
+            "Object.Producer",
+            "Object.Store",
+            "Object.StoreRef",
+        ] {
+            let file = parse(&format!(r#"!{{ value : {ty} = "key" }}"#)).unwrap();
+            assert_eq!(file.imports.len(), 1);
+        }
     }
     #[test]
     fn reference_imports_use_ordinary_type_arguments() {
         let src = r#"!{ a : Ref X.Bytes = "a", b : Ref (List Nat) = "b" }"#;
         let file = parse(src).unwrap();
         assert_eq!(file.tree.to_string(), src);
-        for (import, expected) in file.imports.iter().zip(["X.Bytes", "List Nat"]) {
-            let ArtifactType::Ref(arg) = &import.artifact.as_ref().unwrap().ty else {
-                panic!()
-            };
+        for (import, expected) in file.imports.iter().zip(["Ref X.Bytes", "Ref (List Nat)"]) {
+            let arg = &import.artifact.as_ref().unwrap().ty;
             assert_eq!(&src[arg.span.clone().unwrap()], expected);
         }
-        for bad in ["Ref", "Text", "Ref List Nat"] {
-            assert!(parse(&format!(r#"!{{ a : {bad} = "a" }}"#)).is_err());
-        }
+        let identities =
+            parse(r#"!{ p : Object.Producer = "p", s : Object.Store = "s" }"#).unwrap();
+        assert_eq!(identities.imports.len(), 2);
     }
     #[test]
     fn module_maps_are_lossless_and_words_are_ordinary_names() {

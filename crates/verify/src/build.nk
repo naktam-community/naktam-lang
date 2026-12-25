@@ -1,24 +1,24 @@
 -- Pass the environment product through unchanged. Bind the spec once.
-plain : { name : Text, system : Text, builder : Text, args : List Text } -> Drv
+plain : { name : Text, system : Text, builder : Text, args : List Text } -> Handle Producer
 plain = r => node @{Empty} r.name r.system r.builder r.args {} Nothing ["out"]
 
-fixed : { name : Text, system : Text, builder : Text, args : List Text, sha256 : Text } -> Drv
+fixed : { name : Text, system : Text, builder : Text, args : List Text, sha256 : Text } -> Handle Producer
 fixed = r => node @{Empty} r.name r.system r.builder r.args {} (Just r.sha256) ["out"]
 
 environment : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
            -> { name : Text, system : Text, builder : Text, args : List Text,
-                env : Row (labels layout) (Payload Text layout) } -> Drv
+                env : Row (labels layout) (Payload Text layout) } -> Handle Producer
 environment = r => node @{layout} r.name r.system r.builder r.args r.env Nothing ["out"]
 
 fixedEnvironment : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
                 -> { name : Text, system : Text, builder : Text, args : List Text,
-                     env : Row (labels layout) (Payload Text layout), sha256 : Text } -> Drv
+                     env : Row (labels layout) (Payload Text layout), sha256 : Text } -> Handle Producer
 fixedEnvironment = r => node @{layout} r.name r.system r.builder r.args r.env (Just r.sha256) ["out"]
 
-multiple : { name : Text, system : Text, builder : Text, args : List Text, outputs : List Text } -> Drv
+multiple : { name : Text, system : Text, builder : Text, args : List Text, outputs : List Text } -> Handle Producer
 multiple = r => node @{Empty} r.name r.system r.builder r.args {} Nothing r.outputs
 
 multipleEnvironment : @{layout : Layout} -> ?{AllowedKeys (labels layout)}
                    -> { name : Text, system : Text, builder : Text, args : List Text,
-                        env : Row (labels layout) (Payload Text layout), outputs : List Text } -> Drv
+                        env : Row (labels layout) (Payload Text layout), outputs : List Text } -> Handle Producer
 multipleEnvironment = r => node @{layout} r.name r.system r.builder r.args r.env Nothing r.outputs

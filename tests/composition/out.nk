@@ -1,5 +1,5 @@
-!{ S = "Select.nk",
-   bash : Drv = "bash" }
+!{ Object = "Std/Object.nk", S = "Select.nk",
+   bash : Object.ProducerRef = "bash" }
 main = {
   pair = S.producer bash;
   other <- store (pure "unrelated");

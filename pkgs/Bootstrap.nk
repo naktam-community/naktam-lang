@@ -1,6 +1,6 @@
-!{ P = "Std/Path.nk", L = "Std/List.nk" }
+!{ Object = "Std/Object.nk", P = "Std/Path.nk", L = "Std/List.nk" }
 
--- The pin boundary is the only place where an untyped Drv gets a role.
+-- The pin boundary is the only place where an untyped Object.ProducerRef gets a role.
 -- In particular, overriding the linker with the compiler is a type error.
 Provider : Text -> Type
 Provider ::= role => { From : P.Path P.Store P.Directory -> Provider role; }
@@ -17,8 +17,8 @@ Tools = {
   checkGrep : Provider "checkGrep",
 }
 
-Pins = { bash : Drv, compiler : Drv, linker : Drv, libc : Drv, filesystem : Drv,
-         archive : Drv, gzip : Drv, xz : Drv, diffutils : Drv, gawk : Drv, checkGrep : Drv }
+Pins = { bash : Object.ProducerRef, compiler : Object.ProducerRef, linker : Object.ProducerRef, libc : Object.ProducerRef, filesystem : Object.ProducerRef,
+         archive : Object.ProducerRef, gzip : Object.ProducerRef, xz : Object.ProducerRef, diffutils : Object.ProducerRef, gawk : Object.ProducerRef, checkGrep : Object.ProducerRef }
 fromDrvs : Pins -> Tools
 fromDrvs = inputs => {
   bash = P.bin (P.store inputs.bash) "bash",

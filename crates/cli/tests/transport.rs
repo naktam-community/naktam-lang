@@ -100,12 +100,13 @@ main = [cast eqFn inc 3, move inc 4, transport (i => Nat -> Nat) one inc 5, cast
 
 #[test]
 fn inferred_indices_do_not_create_derivations_at_runtime() {
-    let definitions = r#"build = (name : Text) => drv { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
+    let definitions = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
+build = (name : Text) => B.allocate evidence { name = name, system = "x86_64-linux", builder = "/bin/sh", args = [] }
 eq : build "index" === build "index"
 eq = Refl"#;
     for body in [
-        r#"main = pure { default = transport (d => Drv) eq (build "payload") }"#,
-        r#"move = transport (d => Drv) eq
+        r#"main = pure { default = transport (d => Object.ProducerRef) eq (build "payload") }"#,
+        r#"move = transport (d => Object.ProducerRef) eq
 main = pure { default = move (build "payload") }"#,
     ] {
         let v = checked(&format!("{definitions}\n{body}")).unwrap();
@@ -137,9 +138,14 @@ fn type_index_transport_runs_the_raw_payload_without_a_wrapper_layout() {
 #[test]
 fn type_index_transport_preserves_shared_named_outputs() {
     use naktam_eval::{Export, Ref};
-    let body = r#"lib = drv { name = "library", system = "os", builder = "x", args = [], outputs = ["out", "dev"] }
+    let body = r#"lib = B.allocate evidence { name = "library", system = "os", builder = "x", args = [], outputs = ["out", "dev"] }
 main = pure { producer = lib, headers = unpack (Tag 0 (output lib "dev")) }"#;
-    let v = checked(&format!("{TAGGED}\n{body}")).unwrap();
+    let v = checked(&format!(
+        r#"!{{ B = "Std/Build.nk" }}
+{TAGGED}
+{body}"#
+    ))
+    .unwrap();
     let full = naktam_eval::graph(&v).unwrap();
     assert_eq!(full.outputs["producer"], Ref::Node(0));
     for graph in [full, naktam_eval::selected_graph(&v, "headers").unwrap()] {
@@ -157,8 +163,9 @@ main = pure { producer = lib, headers = unpack (Tag 0 (output lib "dev")) }"#;
 #[test]
 fn ordinary_forwarders_do_not_erase_eager_arguments() {
     let v = checked(
-        r#"build = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
-keep : Drv -> Drv -> Drv
+        r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
+build = (name : Text) => B.allocate evidence { name = name, system = "os", builder = "x", args = [] }
+keep : Object.ProducerRef -> Object.ProducerRef -> Object.ProducerRef
 keep = ignored => payload => cast Refl payload
 main = pure { default = keep (build "ordinary") (build "payload") }"#,
     )

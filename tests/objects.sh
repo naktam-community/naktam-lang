@@ -59,7 +59,7 @@ main = {
 NK
 [[ $(cat "$("$cli" build consumer.nk)") == 'ok' ]]
 echo 'native executable interchange passed'
-# A checked record and a legacy package with the same fields must register
+# A checked record and an extended recipe with the same fields must register
 # the same producer. Both named references retain their own selection.
 cat >record.nk <<'NK'
 !{ B = "Std/Build.nk", P = "Std/Producer.nk", Path = "Std/Path.nk",
@@ -74,38 +74,65 @@ main = {
     name = "record-pair", system = "x86_64-linux", builder = Path.render (Path.bin root "bash"),
     args = ["-c", "echo body > $out; echo header > $dev"],
   };
-  pair <- P.derive layout spec;
+  origin <- P.derive layout spec;
+  pair <- P.views origin;
   pure { default = pair.body, header = pair.header, producer = pair.drv }
 }
 NK
-cat >legacy.nk <<'NK'
-!{ shell : Drv = "shell", B = "Std/Build.nk" }
+cat >extended.nk <<'NK'
+!{ Object = "Std/Object.nk", shell : Object.ProducerRef = "shell", B = "Std/Build.nk" }
 main = {
   spec = B.bash shell "x86_64-linux" "record-pair" "echo body > $out; echo header > $dev";
-  producer = package (B.withOutputs ["out", "dev"] spec);
+  producer = B.allocate evidence (B.withOutputs ["out", "dev"] spec);
   pure { default = output producer "out", header = output producer "dev", producer }
 }
 NK
-for entry in legacy record; do
+for entry in extended record; do
   "$cli" add "$entry.nk" shell="$shell" --manifest "$entry.lock" >"$entry.json"
 done
-cmp legacy.lock record.lock
+cmp extended.lock record.lock
 [[ $(cat "$("$cli" build record.nk shell="$shell" --output header)") == header ]]
 echo 'derivation record and named selection interchange passed'
 echo payload > source.txt
 src=$(nix store add source.txt)
+# The consumer gets only the shared contract and manifest, not provider code.
+mkdir provider consumer
+for dir in provider consumer; do
+  cp "$root/tests/build/Pair.nk" "$dir/"
+  cp "$root/tests/build/pair-$dir.nk" "$dir/main.nk"
+done
+"$cli" add provider/main.nk source="store:$src" --manifest pair.lock >pair.json
+rm -r provider
+"$cli" graph consumer/main.nk --inputs pair.lock >pair-graph.json
+"$cli" add consumer/main.nk --inputs pair.lock --manifest forwarded.lock >forwarded.json
+cmp pair.lock forwarded.lock
+python3 - "$src" <<'PY'
+import json, sys
+from pathlib import Path
+pins = dict(line.split('=', 1) for line in Path('pair.lock').read_text().splitlines() if '=' in line)
+whole = pins['whole']
+assert whole.startswith('drv:') and whole.endswith('.drv'), pins
+assert pins == dict(source='store:' + sys.argv[1], whole=whole, runtime=whole+'^out',
+                    headers=whole+'^dev', aliasOut=whole+'^out', aliasDev=whole+'^dev'), pins
+graph = json.loads(Path('pair-graph.json').read_text())
+assert graph['nodes'] == [] and len(graph['inputs']) == 4, graph
+PY
+sed '/^whole=/s/$/^out/' pair.lock >wrong-kind.lock
+if "$cli" check consumer/main.nk --inputs wrong-kind.lock 2>error; then exit 1; fi
+grep -q 'expected Std.Object.ProducerRef, found Ref' error
+echo 'typed producer and selection round trip passed'
 cat >a/main.nk <<'NK'
-!{ shell : Drv = "shell", source : Store = "source", data : Store = "data", B = "Std/Build.nk" }
+!{ Object = "Std/Object.nk", shell : Object.ProducerRef = "shell", source : Object.StoreRef = "source", data : Object.StoreRef = "data", B = "Std/Build.nk" }
 main = {
   spec = B.bash shell "x86_64-linux" "naktam-split" "echo body > $out; echo header > $dev";
-  split = drv (B.withOutputs ["out", "dev"] (B.withEnv { LABEL = "split" } spec));
+  split = B.allocate evidence (B.withOutputs ["out", "dev"] (B.withEnv { LABEL = "split" } spec));
   pure { split = split, header = output split "dev", source = source, shell = shell, data = data }
 }
 NK
 "$cli" add a/main.nk shell="$shell" source="store:$src" data="store:$shell" --manifest objects.lock >a.json
 rm -r a
 cat >b/main.nk <<'NK'
-!{ split : Drv = "split", header : Store = "header", source : Store = "source", shell : Drv = "shell", data : Store = "data" }
+!{ B = "Std/Build.nk", Object = "Std/Object.nk", split : Object.ProducerRef = "split", header : Object.StoreRef = "header", source : Object.StoreRef = "source", shell : Object.ProducerRef = "shell", data : Object.StoreRef = "data" }
 main = pure { split, header, source, shell, data }
 NK
 "$cli" add b/main.nk --inputs objects.lock --manifest again.lock >b.json
@@ -115,12 +142,12 @@ cmp objects.lock again.lock
 [[ $("$cli" build b/main.nk --inputs objects.lock --output data) == "$shell" ]]
 [[ $(cat "$("$cli" build b/main.nk --inputs objects.lock --output header)") == header && -L result-dev ]]
 cat >b/main.nk <<'NK'
-!{ split : Drv = "split", header : Store = "header", source : Store = "source", shell : Drv = "shell", data : Store = "data" }
+!{ B = "Std/Build.nk", Object = "Std/Object.nk", split : Object.ProducerRef = "split", header : Object.StoreRef = "header", source : Object.StoreRef = "source", shell : Object.ProducerRef = "shell", data : Object.StoreRef = "data" }
 main = {
-  app = drv {
+  app = B.allocate evidence {
     name = "naktam-objects", system = "x86_64-linux", builder = "${shell.out}/bin/bash",
-    args = ["-ec", "echo $(<${header}) $(<${source}) > $out", header, output split "dev"],
-    env = { source = source.path, file = data.path },
+    args = ["-ec", "echo $(<${refStore header}) $(<${refStore source}) > $out", refStore header, output split "dev"],
+    env = { source = (refStore source).path, file = (refStore data).path },
   };
   pure { default = app, source = source }
 }
@@ -145,6 +172,32 @@ if "$cli" lock missing=store:/nix/store/00000000000000000000000000000000-missing
 grep -q 'cannot access store inputs' error
 cmp objects.lock naktam.lock
 echo 'mixed object interchange passed'
+# Use the exact same path as both text and a contextual source. Register only:
+# these recipes deliberately aren't runnable commands.
+sed "s|/nix/store/source|$src|g" "$root/tests/build/recipe-dependencies.nk" >dependencies.nk
+"$cli" add dependencies.nk shell="$shell" lib="$split" source="store:$src" --manifest dependencies.lock >dependencies.json
+python3 - "$shell" "$src" "$split" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+shell, src, lib = sys.argv[1:]
+exports = dict(line.split('=', 1) for line in Path('dependencies.lock').read_text().splitlines() if '=' in line)
+assert exports.pop('forwarded') == 'drv:' + lib
+assert exports.pop('selected') == 'drv:' + lib + '^out'
+assert set(exports) == {'full', 'renamed', 'noDev', 'fewer', 'noSource', 'noTool', 'edited'}
+for key, value in exports.items():
+    assert value.startswith('drv:')
+    drv = value[4:]
+    record = json.loads(subprocess.check_output(['nix', 'derivation', 'show', drv]))['derivations'][Path(drv).name]
+    inputs = record['inputs']
+    expected = {Path(lib).name: {'out'} if key in ('noDev', 'edited') else {'out', 'dev'}}
+    if key != 'noTool':
+        expected[Path(shell).name] = {'out'}
+    assert {k: set(v['outputs']) for k, v in inputs['drvs'].items()} == expected, (key, inputs)
+    assert set(inputs['srcs']) == (set() if key in ('noSource', 'edited') else {Path(src).name}), (key, inputs)
+    if key != 'edited':
+        assert record['args'][0] == record['args'][1] and record['args'][-1] == src, (key, record)
+PY
+echo 'recipe dependency registration passed'
 
 # Build boundaries introduce producers, not host reads. The next project can
 # forward the two named selections using typed artifact imports.
@@ -166,8 +219,8 @@ message=$(nix store add message.txt)
 "$cli" add "$formats/write.nk" source="store:$message" --manifest formats.lock >formats.json
 cp "$formats/Fields.nk" "$formats/read.nk" b/
 cat >b/forward.nk <<'NK'
-!{ raw : Store = "raw", framed : Store = "framed", I = "Std/Interface.nk", F = "Fields.nk" }
-main = pure (Exports [I.export F.raw (I.get F.raw { raw }), I.export F.framed (I.get F.framed { framed })])
+!{ Object = "Std/Object.nk", raw : Object.StoreRef = "raw", framed : Object.StoreRef = "framed", I = "Std/Interface.nk", F = "Fields.nk" }
+main = pure (Exports [I.export F.raw (I.get F.raw { raw = refStore raw }), I.export F.framed (I.get F.framed { framed = refStore framed })])
 NK
 "$cli" add b/forward.nk --inputs formats.lock --manifest returned.lock >returned.json
 cmp formats.lock returned.lock
@@ -188,9 +241,9 @@ grep -q 'invalid persisted data' error
 
 # An unused import must not change the native builder or its derivation.
 cat >b/stable.nk <<'NK'
-!{ source : Store = "source", C = "Std/Codec.nk", B = "Std/Build.nk" }
+!{ Object = "Std/Object.nk", source : Object.StoreRef = "source", C = "Std/Codec.nk", B = "Std/Build.nk" }
 main = {
-  r <- B.persist C.text (readText source);
+  r <- B.persist C.text (readText (refStore source));
   pure { framed = refStore r }
 }
 NK
@@ -201,11 +254,11 @@ cmp stable.lock stable-import.lock
 cmp "$framed" "$("$cli" build b/stable-import.nk source="store:$message" --output framed)"
 
 cat >b/bytes.nk <<'NK'
-!{ input : Store = "raw", I = "Std/Interface.nk", C = "Std/Codec.nk" }
+!{ Object = "Std/Object.nk", input : Object.StoreRef = "raw", I = "Std/Interface.nk", C = "Std/Codec.nk" }
 raw = I.stored "raw" I.RawBytes
 framed = I.stored "framed" (I.Framed C.binary)
 main = {
-  encoded <- I.persist framed (I.load (I.get raw { raw = input }));
+  encoded <- I.persist framed (I.load (I.get raw { raw = refStore input }));
   decoded <- I.persist raw (I.load encoded);
   pure (Exports [I.export raw decoded, I.export framed encoded])
 }
@@ -218,9 +271,9 @@ echo 'representation-aware text and binary interchange passed'
 # No experimental Nix features are needed for a typed persistence chain.
 "$cli" add "$root/tests/build/typed.nk" source="store:$src" --manifest typed.lock > typed.json
 cat >b/main.nk <<'NK'
-!{ A = "Std/Artifact.nk", C = "Std/Codec.nk",
+!{ Object = "Std/Object.nk", A = "Std/Artifact.nk", C = "Std/Codec.nk",
    page : Ref Text = "default", index : Ref (List Text) = "index" }
-indexReader : A.Reader Store (List Text)
+indexReader : A.Reader Object.Store (List Text)
 indexReader = A.Decode (C.decode (C.list C.text))
 join = xs => foldList (x => y => "${x}${y}") "" xs
 main = {
@@ -235,9 +288,9 @@ index=$("$cli" build b/main.nk --inputs typed.lock --output index)
 # neither the provider code nor the representation of the persisted index.
 cp "$root/tests/build/Index.nk" b/
 cat >b/main.nk <<'NK'
-!{ index : Store = "index", B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
+!{ Object = "Std/Object.nk", index : Object.StoreRef = "index", B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
 main = {
-  r = I.get Index.index { index };
+  r = I.get Index.index { index = refStore index };
   join = xs => foldList (x => y => "${x}${y}") "" xs;
   result <- store (B.map join (I.load r));
   pure (Exports [B.exportRef "default" result, I.export Index.index r])
@@ -256,10 +309,10 @@ echo 'typed persistence and invalid input rejection passed'
 # independent producer is exported as a Drv, a selection always as a Store.
 "$cli" add "$root/tests/build/products.nk" shell="$shell" --manifest products.lock >products.json
 cat >b/main.nk <<'NK'
-!{ header : Store = "header", runtime : Store = "runtime", data : Drv = "data", tool : Drv = "tool", default : Drv = "default", B = "Std/Build.nk" }
+!{ Object = "Std/Object.nk", header : Object.StoreRef = "header", runtime : Object.StoreRef = "runtime", data : Object.ProducerRef = "data", tool : Object.ProducerRef = "tool", default : Object.ProducerRef = "default", B = "Std/Build.nk" }
 main = {
   file = B.provided B.file header;
-  pure (Exports [B.exportRef "header" file, ExportStore "runtime" runtime,
+  pure (Exports [B.exportRef "header" file, B.exportRef "runtime" runtime,
     ExportDrv "data" data, ExportDrv "tool" tool, ExportDrv "default" default])
 }
 NK
@@ -298,7 +351,7 @@ echo 'local and generated source compilation passed'
 # A captured result larger than a single Linux argv slot stays in the
 # workspace's native buffers, including embedded zeroes.
 cat >b/main.nk <<'NK'
-!{ tools : Drv = "tools", B = "Std/Build.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+!{ Object = "Std/Object.nk", tools : Object.ProducerRef = "tools", B = "Std/Build.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
    Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
 main = {
   env = B.environment Perm.build (T.Linux T.X86_64) "";

@@ -1,4 +1,4 @@
-!{
+!{ Object = "Std/Object.nk",
   L = "Std/List.nk", B = "Std/Bool.nk", File = "Std/File.nk",
   Path = "Std/Path.nk", Process = "Std/Process.nk",
 }
@@ -11,7 +11,7 @@ Switch = { key : Text, enabled : Bool }
 -- module: an arbitrary store directory cannot satisfy the requirement.
 CMakeTool ::= { FromInput : Path.Path Path.Store Path.Directory -> CMakeTool; }
 
-cmakeTool : Drv -> CMakeTool
+cmakeTool : Object.ProducerRef -> CMakeTool
 cmakeTool = cmake => FromInput (Path.store cmake)
 
 Backend ::= {

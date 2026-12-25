@@ -1,4 +1,4 @@
-!{ Scope = "Std/Scope.nk", F = "Std/File.nk", Perm = "Std/Permission.nk",
+!{ Object = "Std/Object.nk", Scope = "Std/Scope.nk", F = "Std/File.nk", Perm = "Std/Permission.nk",
   T = "Std/Platform.nk", P = "Std/Path.nk", Process = "Std/Process.nk",
   Task = "Std/Task.nk", L = "Std/List.nk", B = "Std/Build.nk",
 }
@@ -218,35 +218,35 @@ cxxAt : T.Platform -> (target : T.Platform) -> P.Path P.Store P.Executable -> Cx
 cxxAt = host => target => exe => opts => ToolAt host (Driver (Process.command exe (options cxxFlag opts)))
 
 native = T.Linux T.X86_64
-gcc : Store -> Tool P.Store native C
-gcc = root => ccAt native native (P.bin (P.artifact root) "gcc") defaults
+gcc : Object.StoreRef -> Tool P.Store native C
+gcc = root => ccAt native native (P.bin (P.artifact (refStore root)) "gcc") defaults
 
 toolSystem : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang -> Text
 toolSystem = \{ ToolAt platform _ => T.system platform; }
 
--- Store files may be separately named outputs with no filename suffix.
+-- Object.StoreRef files may be separately named outputs with no filename suffix.
 -- Always choose the frontend explicitly, including for those files.
 Input : P.Root -> Language -> Type
 Input ::= root => lang => { InputFile : Text -> P.Path root P.File -> Input root lang; }
 
-sourceFile : (lang : Language) -> Text -> Store -> Build (Input P.Store lang)
+sourceFile : (lang : Language) -> Text -> Object.StoreRef -> Build (Input P.Store lang)
 sourceFile = lang => name => file => (\{
-  True => pure (InputFile name (P.artifact file));
+  True => pure (InputFile name (P.artifact (refStore file)));
   False => failBuild "invalid source name";
 }) (P.moduleName name)
 
 generated : (lang : Language) -> Text -> Ref (P.Path P.Store P.File) -> Build (Input P.Store lang)
-generated = lang => name => file => sourceFile lang name (refStore file)
+generated = lang => name => file => sourceFile lang name (Object.artifactRef (refStore file))
 
-source : (lang : Language) -> Store -> Text -> Build (Input P.Store lang)
+source : (lang : Language) -> Object.StoreRef -> Text -> Build (Input P.Store lang)
 source = lang => root => name => (\{
-  True => pure (InputFile name (P.file (P.artifact root) "${name}.${suffix lang}"));
+  True => pure (InputFile name (P.file (P.artifact (refStore root)) "${name}.${suffix lang}"));
   False => failBuild "invalid source name";
 }) (P.moduleName name)
 
 -- Explicit extraction establishes a separate producer but still depends on
 -- the parent directory. Use sourceFile for genuinely independent inputs.
-selectSource : B.Environment Perm.build -> (lang : Language) -> Store -> Text -> Build (Ref (P.Path P.Store P.File))
+selectSource : B.Environment Perm.build -> (lang : Language) -> Object.StoreRef -> Text -> Build (Ref (P.Path P.Store P.File))
 selectSource = env => lang => root => name => bind (source lang root name) (\{ InputFile _ file => {
   local = P.file P.work "source";
   B.workspace env "source-${name}" P.File (w => B.then (F.importFile w file local) (F.install w local P.outputFile))
@@ -256,9 +256,9 @@ localSource : (lang : Language) -> Source -> Input P.Work lang
 localSource = lang => \{ Unit dir name => InputFile name (P.file dir "${name}.${suffix lang}"); }
 
 ObjectFile : T.Platform -> Language -> Relocation -> Type
-ObjectFile ::= target => lang => mode => { ObjectAt : Store -> ObjectFile target lang mode; }
+ObjectFile ::= target => lang => mode => { ObjectAt : Object.StoreRef -> ObjectFile target lang mode; }
 SharedLibrary : T.Platform -> Language -> Type
-SharedLibrary ::= target => lang => { SharedAt : Store -> SharedLibrary target lang; }
+SharedLibrary ::= target => lang => { SharedAt : Object.StoreRef -> SharedLibrary target lang; }
 
 objectSpec : (target : T.Platform) -> (lang : Language) -> (mode : Relocation) -> B.ArtifactSpec (ObjectFile target lang mode)
 objectSpec = target => lang => mode => ObjectAt
@@ -267,7 +267,7 @@ sharedSpec : (target : T.Platform) -> (lang : Language) -> B.ArtifactSpec (Share
 sharedSpec = target => lang => SharedAt
 
 asLibrary : @{target : T.Platform} -> @{lang : Language} -> SharedLibrary target lang -> Library target
-asLibrary = \{ SharedAt file => library target (P.artifact file); }
+asLibrary = \{ SharedAt file => library target (P.artifact (refStore file)); }
 
 compileAt : @{root : P.Root} -> @{target : T.Platform} -> @{lang : Language} -> Tool root target lang
           -> (mode : Relocation) -> @{src : P.Root} -> Input src lang -> Text -> Process.Command root
@@ -305,7 +305,7 @@ persistObject : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store tar
 persistObject = cc => mode => input => {
   label : Input P.Store lang -> Text = \{ InputFile name _ => "compile-${name}"; };
   cmd = compileAt cc mode input (B.destination P.outputFile);
-  B.publish (objectSpec target lang mode) (pure (package (B.process (toolSystem cc) (label input) cmd)))
+  B.derive (objectSpec target lang mode) (B.process (toolSystem cc) (label input) cmd)
 }
 
 compileStored : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang
@@ -329,7 +329,7 @@ linkShared : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target
            -> List (Ref (ObjectFile target lang PIC)) -> Build (Ref (SharedLibrary target lang))
 linkShared = cc => name => refs => {
   cmd <- sharedCommand cc refs;
-  B.publish (sharedSpec target lang) (pure (package (B.process (toolSystem cc) name cmd)))
+  B.derive (sharedSpec target lang) (B.process (toolSystem cc) name cmd)
 }
 
 {

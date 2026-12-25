@@ -9,11 +9,11 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[1]
-JOB = '''job = (name : Text) => (args : List Text) => drv { name, system = "x", builder = "cmd", args }
+JOB = '''job = (name : Text) => (args : List Text) => B.allocate evidence { name, system = "x", builder = "cmd", args }
 base = job "base" ["before"]
 '''
 # Each layer doubles the number of paths but adds only three producers.
-DIAMONDS = JOB + '''step = (i : Nat) => (previous : Drv) => {
+DIAMONDS = '!{ Object = "Std/Object.nk", B = "Std/Build.nk" }\n' + JOB + '''step = (i : Nat) => (previous : Object.ProducerRef) => {
   a = job "a" [previous.out];
   b = job "b" [previous.out];
   job "join" [a.out, b.out]
@@ -24,7 +24,7 @@ main = {
 }
 '''
 # Generate the names in the program rather than timing a large parser input.
-WIDE = '!{ L = "Std/List.nk" }\n' + JOB + '''step = (i : Nat) => (xs : List Text) =>
+WIDE = '!{ L = "Std/List.nk", B = "Std/Build.nk" }\n' + JOB + '''step = (i : Nat) => (xs : List Text) =>
   L.append (L.map (s => "a${s}") xs) (L.map (s => "b${s}") xs)
 main = {
   consumer = name => ExportDrv name (job name [base.out, base.out]);

@@ -1,2 +1,38 @@
--- Keep Store (an object) distinct from Path.Store (a path root).
-{ Producer = Drv, Store = Store, output = output }
+!{ }
+
+-- Identity carriers are named here, not in the prelude. Consumers work with
+-- typed references; only checked construction adapters unwrap them.
+Store : Type
+Store = IdentityHandle ArtifactKind
+Producer : Type
+Producer = IdentityHandle ProducerKind
+StoreRef : Type
+StoreRef = Ref Store
+ProducerRef : Type
+ProducerRef = Producer
+
+producerRef : Producer -> ProducerRef
+producerRef = d => d
+
+producerHandle : ProducerRef -> Producer
+producerHandle = d => d
+
+artifactRef : Store -> StoreRef
+artifactRef = s => ProvidedRef s (x => x)
+
+view : @{a : Type} -> (Store -> a) -> StoreRef -> Ref a
+view = f => source => ProvidedRef (refStore source) f
+
+select : ProducerRef -> Text -> StoreRef
+select = producer => key => artifactRef (output producer key)
+
+readOutput : ProducerRef -> Text -> Build Text
+readOutput = producer => key => readText (refStore (select producer key))
+
+readOutputBytes : ProducerRef -> Text -> Build (List Nat)
+readOutputBytes = producer => key => readBytes (refStore (select producer key))
+
+default : ProducerRef -> Store
+default = d => output d "out"
+
+{ Producer, Store, ProducerRef, StoreRef, producerRef, producerHandle, artifactRef, view, select, readOutput, readOutputBytes, default }

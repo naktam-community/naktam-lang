@@ -950,6 +950,26 @@ impl Checker {
                 plan.push(Argument::Ready(x));
                 rest
             };
+            // A partial application can leave a dictionary dependent on the
+            // next operand. Keep its telescope until that operand is supplied.
+            if call.preserve_tail
+                && call.rest.is_empty()
+                && let Pi(Mode::Implicit, param, _, _, tail) = &rest
+            {
+                let mut next = tail.as_ref();
+                let mut needs_param = false;
+                while let Pi(mode @ (Mode::Implicit | Mode::Evidence), id, _, domain, body) = next {
+                    needs_param |=
+                        self.source_mode(mode, *id) == Mode::Evidence && domain.free(*param);
+                    next = body;
+                }
+                if needs_param
+                    && matches!(next, Pi(Mode::Explicit, _, _, domain, _) if domain.free(*param))
+                {
+                    ty = rest;
+                    break;
+                }
+            }
             ty = self.insert_arguments(rest, &mut call, |x| plan.push(Argument::Ready(x)))?;
         }
         // Direct parameters of a known data type can include predicates

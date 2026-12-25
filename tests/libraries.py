@@ -41,7 +41,7 @@ with TemporaryDirectory() as work:
 
     # Interchange the native library through a manifest, not the original recipe.
     run(cli, 'add', catalog / 'zlib.nk', '--manifest', 'native.lock')
-    Path(work, 'forward.nk').write_text('!{ z : Drv = "default" } main = pure { headers = output z "out", library = output z "out" }')
+    Path(work, 'forward.nk').write_text('!{ Object = "Std/Object.nk", z : Object.ProducerRef = "default" } main = pure { headers = output z "out", library = output z "out" }')
     run(cli, 'add', 'forward.nk', '--inputs', 'native.lock', '--manifest', 'roots.lock')
     roots = Path(work, 'roots.lock').read_text().splitlines()[1:]
     native = json.loads(run(cli, 'add', catalog / 'png-stores.nk', *pins, *roots))['default']

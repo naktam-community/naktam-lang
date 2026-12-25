@@ -125,6 +125,16 @@ pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
         return Ok(fields);
     }
     if let Some(fields) = result.row_fields() {
+        let fields = fields
+            .into_iter()
+            .map(|(name, value)| {
+                let value = value
+                    .reference_object()
+                    .map(|object| Rc::new(Object(object)))
+                    .unwrap_or(value);
+                (name, value)
+            })
+            .collect();
         return Ok(Rc::new(fields));
     }
     if let Ctor(name, 0, fields) = result

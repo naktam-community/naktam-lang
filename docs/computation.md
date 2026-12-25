@@ -141,12 +141,12 @@ program chooses from the supplied stores; the text never becomes a file path.
 The possible pages are known, even though their selection and order are not:
 
 ```haskell
-!{ D = "Documents.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
+!{ Object = "Std/Object.nk", D = "Documents.nk",
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", collection : Object.StoreRef = "collection" }
 
 main = {
-  pages <- D.candidates { a, b, c };
-  names <- D.discover collection;
+  pages <- D.candidates { a = refStore a, b = refStore b, c = refStore c };
+  names <- D.discover (refStore collection);
   D.fromPages pages names []
 }
 ```

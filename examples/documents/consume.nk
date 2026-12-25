@@ -1,8 +1,8 @@
-!{ F = "Interface.nk", I = "Std/Interface.nk",
-   default : Store = "default" }
+!{ Object = "Std/Object.nk", F = "Interface.nk", I = "Std/Interface.nk",
+   default : Object.StoreRef = "default" }
 
 main = {
-  source = I.get F.book { default };
+  source = I.get F.book { default = refStore default };
   result <- I.persist F.book (I.load source);
   pure (Exports [I.export F.book result])
 }

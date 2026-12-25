@@ -1,9 +1,9 @@
-!{ D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
+!{ Object = "Std/Object.nk", D = "Documents.nk", P = "Std/Persist.nk", B = "Std/Build.nk",
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", collection : Object.StoreRef = "collection" }
 
 main = {
-  pages <- D.candidates { a, b, c };
-  index <- P.persist (D.discover collection);
+  pages <- D.candidates { a = refStore a, b = refStore b, c = refStore c };
+  index <- P.persist (D.discover (refStore collection));
   names <- load index;
   D.fromPages pages names [B.exportRef "index" index]
 }

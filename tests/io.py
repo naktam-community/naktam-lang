@@ -185,7 +185,7 @@ main = bind (M.publish "args" (M.compile [] ["two words"] [M.ret (M.byte M.arg)]
         ('main = True', b'expected'),
         ('main = pure (Exports [])', b'`default`'),
         ('main = bind (store (pure "text")) (r => pure (Exports [ExportStore "default" (refStore r)]))', b'M.publish'),
-        ('!{ other : Drv = "other" } main = pure (Exports [ExportDrv "default" other])', b'use build'),
+        ('!{ Object = "Std/Object.nk", other : Object.ProducerRef = "other" } main = pure (Exports [ExportDrv "default" other])', b'use build'),
     ]:
         bad.write_text(source)
         result = subprocess.run([cli, 'native', bad, 'other', '--output', program],

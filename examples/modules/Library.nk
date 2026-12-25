@@ -1,4 +1,4 @@
-!{ B = "Std/Build.nk", C = "Std/C.nk", I = "Std/Interface.nk", T = "Std/Platform.nk",
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", C = "Std/C.nk", I = "Std/Interface.nk", T = "Std/Platform.nk",
    Perm = "Std/Permission.nk" }
 
 host = T.Linux T.X86_64
@@ -11,9 +11,9 @@ headers = I.artifact "headers" B.file
 runtime = I.artifact "runtime" shared
 
 -- Both providers check their references against the same public fields.
-exports = (cc : Store) => (client : Store) => headerFile => library => Exports [
+exports = (cc : Object.StoreRef) => (client : Object.StoreRef) => headerFile => library => Exports [
   I.export headers headerFile, I.export runtime library,
-  ExportStore "cc" cc, ExportStore "client" client,
+  ExportRef "cc" cc, ExportRef "client" client,
 ]
 
 { host, env, shared, headers, runtime, exports }

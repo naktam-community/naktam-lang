@@ -1,5 +1,5 @@
-!{ Modules = "Modules.nk", C = "Std/C.nk",
-   cc : Store = "cc", sources : Store = "sources" }
+!{ Object = "Std/Object.nk", Modules = "Modules.nk", C = "Std/C.nk",
+   cc : Object.StoreRef = "cc", sources : Object.StoreRef = "sources" }
 
 names = ["A", "B", "C"]
 main = Modules.project cc (C.source C.C sources) (pure names)

@@ -1,4 +1,4 @@
-!{ Modules = "Modules.nk", C = "Std/C.nk",
-   cc : Store = "cc", modules : Store = "modules", sources : Store = "sources" }
+!{ Object = "Std/Object.nk", Modules = "Modules.nk", C = "Std/C.nk",
+   cc : Object.StoreRef = "cc", modules : Object.StoreRef = "modules", sources : Object.StoreRef = "sources" }
 
-main = Modules.project cc (C.source C.C sources) (bind (readText modules) Modules.parse)
+main = Modules.project cc (C.source C.C sources) (bind (readText (refStore modules)) Modules.parse)

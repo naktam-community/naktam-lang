@@ -35,10 +35,11 @@ law = n => h => absurd h";
 
 #[test]
 fn equality_inference_preserves_evidence_inside_projected_endpoints() {
-    let src = r#"same : (d : Drv) -> d === d
+    let src = r#"!{ Object = "Std/Object.nk" }
+same : (d : Object.ProducerRef) -> d === d
 same = d => Refl
-headers : Packages ["cc", "other"] -> Store
-headers = p => transport (d => Store) (PROOF) (output p.cc "dev")"#;
+headers : Packages ["cc", "other"] -> Object.Store
+headers = p => transport (d => Object.Store) (PROOF) (output p.cc "dev")"#;
     let with = |proof| src.replace("PROOF", proof);
     for proof in [
         "same p.other",

@@ -113,8 +113,8 @@ allow-import-from-derivation = false'''
     reject_member(other, 'expected regular member file')
     # A name discovered after the first request must pass the same checks.
     dynamic = tmp / 'dynamic-member.nk'
-    dynamic.write_text(member.read_text().replace('!{', '!{ filename : Store = "name",')
-                       .replace('bytes <-', 'name <- readText filename; bytes <-')
+    dynamic.write_text(member.read_text().replace('!{', '!{ filename : Object.StoreRef = "name",')
+                       .replace('bytes <-', 'name <- readText (refStore filename); bytes <-')
                        .replace('["include", "data.bin"]', '[name]'))
     name = tmp / 'name'
     name.write_text('include/data.bin')
@@ -132,7 +132,7 @@ allow-import-from-derivation = false'''
     print('member: nested binary read, shared writer, missing file and symlink rejection', flush=True)
 
     copy = tmp / 'copy.nk'
-    copy.write_text('!{ manifest : Store = "manifest" } main = bind (store (readText manifest)) (r => pure { default = refStore r })\n')
+    copy.write_text('!{ Object = "Std/Object.nk", manifest : Object.StoreRef = "manifest" } main = bind (store (readText (refStore manifest))) (r => pure { default = refStore r })\n')
     static = [PROJECT / 'static.nk', f'cc=store:{CC}', f'sources=store:{sources}']
     graph = json.loads(call(CLI, 'graph', *static))
     assert 'deferred' not in graph and len(graph['nodes']) == 5
@@ -168,8 +168,8 @@ allow-import-from-derivation = false'''
     # c are used; rebinding b or naming c before the read changes neither its
     # code nor its input edges. Changing c must still redirect the result.
     direct, bound = tmp / 'direct.nk', tmp / 'bound.nk'
-    direct.write_text('!{ a : Store = "a", c : Store = "c" } main = { _ <- readText a; pure { default = c } }\n')
-    bound.write_text('!{ a : Store = "a", c : Store = "c" } main = { alias = c; _ <- readText a; pure { default = alias } }\n')
+    direct.write_text('!{ Object = "Std/Object.nk", a : Object.StoreRef = "a", c : Object.StoreRef = "c" } main = { _ <- readText (refStore a); pure { default = c } }\n')
+    bound.write_text('!{ Object = "Std/Object.nk", a : Object.StoreRef = "a", c : Object.StoreRef = "c" } main = { alias = c; _ <- readText (refStore a); pure { default = alias } }\n')
 
     def register(entry, bindings):
         return json.loads(call(CLI, 'add', entry, '--inputs', bindings, '--manifest', 'projection.lock'))['manifest']
@@ -199,7 +199,7 @@ allow-import-from-derivation = false'''
 
     first, second = object_map('first.lock', before), object_map('second.lock', after)
     lookup = tmp / 'lookup.nk'
-    literal = r'''!{ a : Drv = "a", b : Drv = "b", c : Drv = "c", selector : Drv = "selector" }
+    literal = r'''!{ Object = "Std/Object.nk", a : Object.ProducerRef = "a", b : Object.ProducerRef = "b", c : Object.ProducerRef = "c", selector : Object.ProducerRef = "selector" }
 main = {
   key <- readText (output selector "out");
   lookup = (name : Text) => (\{ True => Just c; False => Nothing; }) (name == "c");
@@ -368,17 +368,18 @@ main = {
     # its selection, whether we name it first or select it again in the body.
     pair = f'drv:/nix/store/{producer}'
     pins = write_pins(tmp / 'pair.lock', [f'pair={pair}'])
-    inline = '''!{ pair : Drv = "pair" }
+    inline = '''!{ Object = "Std/Object.nk", pair : Object.ProducerRef = "pair" }
 main = {
   key <- readText (output pair "dev");
   pure { default = output pair "dev" }
 }'''
     direct.write_text(inline)
-    bound.write_text('!{ pair : Drv = "pair" } main = { dev = output pair "dev"; _ <- readText dev; pure { default = dev } }')
+    bound.write_text('!{ Object = "Std/Object.nk", pair : Object.ProducerRef = "pair" } main = { dev = output pair "dev"; _ <- readText dev; pure { default = dev } }')
     views = tmp / 'Views.nk'
-    views.write_text('''select : Text -> Drv -> Store
+    views.write_text('''!{ Object = "Std/Object.nk" }
+select : Text -> Object.ProducerRef -> Object.Store
 select = name => d => output d name
-headers : Drv -> Store
+headers : Object.ProducerRef -> Object.Store
 headers = select "dev"
 { headers, select }
 ''')
@@ -387,22 +388,22 @@ headers = select "dev"
     viewed.write_text(with_views.replace('output pair "dev"', 'V.headers pair'))
     generator = register(direct, pins)
     assert generator == register(bound, pins) == register(viewed, pins)
-    views.write_text(views.read_text().replace('headers : Drv -> Store',
-                     'Artifact : Type\nArtifact = Store\nheaders : Drv -> Artifact'))
+    views.write_text(views.read_text().replace('headers : Object.ProducerRef -> Object.Store',
+                     'Artifact : Type\nArtifact = Object.Store\nheaders : Object.ProducerRef -> Artifact'))
     assert register(viewed, pins) == generator
     assert selected_objects() == {'default': pair + '^dev'}
     # A partially applied transport must still forward the payload. An
     # ordinary implicit argument, unlike its proof, selects a live output.
-    bound.write_text('''!{ pair : Drv = "pair" }
-same : (d : Drv) -> d === d
+    bound.write_text('''!{ Object = "Std/Object.nk", pair : Object.ProducerRef = "pair" }
+same : (d : Object.ProducerRef) -> d === d
 same = d => Refl
-sibling : @{d : Drv} -> Store -> Store
+sibling : @{d : Object.ProducerRef} -> Object.Store -> Object.Store
 sibling = ignored => output d "out"
 main = {
   d = pair;
   dev = output d "dev";
   _ <- readText dev;
-  move = transport (d => Store) (sym (same pair));
+  move = transport (d => Object.Store) (sym (same pair));
   both <- independent (pure (move dev)) (pure (sibling @{d} dev));
   pure { default = both.first, sibling = both.second }
 }''')

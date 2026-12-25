@@ -1,7 +1,7 @@
-!{ B = "Std/Build.nk", F = "Std/File.nk", C = "Std/C.nk", P = "Std/Path.nk",
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", F = "Std/File.nk", C = "Std/C.nk", P = "Std/Path.nk",
    Perm = "Std/Permission.nk", T = "Std/Platform.nk",
-   cc : Drv = "cc",
-   sources : Store = "sources" }
+   cc : Object.ProducerRef = "cc",
+   sources : Object.StoreRef = "sources" }
 
 -- Compile a local file with a search-path driver, then link that object
 -- alongside an independently selected source compiled with the store tool.
@@ -11,7 +11,7 @@ main = {
   search = P.render (P.dir (P.store cc) "bin");
   env = B.environment caps host search;
   driver = C.search host (C.compiler host (P.tool "gcc") C.defaults);
-  direct = C.gcc (output cc "out");
+  direct = C.gcc (Object.artifactRef (output cc "out"));
   input = C.localSource C.C (C.Unit P.work "Local");
   job = w => C.compileLocal w driver C.PIC input (P.file P.work "Local.o");
   first = C.publishLocal env "local-object" (w => B.then

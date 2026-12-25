@@ -1,9 +1,9 @@
-!{ B = "Std/Build.nk", P = "Std/Persist.nk", L = "Std/List.nk", Task = "Std/Task.nk" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Persist.nk", L = "Std/List.nk", Task = "Std/Task.nk" }
 
 Sources : Type
-Sources = { a : Store, b : Store, c : Store }
+Sources = { a : Object.Store, b : Object.Store, c : Object.Store }
 Document : Type
-Document = { title : Text, source : Store }
+Document = { title : Text, source : Object.Store }
 
 select : @{a : Type} -> { a : a, b : a, c : a } -> Text -> Build a
 select = sources => title => {

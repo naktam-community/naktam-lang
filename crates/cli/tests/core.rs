@@ -150,8 +150,8 @@ main = f (x => y => quotient (nonzero (x * y)))"#;
 
 #[test]
 fn packages_are_known_maps_with_checked_keys_and_values() {
-    let src = r#"
-replace : Packages ["cc"] -> KnownMap Drv ["cc"]
+    let src = r#"!{ Object = "Std/Object.nk" }
+replace : Packages ["cc"] -> KnownMap Object.ProducerRef ["cc"]
 replace = p => override p { cc = p.cc }
 main = foldMaybe 0 (d => 1) ((replace p)["cc"])
 "#;
@@ -215,10 +215,11 @@ main = { image = image, args = [] }"#;
 #[test]
 fn partial_output_calls_share_their_producer_and_preserve_context() {
     use naktam_eval::{Export, Part, Ref};
-    let v = checked(r#"lib = drv { name = "lib", system = "os", builder = "x", args = [], outputs = ["dev", "out"] }
+    let v = checked(r#"!{ B = "Std/Build.nk" }
+lib = B.allocate evidence { name = "lib", system = "os", builder = "x", args = [], outputs = ["dev", "out"] }
 select = output lib
 headers = select "dev"
-app = drv { name = "app", system = "os", builder = "x", args = [headers, select "out"] }
+app = B.allocate evidence { name = "app", system = "os", builder = "x", args = [headers.path, (select "out").path] }
 main = pure { headers = headers, app = app }"#).unwrap();
     assert_eq!(v.host_layouts()["output"], [true, true]);
     let full = naktam_eval::graph(&v).unwrap();
@@ -246,17 +247,18 @@ main = pure { headers = headers, app = app }"#).unwrap();
 
 #[test]
 fn map_interfaces_preserve_typed_indices_without_running_them() {
-    let src = r#"keys : Nat -> List Text
+    let src = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
+keys : Nat -> List Text
 keys = \{ NatZero => ["a"]; NatSucc n => ["b"]; }
 Tools : Nat -> Type
 Tools = n => Packages (keys (n / 2))
-read : (n : Nat) -> Tools n -> Maybe Drv
+read : (n : Nat) -> Tools n -> Maybe Object.ProducerRef
 read = n => p => p["x"]
 update : (n : Nat) -> ?{Member "a" (keys (n / 2))} -> Tools n -> Tools n
 update = n => p => override p { a = p.a }
-manifest : Drv -> List Text
+manifest : Object.ProducerRef -> List Text
 manifest = d => ["a"]
-run : Packages (manifest (drv { name = "index", system = "os", builder = "x", args = [] })) -> { default : Drv }
+run : Packages (manifest (B.allocate evidence { name = "index", system = "os", builder = "x", args = [] })) -> { default : Object.ProducerRef }
 run = p => { default = (override p { a = (update 0 p).a }).a }
 main = pure (run p)"#;
     let v = abi::verify_map(src, vec!["a".into()]).unwrap();
@@ -296,8 +298,8 @@ main = pure (run p)"#;
 
 #[test]
 fn known_map_replace_accepts_a_proven_key_but_lookup_needs_no_proof() {
-    let src = r#"!{ K = "Std/KnownMap.nk" }
-redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks} -> Drv -> Packages ks -> Packages ks
+    let src = r#"!{ Object = "Std/Object.nk", K = "Std/KnownMap.nk" }
+redirect : @{ks : List Text} -> (key : Text) -> ?{Member key ks} -> Object.ProducerRef -> Packages ks -> Packages ks
 redirect = key => d => p => K.replace key d p
 main = {
   changed = redirect "a" p.b p;
@@ -320,11 +322,12 @@ main = {
 
 #[test]
 fn known_map_patches_check_values_in_context_and_preserve_sharing() {
-    let src = r#"functions : KnownMap (Nat -> Nat) ["f"] -> KnownMap (Nat -> Nat) ["f"]
+    let src = r#"!{ B = "Std/Build.nk" }
+functions : KnownMap (Nat -> Nat) ["f"] -> KnownMap (Nat -> Nat) ["f"]
 functions = m => override m { f = x => x + 1 }
 lists : KnownMap (List Text) ["xs"] -> KnownMap (List Text) ["xs"]
 lists = m => override m { xs = [] }
-make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+make = (name : Text) => B.allocate evidence { name = name, system = "os", builder = "x", args = [] }
 main = {
   shared = make "shared";
   patch = { a = shared, b = shared, c = make "unused" };
@@ -480,12 +483,13 @@ main = {{
 
 #[test]
 fn dynamic_map_reads_evaluate_the_key_once_and_skip_the_manifest() {
-    let src = r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
-manifest : Drv -> List Text
+    let src = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
+make = (name : Text) => B.allocate evidence { name = name, system = "os", builder = "x", args = [] }
+manifest : Object.ProducerRef -> List Text
 manifest = d => ["a", "b"]
-key : Drv -> Text
+key : Object.ProducerRef -> Text
 key = d => "a"
-run : Packages (manifest (make "index")) -> { default : Drv }
+run : Packages (manifest (make "index")) -> { default : Object.ProducerRef }
 run = p => {
   updated = override p { a = p.b };
   { default = \{ Just value => value; Nothing => p.a; } updated[key (make "key")] }
@@ -549,7 +553,8 @@ main = result.count + result.value"#;
 
 #[test]
 fn inserted_fields_remain_lazy_when_selecting_a_different_output() {
-    let src = r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+    let src = r#"!{ B = "Std/Build.nk" }
+make = (name : Text) => B.allocate evidence { name = name, system = "os", builder = "x", args = [] }
 main = pure (insert "extra" (make "inserted") { default = make "original" })"#;
     let v = checked(src).unwrap();
     for (key, name) in [("default", "original"), ("extra", "inserted")] {
@@ -571,7 +576,8 @@ fn overlay_checks_large_schedules_and_does_not_force_unselected_bindings() {
     );
     assert_eq!(eval(&src), "255");
     let v = checked(
-        r#"make = (name : Text) => drv { name = name, system = "os", builder = "x", args = [] }
+        r#"!{ B = "Std/Build.nk" }
+make = (name : Text) => B.allocate evidence { name = name, system = "os", builder = "x", args = [] }
 main = pure (overlay { default = make "old" } { default = make "new", spare = make "unused" })"#,
     )
     .unwrap();
@@ -750,13 +756,13 @@ main = id (get (Just (f n)))";
 }
 #[test]
 fn reusable_specs_and_overrides_preserve_context() {
-    let source = r#"!{ hello : Drv = "hello", other : Drv = "other", shell : Drv = "shell" }
+    let source = r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", hello : Object.ProducerRef = "hello", other : Object.ProducerRef = "other", shell : Object.ProducerRef = "shell" }
 main = {
        pkgs = { hello, other, shell };
        deps = override pkgs { hello = pkgs.other };
        spec = { name = "base", builder = pkgs.shell.out, system = "x86_64-linux", args = ["-c", "true"], env = { GREETER = "${deps.hello.out}/bin/hello" } };
-       first = package (override spec { name = "first" });
-       second = drv (override spec { name = "second", env = { GREETER = first.out } });
+       first = B.allocate evidence (override spec { name = "first" });
+       second = B.allocate evidence (override spec { name = "second", env = { GREETER = first.out } });
        pure { default = second, first = first }
     }"#;
     let run = |s: &str| {
@@ -809,13 +815,13 @@ main = {
 fn selected_graph_shares_bindings_and_skips_replaced_and_unrelated_recipes() {
     use naktam_eval::{Part, Ref, selected_graph};
     let program = checked(
-        r#"
-make = (label : Text) => drv { name = label, system = "x", builder = "x", args = [] }
+        r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
+make = (label : Text) => B.allocate evidence { name = label, system = "x", builder = "x", args = [] }
 unused = make "unused"
-collection = (arg : Drv) => {
+collection = (arg : Object.ProducerRef) => {
   dep = make "dep";
   left = { lib = dep, app = make "replaced" };
-  right = { app = drv { name = "app", system = "x", builder = left.lib.out,
+  right = { app = B.allocate evidence { name = "app", system = "x", builder = left.lib.out,
     args = [dep.out, left.lib.out], env = { LIB = dep.out } } };
   insert "other" (make "other") (overlay left right)
 }
@@ -1046,18 +1052,27 @@ fn dependent_pairs_are_checked_library_data_at_each_sort() {
 #[test]
 fn computed_environments_pass_through_with_named_outputs_and_sharing() {
     use naktam_eval::{Part, Ref};
-    let src = r#"!{ R = "Std/Record.nk" }
-dep = drv { name = "source", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
+    let src = r#"!{ B = "Std/Build.nk", R = "Std/Record.nk" }
+dep = B.allocate evidence { name = "source", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
 headers = output dep "dev"
 vars = R.insert "Z" "-I${headers}/include" { A = dep.out }
 spec = { name = "app", system = "os", builder = "cmd", args = ["run"], env = vars }
-app = drv spec
+app = B.allocate evidence spec
 main = pure { default = app, dep = dep }"#;
     let v = checked(src).unwrap();
     // A noncanonical environment needs neither conversion nor repacking.
-    let ("#nix.environment", [layout, _, spec]) = v.definitions()["app"].named() else {
-        panic!()
+    let ("Std.Build.allocate", [_, evidence, spec]) = v.definitions()["app"].named() else {
+        panic!("{}", v.definitions()["app"])
     };
+    let ("Std.Build.Adapt", [_, naktam_core::term::Term::Lam(id, _, body)]) = evidence.named()
+    else {
+        panic!("{evidence}")
+    };
+    let ("#nix.environment", [layout, _, naktam_core::term::Term::Local(arg, _)]) = body.named()
+    else {
+        panic!("{body}")
+    };
+    assert_eq!(id.id, *arg);
     assert_eq!(spec.named().0, "spec");
     assert_eq!(layout.named().0, "#product.Field");
     let graph = naktam_eval::selected_graph(&v, "default").unwrap();
@@ -1093,7 +1108,8 @@ main = pure { default = app, dep = dep }"#;
 fn environment_policy_covers_both_branches_and_empty_products() {
     let run = |vars: &str| {
         checked(&format!(
-            r#"main = pure {{ default = drv {{ name = "x", system = "os", builder = "cmd", args = [], env = {{ {vars} }} }} }}"#
+            r#"!{{ B = "Std/Build.nk" }}
+main = pure {{ default = B.allocate evidence {{ name = "x", system = "os", builder = "cmd", args = [], env = {{ {vars} }} }} }}"#
         ))
     };
     let empty = run("").unwrap();
@@ -1124,20 +1140,24 @@ fn environment_policy_covers_both_branches_and_empty_products() {
 
 #[test]
 fn checked_build_adapters_normalize_optional_fields_and_preserve_sharing() {
-    let src = r#"
+    let src = r#"!{ B = "Std/Build.nk" }
 base = { name = "base", system = "os", builder = "cmd", args = ["run"] }
-plain = package base
-fixed = drv (merge base { sha256 = "digest" })
+plain = B.allocate evidence base
+fixed = B.allocate evidence (merge base { sha256 = "digest" })
 vars = { FROM = plain.out, EXTRA = "ok" }
-withEnv = package (merge base { env = vars })
-both = drv (merge base { env = vars, sha256 = "digest" })
-main = pure { a = plain, b = fixed, c = withEnv, d = both }"#;
+withEnv = B.allocate evidence (merge base { env = vars })
+both = B.allocate evidence (merge base { env = vars, sha256 = "digest" })
+multiple = B.allocate evidence (merge base { outputs = ["out", "dev"] })
+multipleEnv = B.allocate evidence (merge base { env = vars, outputs = ["out", "dev"] })
+main = pure { a = plain, b = fixed, c = withEnv, d = both, e = multiple, f = multipleEnv }"#;
     let v = checked(src).unwrap();
     for (name, adapter) in [
         ("plain", "#nix.plain"),
         ("fixed", "#nix.fixed"),
         ("withEnv", "#nix.environment"),
         ("both", "#nix.fixedEnvironment"),
+        ("multiple", "#nix.multiple"),
+        ("multipleEnv", "#nix.multipleEnvironment"),
     ] {
         assert!(v.definitions()[name].references_global(adapter));
         assert!(!v.definitions()[name].references_global("#nix.node"));
@@ -1145,26 +1165,49 @@ main = pure { a = plain, b = fixed, c = withEnv, d = both }"#;
         assert!(v.definitions()[adapter].references_global("#product.first"));
     }
     // A canonical spec with no environment needs no marshalling at all.
-    let ("#nix.plain", [spec]) = v.definitions()["plain"].named() else {
+    let ("Std.Build.allocate", [_, evidence, spec]) = v.definitions()["plain"].named() else {
         panic!()
     };
+    let ("Std.Build.Adapt", [_, naktam_core::term::Term::Lam(id, _, body)]) = evidence.named()
+    else {
+        panic!()
+    };
+    let ("#nix.plain", [naktam_core::term::Term::Local(arg, _)]) = body.named() else {
+        panic!()
+    };
+    assert_eq!(id.id, *arg);
     assert_eq!(spec.named().0, "base");
     let graph = naktam_eval::graph(&v).unwrap();
-    assert_eq!(graph.nodes.len(), 4);
+    assert_eq!(graph.nodes.len(), 6);
     for (i, d) in graph.nodes.iter().enumerate() {
         assert_eq!(d.name, "base");
         assert_eq!(d.system, "os");
         assert_eq!(d.builder, [naktam_eval::Part::Literal("cmd".into())]);
         assert_eq!(d.args, [vec![naktam_eval::Part::Literal("run".into())]]);
-        assert_eq!(d.sha256.as_deref(), (i % 2 == 1).then_some("digest"));
-        assert_eq!(d.env.is_empty(), i < 2);
-        if i >= 2 {
+        assert_eq!(d.sha256.as_deref(), (i == 1 || i == 3).then_some("digest"));
+        assert_eq!(
+            d.outputs,
+            if i >= 4 {
+                vec!["out".to_owned(), "dev".to_owned()]
+            } else {
+                vec!["out".to_owned()]
+            }
+        );
+        assert_eq!(d.env.is_empty(), i < 2 || i == 4);
+        if i == 2 || i == 3 || i == 5 {
             assert_eq!(
                 d.env["FROM"],
                 [naktam_eval::Part::Output(naktam_eval::Ref::Node(0))]
             );
         }
     }
+    let incompatible = r#"!{ B = "Std/Build.nk" }
+base = { name = "bad", system = "os", builder = "cmd", args = ["run"] }
+bad = B.allocate evidence (merge base { sha256 = "digest", outputs = ["out", "dev"] })
+main = pure bad"#;
+    let error = checked(incompatible).unwrap_err().to_string();
+    assert!(error.contains("unexpected derivation field"), "{error}");
+
     for key in [
         "__internal",
         "__",

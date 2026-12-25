@@ -1,10 +1,10 @@
-!{ Z = "Packages/ZlibInterface.nk", Png = "Packages/PngInterface.nk", Product = "Packages/Product.nk",
+!{ Object = "Std/Object.nk", Z = "Packages/ZlibInterface.nk", Png = "Packages/PngInterface.nk", Product = "Packages/Product.nk",
    I = "Std/Interface.nk", C = "Std/C.nk", B = "Std/Build.nk", P = "Std/Path.nk", Cmd = "Std/Process.nk", L = "Std/List.nk" }
 
 -- Compare the versions in the public headers with both loaded libraries.
 source = "#include <stdio.h>\n#include <string.h>\n#include <png.h>\n#include <zlib.h>\nint main(void) {\n  if (png_access_version_number() != PNG_LIBPNG_VER || strcmp(zlibVersion(), ZLIB_VERSION)) return 1;\n  puts(\"png and zlib match\");\n  return 0;\n}\n"
 
-build = (compiler : Drv) => (png : Png.Libpng) => (z : Z.SharedInputs) => {
+build = (compiler : Object.ProducerRef) => (png : Png.Libpng) => (z : Z.SharedInputs) => {
   gcc = P.bin (P.store compiler) "gcc";
   includePng = P.render (Product.includeDirectory png.headers);
   includeZ = P.render (Product.includeDirectory z.headers);
@@ -12,8 +12,8 @@ build = (compiler : Drv) => (png : Png.Libpng) => (z : Z.SharedInputs) => {
   args = L.concat [
     ["-I${includePng}", "-I${includeZ}", "-x", "c", (refStore src).path, "-x", "none", "-o", B.destination P.outputExecutable],
     C.libraryArgs (Product.sharedLibrary png.shared), C.libraryArgs (Product.sharedLibrary z.shared)];
-  exe = package (B.process "x86_64-linux" "png-client" (Cmd.command gcc args));
-  pure (Exports [ExportDrv "default" exe, ExportDrv "png" png.drv,
+  exe <- B.derive B.executable (B.process "x86_64-linux" "png-client" (Cmd.command gcc args));
+  pure (Exports [B.exportRef "default" exe, B.exportProducer "png" png.drv,
     I.export Z.headerField z.headers, I.export Z.sharedField z.shared])
 }
 

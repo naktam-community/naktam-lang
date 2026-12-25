@@ -432,10 +432,10 @@ cd ..
 ## Pin a project's inputs
 
 Declare each external dependency in the import map. For example,
-`!{ compiler : Drv = "compiler", source : Ref Text = "source" }` binds
+`!{ Object = "Std/Object.nk", compiler : Object.ProducerRef = "compiler", source : Ref Text = "source" }` binds
 just those two identities in `main`. `main = pure { compiler, source }`
-forwards both without reading a file or creating a producer. `Drv` identifies
-a producer (unlike the `Std.Build.Drv` recipe record). `Store` identifies a
+forwards both without reading a file or creating a producer. `Object.ProducerRef` identifies
+a producer (unlike the `Std.Build.Drv` recipe record). `Object.StoreRef` identifies a
 direct artifact or a selected output. Text cannot create either identity.
 The quoted key selects the lock entry, not the local name. A program with
 no artifact imports receives no bindings, even with a nonempty lock.
@@ -472,10 +472,10 @@ The first project need not build its outputs before sharing them:
 
 ```haskell
 -- project-a/main.nk
-!{ B = "Std/Build.nk", bash : Drv = "bash", source : Ref Text = "source" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", bash : Object.ProducerRef = "bash", source : Ref Text = "source" }
 main = {
   spec = B.bash bash "x86_64-linux" "example" "echo body > $out; echo header > $dev";
-  lib = drv (B.withOutputs ["out", "dev"] spec);
+  lib = B.allocate evidence (B.withOutputs ["out", "dev"] spec);
   pure { library = lib, headers = output lib "dev", source }
 }
 ```
@@ -501,7 +501,7 @@ its evaluator. `--output` chooses an **export**. A derivation export builds
 linked unchanged. The CLI prints the concrete path. Nix names the link
 `result` for `out` and direct artifacts, or e.g. `result-dev` for `dev`.
 
-`output : Drv -> Text -> Store` preserves producer identity without guessing
+`output : Object.ProducerRef -> Text -> Object.Store` preserves producer identity without guessing
 paths. Use `d.out` for the original contextual **text** convenience, or
 `output d "out"` to export the artifact itself. `s.path` renders a `Store`
 as contextual text; interpolation and arguments expecting `Text` also render

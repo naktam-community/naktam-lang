@@ -111,19 +111,28 @@ impl Checker {
         Ok(())
     }
 
-    // Select a checked adapter by the exact field names in the source.
-    // For literals its argument type guides empty lists. Infer other specs
-    // only once; the elaborated term occurs once in the adapter call.
-    pub(super) fn derivation(&mut self, x: &Expr) -> Result<Judgment> {
-        let (keys, known): (BTreeSet<String>, _) = if let E::Record(false, fields) = &x.kind {
-            (fields.iter().map(|(k, _)| k.clone()).collect(), None)
-        } else {
-            let (value, ty) = self.judge(x, None)?;
-            let ty = self.nf(&ty);
-            let keys = product_keys(&ty)
-                .ok_or_else(|| self.error(x, "expected a derivation specification"))?;
-            (keys, Some((value, ty)))
-        };
+    // Build evidence for a concrete row, not for a particular source call.
+    // The same checked signature constrains empty lists and validates env.
+    pub(super) fn recipe_adapter(&mut self, row: &Term, span: Option<Span>) -> Result<Term> {
+        let mut site: Expr = E::Var("evidence".into()).into();
+        site.span = span;
+        let ty = self.nf(row);
+        let keys = product_keys(&ty)
+            .ok_or_else(|| self.error(&site, "expected a concrete recipe record"))?;
+        let id = self.id();
+        let (body, _) = self.apply_recipe(&site, keys, Some((Local(id, String::new()), ty)))?;
+        Ok(call(
+            "Std.Build.Adapt",
+            [self.zonk(row), Lam(id, String::new(), Box::new(body))],
+        ))
+    }
+
+    fn apply_recipe(
+        &mut self,
+        x: &Expr,
+        keys: BTreeSet<String>,
+        known: Option<Judgment>,
+    ) -> Result<Judgment> {
         let Adapter {
             name,
             mut fixed,

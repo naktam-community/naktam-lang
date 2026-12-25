@@ -1,7 +1,7 @@
-!{ Lib = "Library.nk", I = "Std/Interface.nk", B = "Std/Build.nk", C = "Std/C.nk", L = "Std/List.nk",
+!{ Object = "Std/Object.nk", Lib = "Library.nk", I = "Std/Interface.nk", B = "Std/Build.nk", C = "Std/C.nk", L = "Std/List.nk",
    Path = "Std/Path.nk", Cmd = "Std/Process.nk", T = "Std/Platform.nk", P = "Std/Persist.nk",
-   cc : Store = "cc", client : Store = "client", headers : Store = "headers",
-   runtime : Store = "runtime" }
+   cc : Object.StoreRef = "cc", client : Object.StoreRef = "client", headers : Object.StoreRef = "headers",
+   runtime : Object.StoreRef = "runtime" }
 
 link = gcc => (object : Ref (C.ObjectFile Lib.host C.C C.Ordinary)) => (library : C.SharedLibrary Lib.host C.C) => {
   args = L.append [(refStore object).path, "-o", B.destination Path.outputExecutable] (C.libraryArgs (C.asLibrary library));
@@ -9,10 +9,10 @@ link = gcc => (object : Ref (C.ObjectFile Lib.host C.C C.Ordinary)) => (library 
 }
 
 main = {
-  libraryFiles = { headers, runtime };
+  libraryFiles = { headers = refStore headers, runtime = refStore runtime };
   header <- load (I.get Lib.headers libraryFiles);
   library <- load (I.get Lib.runtime libraryFiles);
-  gcc = Path.bin (Path.artifact cc) "gcc";
+  gcc = Path.bin (Path.artifact (refStore cc)) "gcc";
   options = override C.defaults { flags = ["-include", Path.render header] };
   source <- C.sourceFile C.C "client" client;
   object <- C.compileStored (C.ccAt Lib.host Lib.host gcc options) source;

@@ -17,7 +17,7 @@ render : @{root : Root} -> @{kind : Kind} -> Path root kind -> Text
 render = path => at "." path
 
 -- Resolve a command path according to its root, without changing Work,
--- Store or Search paths when an output base is supplied.
+-- Object.StoreRef or Search paths when an output base is supplied.
 resolve : @{root : Root} -> @{kind : Kind} -> Text -> Path root kind -> Text
 resolve = outputBase => path => at ((\{ Output => outputBase; _ => "."; }) root) path
 
@@ -30,21 +30,21 @@ tool = name => At (base => name)
 
 -- The caller declares the artifact kind; identity alone cannot prove it.
 artifact : @{kind : Kind} -> Object.Store -> Path Store kind
-artifact = ref => At (base => ref.path)
+artifact = source => At (base => source.path)
 
 pathReader : @{kind : Kind} -> A.Reader Object.Store (Path Store kind)
 pathReader = A.View artifact
-productReader : @{kind : Kind} -> A.Reader Drv (Path Store kind)
+productReader : @{kind : Kind} -> A.Reader Object.Producer (Path Store kind)
 productReader = A.Product artifact
 
-store : Drv -> Path Store Directory
-store = drvInput => artifact (Object.output drvInput "out")
+store : Object.ProducerRef -> Path Store Directory
+store = drvInput => artifact (Object.default drvInput)
 
-storeFile : Drv -> Path Store File
-storeFile = drvInput => artifact (Object.output drvInput "out")
+storeFile : Object.ProducerRef -> Path Store File
+storeFile = drvInput => artifact (Object.default drvInput)
 
-storeExecutable : Drv -> Path Store Executable
-storeExecutable = drvInput => artifact (Object.output drvInput "out")
+storeExecutable : Object.ProducerRef -> Path Store Executable
+storeExecutable = drvInput => artifact (Object.default drvInput)
 
 work : Path Work Directory
 work = At (base => base)

@@ -1,9 +1,9 @@
-!{ B = "Std/Build.nk", R = "Std/RecordGadt.nk" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", R = "Std/RecordGadt.nk" }
 
 -- Build a logical row by prepending named selections. Keep both constructors
 -- private: a field is an interpretation of an output, never a supplied Ref.
 Fields : List Text -> Type -> Type
-Fields ::= outputs => row => { Views : (Drv -> row) -> Fields outputs row; }
+Fields ::= outputs => row => { Views : (Object.ProducerRef -> row) -> Fields outputs row; }
 
 outputs : (names : List Text) -> Fields names (R.Row [] R.End)
 outputs = names => Views (d => R.empty)
@@ -13,30 +13,39 @@ field : @{names : List Text} -> @{ks : List Text} -> @{r : Type} -> @{a : Type}
       -> (key : Text) -> ?{Member key names} -> B.ArtifactSpec a
       -> Fields names (R.Row (listCons label ks) (R.Cell label (Ref a) r))
 field = \{ Views rest => label => key => view =>
-  Views (d => R.insert label (B.select view d key) (rest d)); }
+  Views (d => R.insert label (B.selectRef view d key) (rest d)); }
 
 Contract : List Text -> Type -> Type
-Contract ::= names => row => { Layout : (Drv -> row) -> Contract names row; }
+Contract ::= names => row => { Layout : (Object.ProducerRef -> row) -> Contract names row; }
 
 contract : @{names : List Text} -> @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "drv" ks}
          -> Fields names (R.Row ks r)
-         -> Contract names (R.Row (listCons "drv" ks) (R.Cell "drv" Drv r))
+         -> Contract names (R.Row (listCons "drv" ks) (R.Cell "drv" Object.ProducerRef r))
 contract = \{ Views fields => Layout (d => R.insert "drv" d (fields d)); }
 
--- The public interface forgets the physical split. Importing a Drv is an
--- assumption about the provider, not an inspection of its realized files.
+Identity : List Text -> Type -> Type
+Identity ::= ns => r => { Origin : Contract ns r -> Object.ProducerRef -> Identity ns r; }
+
 Producer : @{names : List Text} -> @{row : Type} -> Contract names row -> Type
-Producer = layout => row
+Producer = layout => Identity names row
 
-assume : @{names : List Text} -> @{row : Type} -> (layout : Contract names row) -> Drv -> Producer layout
-assume = \{ Layout project => project; }
+assume : @{names : List Text} -> @{row : Type} -> (layout : Contract names row) -> Object.ProducerRef -> Producer layout
+assume = layout => Origin layout
 
--- Use the same physical output list for allocation and checked projection.
+project : @{names : List Text} -> @{row : Type} -> (layout : Contract names row) -> Object.ProducerRef -> row
+project = \{ Layout views => views; }
+
+views : @{names : List Text} -> @{row : Type} -> Identity names row -> Build row
+views = \{ Origin layout d => pure (project layout d); }
+
+fromRef : @{names : List Text} -> @{row : Type} -> (layout : Contract names row)
+        -> Object.ProducerRef -> Producer layout
+fromRef = layout => d => assume layout d
+
 derive : @{names : List Text} -> @{row : Type} -> (layout : Contract names row)
-       -> B.Drv -> Build (Producer layout)
-derive = layout => spec => {
-  producer = package (B.withOutputs names spec);
-  pure (assume layout producer)
-}
+       -> @{ks : List Text} -> @{r : Type} -> ?{R.Fresh "outputs" ks}
+       -> ?{ad : B.Adapter (R.Row (listCons "outputs" ks) (R.Cell "outputs" (List Text) r))}
+       -> R.Row ks r -> Build (Producer layout)
+derive = layout => spec => pure (assume layout (B.allocate ad (B.withOutputs names spec)))
 
-{ Fields, outputs, field, Contract, contract, Producer, assume, derive }
+{ Fields, outputs, field, Contract, contract, Producer, assume, views, fromRef, derive }

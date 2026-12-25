@@ -1,11 +1,11 @@
-!{ M = "Modules.nk", Lib = "Library.nk", B = "Std/Build.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", cc : Store = "cc", client : Store = "client" }
+!{ Object = "Std/Object.nk", M = "Modules.nk", Lib = "Library.nk", B = "Std/Build.nk",
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", cc : Object.StoreRef = "cc", client : Object.StoreRef = "client" }
 
 -- A raw C header, not a framed Naktam Text. Its producer needs no objects.
 main = {
   sources = M.files { a, b, c };
   headers <- store (pure M.header);
   lib <- M.application cc sources M.fixed;
-  file = B.provided B.file (refStore headers);
+  file = B.provided B.file (Object.artifactRef (refStore headers));
   pure (Lib.exports cc client file lib.library)
 }

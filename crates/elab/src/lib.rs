@@ -24,8 +24,13 @@ pub fn input_type(keys: &[String], stores: &Stores) -> Expr {
         let fields = keys
             .iter()
             .map(|key| {
-                let ty = objects::field_type(stores, key);
-                (key.clone(), Var(ty.into()).into())
+                let kind = match objects::field_type(stores, key) {
+                    "Store" => "#identity.Artifact",
+                    "Drv" => "#identity.Producer",
+                    _ => unreachable!(),
+                };
+                let ty = Expr::from(Var("#identity.Handle".into())).app(Var(kind.into()).into());
+                (key.clone(), ty)
             })
             .collect();
         Record(true, fields).into()

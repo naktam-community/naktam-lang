@@ -1,4 +1,4 @@
-!{ B = "Std/Build.nk", Recipe = "Build.nk", bash : Drv = "bash", hello : Drv = "hello" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", Recipe = "Build.nk", bash : Object.ProducerRef = "bash", hello : Object.ProducerRef = "hello" }
 
 main = {
   recipe = Recipe.greeting bash hello;

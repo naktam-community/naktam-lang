@@ -1,9 +1,9 @@
-!{ I = "Std/Interface.nk", F = "Fields.nk",
-   raw : Store = "raw", framed : Store = "framed" }
+!{ Object = "Std/Object.nk", I = "Std/Interface.nk", F = "Fields.nk",
+   raw : Object.StoreRef = "raw", framed : Object.StoreRef = "framed" }
 
 -- Compare decoded values, not the two files on disk.
 main = {
-  inputs = { raw, framed };
+  inputs = { raw = refStore raw, framed = refStore framed };
   check = {
     plain <- I.load (I.get F.raw inputs);
     decoded <- I.load (I.get F.framed inputs);

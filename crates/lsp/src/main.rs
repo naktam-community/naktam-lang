@@ -78,12 +78,6 @@ fn fields(t: &Expr, receiver: Option<&Expr>, out: &mut BTreeSet<String>) {
             }
         }
         Record(_, fs) => out.extend(fs.iter().map(|(k, _)| k.clone())),
-        Var(n) if n == "Store" => {
-            out.insert("path".into());
-        }
-        Var(n) if n == "Drv" => {
-            out.insert("out".into());
-        }
         App(..) => {
             let (f, args) = spine(t);
             if let Var(n) = &f.kind {
@@ -332,14 +326,8 @@ fn checked_scope(
                     if let Some(map) = import_map
                         && let Ok(file) = naktam_syntax::parse(map)
                     {
-                        use naktam_syntax::ArtifactType;
                         for spec in file.imports.into_iter().filter_map(|i| i.artifact) {
-                            let ty = match spec.ty {
-                                ArtifactType::Store => Var("Store".into()).into(),
-                                ArtifactType::Drv => Var("Drv".into()).into(),
-                                ArtifactType::Ref(a) => Expr::from(Var("Ref".into())).app(a),
-                            };
-                            scopes[0].insert(spec.local, ty);
+                            scopes[0].insert(spec.local, spec.ty);
                         }
                     }
                     if let Some(Pi(_, binder, _, result)) = ty.map(|ty| &ty.kind)
@@ -373,10 +361,6 @@ fn checked_scope(
                     Var("Text".into())
                 } else if rhs.parse::<u64>().is_ok() {
                     Var("Nat".into())
-                } else if rhs == "output" {
-                    Var("Store".into())
-                } else if rhs == "drv" {
-                    Var("Drv".into())
                 } else {
                     Hole
                 };
@@ -612,10 +596,7 @@ fn semantic(text: &str, analysis: &Analysis, imports: &[naktam_syntax::Import]) 
             _ if patterns.contains_key(&start) => patterns[&start],
             _ if after == "::="
                 || matches!(ty, "Type" | "Prop" | "#Kind")
-                || matches!(
-                    t,
-                    "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Drv" | "Store" | "Ref"
-                ) =>
+                || matches!(t, "Type" | "Prop" | "Nat" | "Text" | "Bool" | "Ref") =>
             {
                 1
             }
@@ -1546,7 +1527,7 @@ f = x => y => y.size"#;
 
     #[test]
     fn membership() {
-        let text = "f : @{k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Drv\nf = p => p.hello";
+        let text = "f : @{k : List Text} -> ?{Requires [\"hello\"] k} -> Packages k -> Text\nf = p => p.hello";
         let program = naktam_db::compile(text.into(), vec![]).unwrap();
         assert_eq!(
             answer(

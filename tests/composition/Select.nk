@@ -1,12 +1,12 @@
-!{ B = "Std/Build.nk" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk" }
 
-producer = (shell : Drv) => {
+producer = (shell : Object.ProducerRef) => {
   recipe = B.bash shell "x86_64-linux" "selection-pair" "echo body > $out; echo header > $dev";
-  package (B.withOutputs ["out", "dev"] recipe)
+  B.allocate evidence (B.withOutputs ["out", "dev"] recipe)
 }
 
 -- Only the first reader selects an output; the copy depends on that reader.
-read = (pair : Drv) => (key : Text) => {
+read = (pair : Object.ProducerRef) => (key : Text) => {
   first <- store (readText (output pair key));
   copy <- store (readText (refStore first));
   pure { first = refStore first, copy = refStore copy }

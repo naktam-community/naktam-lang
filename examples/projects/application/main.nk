@@ -1,9 +1,10 @@
-!{ App = "Application.nk", Png = "Packages/PngInterface.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk",
-   compiler : Drv = "compiler", png : Drv = "png",
-   zHeaders : Store = "zHeaders", zShared : Store = "zShared" }
+!{ Object = "Std/Object.nk", App = "Application.nk", Png = "Packages/PngInterface.nk", Z = "Packages/ZlibInterface.nk", I = "Std/Interface.nk",
+   compiler : Object.ProducerRef = "compiler", png : Object.ProducerRef = "png",
+   zHeaders : Object.StoreRef = "zHeaders", zShared : Object.StoreRef = "zShared" }
 
 main = {
-  fields = { zHeaders, zShared };
-  App.build compiler (Png.fromDrv png)
+  fields = { zHeaders = refStore zHeaders, zShared = refStore zShared };
+  product <- Png.fromDrv png;
+  App.build compiler product
     { headers = I.get Z.headerField fields, shared = I.get Z.sharedField fields }
 }

@@ -1,9 +1,3 @@
--- Compatibility types for existing sources. Neither is a host carrier.
-Store : Type
-Store = Handle Artifact
-Drv : Type
-Drv = Handle Producer
-
 -- Keep the familiar interfaces. The general iterator only gets the folded
 -- child; the recursor also supplies its predecessor.
 foldNat : @{a : Type} -> a -> (Nat -> a -> a) -> Nat -> a
@@ -16,7 +10,7 @@ listCons : @{a : Type} -> a -> List a -> List a
 listCons = ListCons
 
 Packages : List Text -> Type
-Packages = KnownMap Drv
+Packages = KnownMap (Handle Producer)
 
 Requires : List Text -> List Text -> Prop
 Requires = needed => available => All (key => Member key available) needed
@@ -38,22 +32,22 @@ Ref : Type -> Type
 Ref ::= {
   -- Product readers describe an interface on the selected identity. They
   -- cannot observe bytes or obtain a store identity from plain text.
-  ProductRef : @{a : Type} -> Drv -> (Store -> a) -> Ref a;
-  ProvidedRef : @{a : Type} -> Store -> (Store -> a) -> Ref a;
-  TextRef : Store -> Ref Text;
-  DataRef : @{a : Type} -> Store -> (List Nat -> Maybe a) -> Ref a;
+  ProductRef : @{a : Type} -> Handle Producer -> (Handle Artifact -> a) -> Ref a;
+  ProvidedRef : @{a : Type} -> Handle Artifact -> (Handle Artifact -> a) -> Ref a;
+  TextRef : Handle Artifact -> Ref Text;
+  DataRef : @{a : Type} -> Handle Artifact -> (List Nat -> Maybe a) -> Ref a;
 }
 
 -- Dynamic export names carry typed references. Legacy constructors remain
 -- available while checked libraries and clients migrate to ExportRef.
 ObjectEntry ::= {
   ExportRef : @{a : Type} -> Text -> Ref a -> ObjectEntry;
-  ExportDrv : Text -> Drv -> ObjectEntry;
-  ExportStore : Text -> Store -> ObjectEntry;
+  ExportDrv : Text -> Handle Producer -> ObjectEntry;
+  ExportStore : Text -> Handle Artifact -> ObjectEntry;
 }
 Objects ::= { Exports : List ObjectEntry -> Objects; }
 
-refStore : @{a : Type} -> Ref a -> Store
+refStore : @{a : Type} -> Ref a -> Handle Artifact
 refStore = \{
   TextRef s => s; DataRef s _ => s;
   ProductRef d _ => output d "out";

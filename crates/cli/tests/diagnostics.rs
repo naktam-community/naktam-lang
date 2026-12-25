@@ -21,11 +21,13 @@ fn syntax_and_elaboration_errors_point_to_original_tokens() {
 
 #[test]
 fn checker_ranges_cover_whole_expressions_and_reordered_fields() {
-    let src = r#"Bad : Type
+    let src = r#"!{ B = "Std/Build.nk" }
+Bad : Type
 Bad ::= { Roll : (Bad -> Nat) -> Bad; }
 wrong = { x = 1; x + True }
 str = "🍵 ${missing}"
-main = drv { args = ["test"], name = "ok", system = "ok", builder = False }"#;
+main : B.Drv
+main = { args = ["test"], name = "ok", system = "ok", builder = False }"#;
     let p = naktam_db::compile(src.into(), vec![]).unwrap();
     let errors = diagnostics(verify(p).unwrap_err());
     let spans: Vec<_> = errors
@@ -192,7 +194,8 @@ bad = selected"#
 
 #[test]
 fn indexed_reader_compares_output_names_under_a_common_binder() {
-    let src = r#"Read : { select : Drv -> Store } -> Type
+    let src = r#"!{ Object = "Std/Object.nk" }
+Read : { select : Object.ProducerRef -> Object.Store } -> Type
 Read ::= policy => { Accepted : Read policy; }
 provided : Read { select = d => output d "out" }
 provided = Accepted

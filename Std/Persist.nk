@@ -1,4 +1,4 @@
-!{ B = "Std/Build.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk", T = "Std/Producer.nk", Perm = "Std/Permission.nk" }
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", C = "Std/Codec.nk", X = "Std/Bytes.nk", T = "Std/Producer.nk", Perm = "Std/Permission.nk" }
 
 -- Result is the uniform parameter; the job is the known index. Only a
 -- unique checked implementation can determine the result of a call.
@@ -39,7 +39,7 @@ workerPersistence : @{a : Type} -> Persistent (Ref a) (Worker a)
 workerPersistence = Via runWorker
 
 -- Keep the description suspended, including package and dependency creation.
--- No public constructor takes an already published Drv or a row of Refs.
+-- No public constructor takes an already published Object.ProducerRef or a row of Refs.
 Job : Type -> Type
 Job ::= row => { Prepare : (B.Unit -> Build row) -> Job row; }
 artifact : @{row : Type} -> Persistent row (Job row)
@@ -51,18 +51,18 @@ defer = f => Prepare (u => run artifact (f u))
 
 workspace : @{names : List Text} -> @{row : Type} -> (layout : T.Contract names row)
           -> @{caps : Perm.Effects} -> @{a : Type} -> B.Environment caps -> Text
-          -> (B.Workspace caps -> Build a) -> Job (T.Producer layout)
+          -> (B.Workspace caps -> Build a) -> Job row
 workspace = layout => env => name => body => Prepare (u =>
-  B.map (T.assume layout) (B.constructOutputs env name names body))
+  B.bind (B.constructOutputs env name names body) (d => T.views (T.assume layout d)))
 
 -- A standalone driver can be the builder directly. Preserve ProductRef's
 -- whole-producer export convention for these single-output recipes.
-direct : @{a : Type} -> B.ArtifactSpec a -> (B.Unit -> Build B.Recipe)
-       -> Job { drv : Drv, product : Ref a }
-direct = view => recipe => Prepare (u => B.map (spec => {
-  d = package spec;
-  { drv = d, product = ProductRef d view }
-}) (recipe u))
+direct : @{a : Type} -> B.ArtifactSpec a -> (B.Unit -> Build B.Drv)
+       -> Job { drv : Object.ProducerRef, product : Ref a }
+direct = view => recipe => Prepare (u => B.bind (recipe u) (spec => {
+  d = B.allocate evidence spec;
+  B.bind (B.publish view (B.pure d)) (product => B.pure { drv = d, product })
+}))
 
 { Persistent, persist, Plain, text, natural, binary, list, using, plain,
   Worker, worker = computeWorker, wire, workerPersistence,

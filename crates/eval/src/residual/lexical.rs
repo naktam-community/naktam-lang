@@ -104,27 +104,71 @@ fn known_map<'p>(env: &Locals<'p>, id: Id) -> Option<Rc<Env<'p>>> {
 }
 
 #[derive(Clone)]
-pub(super) enum Leaf {
+pub(super) enum Leaf<'p> {
+    Projected(Rc<Value<'p>>),
     Artifact(Export),
+    SelectedRef(Export),
     ProbeMap(Option<(String, Export)>),
 }
-pub(super) type Leaves = BTreeMap<*const T, Leaf>;
+pub(super) type Leaves<'p> = BTreeMap<*const T, Leaf<'p>>;
 
 #[derive(Default)]
-struct Uses {
+struct Uses<'p> {
     locals: BTreeSet<Id>,
-    leaves: Leaves,
+    leaves: Leaves<'p>,
 }
 
-impl Uses {
-    fn visit<'p>(&mut self, c: &mut Compiler<'_, 'p>, env: &Locals<'p>, t: &'p T) {
+// Only specialize the checked forwarding body. The reader itself is
+// reapplied unchanged, never inferred from the payload type.
+pub(super) fn selected_ref_adapter(program: &Verified) -> bool {
+    let Some(T::Lam(d, _, body)) = program.definitions().get("Std.Object.select") else {
+        return false;
+    };
+    let T::Lam(k, _, body) = body.as_ref() else {
+        return false;
+    };
+    let ("Std.Object.artifactRef", [selection]) = body.named() else {
+        return false;
+    };
+    matches!(selection.named(), ("output", [T::Local(i,_), T::Local(j,_)]) if *i == d.id && *j == k.id)
+}
+
+// Keep the original delayed field (including its reader) rather than
+// serializing unrelated siblings when the projection is not a raw handle.
+fn projected<'p>(env: &Locals<'p>, t: &'p T) -> Option<Rc<Value<'p>>> {
+    let (id, key) = field(t)?;
+    let mut fields = match env.get(&id)?.as_ref() {
+        Deferred(cell) => match &*cell.try_borrow().ok()? {
+            Suspension::Ready(row) => row.row_fields()?,
+            Suspension::Pending(e, row) => {
+                return Some(Rc::new(Machine::delay(e, literal_field(row, key)?).ok()?));
+            }
+        },
+        row => row.row_fields()?,
+    };
+    fields.remove(key)
+}
+
+impl<'p> Uses<'p> {
+    fn visit(&mut self, c: &mut Compiler<'_, 'p>, env: &Locals<'p>, t: &'p T) {
         if self.leaves.contains_key(&std::ptr::from_ref(t)) {
+            return;
+        }
+        if let ("Std.Object.select", [producer, T::Text(name)]) = t.named()
+            && c.machine.verified.is_some_and(selected_ref_adapter)
+            && let Some(selected) = c.reused_selection(env, producer, name)
+        {
+            self.leaves.insert(t, Leaf::SelectedRef(selected));
             return;
         }
         if matches!(t, T::Local(..) | T::App(..))
             && let Some(leaf) = c.lexical_artifact(env, t)
         {
             self.leaves.insert(t, Leaf::Artifact(leaf));
+            return;
+        }
+        if let Some(value) = projected(env, t) {
+            self.leaves.insert(t, Leaf::Projected(value));
             return;
         }
         // Leave both checked branches intact. Only this argument site gets
@@ -146,7 +190,7 @@ impl Uses {
 }
 
 impl<'p> Compiler<'_, 'p> {
-    fn probe_map(&mut self, env: &Locals<'p>, probe: &LiteralProbe<'_>) -> Option<Leaf> {
+    fn probe_map(&mut self, env: &Locals<'p>, probe: &LiteralProbe<'_>) -> Option<Leaf<'p>> {
         let fields = known_map(env, probe.map)?;
         let entry = match fields.get(probe.key) {
             Some(value) => Some((probe.key.to_owned(), self.known_artifact(value)?)),
@@ -155,23 +199,31 @@ impl<'p> Compiler<'_, 'p> {
         Some(Leaf::ProbeMap(entry))
     }
 
+    fn reused_selection(
+        &mut self,
+        env: &Locals<'p>,
+        producer: &'p T,
+        name: &str,
+    ) -> Option<Export> {
+        let Export::Drv(drv) = self.lexical_artifact(env, producer)? else {
+            return None;
+        };
+        let selected = Export::Selected {
+            drv,
+            name: name.to_owned(),
+        };
+        if self.captures.contains(&selected) || self.later_selections.contains(&selected) {
+            return Some(selected);
+        }
+        self.missed_selections.push(selected);
+        None
+    }
     fn lexical_artifact(&mut self, env: &Locals<'p>, t: &'p T) -> Option<Export> {
         // Selecting a known producer is not enough to demand its output:
         // this site may be in an untaken branch. Reuse only an independently
         // captured Store with the same symbolic producer and output name.
         if let Some((producer, name)) = self.output_selection(t) {
-            let Export::Drv(drv) = self.lexical_artifact(env, producer)? else {
-                return None;
-            };
-            let selected = Export::Selected {
-                drv,
-                name: name.to_owned(),
-            };
-            if self.captures.contains(&selected) || self.later_selections.contains(&selected) {
-                return Some(selected);
-            }
-            self.missed_selections.push(selected);
-            return None;
+            return self.reused_selection(env, producer, name);
         }
         let value = match t {
             T::Local(id, _) => env.get(id)?.clone(),
@@ -182,18 +234,7 @@ impl<'p> Compiler<'_, 'p> {
                 known_map(env, probe.map)?.get(probe.key)?.clone()
             }
             T::App(..) => {
-                let (id, key) = field(t)?;
-                let row = env.get(&id)?;
-                let mut fields = match row.as_ref() {
-                    Deferred(cell) => match &*cell.try_borrow().ok()? {
-                        Suspension::Ready(row) => row.row_fields()?,
-                        Suspension::Pending(e, row) => {
-                            return self.lexical_artifact(e, literal_field(row, key)?);
-                        }
-                    },
-                    row => row.row_fields()?,
-                };
-                fields.remove(key)?
+                return self.known_artifact(projected(env, t)?.as_ref());
             }
             T::Const(name) => {
                 let Object(r) = self.machine.globals.get(name)?.as_ref() else {

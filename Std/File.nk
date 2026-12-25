@@ -1,6 +1,6 @@
-!{ L = "Std/List.nk", Perm = "Std/Permission.nk", S = "Std/Scope.nk", X = "Std/Bytes.nk", Path = "Std/Path.nk" }
+!{ Object = "Std/Object.nk", L = "Std/List.nk", Perm = "Std/Permission.nk", S = "Std/Scope.nk", X = "Std/Bytes.nk", Path = "Std/Path.nk" }
 
--- Descriptions of changes to an unpacked source tree. Store inputs and
+-- Descriptions of changes to an unpacked source tree. Object.StoreRef inputs and
 -- the installation directory cannot be targets of these operations.
 Edit ::= {
   MakeDir : Path.Path Path.Work Path.Directory -> Edit;

@@ -1,4 +1,4 @@
-!{ Product = "Product.nk",
+!{ Object = "Std/Object.nk", Product = "Product.nk",
   S = "Stdenv.nk", Src = "Sources.nk", Linux = "Linux.nk", Native = "Native.nk", LT = "Libtool.nk",
   A = "Std/Operation.nk", C = "Std/C.nk", Lib = "Std/Library.nk", Config = "Std/Config.nk",
   F = "Std/File.nk", P = "Std/Path.nk", L = "Std/List.nk", Cmd = "Std/Process.nk",
@@ -64,7 +64,7 @@ checks = opts => ogg => names => {
 headers = ["vorbis/codec.h", "vorbis/vorbisfile.h", "vorbis/vorbisenc.h"]
 plan : @{provided : List Text}
      -> ?{Requires ["ogg/ogg.h", "ogg/os_types.h", "ogg/config_types.h"] provided}
-     -> { drv : Drv, headers : Ref (Product.Headers "libogg" provided), shared : Ref (Product.Shared "libogg" "ogg" "0") } -> S.LibraryPlan "libvorbis" "vorbis" "0" headers Lib.Shared
+     -> { drv : Object.ProducerRef, headers : Ref (Product.Headers "libogg" provided), shared : Ref (Product.Shared "libogg" "ogg" "0") } -> S.LibraryPlan "libvorbis" "vorbis" "0" headers Lib.Shared
 plan = ogg => {
   src = S.nativeSource Src.libvorbis;
   include = P.render (Product.includeDirectory ogg.headers);

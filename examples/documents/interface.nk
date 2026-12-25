@@ -1,6 +1,6 @@
-!{ D = "Documents.nk", F = "Interface.nk", I = "Std/Interface.nk",
+!{ Object = "Std/Object.nk", D = "Documents.nk", F = "Interface.nk", I = "Std/Interface.nk",
    C = "Std/Codec.nk", B = "Std/Build.nk", L = "Std/List.nk",
-   a : Store = "a", b : Store = "b", c : Store = "c", collection : Store = "collection" }
+   a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", collection : Object.StoreRef = "collection" }
 
 book : List Text -> List (I.Saved Text (I.Framed C.text)) -> Build Text
 book = names => pages => {
@@ -9,9 +9,9 @@ book = names => pages => {
 }
 
 main = {
-  names <- D.discover collection;
+  names <- D.discover (refStore collection);
   save = title => {
-    doc <- D.document { a, b, c } title;
+    doc <- D.document { a = refStore a, b = refStore b, c = refStore c } title;
     result <- I.persist (F.page title) (D.render doc);
     pure { title, result }
   };

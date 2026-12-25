@@ -221,7 +221,9 @@ ok = Refl
 main = cases"#;
     assert_eq!(eval(src), "[True, False, False, False, False, True, True]");
     for comparison in [r#""" == cc.out"#, r#""a${cc.out}" == "b""#] {
-        let src = format!(r#"!{{ cc : Drv = "cc" }} main = {comparison}"#);
+        let src = format!(
+            r#"!{{ Object = "Std/Object.nk", cc : Object.ProducerRef = "cc" }} main = {comparison}"#
+        );
         let v = verify(naktam_db::compile(src, vec!["cc".into()]).unwrap()).unwrap();
         let err = naktam_eval::evaluate(&v).unwrap_err();
         assert!(format!("{err:#}").contains("context-free text"), "{err:#}");
@@ -295,8 +297,9 @@ fn both_list_implementations_short_circuit_before_contextual_text() {
     let defs = LIST_COMPARISON;
     for test in ["xs == ys", "list (x => y => x == y) xs ys"] {
         let src = format!(
-            r#"{defs}
-recipe = drv {{ name = "p", system = "os", builder = "x", args = [] }}
+            r#"!{{ B = "Std/Build.nk" }}
+{defs}
+recipe = B.allocate evidence {{ name = "p", system = "os", builder = "x", args = [] }}
 xs = [recipe.out]
 ys = ["a", "b"]
 main = {test}"#
@@ -653,7 +656,8 @@ main = read (Keep 3 same)";
 
 #[test]
 fn lowered_matches_select_only_the_requested_handler() {
-    let src = r#"recipe = drv { name = "p", system = "os", builder = "x", args = [] }
+    let src = r#"!{ B = "Std/Build.nk" }
+recipe = B.allocate evidence { name = "p", system = "os", builder = "x", args = [] }
 choose : Bool -> Bool
 choose = \{ False => recipe.out == "bad"; True => True; }
 main = choose True"#;
@@ -687,7 +691,8 @@ main = first [pred large, 0]";
 
 #[test]
 fn compact_handlers_use_the_partially_applied_closure() {
-    let src = r#"recipe = drv { name = "p", system = "os", builder = "x", args = [] }
+    let src = r#"!{ B = "Std/Build.nk" }
+recipe = B.allocate evidence { name = "p", system = "os", builder = "x", args = [] }
 pick : Bool -> Nat -> Bool -> Bool
 pick = flag => n => ih => flag
 first : List Bool -> Bool
@@ -710,8 +715,9 @@ main = [recNat (n => Bool) (recipe.out == "bad") (pick True) 3, first [True, Fal
 
 #[test]
 fn tree_handlers_skip_only_the_unused_child() {
-    let src = r#"Tree ::= { Bad : Tree; Good : Tree; Fork : Tree -> Tree -> Tree; }
-recipe = drv { name = "p", system = "os", builder = "x", args = [] }
+    let src = r#"!{ B = "Std/Build.nk" }
+Tree ::= { Bad : Tree; Good : Tree; Fork : Tree -> Tree -> Tree; }
+recipe = B.allocate evidence { name = "p", system = "os", builder = "x", args = [] }
 pick : Tree -> Bool
 pick = recTree (t => Bool) (recipe.out == "bad") True (l => r => il => ir => il)
 main = pick (Fork (Fork Good Bad) Bad)"#;

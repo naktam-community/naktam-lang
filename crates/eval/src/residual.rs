@@ -141,13 +141,14 @@ struct Compiler<'a, 'p> {
     // Only the generator needs lexical origins. Only its child uses slots.
     origins: infer::Origins<'p>,
     root: Option<&'p T>,
-    leaves: lexical::Leaves,
+    leaves: lexical::Leaves<'p>,
     leaf_globals: BTreeMap<usize, usize>,
     missed_selections: Vec<Export>,
     later_selections: Vec<Export>,
     slots: BTreeMap<*const T, usize>,
     globals: BTreeMap<String, usize>,
-    shared: BTreeMap<*const RefCell<Suspension<'p>>, usize>,
+    // Keep projected thunks alive while their addresses identify shared globals.
+    shared: BTreeMap<*const RefCell<Suspension<'p>>, (usize, Rc<RefCell<Suspension<'p>>>)>,
     captures: Vec<Export>,
 }
 
@@ -447,7 +448,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         })
     }
     // Evaluated closures and pending globals have separate captured environments.
-    fn root_function(&mut self, t: &'p T, leaves: lexical::Leaves) -> Result<Expr> {
+    fn root_function(&mut self, t: &'p T, leaves: lexical::Leaves<'p>) -> Result<Expr> {
         let outer = self.root.replace(t);
         let previous = std::mem::replace(&mut self.leaves, leaves);
         let result = self.function(t);
@@ -545,7 +546,13 @@ impl<'a, 'p> Compiler<'a, 'p> {
         }
         if let Some(leaf) = self.leaves.get(&std::ptr::from_ref(t)).cloned() {
             return Ok(match leaf {
+                lexical::Leaf::Projected(value) => self.value(&value)?,
                 lexical::Leaf::Artifact(r) => self.shared_leaf(r),
+                lexical::Leaf::SelectedRef(r) => call!(
+                    Apply,
+                    self.global("Std.Object.artifactRef")?,
+                    self.shared_leaf(r)
+                ),
                 lexical::Leaf::ProbeMap(None) => call!(EmptyMap),
                 lexical::Leaf::ProbeMap(Some((key, r))) => {
                     call!(
@@ -618,7 +625,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
         Ok(match v {
             Deferred(cell) => {
                 let key = Rc::as_ptr(cell);
-                if let Some(&id) = self.shared.get(&key) {
+                if let Some(&(id, _)) = self.shared.get(&key) {
                     return Ok(call!(Global, Word(id as u64)));
                 }
                 let init = match &*cell.try_borrow().context("recursive native capture")? {
@@ -630,7 +637,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 };
                 let id = self.functions.len();
                 self.functions.push(init);
-                self.shared.insert(key, id);
+                self.shared.insert(key, (id, cell.clone()));
                 call!(Global, Word(id as u64))
             }
             Nat(n) => call!(Number, literal(&n.to_string())),

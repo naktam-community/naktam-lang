@@ -1,8 +1,8 @@
-!{ Boot = "Bootstrap.nk", Persist = "Std/Persist.nk", Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk",
-   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
-   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
-   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
-   checkGrep : Drv = "checkGrep", zlib : Drv = "zlib" }
+!{ Object = "Std/Object.nk", Boot = "Bootstrap.nk", Persist = "Std/Persist.nk", Z = "ZlibRecipe.nk", Png = "PngRecipe.nk", S = "Stdenv.nk", Seed = "Seed.nk",
+   bash : Object.ProducerRef = "bash", compiler : Object.ProducerRef = "compiler", linker : Object.ProducerRef = "linker", libc : Object.ProducerRef = "libc",
+   filesystem : Object.ProducerRef = "filesystem", archive : Object.ProducerRef = "archive", gzip : Object.ProducerRef = "gzip",
+   xz : Object.ProducerRef = "xz", diffutils : Object.ProducerRef = "diffutils", gawk : Object.ProducerRef = "gawk",
+   checkGrep : Object.ProducerRef = "checkGrep", zlib : Object.ProducerRef = "zlib" }
 
 -- The extra derivation is an external zlib with separate dev/out outputs.
 main = {
@@ -10,7 +10,7 @@ main = {
   tools = Boot.fromDrvs pins;
   api = S.interface "z" "1" ["zlib.h", "zconf.h"];
   seed <- Seed.build tools;
-  z = Z.split api ["dev", "out"] { headers = "dev", shared = "out" } zlib;
+  z <- Z.split api ["dev", "out"] { headers = "dev", shared = "out" } zlib;
   pkg <- Persist.persist (Png.buildJob seed.stage ({ headers = z.headers, shared = z.shared }));
   pure { default = pkg.drv }
 }

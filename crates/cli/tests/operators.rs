@@ -137,8 +137,9 @@ fn boolean_branches_skip_discarded_graph_arguments() {
         "_&&_ False rhs",
     ] {
         let src = format!(
-            r#"make = (name : Text) => drv {{ name, system = "os", builder = "cmd", args = [] }}
-use = (d : Drv) => True
+            r#"!{{ B = "Std/Build.nk", Object = "Std/Object.nk" }}
+make = (name : Text) => B.allocate evidence {{ name, system = "os", builder = "cmd", args = [] }}
+use = (d : Object.ProducerRef) => True
 main = {{ choice = {test}; pure {{ default = make "kept" }} }}"#
         )
         .replace("rhs", "(use (make \"skipped\"))");

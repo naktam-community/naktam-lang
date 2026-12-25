@@ -4,8 +4,8 @@
 
 `Std.Build.Drv` is a checked recipe record, not a primitive. The compiler
 links the [identity kind](../crates/verify/src/identity.nk) before assuming
-one private family over it. The checked aliases `Store` and `Drv` denote its
-artifact and producer cases for existing code. Replay constructs each input
+one private family over it. `Std.Object.Store` and `Std.Object.Producer` name
+the artifact and producer cases. Replay constructs each input
 type from the private index, not the spelling in the program. See the
 [design and formal comparison](DERIVATIONS.md).
 
@@ -130,7 +130,7 @@ The [history library](../crates/verify/src/history.nk) builds type selectors and
 
 The [inductive rechecker](../crates/kernel/src/data.rs) checks constructor positivity and uniform parameters, then checks the generated eliminator signatures against those constructors. For example, the second recursive hypothesis for `Node l r` must concern `r`. Using `l` twice would give a well-formed type but the wrong induction rule.
 
-`drv` and `package` select a [checked Naktam adapter](../crates/verify/src/build.nk) by its input field names. The adapter projects the specification as a GADT product and supplies an empty environment or absent hash when omitted. The environment crosses the boundary as an ordinary product, including when built with `Std.Record.insert`. The [same layout](../crates/verify/src/layout.nk) that requires `Text` at every cell supplies the labels for the [Naktam key policy](../crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
+`B.allocate evidence` and `B.derive` request a [checked Naktam adapter](../crates/verify/src/build.nk) by its input field names. The adapter projects the specification as a GADT product and supplies an empty environment or absent hash when omitted. The environment crosses the boundary as an ordinary product, including when built with `Std.Record.insert`. The [same layout](../crates/verify/src/layout.nk) that requires `Text` at every cell supplies the labels for the [Naktam key policy](../crates/verify/src/build-policy.nk). The kernel checks those arguments like any other function application. The host still handles output references, concrete hash validation and store operations.
 
 This is a separate typing pass, **not an independently audited proof kernel**. The primitive and host interfaces, conversion, inductive formation and elimination rules remain trusted. Index inversion, coverage and structural descent guide elaboration, not replay. The checker and evaluator have not been formally proved equivalent.
 

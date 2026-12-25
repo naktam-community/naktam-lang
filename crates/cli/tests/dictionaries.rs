@@ -42,9 +42,9 @@ main = [check 2, check 2 ?{evidence} ?{{ equal = x => y => False }}, same {{1}} 
         &src.replace("check 2,", "check 2 ?{evidence} ?{nat} ?{nat},"),
         "no automatic parameter",
     );
-    for ty in ["Nat", "Text", "Build Drv", "{ x : Nat }"] {
+    for ty in ["Nat", "Text", "Build Object.ProducerRef", "{ x : Nat }"] {
         reject(
-            &format!("bad : ?{{{ty}}} -> Nat\nbad = 1"),
+            &format!("!{{ Object = \"Std/Object.nk\" }}\nbad : ?{{{ty}}} -> Nat\nbad = 1"),
             "proposition or a named record interface",
         );
     }
@@ -641,8 +641,9 @@ bad = \{ { x } => 0; }",
         "record pattern requires a record",
     );
     reject(
-        r"bad : Drv -> Text
-bad = \{ { out } => out; }",
+        r#"!{ Object = "Std/Object.nk" }
+bad : Object.ProducerRef -> Text
+bad = \{ { out } => out; }"#,
         "record pattern requires a record",
     );
 }
@@ -908,13 +909,13 @@ main = {
     assert!(graph.contains("message"));
     assert!(graph.contains("numbers"));
 
-    let contract = r#"!{ z : Drv = "z", P = "Std/Producer.nk", B = "Std/Build.nk" }
+    let contract = r#"!{ Object = "Std/Object.nk", z : Object.ProducerRef = "z", P = "Std/Producer.nk", B = "Std/Build.nk" }
 layout = {
   shared = P.field (P.outputs ["out", "dev"]) "shared" "out" B.directory;
   P.contract (P.field shared "headers" "dev" B.directory)
 }
 main = {
-  z = P.assume layout z;
+  z <- P.views (P.assume layout z);
   pure { default = z.drv, headers = refStore z.headers, shared = refStore z.shared }
 }"#;
     let verified =
@@ -989,4 +990,32 @@ fn nested_dictionary_visibility_uses_the_declaring_directory() {
     );
     let err = link(&db, ws, root).verify().unwrap_err();
     assert!(err.to_string().contains("no implementation"), "{err}");
+}
+
+#[test]
+fn recipe_evidence_crosses_module_boundaries() {
+    let mut db = Database::default();
+    let ws = Workspace::new(&db, Default::default());
+    ws.put(
+        &mut db,
+        "Recipe.nk".into(),
+        r#"!{ B = "Std/Build.nk" }
+make = B.derive B.file
+{ make }"#
+            .into(),
+        vec![],
+    );
+    let root = ws.put(
+        &mut db,
+        "Root.nk".into(),
+        r#"!{ R = "Recipe.nk" }
+vars = merge { FROM = "source" } { LABEL = "demo" }
+main = R.make { name = "test", system = "os", builder = "cmd", args = [], env = vars }"#
+            .into(),
+        vec![],
+    );
+    let program = link(&db, ws, root).verify().unwrap();
+    let graph = naktam_eval::graph(&program).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    assert_eq!(graph.nodes[0].env.len(), 2);
 }

@@ -20,11 +20,11 @@ individually selectable computations. The [tree entry](../pkgs/tree.nk)
 binds only `jobs.tree`. For a subset, select the jobs first:
 
 ```haskell
-!{ Catalog = "Catalog.nk", Boot = "Bootstrap.nk", B = "Std/Build.nk",
-   bash : Drv = "bash", compiler : Drv = "compiler", linker : Drv = "linker", libc : Drv = "libc",
-   filesystem : Drv = "filesystem", archive : Drv = "archive", gzip : Drv = "gzip",
-   xz : Drv = "xz", diffutils : Drv = "diffutils", gawk : Drv = "gawk",
-   checkGrep : Drv = "checkGrep" }
+!{ Object = "Std/Object.nk", Catalog = "Catalog.nk", Boot = "Bootstrap.nk", B = "Std/Build.nk",
+   bash : Object.ProducerRef = "bash", compiler : Object.ProducerRef = "compiler", linker : Object.ProducerRef = "linker", libc : Object.ProducerRef = "libc",
+   filesystem : Object.ProducerRef = "filesystem", archive : Object.ProducerRef = "archive", gzip : Object.ProducerRef = "gzip",
+   xz : Object.ProducerRef = "xz", diffutils : Object.ProducerRef = "diffutils", gawk : Object.ProducerRef = "gawk",
+   checkGrep : Object.ProducerRef = "checkGrep" }
 
 main = {
   pins = { bash, compiler, linker, libc, filesystem, archive, gzip, xz, diffutils, gawk, checkGrep };

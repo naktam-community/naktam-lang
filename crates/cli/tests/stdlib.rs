@@ -1016,9 +1016,9 @@ row = R.insert "name" 42 R.empty
 #[test]
 fn mixed_input_products_support_signed_and_inferred_computations() {
     use naktam_db::lock::Object;
-    let source = r#"!{ tool : Drv = "tool", headers : Store = "headers", R = "Std/RecordGadt.nk" }
-main : Build { tool : Drv, headers : Store }
-forward : { tool : Drv, headers : Store } -> { tool : Drv, headers : Store }
+    let source = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", headers : Object.StoreRef = "headers", R = "Std/RecordGadt.nk" }
+main : Build { tool : Object.ProducerRef, headers : Object.StoreRef }
+forward : { tool : Object.ProducerRef, headers : Object.StoreRef } -> { tool : Object.ProducerRef, headers : Object.StoreRef }
 forward = inputs => { tool = R.get "tool" inputs, headers = inputs.headers }
 main = pure (forward { tool, headers })"#;
     let check = |text: &str| {
@@ -1055,12 +1055,15 @@ main = pure (forward { tool, headers })"#;
             }
         );
     }
-    assert!(check(&source.replace("headers : Store", "headers : Drv")).is_err());
+    assert!(
+        check(&source.replace("headers : Object.StoreRef", "headers : Object.ProducerRef"))
+            .is_err()
+    );
 }
 
 #[test]
 fn object_ports_distinguish_absence_from_invalid_bindings() {
-    let src = r#"!{ tool : Drv = "tool", I = "Std/Interface.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", I = "Std/Interface.nk" }
 port = I.stored "index" I.RawText
 main = {
   item = ExportStore "index" (output tool "dev");
@@ -1097,7 +1100,7 @@ main = {
 
 #[test]
 fn gadt_rows_keep_the_producer_and_named_output() {
-    let src = r#"!{ tool : Drv = "tool", R = "Std/RecordGadt.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", R = "Std/RecordGadt.nk" }
 main = {
   base = R.insert "source" tool R.empty;
   xs = R.insert "headers" (output tool "dev") base;
@@ -1129,12 +1132,12 @@ main = {
 
 #[test]
 fn package_accepts_noncanonical_products_and_preserves_named_dependencies() {
-    let src = r#"!{ R = "Std/RecordGadt.nk" }
-producer = package { name = "producer", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
+    let src = r#"!{ B = "Std/Build.nk", R = "Std/RecordGadt.nk" }
+producer = B.allocate evidence { name = "producer", system = "os", builder = "cmd", args = [], outputs = ["out", "dev"] }
 headers : Text
 headers = output producer "dev"
 spec = { name = "consumer", system = "os", builder = "cmd", args = [headers] }
-main = pure { result = package (R.insert "env" { INCLUDE = headers } spec) }"#;
+main = pure { result = B.allocate evidence (R.insert "env" { INCLUDE = headers } spec) }"#;
     let graph = naktam_eval::graph(&check(src).unwrap()).unwrap();
     assert_eq!(graph.nodes.len(), 2);
     let consumer = &graph.nodes[1];
@@ -1161,11 +1164,11 @@ fn record_and_build_helpers_enforce_evidence_and_keep_dependencies() {
 main = Record.withVersion "new" { version = "old" }"#,
         "cannot establish evidence",
     );
-    let src = r#"!{ bash : Drv = "bash", tool : Drv = "tool", B = "Std/Build.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", bash : Object.ProducerRef = "bash", tool : Object.ProducerRef = "tool", B = "Std/Build.nk" }
 main = {
   r = B.bash bash "x86_64-linux" "base" "echo hi";
   spec = B.appendArgs [tool.out] (B.rename "changed" r);
-  pure { first = package (B.withEnv { TOOL = tool.out } spec),
+  pure { first = B.allocate evidence (B.withEnv { TOOL = tool.out } spec),
     second = B.runCommand bash "x86_64-linux" "second" "echo test" }
 }"#;
     let compile = |s: &str| {
@@ -1232,7 +1235,7 @@ fn cli_bundles_source_and_does_not_load_a_lookalike_module() {
 
 #[test]
 fn path_roots_and_kinds_survive_command_and_edit_construction() {
-    let imports = r#"!{ P = "Std/Path.nk", C = "Std/Process.nk", F = "Std/File.nk", B = "Std/Build.nk" }
+    let imports = r#"!{ Object = "Std/Object.nk", P = "Std/Path.nk", C = "Std/Process.nk", F = "Std/File.nk", B = "Std/Build.nk" }
 "#;
     let src = r#"main = {
   tool = P.bin P.output "my tool";
@@ -1253,7 +1256,7 @@ fn path_roots_and_kinds_survive_command_and_edit_construction() {
         r#"F.MakeDir (P.file P.work "a")"#,
         r#"B.process "system" "name" (C.command (P.bin P.output "self") [])"#,
         r#"B.process "system" "name" (C.command (P.tool "cc") [])"#,
-        r#"(d : Drv) => F.Write (P.file (P.store d) "input") "text""#,
+        r#"(d : Object.ProducerRef) => F.Write (P.file (P.store d) "input") "text""#,
     ] {
         reject(&format!("{imports}attempt = {expr}"), "Type mismatch");
     }
@@ -1286,12 +1289,12 @@ main = EXPR"#;
 #[test]
 fn direct_process_needs_no_shell_and_keeps_context_in_each_argument() {
     use naktam_eval::{Part, Ref};
-    let src = r#"!{ tool : Drv = "tool", data : Drv = "data", P = "Std/Path.nk", C = "Std/Process.nk", B = "Std/Build.nk" }
+    let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", data : Object.ProducerRef = "data", P = "Std/Path.nk", C = "Std/Process.nk", B = "Std/Build.nk" }
 main = {
   generator = P.bin (P.store tool) "generator";
   file = P.file (P.store data) "input with spaces";
   cmd = C.command generator ["", "$(literal)", P.render file];
-  pure { default = package (B.process "x86_64-linux" "generated" cmd) }
+  pure { default = B.allocate evidence (B.process "x86_64-linux" "generated" cmd) }
 }"#;
     let v = verify(naktam_db::compile(src.into(), vec!["tool".into(), "data".into()]).unwrap())
         .unwrap();
@@ -1309,7 +1312,7 @@ main = {
 
 #[test]
 fn c_plans_preserve_target_object_order_and_argument_boundaries() {
-    let program = r#"!{ C = "Std/C.nk", T = "Std/Platform.nk", P = "Std/Path.nk",
+    let program = r#"!{ Object = "Std/Object.nk", C = "Std/C.nk", T = "Std/Platform.nk", P = "Std/Path.nk",
     Cmd = "Std/Process.nk", L = "Std/List.nk" }
 x86 = T.Linux T.X86_64
 arm = T.Linux T.AArch64
@@ -1337,7 +1340,7 @@ main = EXPR"#;
     for expr in [
         "C.link cc out first [C.compile cross source] []",
         "C.link cross out first [] []",
-        r#"(d : Drv) => C.link cc out first [] [C.library arm (P.file (P.store d) "lib.a")]"#,
+        r#"(d : Object.ProducerRef) => C.link cc out first [] [C.library arm (P.file (P.store d) "lib.a")]"#,
     ] {
         reject(&src(expr).replace("main =", "attempt ="), "AArch64");
     }
@@ -1743,7 +1746,10 @@ main = {expr}"#
     ] {
         let program = verify(
             naktam_db::compile(
-                src(expr).replace("!{", r#"!{ tool : Drv = "tool","#),
+                src(expr).replace(
+                    "!{",
+                    r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool","#,
+                ),
                 vec!["tool".into()],
             )
             .unwrap(),
@@ -1772,8 +1778,8 @@ fn workspaces_require_permission_and_writable_paths() {
     let src = |body: &str| {
         format!(
             r#"!{{ P = "Std/Path.nk", F = "Std/File.nk", Cmd = "Std/Process.nk",
-  B = "Std/Build.nk", Perm = "Std/Permission.nk" }}
-attempt = (d : Drv) => (w : B.Workspace Perm.build) => (none : B.Workspace Perm.none) => {body}"#
+  Object = "Std/Object.nk", B = "Std/Build.nk", Perm = "Std/Permission.nk" }}
+attempt = (d : Object.ProducerRef) => (w : B.Workspace Perm.build) => (none : B.Workspace Perm.none) => {body}"#
         )
     };
     for expr in [
@@ -1798,11 +1804,11 @@ attempt = (d : Drv) => (w : B.Workspace Perm.build) => (none : B.Workspace Perm.
 fn persistent_link_checks_target_language_and_relocation() {
     let src = |body: &str| {
         format!(
-            r#"!{{ P = "Std/Path.nk", C = "Std/C.nk", T = "Std/Platform.nk", B = "Std/Build.nk" }}
+            r#"!{{ Object = "Std/Object.nk", P = "Std/Path.nk", C = "Std/C.nk", T = "Std/Platform.nk", B = "Std/Build.nk" }}
 host = T.Linux T.X86_64
 arm = T.Linux T.AArch64
-example = (s : Store) => {{
-  cc = C.ccAt host arm (P.bin (P.artifact s) "cross") C.defaults;
+example = (s : Object.StoreRef) => {{
+  cc = C.ccAt host arm (P.bin (P.artifact (refStore s)) "cross") C.defaults;
   obj = B.provided (C.objectSpec arm C.C C.PIC) s;
   {body}
 }}
