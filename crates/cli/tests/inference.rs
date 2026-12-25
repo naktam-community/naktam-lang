@@ -34,6 +34,24 @@ law = n => h => absurd h";
 }
 
 #[test]
+fn equality_inference_preserves_evidence_inside_projected_endpoints() {
+    let src = r#"same : (d : Drv) -> d === d
+same = d => Refl
+headers : Packages ["cc", "other"] -> Store
+headers = p => transport (d => Store) (PROOF) (output p.cc "dev")"#;
+    let with = |proof| src.replace("PROOF", proof);
+    for proof in [
+        "same p.other",
+        "sym (same p.other)",
+        "trans (same p.other) (same p.other)",
+    ] {
+        check(&with(proof)).unwrap();
+    }
+    reject(&with("same p.missing"), r#"Member "missing""#);
+    reject(&with("trans (same p.other) (same p.cc)"), "Type mismatch");
+}
+
+#[test]
 fn typed_and_inferred_bindings_share_sequential_scope() {
     let src = r#"!{ V = "Std/Vec.nk" }
 main = {

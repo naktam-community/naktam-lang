@@ -183,10 +183,13 @@ impl Checker {
         }
     }
     fn endpoint(&mut self, a: &Term, b: &Term) -> bool {
-        if let (Meta(i), v) | (v, Meta(i)) = (a, b)
-            && !self.solutions.contains_key(i)
+        // A map read can still mention a solved element type. Through
+        // `sym` even the whole endpoint can be a solved meta. Substitute
+        // both sides without reducing the read and losing its Member proof.
+        if matches!((a, b), (Meta(_), _) | (_, Meta(_)))
+            && let (Meta(i), v) | (v, Meta(i)) = (self.zonk(a), self.zonk(b))
             && !v.metas()
-            && self.solve(*i, v)
+            && self.solve(i, &v)
         {
             return true;
         }
