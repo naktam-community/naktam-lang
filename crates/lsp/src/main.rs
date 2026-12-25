@@ -825,7 +825,7 @@ impl Server {
                 {
                     return json!(
                         std::iter::once("Std")
-                            .chain(self.ws.libraries(&self.db).names())
+                            .chain(self.ws.libraries(&self.db).names_for(uri))
                             .map(|name| json!({"label":format!("{name}/")}))
                             .collect::<Vec<_>>()
                     );
@@ -1085,7 +1085,6 @@ mod tests {
             tmp.path().display()
         );
         let mut db = Database::default();
-        let roots = libraries(&json!({"libraries":{"Math":dir}})).unwrap();
         std::fs::write(
             tmp.path().join("naktam.toml"),
             "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nMath = { path = \"math proofs\" }\n",
@@ -1093,11 +1092,35 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("naktam.toml"),
-            "[package]\nname = \"Math\"\nsource = \".\"\npublic = [\"Group/Basic.nk\"]\n",
+            "[package]\nname = \"Math\"\nsource = \".\"\npublic = [\"Group/Basic.nk\"]\n[dependencies]\nBase = { path = '../base' }\n",
         )
         .unwrap();
+        let base = tmp.path().join("base");
+        std::fs::create_dir(&base).unwrap();
+        std::fs::write(
+            base.join("naktam.toml"),
+            "[package]\nname='Base'\nsource='.'\npublic=['N.nk']\n",
+        )
+        .unwrap();
+        std::fs::write(base.join("N.nk"), "{ value = 1 }").unwrap();
         let init = json!({"rootUri":format!("file://{}",tmp.path().display())});
-        assert_eq!(roots, workspace_libraries(&init).unwrap());
+        assert!(
+            workspace_libraries(&init)
+                .unwrap_err()
+                .to_string()
+                .contains("naktam package resolve")
+        );
+        naktam_db::packages::resolve(
+            tmp.path(),
+            &mut Default::default(),
+            Some(|_, _, _| panic!("unexpected fetch")),
+        )
+        .unwrap();
+        let roots = workspace_libraries(&init).unwrap();
+        assert!(roots.has_root("Math", &dir).unwrap());
+        assert!(roots.package_digest("Math").is_some());
+        assert_eq!(roots.names_for(&uri).collect::<Vec<_>>(), ["Math"]);
+        assert_eq!(roots.names_for(&dep).collect::<Vec<_>>(), ["Base"]);
         let ws = Workspace::with_libraries(&mut db, roots);
         let text = "!{ B = \"Math/Group/Basic.nk\" }\nmain = B.n + 1";
         let src = ws.put(&mut db, uri.clone(), text.into(), vec![]);
@@ -1136,7 +1159,10 @@ mod tests {
         server.docs.insert(dep.clone(), doc(open));
         server.refresh(&conn).unwrap();
         assert!(!check_project(&server.db, ws, src).errors.is_empty());
-        open.edit(&mut server.db, "n = 3\nunsaved = 4\n{ n, unsaved }".into());
+        open.edit(
+            &mut server.db,
+            "!{ B = \"Base/N.nk\" }\nn = B.value + 2\nunsaved = 4\n{ n, unsaved }".into(),
+        );
         server.refresh(&conn).unwrap();
         link(&server.db, ws, src).verify_reduced().unwrap();
         let unfinished = text.split_once("B.n").unwrap().0.to_owned() + "B.";

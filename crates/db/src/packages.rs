@@ -4,19 +4,19 @@
 //! only place that reads package manifests, package locks, or a dependency
 //! checkout. The compiler receives the resulting source roots through
 //! [`Libraries`] and remains filesystem-independent after that boundary.
-use crate::Libraries;
+use crate::{Libraries, libraries::Imports};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::{Path, PathBuf},
 };
 
 pub const MANIFEST_FILE: &str = "naktam.toml";
 pub const LOCK_FILE: &str = "naktam.package.lock";
-const LOCK_VERSION: u32 = 1;
+const LOCK_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +52,8 @@ pub struct Dependency {
 #[serde(deny_unknown_fields)]
 struct LockFile {
     version: u32,
+    #[serde(default)]
+    dependencies: Imports,
     packages: BTreeMap<String, LockedPackage>,
 }
 
@@ -60,6 +62,24 @@ struct LockFile {
 struct LockedPackage {
     digest: String,
     public: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    dependencies: Imports,
+}
+
+impl LockFile {
+    fn package(&self, id: &str) -> Result<&LockedPackage> {
+        self.packages
+            .get(id)
+            .with_context(|| format!("package `{id}` is not locked; run `naktam package resolve`"))
+    }
+
+    fn imports(&self, owner: &str) -> Result<&Imports> {
+        if owner.is_empty() {
+            Ok(&self.dependencies)
+        } else {
+            Ok(&self.package(owner)?.dependencies)
+        }
+    }
 }
 
 fn default_source() -> PathBuf {
@@ -99,7 +119,6 @@ pub fn resolve(
 ) -> Result<BTreeMap<String, PathBuf>> {
     let root = dir.canonicalize()?;
     let package = read_manifest(&root)?;
-    Libraries::validate_name(&package.package.name)?;
     let lock_path = root.join(LOCK_FILE);
     let locked = if fetch.is_none() && lock_path.try_exists()? {
         let bytes =
@@ -108,11 +127,20 @@ pub fn resolve(
             toml::from_str(std::str::from_utf8(&bytes).context("package lock is not UTF-8")?)
                 .with_context(|| format!("invalid {}", lock_path.display()))?;
         ensure!(
-            lock.version == LOCK_VERSION,
+            matches!(lock.version, 1 | LOCK_VERSION),
             "unsupported package lock version {}",
             lock.version
         );
-        Some(lock.packages)
+        ensure!(
+            lock.version != 1
+                || (lock.dependencies.is_empty()
+                    && lock
+                        .packages
+                        .values()
+                        .all(|pkg| pkg.dependencies.is_empty())),
+            "version 1 package lock cannot contain dependency edges"
+        );
+        Some(lock)
     } else {
         None
     };
@@ -122,23 +150,23 @@ pub fn resolve(
             lock_path.display()
         );
     }
-    let overrides = libraries.names().map(str::to_owned).collect();
     let mut resolver = Resolver {
-        root: root.clone(),
         cache: root.join(".naktam/deps"),
-        libraries,
-        overrides,
+        overrides: libraries.names().map(str::to_owned).collect(),
         fetch,
-        locked,
-        resolved: BTreeMap::new(),
-        roots: BTreeMap::new(),
+        nodes: BTreeMap::new(),
         visiting: BTreeSet::new(),
     };
-    resolver.visit(&root, None, false)?;
+    resolver.visit(&root, package, false)?;
+    // Publish the entire mapping at once, never partially installed roots
+    // from a failed lock check.
+    let mut resolved = libraries.clone();
+    let (graph, roots) = resolver.install(&root, &mut resolved, locked.as_ref())?;
     if fetch.is_some() {
-        write_lock(&lock_path, &resolver.resolved)?;
+        write_lock(&lock_path, &graph)?;
     }
-    Ok(resolver.roots)
+    *libraries = resolved;
+    Ok(roots)
 }
 
 /// Resolve a named target from a package manifest.
@@ -173,12 +201,8 @@ pub fn target(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn write_lock(path: &Path, packages: &BTreeMap<String, LockedPackage>) -> Result<()> {
-    let lock = LockFile {
-        version: LOCK_VERSION,
-        packages: packages.clone(),
-    };
-    let text = toml::to_string_pretty(&lock)?;
+fn write_lock(path: &Path, lock: &LockFile) -> Result<()> {
+    let text = toml::to_string_pretty(lock)?;
     let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
     fs::write(tmp.path(), text.as_bytes())?;
     tmp.persist(path)
@@ -186,26 +210,29 @@ fn write_lock(path: &Path, packages: &BTreeMap<String, LockedPackage>) -> Result
     Ok(())
 }
 
-struct Resolver<'a> {
-    root: PathBuf,
+struct Node {
+    source: PathBuf,
+    public: Vec<String>,
+    dependencies: BTreeMap<String, PathBuf>,
+}
+
+struct Resolver {
     cache: PathBuf,
-    libraries: &'a mut Libraries,
     overrides: BTreeSet<String>,
     fetch: Option<Fetch>,
-    locked: Option<BTreeMap<String, LockedPackage>>,
-    resolved: BTreeMap<String, LockedPackage>,
-    roots: BTreeMap<String, PathBuf>,
+    nodes: BTreeMap<PathBuf, Node>,
     visiting: BTreeSet<PathBuf>,
 }
 
-impl Resolver<'_> {
-    fn visit(&mut self, dir: &Path, prefix: Option<&str>, fetched: bool) -> Result<()> {
+impl Resolver {
+    // Canonical package directories identify instances during discovery. Git
+    // pins already use a per-commit checkout under the consuming project.
+    fn visit(&mut self, dir: &Path, package: Manifest, fetched: bool) -> Result<()> {
         ensure!(
             self.visiting.len() < 128 && self.visiting.insert(dir.to_owned()),
             "cyclic or excessively deep package dependency at {}",
             dir.display()
         );
-        let package = read_manifest(dir)?;
         Libraries::validate_name(&package.package.name)?;
         let source = dir
             .join(&package.package.source)
@@ -221,63 +248,8 @@ impl Resolver<'_> {
             "source must be a directory inside {}",
             dir.display()
         );
-        let digest = source_digest(&source)?;
-        if let Some(name) = prefix {
-            if let Some(existing) = self.roots.get(name) {
-                ensure!(
-                    *existing == source,
-                    "conflicting package `{name}`: {} and {}",
-                    existing.display(),
-                    source.display()
-                );
-                self.visiting.remove(dir);
-                return Ok(());
-            }
-            if let Some(existing) = self.libraries.root_path(name) {
-                ensure!(
-                    Path::new(existing).canonicalize()? == source,
-                    "conflicting package `{name}`: {} and {}",
-                    existing,
-                    source.display()
-                );
-                self.roots.insert(name.to_owned(), source.clone());
-                self.visiting.remove(dir);
-                return Ok(());
-            }
-            if let Some(lock) = &self.locked {
-                let entry = lock.get(name).with_context(|| {
-                    format!(
-                        "package `{name}` is not present in {}",
-                        self.root.join(LOCK_FILE).display()
-                    )
-                })?;
-                ensure!(
-                    entry.digest == digest,
-                    "package `{name}` source changed; run `naktam package resolve`"
-                );
-                ensure!(
-                    entry.public == package.package.public,
-                    "package `{name}` public module list changed; run `naktam package resolve`"
-                );
-            }
-            self.libraries
-                .add_package(name, &source, &package.package.public, &digest)?;
-            self.roots.insert(name.to_owned(), source.clone());
-            self.resolved.insert(
-                name.to_owned(),
-                LockedPackage {
-                    digest,
-                    public: package.package.public.clone(),
-                },
-            );
-        }
-        let mut names = BTreeSet::new();
+        let mut dependencies = BTreeMap::new();
         for (name, dependency) in package.dependencies {
-            ensure!(
-                names.insert(name.clone()),
-                "duplicate package `{name}` in {}",
-                dir.display()
-            );
             if dependency.builtin {
                 ensure!(name == "Std", "only Std may be a builtin package");
                 continue;
@@ -290,11 +262,154 @@ impl Resolver<'_> {
             let child = child
                 .canonicalize()
                 .with_context(|| format!("cannot resolve `{name}`"))?;
-            self.visit(&child, Some(&name), child_fetched)
-                .with_context(|| format!("package `{name}` required by {}", dir.display()))?;
+            if !self.nodes.contains_key(&child) {
+                read_manifest(&child)
+                    .and_then(|package| self.visit(&child, package, child_fetched))
+                    .with_context(|| format!("package `{name}` required by {}", dir.display()))?;
+            }
+            dependencies.insert(name, child);
         }
         self.visiting.remove(dir);
+        self.nodes.insert(
+            dir.to_owned(),
+            Node {
+                source,
+                public: package.package.public,
+                dependencies,
+            },
+        );
         Ok(())
+    }
+
+    // Assign the shortest, then lexicographically first, route to each
+    // checkout. No absolute paths or source hashes enter module identities.
+    // The empty route denotes the entry package, which isn't pinned itself.
+    fn routes<'a>(
+        &'a self,
+        root: &'a Path,
+        locked: Option<&LockFile>,
+    ) -> Result<BTreeMap<&'a Path, String>> {
+        let mut ids = BTreeMap::from([(root, String::new())]);
+        let mut seen = BTreeSet::new();
+        let mut queue = VecDeque::from([root]);
+        while let Some(dir) = queue.pop_front() {
+            let owner = ids[dir].clone();
+            for (alias, child) in &self.nodes[dir].dependencies {
+                if ids.contains_key(child.as_path()) {
+                    continue;
+                }
+                let id = if locked.is_some_and(|l| l.version == 1) {
+                    alias.clone()
+                } else if !self.overrides.is_empty()
+                    && let Some(lock) = locked
+                {
+                    // An override may prune the shortest route to a shared
+                    // node. Retain its locked name via the surviving edge.
+                    lock.imports(&owner)?
+                        .get(alias)
+                        .with_context(|| {
+                            format!("package `{alias}` is not locked; run `naktam package resolve`")
+                        })?
+                        .clone()
+                } else if owner.is_empty() {
+                    alias.clone()
+                } else {
+                    format!("{owner}:{alias}")
+                };
+                ensure!(
+                    !id.is_empty() && seen.insert(id.clone()),
+                    "conflicting package `{id}`; run `naktam package resolve`"
+                );
+                ids.insert(child, id);
+                queue.push_back(child);
+            }
+        }
+        Ok(ids)
+    }
+
+    fn install(
+        &self,
+        root: &Path,
+        libraries: &mut Libraries,
+        locked: Option<&LockFile>,
+    ) -> Result<(LockFile, BTreeMap<String, PathBuf>)> {
+        let legacy = locked.is_some_and(|lock| lock.version == 1);
+        let mut graph = LockFile {
+            version: LOCK_VERSION,
+            dependencies: Imports::new(),
+            packages: BTreeMap::new(),
+        };
+        let mut roots = BTreeMap::new();
+        let ids = self.routes(root, locked)?;
+        for (&dir, id) in &ids {
+            let node = &self.nodes[dir];
+            let imports: Imports = node
+                .dependencies
+                .iter()
+                .map(|(alias, child)| (alias.clone(), ids[child.as_path()].clone()))
+                .collect();
+            if let Some(lock) = locked
+                && !legacy
+            {
+                let expected = lock
+                    .imports(id)?
+                    .iter()
+                    .filter(|(alias, _)| !self.overrides.contains(*alias));
+                ensure!(
+                    expected.eq(imports.iter()),
+                    "package dependencies changed at `{}`; run `naktam package resolve`",
+                    if id.is_empty() { "root" } else { id }
+                );
+            }
+            if id.is_empty() {
+                graph.dependencies = imports;
+                continue;
+            }
+            let digest = digest_files(&node.source, legacy)?;
+            if let Some(lock) = locked {
+                let entry = lock.package(id)?;
+                ensure!(
+                    entry.digest == digest,
+                    "package `{id}` source changed; run `naktam package resolve`"
+                );
+                ensure!(
+                    entry.public == node.public,
+                    "package `{id}` public module list changed; run `naktam package resolve`"
+                );
+            }
+            let scope = (!legacy).then(|| {
+                let mut scope = imports.clone();
+                for name in &self.overrides {
+                    scope.insert(name.clone(), name.clone());
+                }
+                scope
+            });
+            libraries.add_package(id, &node.source, &node.public, &digest, scope)?;
+            roots.insert(id.clone(), node.source.clone());
+            graph.packages.insert(
+                id.clone(),
+                LockedPackage {
+                    digest,
+                    public: node.public.clone(),
+                    dependencies: imports,
+                },
+            );
+        }
+        if let Some(lock) = locked
+            && self.overrides.is_empty()
+        {
+            ensure!(
+                lock.packages.keys().eq(graph.packages.keys()),
+                "package dependencies changed; run `naktam package resolve`"
+            );
+        }
+        // Flat locks included every transitive name in the entry map.
+        libraries.bind_entry(if legacy {
+            roots.keys().map(|id| (id.clone(), id.clone())).collect()
+        } else {
+            graph.dependencies.clone()
+        });
+        Ok((graph, roots))
     }
 
     fn child(
@@ -341,9 +456,17 @@ impl Resolver<'_> {
     }
 }
 
+/// Pin every Naktam source, including private and currently unlinked modules.
+/// A flat package may also contain artifact pins, build outputs and snapshots;
+/// those belong to separate boundaries and are not module source.
 pub fn source_digest(root: &Path) -> Result<String> {
+    digest_files(root, false)
+}
+
+// Version 1 also hashed non-module files, e.g. a flat library's manifest.
+fn digest_files(root: &Path, legacy: bool) -> Result<String> {
     let mut files = Vec::new();
-    collect_files(root, root, &mut files)?;
+    collect_files(root, root, legacy, &mut files)?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut hash = Sha256::new();
     for (relative, path) in files {
@@ -356,7 +479,12 @@ pub fn source_digest(root: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn collect_files(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) -> Result<()> {
+fn collect_files(
+    root: &Path,
+    dir: &Path,
+    legacy: bool,
+    files: &mut Vec<(String, PathBuf)>,
+) -> Result<()> {
     for entry in fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))? {
         let entry = entry?;
         let path = entry.path();
@@ -364,13 +492,20 @@ fn collect_files(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) ->
         if name == ".git" || name == ".naktam" {
             continue;
         }
-        if path.is_dir() {
-            collect_files(root, &path, files)?;
-        } else if path.is_file() {
+        let kind = entry.file_type()?;
+        ensure!(
+            !kind.is_symlink(),
+            "symbolic link in package source: {}",
+            path.display()
+        );
+        if kind.is_dir() {
+            collect_files(root, &path, legacy, files)?;
+        } else if kind.is_file() && (legacy || path.extension().is_some_and(|ext| ext == "nk")) {
             let relative = path
                 .strip_prefix(root)
                 .unwrap()
-                .to_string_lossy()
+                .to_str()
+                .context("package module path must be UTF-8")?
                 .replace(std::path::MAIN_SEPARATOR, "/");
             files.push((relative, path));
         }

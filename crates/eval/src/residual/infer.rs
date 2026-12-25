@@ -167,21 +167,36 @@ impl<'p> Compiler<'_, 'p> {
     // A helper can fix the output name, reorder arguments or forward to
     // another module. Only the actual operands of the replayed host call
     // count; a Store result type alone says nothing about its provenance.
-    pub(super) fn output_selection(&mut self, call: &'p T) -> Option<(&'p T, &'p str)> {
+    pub(super) fn output_selection(
+        &mut self,
+        call: &'p T,
+    ) -> Option<(&'p T, &'p str, lexical::Selection)> {
+        use lexical::Selection;
         let machine = self.machine;
         let output = |op: &str| {
             matches!(machine.globals.get(op).map(Rc::as_ref),
             Some(Host(HostOp::Output, _, args)) if args.is_empty())
         };
+        let selection = |op: &str| {
+            if output(op) {
+                Some(Selection::Raw)
+            } else if op == "Std.Object.select"
+                && machine.verified.is_some_and(lexical::selected_ref_adapter)
+            {
+                Some(Selection::Reference)
+            } else {
+                None
+            }
+        };
         let T::App(head, args) = call else {
             return None;
         };
         match head.as_ref() {
-            T::Const(op) if output(op) => {
+            T::Const(op) if let Some(kind) = selection(op) => {
                 let [producer, T::Text(name)] = args.as_slice() else {
                     return None;
                 };
-                return Some((producer, name));
+                return Some((producer, name, kind));
             }
             T::Const(op) => {
                 // Don't walk unrelated definitions during capture analysis.
@@ -192,18 +207,20 @@ impl<'p> Compiler<'_, 'p> {
                     };
                     ty = result;
                 }
-                if !ty.is_artifact() {
+                if !ty.is_artifact()
+                    && !matches!(ty.named(), ("Ref", [_]) | ("Std.Object.StoreRef", []))
+                {
                     return None;
                 }
             }
             T::Local(..) => (),
             _ => return None,
         }
-        let resolved = self.forwarded_call(call, output)?;
+        let resolved = self.forwarded_call(call, |op| selection(op).is_some())?;
         let [producer, T::Text(name)] = resolved.args.as_slice() else {
             return None;
         };
-        Some((producer, name))
+        Some((producer, name, selection(resolved.name)?))
     }
 
     pub(super) fn forwarding_worker(&mut self, call: &'p T) -> Result<Option<Expr>> {

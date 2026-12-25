@@ -443,3 +443,27 @@ fn unimported_pins_do_not_enter_frozen_bindings_or_graphs() {
     let graph = read(dir, &["graph", "--frozen"]);
     assert_eq!(graph["inputs"], serde_json::json!({}));
 }
+
+#[test]
+fn frozen_optional_import_tracks_presence_but_not_unrelated_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("main.nk"), r#"!{ O = "Std/Object.nk", doc : Maybe (Ref Text) = "manual", raw : Maybe O.StoreRef = "manual" }
+main = pure (Exports [])"#).unwrap();
+    let lock = dir.join("naktam.lock");
+    ok(dir, &["freeze"]);
+    fs::write(&lock, "# naktam.lock v2\nextra=store:/nix/store/x\n").unwrap();
+    assert_eq!(
+        read(dir, &["graph", "--frozen"])["inputs"],
+        serde_json::json!({})
+    );
+    fs::write(&lock, "# naktam.lock v2\nmanual=store:/nix/store/x\n").unwrap();
+    fails(dir, &["check", "--frozen"], "object bindings changed");
+    ok(dir, &["freeze"]);
+    assert_eq!(
+        read(dir, &["graph", "--frozen"])["inputs"],
+        serde_json::json!({"doc":{"Store":"doc"}})
+    );
+    fs::remove_file(lock).unwrap();
+    fails(dir, &["check", "--frozen"], "object bindings changed");
+}

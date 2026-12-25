@@ -103,6 +103,11 @@ fn known_map<'p>(env: &Locals<'p>, id: Id) -> Option<Rc<Env<'p>>> {
     }
 }
 
+pub(super) enum Selection {
+    Raw,
+    Reference,
+}
+
 #[derive(Clone)]
 pub(super) enum Leaf<'p> {
     Projected(Rc<Value<'p>>),
@@ -154,17 +159,10 @@ impl<'p> Uses<'p> {
         if self.leaves.contains_key(&std::ptr::from_ref(t)) {
             return;
         }
-        if let ("Std.Object.select", [producer, T::Text(name)]) = t.named()
-            && c.machine.verified.is_some_and(selected_ref_adapter)
-            && let Some(selected) = c.reused_selection(env, producer, name)
-        {
-            self.leaves.insert(t, Leaf::SelectedRef(selected));
-            return;
-        }
         if matches!(t, T::Local(..) | T::App(..))
             && let Some(leaf) = c.lexical_artifact(env, t)
         {
-            self.leaves.insert(t, Leaf::Artifact(leaf));
+            self.leaves.insert(t, leaf);
             return;
         }
         if let Some(value) = projected(env, t) {
@@ -193,7 +191,12 @@ impl<'p> Compiler<'_, 'p> {
     fn probe_map(&mut self, env: &Locals<'p>, probe: &LiteralProbe<'_>) -> Option<Leaf<'p>> {
         let fields = known_map(env, probe.map)?;
         let entry = match fields.get(probe.key) {
-            Some(value) => Some((probe.key.to_owned(), self.known_artifact(value)?)),
+            Some(value) => {
+                let Leaf::Artifact(r) = self.known_artifact(value)? else {
+                    return None;
+                };
+                Some((probe.key.to_owned(), r))
+            }
             None => None,
         };
         Some(Leaf::ProbeMap(entry))
@@ -205,7 +208,7 @@ impl<'p> Compiler<'_, 'p> {
         producer: &'p T,
         name: &str,
     ) -> Option<Export> {
-        let Export::Drv(drv) = self.lexical_artifact(env, producer)? else {
+        let Leaf::Artifact(Export::Drv(drv)) = self.lexical_artifact(env, producer)? else {
             return None;
         };
         let selected = Export::Selected {
@@ -218,12 +221,16 @@ impl<'p> Compiler<'_, 'p> {
         self.missed_selections.push(selected);
         None
     }
-    fn lexical_artifact(&mut self, env: &Locals<'p>, t: &'p T) -> Option<Export> {
+    fn lexical_artifact(&mut self, env: &Locals<'p>, t: &'p T) -> Option<Leaf<'p>> {
         // Selecting a known producer is not enough to demand its output:
         // this site may be in an untaken branch. Reuse only an independently
         // captured Store with the same symbolic producer and output name.
-        if let Some((producer, name)) = self.output_selection(t) {
-            return self.reused_selection(env, producer, name);
+        if let Some((producer, name, kind)) = self.output_selection(t) {
+            let selected = self.reused_selection(env, producer, name)?;
+            return Some(match kind {
+                Selection::Raw => Leaf::Artifact(selected),
+                Selection::Reference => Leaf::SelectedRef(selected),
+            });
         }
         let value = match t {
             T::Local(id, _) => env.get(id)?.clone(),
@@ -240,23 +247,46 @@ impl<'p> Compiler<'_, 'p> {
                 let Object(r) = self.machine.globals.get(name)?.as_ref() else {
                     return None;
                 };
-                return Some(r.clone());
+                return Some(Leaf::Artifact(r.clone()));
             }
             T::Ann(x, _) => return self.lexical_artifact(env, x),
             _ => return None,
         };
         self.known_artifact(&value)
     }
-    fn known_artifact(&mut self, value: &Value<'p>) -> Option<Export> {
+    fn known_artifact(&mut self, value: &Value<'p>) -> Option<Leaf<'p>> {
         // Mixed manifest fields start as symbolic input slots. A local alias
         // may still be a suspended projection or have been forced already.
         match value {
-            Object(r) => Some(r.clone()),
+            Object(r) => Some(Leaf::Artifact(r.clone())),
             Deferred(cell) => match &*cell.try_borrow().ok()? {
-                Suspension::Ready(Object(r)) => Some(r.clone()),
+                Suspension::Ready(v) => self.known_artifact(v),
                 Suspension::Pending(e, term) => self.lexical_artifact(e, term),
-                _ => None,
             },
+            // Forcing a local before the read memoizes its constructor, not
+            // the call to select. Only restore the original closed reader
+            // from artifactRef itself, never a user view with the same type.
+            Ctor(tag, 0, args) if tag == "ProvidedRef" => {
+                let program = self.machine.verified?;
+                let T::Lam(s, _, body) = program.definitions().get("Std.Object.artifactRef")?
+                else {
+                    return None;
+                };
+                let ("ProvidedRef", [_, T::Local(i, _), T::Lam(x, _, reader)]) = body.named()
+                else {
+                    return None;
+                };
+                let Closure(_, _, actual) = args.last()? else {
+                    return None;
+                };
+                if *i != s.id
+                    || !matches!(reader.as_ref(), T::Local(id, _) if *id == x.id)
+                    || !std::ptr::eq(*actual, reader.as_ref())
+                {
+                    return None;
+                }
+                Some(Leaf::SelectedRef(value.reference_object()?))
+            }
             _ => None,
         }
     }

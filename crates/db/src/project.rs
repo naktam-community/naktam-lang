@@ -61,7 +61,7 @@ impl Workspace {
                     continue;
                 }
                 let dep = self.libraries(db).resolve(&path, &import.name);
-                if !seen.insert(dep.clone()) {
+                if !self.libraries(db).can_import(&path, &dep) || !seen.insert(dep.clone()) {
                     continue;
                 }
                 if !open.contains(&dep) {
@@ -376,13 +376,13 @@ impl Linker<'_> {
                         "standard modules cannot import workspace files",
                     ));
                 }
-                if !self.libraries.is_public(&imp.name) {
+                let dep = self.libraries.resolve(path, &imp.name);
+                if !self.libraries.can_import(path, &dep) {
                     return Err(Diagnostic::new(
                         span,
                         format!("package module `{}` is private", imp.name),
                     ));
                 }
-                let dep = self.libraries.resolve(path, &imp.name);
                 let name = self
                     .libraries
                     .namespace(&self.files[0].path, &dep)
@@ -553,29 +553,39 @@ fn lower_artifact_entry(
             return Err(error(format!("duplicate artifact import `{}`", spec.local)));
         }
         let key = &spec.key;
-        if !keys.contains(key) {
+        // The outer annotation requests an adapter. The checked helper's
+        // result type and dictionary search determine its payload, not us.
+        let applied = |name: &str| matches!(&spec.ty.kind, App(head, _) if matches!(&head.kind, Var(n) if n == name));
+        let mut reader = |name: &str| {
+            reader_site.get_or_insert_with(|| span.clone());
+            let mut reader = Expr::from(Var(format!("Std.Artifact.{name}")));
+            reader.span = Some(span.clone());
+            reader
+        };
+        let mut value = if keys.contains(key) {
+            // Readers of one key share a slot named by the first local.
+            let slot = slots
+                .entry(key.clone())
+                .or_insert_with(|| spec.local.clone());
+            let mut input = Expr::from(Field(Box::new(Var("#inputs".into()).into()), slot.clone()));
+            input.span = Some(span.clone());
+            if applied("Maybe") {
+                reader("present").app(input)
+            } else if stores.contains_key(key) || applied("Ref") {
+                reader("reference").app(input)
+            } else {
+                input
+            }
+        } else if applied("Maybe") {
+            // No phantom slot: neither the graph nor the frozen binding set
+            // may claim an identity for an absent key.
+            reader("missing")
+        } else {
             return Err(error(format!(
                 "missing artifact input `{}` for `{}`",
                 spec.key, spec.local
             )));
-        }
-        // Two readers of one lock key refer to one symbolic input. Use the
-        // first local spelling as its graph name, even for non-identifier keys.
-        let slot = slots
-            .entry(key.clone())
-            .or_insert_with(|| spec.local.clone());
-        let mut value = Expr::from(Field(Box::new(Var("#inputs".into()).into()), slot.clone()));
-        // Always attach a reader to artifact pins, including selected outputs.
-        // The result annotation infers the payload through ordinary type aliases.
-        // Whole producers pass through unless an explicit Ref requests a view.
-        if stores.contains_key(key)
-            || matches!(&spec.ty.kind, App(head, _) if matches!(&head.kind, Var(name) if name == "Ref"))
-        {
-            reader_site.get_or_insert_with(|| span.clone());
-            let mut reader = Expr::from(Var("Std.Artifact.reference".into()));
-            reader.span = Some(span.clone());
-            value = reader.app(value);
-        }
+        };
         value.span = Some(span.clone());
         aliases.push(BlockBinding {
             kind: BindingKind::Value,
@@ -607,13 +617,18 @@ fn lower_artifact_entry(
             && name == "main"
         {
             let original = std::mem::replace(body, naktam_core::ExprKind::Hole.into());
-            *body = Lambda(
-                Mode::Explicit,
-                LambdaBinder::Name("#inputs".into()),
-                None,
-                Box::new(Block(aliases, Box::new(original)).into()),
-            )
-            .into();
+            let block = Block(aliases, Box::new(original)).into();
+            *body = if slots.is_empty() {
+                block
+            } else {
+                Lambda(
+                    Mode::Explicit,
+                    LambdaBinder::Name("#inputs".into()),
+                    None,
+                    Box::new(block),
+                )
+                .into()
+            };
             break;
         }
     }

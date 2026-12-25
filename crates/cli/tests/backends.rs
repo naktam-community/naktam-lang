@@ -1806,9 +1806,39 @@ main = pure { note, again = note, headers = file, default = bytes, raw }"#;
 }
 
 #[test]
+fn optional_artifacts_distinguish_absence_from_invalid_inputs() {
+    let source = r#"!{ doc : Maybe (Ref Text) = "manual" }
+main : Build (Ref Text)
+main = (\{ Nothing => store (pure "fallback"); Just x => pure x; }) doc"#;
+    let graph = |pins: &[&str]| {
+        let result = run("graph", source, pins);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    let absent = graph(&["doc=store:/nix/store/unrelated"]);
+    assert_eq!(absent["inputs"], serde_json::json!({}));
+    assert_eq!(absent["nodes"].as_array().unwrap().len(), 1);
+    let present = graph(&["manual=drv:/nix/store/lib.drv^dev"]);
+    assert_eq!(present["outputs"]["default"], present["inputs"]["doc"]);
+    assert_eq!(present["outputs"]["default"]["Selected"]["name"], "dev");
+    assert_eq!(present["nodes"], serde_json::json!([]));
+    reject("check", source, &["manual"], "main.nk:1:4: Type mismatch");
+    reject(
+        "check",
+        r#"!{ doc : Maybe (Ref Nat) = "manual" } main = pure {}"#,
+        &[],
+        "Reader Std.Object.Store Nat",
+    );
+}
+
+#[test]
 fn reference_readers_follow_the_symbolic_source_kind() {
-    let product = r#"!{ P = "Std/Path.nk", tool : Ref (P.Path P.Store P.Directory) = "compiler" }
-main = pure tool"#;
+    let product = r#"!{ P = "Std/Path.nk", O = "Std/Object.nk", tool : Ref (P.Path P.Store P.Directory) = "compiler" }
+main = pure { default = tool, selected = O.asArtifact tool }"#;
     let result = run("graph", product, &["compiler"]);
     assert!(
         result.status.success(),
@@ -1817,7 +1847,20 @@ main = pure tool"#;
     );
     let graph: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
     assert_eq!(graph["outputs"]["default"]["Input"], "tool");
+    assert_eq!(
+        graph["outputs"]["selected"],
+        serde_json::json!({"Selected":{"drv":{"Input":"tool"},"name":"out"}})
+    );
     assert_eq!(graph["nodes"], serde_json::json!([]));
+    // Even a path with a producer reader must not infer an implicit output
+    // when the client explicitly requests an optional artifact.
+    reject(
+        "check",
+        r#"!{ P = "Std/Path.nk", dir : Maybe (Ref (P.Path P.Store P.Directory)) = "compiler" }
+main = pure {}"#,
+        &["compiler"],
+        "expected Store, found Drv",
+    );
 
     let source = r#"!{ src : Ref Text = "article" }
 main = { copy <- store (load src); pure { default = copy, original = src } }"#;

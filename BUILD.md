@@ -33,8 +33,9 @@ Here `main` has type `Build { original : Ref Text, default : Ref Text }`.
 values, not implicit actions. Bind jobs explicitly with `<-` or use
 [`B.collect`](#select-or-collect-named-jobs) for independent jobs.
 
-Declare external inputs in `!{ ... }`. The quoted key must exist in the
-manifest; the local name is not a fallback key. Construction commands require
+Declare external inputs in `!{ ... }`. The quoted key is required unless the
+import explicitly uses `Maybe`, as in `page : Maybe (Ref Text) = "article"`.
+The local name is not a fallback key. Construction commands require
 `main : Build a`. They neither apply a function to the manifest nor lift a
 bare result into `Build`. Pure values still work with `check` and `eval`.
 
@@ -76,6 +77,9 @@ recipe cannot forge an identity or change an already created reference.
 
 `B.Drv` describes a recipe. Import `Object.ProducerRef` from `Std/Object.nk`
 for a whole producer and `Object.StoreRef` for a selected or direct artifact.
+Use `Object.select producer "dev"` to choose an output. `Object.asArtifact r`
+forgets the reader of a `Ref a` without reading it: this selects `out` for a
+product and preserves an existing direct or named selection.
 See the [greeting example](examples/main.nk) and the
 [identity design](docs/DERIVATIONS.md). The [redesign roadmap](docs/DERIVATIONS-ROADMAP.md)
 tracks extended recipes and removal of the public identity aliases.
@@ -155,7 +159,7 @@ keeps its selection. A lock entry that isn't imported doesn't enter the
 program or its graph. An imported binding is part of the graph's input set,
 but only the dependencies of the continuation cross the read.
 
-Suppose `source` and `compiler` are imported as `Drv`, and the job starts
+Suppose `source` and `compiler` are imported as `Object.ProducerRef`, and the job starts
 with `key <- readText (output source "dev")`. The first dependency is
 `source^dev`. The [closure compiler](crates/eval/src/residual/lexical.rs)
 tracks which additional identities the rest of the job needs:
@@ -177,8 +181,11 @@ The provider can put `headers = d => output d "dev"` in a separate
 [source package](docs/usage.md#share-source-packages). Using `V.headers cc`
 both for the read and afterwards gives the same generator as writing
 `output cc "dev"` twice. The compiler follows checked forwarding calls
-and aliases, not just the `Drv -> Store` signature. It cannot predict a
-selection made by a runtime callback. The provider's source still belongs
+and aliases, not just the signature. The same holds for `Object.select cc "dev"`
+and a helper returning that `Object.StoreRef`. Naming the reference before the
+read does not change the generator. A different reader with the same result
+type is not interchangeable. The compiler cannot predict a selection made
+by a runtime callback. The provider's source still belongs
 in `naktam.sources` even when a refactor leaves the generator unchanged.
 
 For a returned record such as `pure { default = V.headers cc }`, naming
@@ -365,8 +372,15 @@ copies a file, allocates a producer, or reads bytes. `I.export` always
 exports `refStore`, including `^out` for a `ProductRef`; use `B.exportDrv`
 and `Producer.assume` instead to exchange a whole derivation.
 
-Use `I.get` on a record when the field is required by the type. If the
-available keys can vary, pass `Objects` to a helper with the same ports:
+At the entry boundary, import the exact artifacts used by the client. For
+example, `runtime : Maybe (Ref a) = "runtime"` requires a checked artifact
+reader for `a` and makes absence explicit. Only direct artifacts and selected
+outputs qualify; a malformed binding cannot trigger a fallback. See
+[artifact imports](docs/language.md#artifact-imports).
+
+Use `I.get` on a record of raw identities when the field is required by the
+type. For a computed `Objects` value (not an implicit lock argument to `main`),
+a helper can instead use the same ports:
 
 ```haskell
 select : Objects -> Build Objects

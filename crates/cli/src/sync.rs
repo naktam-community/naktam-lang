@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use naktam_db::{Libraries, packages};
-use std::{fs, path::Path, process::Command};
+use std::{fs, io::Write, path::Path, process::Command};
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let dir = args.next().unwrap_or_else(|| ".".into());
@@ -33,9 +33,12 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         "graph" => {
             let root = packages::discover(dir)?.context("no naktam.toml found")?;
-            let roots = packages::resolve(&root, &mut Libraries::default(), None)?;
+            let mut libraries = Libraries::default();
+            let roots = packages::resolve(&root, &mut libraries, None)?;
             for (name, path) in roots {
-                let digest = packages::source_digest(&path)?;
+                let digest = libraries
+                    .package_digest(&name)
+                    .context("missing package digest")?;
                 println!("{name} {digest} {}", path.display());
             }
             Ok(())
@@ -55,12 +58,17 @@ fn init(dir: &Path) -> Result<()> {
     };
     let manifest = root.join(packages::MANIFEST_FILE);
     ensure!(!manifest.exists(), "{} already exists", manifest.display());
-    fs::create_dir_all(root.join("src"))?;
     let name = root
         .file_name()
         .and_then(|s| s.to_str())
-        .context("package directory must have a UTF-8 name")?;
-    naktam_db::Libraries::validate_name(name)?;
+        .context("package directory must have a UTF-8 name")?
+        .replace('-', "_");
+    naktam_db::Libraries::validate_name(&name)?;
+    fs::create_dir_all(root.join("src"))?;
+    let entry = root.join("src/Main.nk");
+    if !entry.try_exists()? {
+        fs::File::create_new(entry)?.write_all(b"main = store (pure \"Hello, world!\")\n")?;
+    }
     fs::write(
         manifest,
         format!(

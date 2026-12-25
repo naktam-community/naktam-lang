@@ -32,7 +32,9 @@ const HELP: &str = "Usage: naktam COMMAND ...
                                         Register and print objects as JSON
   std [Std.MODULE]                      List or print bundled modules
 
-FILE defaults to main.nk. Explicit inputs replace the file's sibling naktam.lock.
+FILE can be a path, a directory, or Package:target in the current package.
+The default entry is the package's default target or main.nk.
+Explicit inputs replace the file's sibling naktam.lock.
 --library NAME=DIR maps NAME/ imports to a local source directory as a development override.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
@@ -186,7 +188,7 @@ fn main() -> Result<()> {
         naktam_nix::validate_inputs(&inputs).context("cannot pin inputs")?;
         return write_manifest(Path::new(lock::FILE), &text);
     }
-    let file = resolve_entry(file.unwrap_or_else(|| "main.nk".into()))?;
+    let file = file.unwrap_or_else(|| ".".into());
     let mut db = naktam_db::Database::default();
     let explicit = (source.is_some() || !inputs.is_empty()).then_some(inputs);
     let (bundle, inputs, verified) = load(&mut db, file, libraries, explicit, snapshot, verbose)?;
@@ -265,6 +267,7 @@ fn load(
     snapshot: snapshot::Mode,
     verbose: bool,
 ) -> Result<(&naktam_db::Bundle, Objects, naktam_verify::Verified)> {
+    let file = resolve_entry(file)?;
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
     let path = std::path::absolute(&file)?;
     let parent = path.parent().context("missing entry directory")?;
@@ -303,24 +306,38 @@ fn load(
 }
 
 fn resolve_entry(file: String) -> Result<String> {
-    if Path::new(&file).is_file() {
+    use naktam_db::packages;
+    let path = Path::new(&file);
+    if path.is_dir() {
+        // An explicit directory must not select a different project's target.
+        let root = if path == Path::new(".") {
+            packages::discover(path)?
+        } else {
+            path.join(packages::MANIFEST_FILE)
+                .try_exists()?
+                .then(|| path.to_owned())
+        };
+        if let Some(root) = root
+            && packages::read_manifest(&root)?
+                .targets
+                .contains_key("default")
+        {
+            return Ok(packages::target(&root, "default")?.display().to_string());
+        }
+        return Ok(if path == Path::new(".") {
+            "main.nk".into()
+        } else {
+            path.join("main.nk").display().to_string()
+        });
+    }
+    if !file.contains(':') || path.is_file() {
         return Ok(file);
     }
-    let current = std::env::current_dir()?;
-    let root = naktam_db::packages::discover(&current)?;
-    let Some(root) = root else { return Ok(file) };
-    let manifest = naktam_db::packages::read_manifest(&root)?;
-    let prefix = format!("{}:", manifest.package.name);
-    let requested = file.strip_prefix(&prefix);
-    if let Some(target) = requested {
-        return Ok(naktam_db::packages::target(&root, target)?
-            .display()
-            .to_string());
-    }
-    if file == "main.nk" && !Path::new(&file).exists() && manifest.targets.contains_key("default") {
-        return Ok(naktam_db::packages::target(&root, "default")?
-            .display()
-            .to_string());
+    if let Some((name, target)) = file.split_once(':')
+        && let Some(root) = packages::discover(Path::new("."))?
+        && packages::read_manifest(&root)?.package.name == name
+    {
+        return Ok(packages::target(&root, target)?.display().to_string());
     }
     Ok(file)
 }

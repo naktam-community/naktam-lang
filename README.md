@@ -89,7 +89,9 @@ through one public module.
 To share `.nk` files across repositories, create a package with `naktam package
 init` and declare local paths or pinned Git dependencies in [`naktam.toml`](docs/usage.md#share-source-packages).
 `naktam package resolve` fetches missing sources and writes a content-digest
-lock; checking remains offline.
+lock; checking remains offline. [Dependency names are package-local](docs/usage.md#package-local-imports):
+two libraries can use different revisions of the same dependency without
+renaming imports. A shared checkout links once.
 The separate [naktam-pkgs](../naktam-pkgs/README.md) collection is a source
 package. The compiler's `pkgs/` stays self-contained for compatibility tests.
 

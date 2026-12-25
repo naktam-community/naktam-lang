@@ -1232,7 +1232,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Config](../Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `header`, `checks` |
 | [Std.ELF](../Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
 | [Std.Library](../Std/Library.nk) | `Objects`, `Inputs`, `sources`, `Stored`, `compileStored`, `archiveStored`, `sharedStored`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |
-| [Std.Object](../Std/Object.nk) | `Store`, `output` (use qualified names to distinguish the object type from the `Path.Store` root) |
+| [Std.Object](../Std/Object.nk) | `StoreRef`, `ProducerRef`, `select`, `asArtifact` |
 | [Std.Path](../Std/Path.nk) | `Path root kind`, `store`, `storeFile`, `storeExecutable`, `work`, `output`, `tool`, `outputFile`, `dir`, `file`, `executable`, `bin` |
 | [Std.Archive](../Std/Archive.nk) | `Tar`, `Gzip`, `Xz`, `Bzip2`, `Lzip`, `suffix`, `needs`, `KeepRoot`, `SingleRoot`, `extract` |
 | [Std.Machine](../Std/Machine.nk) | `Word`, `Statement`, `Function`, `Program`, `function`, `call`, `sys`, `when`, `branch`, `loop`, `compile`, `publish` |
@@ -1392,15 +1392,29 @@ The lock supplies the source kind; the annotation supplies the interpretation.
 
 A path kind is a caller declaration, not a filesystem check. Forwarding a
 whole producer preserves the producer; forwarding an explicit selection
-keeps that selection, even for `out`. Legacy `Drv` and `Store` imports still
-require a producer and an artifact respectively.
+keeps that selection, even for `out`. Import `O = "Std/Object.nk"` and use
+`O.ProducerRef` for a whole producer or `O.StoreRef` for an artifact without
+a more specific interpretation.
+
+Write `Maybe` directly around an artifact reference type in the import map
+when the key may be absent. The inner type may be an alias, as in
+`seed : Maybe O.StoreRef = "seed"`. This is a choice about **presence**,
+not an error handler. The checker requires a `Reader O.Store a` even when
+there is no binding. A bare producer is invalid even for a path view that
+would normally accept one. `Nothing` adds no input slot; `Just` uses the
+same slot as other imports of that key. The program decides the fallback:
+
+```haskell
+!{ page : Maybe (Ref Text) = "article" }
+main = (\{ Nothing => store (pure "No article"); Just file => pure file; }) page
+```
 
 For framed data, supply a signed reader before `main`. The decoder runs
 only on `load`; a missing or ambiguous reader fails during checking.
 
 ```haskell
-!{ A = "Std/Artifact.nk", C = "Std/Codec.nk", index : Ref (List Text) = "index" }
-indexReader : A.Reader Store (List Text)
+!{ A = "Std/Artifact.nk", O = "Std/Object.nk", C = "Std/Codec.nk", index : Ref (List Text) = "index" }
+indexReader : A.Reader O.Store (List Text)
 indexReader = A.Decode (C.decode (C.list C.text))
 main = pure index
 ```
@@ -1410,7 +1424,7 @@ main = pure index
 `Std.Build` exports `Drv`, an ordinary record with `name`, `system`, `builder`
 and `args`. Use `B.derive B.file spec` to obtain a `Build` of a typed file
 reference. The [greeting](../examples/main.nk) uses `B.Drv` for the recipe and
-imports `bash` and `hello` as `Drv` producer identities. See [derivation records](../BUILD.md#derivation-records).
+imports `bash` and `hello` as `Object.ProducerRef` identities. See [derivation records](../BUILD.md#derivation-records).
 
 [examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
 

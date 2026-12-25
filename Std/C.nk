@@ -236,7 +236,7 @@ sourceFile = lang => name => file => (\{
 }) (P.moduleName name)
 
 generated : (lang : Language) -> Text -> Ref (P.Path P.Store P.File) -> Build (Input P.Store lang)
-generated = lang => name => file => sourceFile lang name (Object.artifactRef (refStore file))
+generated = lang => name => file => sourceFile lang name (Object.asArtifact file)
 
 source : (lang : Language) -> Object.StoreRef -> Text -> Build (Input P.Store lang)
 source = lang => root => name => (\{

@@ -28,4 +28,12 @@ attach = \{
 reference : @{a : Type} -> @{source : Type} -> ?{r : Reader source a} -> source -> Ref a
 reference = attach r
 
-{ Reader, RawText, Identity, Decode, View, Product, text, identity, reference }
+-- An optional artifact is a store selection, never an implicit selection
+-- from a producer. Check the same reader even when the key is absent.
+missing : @{a : Type} -> ?{Reader O.Store a} -> Maybe (Ref a)
+missing = Nothing
+
+present : @{a : Type} -> ?{r : Reader O.Store a} -> O.Store -> Maybe (Ref a)
+present = s => Just (attach r s)
+
+{ Reader, RawText, Identity, Decode, View, Product, text, identity, reference, missing, present }

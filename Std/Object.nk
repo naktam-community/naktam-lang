@@ -20,6 +20,11 @@ producerHandle = d => d
 artifactRef : Store -> StoreRef
 artifactRef = s => ProvidedRef s (x => x)
 
+-- Keep just the selected identity. A product becomes its out selection;
+-- a direct artifact or a named output retains its original identity.
+asArtifact : @{a : Type} -> Ref a -> StoreRef
+asArtifact = r => artifactRef (refStore r)
+
 view : @{a : Type} -> (Store -> a) -> StoreRef -> Ref a
 view = f => source => ProvidedRef (refStore source) f
 
@@ -35,4 +40,4 @@ readOutputBytes = producer => key => readBytes (refStore (select producer key))
 default : ProducerRef -> Store
 default = d => output d "out"
 
-{ Producer, Store, ProducerRef, StoreRef, producerRef, producerHandle, artifactRef, view, select, readOutput, readOutputBytes, default }
+{ Producer, Store, ProducerRef, StoreRef, producerRef, producerHandle, artifactRef, asArtifact, view, select, readOutput, readOutputBytes, default }

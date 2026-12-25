@@ -8,13 +8,22 @@ use std::{
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Libraries(BTreeMap<String, Root>);
+pub struct Libraries {
+    // IDs label linked modules and frozen sources. They are not import aliases.
+    roots: BTreeMap<String, Root>,
+    entry: Imports,
+}
+
+pub(crate) type Imports = BTreeMap<String, String>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Root {
     path: String,
+    uri: String,
     public: Option<BTreeSet<String>>,
     digest: Option<String>,
+    // Unrestricted development libraries and v1 packages use the entry map.
+    imports: Option<Imports>,
 }
 
 impl Libraries {
@@ -29,21 +38,28 @@ impl Libraries {
     /// Add an unrestricted development root. This remains useful to the LSP
     /// and explicit local overrides; package manifests use `add_package`.
     pub fn add(&mut self, name: &str, dir: &Path) -> Result<()> {
-        self.insert(name, dir, None, None)
+        Self::validate_name(name)?;
+        self.insert(name, dir, None, None, None)?;
+        self.entry.insert(name.into(), name.into());
+        Ok(())
     }
 
-    pub fn add_package(
+    pub(crate) fn add_package(
         &mut self,
         name: &str,
         dir: &Path,
         public: &[String],
         digest: &str,
+        imports: Option<Imports>,
     ) -> Result<()> {
+        for alias in name.split(':') {
+            Self::validate_name(alias)?;
+        }
         let public = public
             .iter()
             .map(|module| normalize_module(module))
             .collect::<Result<BTreeSet<_>>>()?;
-        self.insert(name, dir, Some(public), Some(digest.into()))
+        self.insert(name, dir, Some(public), Some(digest.into()), imports)
     }
 
     fn insert(
@@ -52,62 +68,89 @@ impl Libraries {
         dir: &Path,
         public: Option<BTreeSet<String>>,
         digest: Option<String>,
+        imports: Option<Imports>,
     ) -> Result<()> {
-        Self::validate_name(name)?;
-        ensure!(!self.0.contains_key(name), "duplicate library `{name}`");
+        ensure!(!self.roots.contains_key(name), "duplicate library `{name}`");
         let root = dir
             .canonicalize()
             .with_context(|| format!("cannot resolve library `{name}` at {}", dir.display()))?;
         ensure!(root.is_dir(), "library `{name}` must be a directory");
-        for (other, entry) in &self.0 {
+        for (other, entry) in &self.roots {
             ensure!(
                 !root.starts_with(&entry.path) && !Path::new(&entry.path).starts_with(&root),
                 "overlapping library roots `{other}` and `{name}`"
             );
         }
         let path = root.to_str().context("library path must be UTF-8")?;
-        self.0.insert(
+        let path = format!("{}/", path.trim_end_matches('/'));
+        self.roots.insert(
             name.into(),
             Root {
-                path: format!("{}/", path.trim_end_matches('/')),
+                uri: file_uri(Path::new(&path)),
+                path,
                 public,
                 digest,
+                imports,
             },
         );
         Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.roots.is_empty()
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
+        self.entry.keys().map(String::as_str)
     }
 
-    pub fn is_public(&self, module: &str) -> bool {
-        let Some((package, rest)) = module.split_once('.') else {
-            return true;
-        };
-        let Some(public) = self.0.get(package).and_then(|root| root.public.as_ref()) else {
-            return true;
-        };
-        public.contains(module) || public.contains(rest)
+    pub(crate) fn bind_entry(&mut self, imports: Imports) {
+        self.entry.extend(imports);
+    }
+
+    fn imports(&self, importer: &str) -> &Imports {
+        self.roots
+            .values()
+            .find(|root| root.relative(importer).is_some())
+            .and_then(|root| root.imports.as_ref())
+            .unwrap_or(&self.entry)
+    }
+
+    pub fn names_for(&self, importer: &str) -> impl Iterator<Item = &str> {
+        self.imports(importer).keys().map(String::as_str)
+    }
+
+    /// Check the resolved owner, not the import spelling. A vendored module
+    /// may also be reachable relative to the consumer's own entry file.
+    pub(crate) fn can_import(&self, importer: &str, target: &str) -> bool {
+        for (id, root) in &self.roots {
+            let Some(public) = &root.public else { continue };
+            let Some(relative) = root.relative(target) else {
+                continue;
+            };
+            return root.relative(importer).is_some()
+                || (self.imports(importer).values().any(|target| target == id)
+                    && relative
+                        .strip_suffix(".nk")
+                        .is_some_and(|path| public.contains(&path.replace('/', "."))));
+        }
+        true
     }
 
     pub fn package_digest(&self, name: &str) -> Option<&str> {
-        self.0.get(name)?.digest.as_deref()
+        self.roots.get(name)?.digest.as_deref()
     }
 
     pub fn has_root(&self, name: &str, dir: &Path) -> Result<bool> {
-        let Some(root) = self.0.get(name) else {
+        let Some(path) = self.root_path(name) else {
             return Ok(false);
         };
-        Ok(Path::new(&root.path).canonicalize()? == dir.canonicalize()?)
+        Ok(Path::new(path).canonicalize()? == dir.canonicalize()?)
     }
 
     pub fn root_path(&self, name: &str) -> Option<&str> {
-        self.0.get(name).map(|root| root.path.as_str())
+        let id = self.entry.get(name).map_or(name, String::as_str);
+        self.roots.get(id).map(|root| root.path.as_str())
     }
 
     /// Label a linked unit without exposing checkout paths.
@@ -116,7 +159,7 @@ impl Libraries {
             if let Some(module) = path.strip_prefix("naktam-std:///") {
                 return Some(module.into());
             }
-            for (name, root) in &self.0 {
+            for (name, root) in &self.roots {
                 if let Some(relative) = path.strip_prefix(&root.path) {
                     return Some(format!("library/{name}/{relative}"));
                 }
@@ -127,12 +170,13 @@ impl Libraries {
 
     pub(crate) fn resolve(&self, importer: &str, name: &str) -> String {
         if let Some((prefix, rest)) = name.split_once('.')
-            && let Some(root) = self.0.get(prefix)
+            && let Some(id) = self.imports(importer).get(prefix)
+            && let Some(root) = self.roots.get(id)
         {
             let base = if importer.starts_with("file://") {
-                file_uri(Path::new(&root.path))
+                &root.uri
             } else {
-                root.path.clone()
+                &root.path
             };
             return format!("{base}{}.nk", rest.replace('.', "/"));
         }
@@ -141,13 +185,8 @@ impl Libraries {
 
     pub(crate) fn namespace(&self, entry: &str, path: &str) -> Option<String> {
         let stem = path.strip_suffix(".nk")?;
-        for (name, root) in &self.0 {
-            let relative = if stem.starts_with("file://") {
-                stem.strip_prefix(&file_uri(Path::new(&root.path)))
-            } else {
-                stem.strip_prefix(&root.path)
-            };
-            if let Some(relative) = relative {
+        for (name, root) in &self.roots {
+            if let Some(relative) = root.relative(stem) {
                 return relative
                     .split('/')
                     .all(module_component)
@@ -155,6 +194,16 @@ impl Libraries {
             }
         }
         Some(stem.strip_prefix(directory(entry))?.replace('/', "."))
+    }
+}
+
+impl Root {
+    fn relative<'a>(&self, path: &'a str) -> Option<&'a str> {
+        if path.starts_with("file://") {
+            path.strip_prefix(&self.uri)
+        } else {
+            path.strip_prefix(&self.path)
+        }
     }
 }
 

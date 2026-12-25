@@ -96,9 +96,14 @@ Initialize a package with a `src/` source root and named target:
 
 ```sh
 naktam package init my-project
+cd my-project
+naktam graph my_project:default
 ```
 
-The resulting `naktam.toml` is the package boundary:
+`init` converts hyphens in the directory name to underscores in the package
+name and creates a starter `src/Main.nk` if one does not exist. The package
+boundary is `naktam.toml`. For example, a library with a local dependency
+and a named entry can declare:
 
 ```toml
 [package]
@@ -113,9 +118,12 @@ default = "App/Main.nk"
 Mathlib = { path = "../naktam-mathlib" }
 ```
 
-`public` is an explicit allowlist. Modules inside the package may import one
-another, but a consumer can import only listed modules. Package-qualified
-imports keep the existing module syntax:
+`public` lists exact paths relative to `source`, without the dependency alias.
+For example, a consumer that names this dependency `Util` imports
+`"Util/App/Api.nk"`, not `"Util/Api.nk"`. Modules inside the package may
+import private siblings. A consumer cannot import a private module even
+when the dependency is also reachable through a relative path. The
+package itself can use the existing module syntax for its dependencies:
 `!{ M = "Mathlib/GroupTheory.nk" }`.
 
 Resolve dependencies explicitly:
@@ -126,10 +134,58 @@ naktam check App:default
 naktam eval App:default
 ```
 
-Resolution writes `naktam.package.lock`, which records source digests and
-public-module metadata. Checking, evaluation, graph inspection, and the LSP
-consume that lockfile offline. A source or public API edit requires another
-explicit `naktam package resolve`.
+`App:default` names a target in the current package. Entry-taking commands,
+including `why` and both sides of `diff`, also accept a package directory to
+select its default target. Without a default, a directory selects `main.nk`.
+Explicit file paths still select that file. Artifact pins come from the
+entry file's sibling `naktam.lock` unless supplied explicitly.
+
+`naktam package resolve` writes `naktam.package.lock` in the consuming package.
+Commit it alongside `naktam.toml`. Checking, evaluation, graph inspection, and
+the LSP consume that lock offline. The digest covers relative paths and bytes
+of all dependency `.nk` files, including private and unlinked modules, not
+the root project's own sources, generated locks or `naktam.sources`. Keep
+symlinks outside dependency source directories. After changing a dependency's
+source, public list or the set of packages, resolve explicitly. Use
+`naktam package graph` to inspect the locked digests and local paths.
+
+### Package-local imports
+
+`[dependencies]` binds names in the package that declares them. For example,
+an app can depend on two libraries:
+
+```toml
+[dependencies]
+Left = { path = "../left" }
+Right = { path = "../right" }
+```
+
+Both libraries can import `"Base/Api.nk"`. Each declares its own `Base`,
+which can point to a different checkout or Git commit. Neither binding is
+available to the app. If the app also needs `Base`, declare it in the app.
+Without a declared prefix, `"Base/Api.nk"` remains a relative import. An
+app dependency cannot silently replace a library's relative module.
+
+Two paths to the same canonical package directory (including the same cached
+Git commit) share one module and one set of types, even under different
+aliases. Two separate checkouts are distinct, even if their files have the
+same contents. For example, a constructor of `Left`'s `Base.Token` cannot
+stand in for `Right`'s `Base.Token` unless both use the same declaration.
+
+Version 2 of `naktam.package.lock` records each package's alias-to-instance
+mapping. `Left:Base` in the lock or a source snapshot is a diagnostic name,
+not new import syntax. A shared instance takes its shortest route from the
+app, breaking ties by alias order. Changing which instance a library uses
+requires explicit resolution even if no `.nk` file changed.
+
+**Migrating:** existing version 1 locks retain flat lookup and the original
+whole-directory digest until `naktam package resolve` or `update`. Declare
+any dependencies previously used only through another package before
+upgrading. Review the new lock and recheck frozen snapshots; a transitive
+module may acquire a different logical name. This is independent of the
+version of the artifact manifest `naktam.lock`.
+
+### Pin a Git dependency
 
 Git dependencies use an HTTPS URL and a full lowercase commit ID:
 
@@ -215,7 +271,7 @@ Version 1 records four distinct pieces of information:
 - **Checker.** The CLI package version and reduced replay mode identify a
   compatibility boundary, not an exact compiler binary. Pin the toolchain
   separately to reproduce a particular compiler build.
-- **Bindings.** `inputs_sha256` covers the sorted typed imports, including
+- **Bindings.** `inputs_sha256` covers the sorted bindings for present imports, including
   unused imports and recursive output selections. Unimported lock entries
   and the order of lock lines do not affect the digest.
   A symbolic key is still symbolic. This digest cannot replace `naktam.lock`.
@@ -434,6 +490,12 @@ a producer (unlike the `Std.Build.Drv` recipe record). `Object.StoreRef` identif
 direct artifact or a selected output. Text cannot create either identity.
 The quoted key selects the lock entry, not the local name. A program with
 no artifact imports receives no bindings, even with a nonempty lock.
+
+An [optional artifact import](language.md#artifact-imports) such as
+`manual : Maybe (Ref Text) = "docs"` yields `Nothing` if `docs` is absent
+and `Just` the reference for a direct artifact or selected output. A whole
+producer is an error, not a missing key. Adding or removing `docs` changes
+frozen bindings; adding an undeclared key does not.
 
 Use `naktam lock` with the **complete** set of bindings. Local acquisition must
 be explicit, for example `nix store add ./source.txt`. These are the v2 forms

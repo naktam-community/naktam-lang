@@ -12,19 +12,20 @@ struct Project {
 }
 impl Project {
     fn read(self, path: &str) -> Result<Construction> {
-        let file = if Path::new(path).is_dir() {
-            Path::new(path).join("main.nk").display().to_string()
-        } else {
-            path.to_owned()
-        };
         let inputs = self
             .manifest
             .as_ref()
             .map(|p| lock::manifest(Path::new(p)))
             .transpose()?;
         let mut db = naktam_db::Database::default();
-        let (_, inputs, verified) =
-            load(&mut db, file, self.libraries, inputs, self.snapshot, false)?;
+        let (_, inputs, verified) = load(
+            &mut db,
+            path.to_owned(),
+            self.libraries,
+            inputs,
+            self.snapshot,
+            false,
+        )?;
         analyze(&verified, &inputs)
     }
 }
