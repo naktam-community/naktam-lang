@@ -116,16 +116,22 @@ fn perform(op: &str, xs: &[String], vars: &[String], data: &[u8]) -> Vec<u8> {
                 assert!(!k.is_empty());
                 cmd.env(k, v);
             }
-            if op == "capture" {
-                let output = cmd
-                    .stderr(Stdio::inherit())
+            // A failed tool is a build failure, not a runtime invariant
+            // violation. Keep its stderr and never publish partial stdout.
+            let result = if op == "capture" {
+                cmd.stderr(Stdio::inherit())
                     .output()
-                    .expect("capture command");
-                assert!(output.status.success(), "{exe}: {}", output.status);
-                return output.stdout;
-            }
-            let status = cmd.status().unwrap_or_else(|e| panic!("{exe}: {e}"));
-            assert!(status.success(), "{exe}: {status}");
+                    .map(|out| (out.status, out.stdout))
+            } else {
+                cmd.status().map(|status| (status, Vec::new()))
+            };
+            let error = match result {
+                Ok((status, stdout)) if status.success() => return stdout,
+                Ok((status, _)) => status.to_string(),
+                Err(error) => error.to_string(),
+            };
+            eprintln!("naktam builder: workspace {op} failed: {exe}: {error}");
+            std::process::exit(1);
         }
         ("platform", [host]) => assert_eq!(host, "x86_64-linux", "incompatible workspace platform"),
         ("tool", [dest, src]) => {

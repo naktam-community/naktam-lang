@@ -1011,7 +1011,6 @@ main = {
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn native_workspace_sequences_capture_once_and_preserves_bytes() {
-    use std::{fs, process::Command};
     let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk",
         T = "Std/Platform.nk", Perm = "Std/Permission.nk", X = "Std/Bytes.nk", Cmd = "Std/Process.nk" }
 main = {
@@ -1027,15 +1026,28 @@ main = {
     });
     bind job (r => pure { default = refStore r })
 }"#;
+    let dir = tempfile::tempdir().unwrap();
+    let result = run_bytes_workspace(src, dir.path());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("out")).unwrap(),
+        b"aab\0\xff\0\xff"
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+fn run_bytes_workspace(src: &str, dir: &std::path::Path) -> std::process::Output {
     let graph = naktam_nix::lower(&checked(src)).unwrap();
     assert_eq!(graph.nodes.len(), 1);
     let d = &graph.nodes[0];
     let native = d.native.as_ref().unwrap();
     assert!(!native.generator);
-    let dir = tempfile::tempdir().unwrap();
-    let builder = dir.path().join("builder");
+    let builder = dir.join("builder");
     install(&builder, native);
-    let out = dir.path().join("out");
     let args = d.args.iter().map(|xs| {
         xs.iter()
             .map(|x| match x {
@@ -1045,21 +1057,43 @@ main = {
             })
             .collect::<String>()
     });
-    let result = Command::new(builder)
+    std::process::Command::new(builder)
         .args(args)
-        .current_dir(dir.path())
+        .current_dir(dir)
         .env_clear()
         .env("PATH", "")
-        .env("out", &out)
+        .env("out", dir.join("out"))
         .env("naktamProduct", "bytes")
         .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(fs::read(out).unwrap(), b"aab\0\xff\0\xff");
+        .unwrap()
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn workspace_command_failures_preserve_stderr_without_publishing() {
+    let src = r#"!{ O = "Std/Object.nk", tool : O.ProducerRef = "tool", B = "Std/Build.nk",
+        P = "Std/Path.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
+env = B.environment Perm.build (T.Linux T.X86_64) ""
+main = B.workspaceBytes env "check" (w => {
+    sh = P.storeExecutable tool;
+    _ <- Cmd.execute w (Cmd.command sh ["-c", "FIRST"]) [];
+    Cmd.capture w (Cmd.command sh ["-c", "printf partial; echo invalid >&2; exit 23"]) []
+})"#;
+    for (first, op, exit) in [
+        ("echo invalid >&2; exit 19", "run", 19),
+        (":", "capture", 23),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let result = run_bytes_workspace(&src.replace("FIRST", first), dir.path());
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stdout.is_empty() && !dir.path().join("out").exists());
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            format!(
+                "invalid\nnaktam builder: workspace {op} failed: /bin/sh: exit status: {exit}\n"
+            )
+        );
+    }
 }
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
