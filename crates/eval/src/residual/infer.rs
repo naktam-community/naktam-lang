@@ -118,7 +118,7 @@ impl<'p> Compiler<'_, 'p> {
                 } else {
                     (job, vec![])
                 };
-                plan.close(term, root, scope)?;
+                plan.close(self.machine, term, root, scope)?;
                 (term, applied)
             }
         };

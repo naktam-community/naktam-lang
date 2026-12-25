@@ -372,16 +372,38 @@ allow-import-from-derivation = false'''
 }'''
     direct.write_text(inline)
     bound.write_text('main = p => { dev = output p.pair "dev"; _ <- readText dev; pure { default = dev } }')
-    (tmp / 'Views.nk').write_text('''select : Text -> Drv -> Store
+    views = tmp / 'Views.nk'
+    views.write_text('''select : Text -> Drv -> Store
 select = name => d => output d name
+headers : Drv -> Store
 headers = select "dev"
 { headers, select }
 ''')
     viewed = tmp / 'viewed.nk'
     imports = '!{ V = "Views.nk" }\n'
     viewed.write_text(imports + inline.replace('output p.pair "dev"', 'V.headers p.pair'))
-    assert register(direct, pins) == register(bound, pins) == register(viewed, pins)
+    generator = register(direct, pins)
+    assert generator == register(bound, pins) == register(viewed, pins)
+    views.write_text(views.read_text().replace('headers : Drv -> Store',
+                     'Artifact : Type\nArtifact = Store\nheaders : Drv -> Artifact'))
+    assert register(viewed, pins) == generator
     assert selected_objects() == {'default': pair + '^dev'}
+    # A partially applied transport must still forward the payload. An
+    # ordinary implicit argument, unlike its proof, selects a live output.
+    bound.write_text('''same : (d : Drv) -> d === d
+same = d => Refl
+sibling : @{d : Drv} -> Store -> Store
+sibling = ignored => output d "out"
+main = p => {
+  d = p.pair;
+  dev = output d "dev";
+  _ <- readText dev;
+  move = transport (d => Store) (sym (same p.pair));
+  both <- independent (pure (move dev)) (pure (sibling @{d} dev));
+  pure { default = both.first, sibling = both.second }
+}''')
+    register(bound, pins)
+    assert selected_objects() == {'default': pair + '^dev', 'sibling': pair + '^out'}
     # The absent output must never become an eager requirement. A dynamic
     # name can still select the other output from the very same producer.
     viewed.write_text(imports + inline.replace('default = output p.pair "dev"', r'''

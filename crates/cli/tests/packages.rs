@@ -138,15 +138,26 @@ choose = key => a => b => headers ((\{ True => a; False => b; }) (key == "a"))
         json!([dev, producer("cc"), producer("other")])
     );
 
-    // Sharing a generator doesn't remove the provider from the source lock.
+    // A provider can give its result type a name. The source lock must
+    // notice the edit even when the generated code has no use for it.
     assert_eq!(args("V.headers p.cc"), json!([dev]));
     assert!(run(d, &["freeze", entry]).status.success());
-    write(d, "lib/src/Api.nk", &api.replace(r#""dev""#, r#""out""#));
+    let named = api.replace(
+        "headers : Drv -> Store",
+        "Artifact : Type\nArtifact = Store\nheaders : Drv -> Artifact",
+    );
+    write(d, "lib/src/Api.nk", &named);
     fails(
         d,
         &["graph", entry, "--frozen"],
         "source changed: library/Views/Api.nk",
     );
+    let diff = read(d, &["diff", "app/direct.nk", entry, "--json"]);
+    assert_eq!(
+        diff["deferred"]["generator"]["status"], "unchanged",
+        "{diff}"
+    );
+    write(d, "lib/src/Api.nk", &named.replace(r#""dev""#, r#""out""#));
     assert_eq!(args("V.headers p.cc"), json!([[{"Output":{"Input":"cc"}}]]));
 }
 

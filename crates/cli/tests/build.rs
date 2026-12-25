@@ -1928,6 +1928,46 @@ esac
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
+fn inferred_worker_does_not_capture_an_erased_record_index() {
+    let src = r#"!{ P = "Std/Persist.nk" }
+Title : Drv -> Type
+Title = tag => Text
+render : { title : Text } -> Text
+render = doc => "${doc.title}!"
+main = p => {
+  label <- readText (output p.tool "dev");
+  title : Title p.other = label;
+  result <- P.persist (pure (render { title }));
+  pure { default = refStore result }
+}"#;
+    let compile = |src| {
+        verify(naktam_db::compile(src, vec!["tool".into(), "other".into()]).unwrap()).unwrap()
+    };
+    let indexed = compile(src.into());
+    let plain = compile(src.replace("title : Title p.other", "title : Text"));
+    let code = |program| {
+        let generator = naktam_eval::graph(program).unwrap().generator.unwrap();
+        assert_eq!(
+            generator.args,
+            [vec![Part::Named {
+                drv: Ref::Input("tool".into()),
+                name: "dev".into()
+            }]]
+        );
+        serde_json::to_value(generator.native.unwrap().code()).unwrap()
+    };
+    assert!(
+        code(&indexed) == code(&plain),
+        "record index changed generated code"
+    );
+    // A spurious reference to p would make the job require a KnownMap
+    // capture, falling back to checked execution instead of a Text worker.
+    let worker = registered_verified_worker_with_input(&indexed, b"", "discovered!");
+    assert_eq!(worker["env"]["naktamCaptureShape"], "74");
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
 fn inferred_workers_project_the_selected_reference_column_only() {
     let src = r#"!{ B = "Std/Build.nk", P = "Std/Persist.nk", C = "Std/Codec.nk" }
 codec : C.Codec Text

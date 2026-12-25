@@ -172,17 +172,21 @@ impl<'p> Plan<'p> {
     // Move only reachable lexical definitions, in dependency order. A let
     // outside this residual root has already been captured by the evaluator;
     // its original dependencies need not be available here.
-    fn visit(&mut self, t: &'p T, root: &T, scope: &Scope<'p>) -> Result<()> {
+    fn visit(
+        &mut self,
+        machine: &Machine<'p>,
+        t: &'p T,
+        root: &T,
+        scope: &Scope<'p>,
+    ) -> Result<()> {
         if self.slots.contains_key(&std::ptr::from_ref(t)) {
             return Ok(());
         }
         match t {
-            T::Ann(x, _) => self.visit(x, root, scope)?,
-            T::Pi(..) => (),
             T::Lam(b, _, body) => {
                 self.binders.insert(b.id);
                 self.bound.insert(b.id);
-                self.visit(body, root, scope)?;
+                self.visit(machine, body, root, scope)?;
                 self.bound.remove(&b.id);
             }
             T::Local(id, _) if !self.bound.contains(id) => match *scope
@@ -199,7 +203,7 @@ impl<'p> Plan<'p> {
                     }
                     self.binders.insert(*id);
                     let bound = std::mem::take(&mut self.bound);
-                    self.visit(rhs, root, scope)?;
+                    self.visit(machine, rhs, root, scope)?;
                     self.bound = bound;
                     self.lets.push((b, rhs));
                 }
@@ -207,9 +211,9 @@ impl<'p> Plan<'p> {
             },
             _ => {
                 let mut ok = Ok(());
-                t.children(|x| {
+                runtime_children(machine, t, |x| {
                     if ok.is_ok() {
-                        ok = self.visit(x, root, scope);
+                        ok = self.visit(machine, x, root, scope);
                     }
                 });
                 ok?;
@@ -218,7 +222,13 @@ impl<'p> Plan<'p> {
         Ok(())
     }
 
-    pub(super) fn close(&mut self, job: &'p T, root: &T, scope: &Scope<'p>) -> Result<()> {
+    pub(super) fn close(
+        &mut self,
+        machine: &Machine<'p>,
+        job: &'p T,
+        root: &T,
+        scope: &Scope<'p>,
+    ) -> Result<()> {
         self.project_traversal(job, scope)?;
         // A direct first read is unconditionally required. Select its external
         // Store in discovery. Do not hoist selections out of branches, other
@@ -229,7 +239,7 @@ impl<'p> Plan<'p> {
             let slot = self.argument(source, &STORE, false, scope)?;
             self.slots.insert(source, slot);
         }
-        self.visit(job, root, scope)?;
+        self.visit(machine, job, root, scope)?;
         // The worker ABI puts its captures in consecutive environment slots.
         // Reject overlap rather than letting a lambda shadow a capture.
         if self

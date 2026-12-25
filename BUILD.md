@@ -127,6 +127,16 @@ and aliases, not just the `Drv -> Store` signature. It cannot predict a
 selection made by a runtime callback. The provider's source still belongs
 in `naktam.sources` even when a refactor leaves the generator unchanged.
 
+For a returned record such as `pure { default = V.headers p.cc }`, naming
+the field's `Store` type `Artifact` in the provider also leaves the generator
+unchanged. The checker verifies the whole record. During native compilation,
+the generator and inferred workers skip the type arguments that the record
+constructor already ignores at runtime. Renaming `default` or changing the
+selected output still matters: the consumer sees both the label and the
+value. Direct calls also skip verified erased arguments, such as the proof
+in `transport` and the type parameters of `independent`. An ordinary
+implicit argument can still select an output and remains live.
+
 ### Independent results
 
 When neither computation depends on the other, `B.both` lets a single

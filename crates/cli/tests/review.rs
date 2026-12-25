@@ -205,6 +205,75 @@ fn staged_selection_reuses_only_an_independently_captured_output() {
 }
 
 #[test]
+fn staged_record_indices_are_not_dependencies_but_labels_and_values_are() {
+    let pins = "cc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv";
+    let indexed = r#"Artifact : Drv -> Type
+Artifact = d => Store
+main = p => {
+  dev : Artifact p.other = output p.cc "dev";
+  _ <- readText dev;
+  pure { default = dev }
+}"#;
+    let plain = indexed.replace("dev : Artifact p.other", "dev : Store");
+    let diff = |right: &str| compare(&plain, right, pins)["deferred"]["generator"].clone();
+    let same = diff(indexed);
+    assert_eq!(same["status"], "unchanged", "{same}");
+    let renamed = diff(&indexed.replace("default = dev", "headers = dev"));
+    assert_eq!(renamed["difference"]["field"], "native.code", "{renamed}");
+    let redirected = diff(&indexed.replace("default = dev", r#"default = output p.other "dev""#));
+    assert_eq!(redirected["status"], "directly_changed", "{redirected}");
+}
+
+#[test]
+fn staged_calls_drop_only_verified_erased_arguments() {
+    let pins = "cc=drv:/nix/store/cc.drv\nother=drv:/nix/store/other.drv";
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(dir.join("naktam.lock"), format!("# naktam.lock v3\n{pins}")).unwrap();
+    let args = |program: &str| {
+        fs::write(dir.join("main.nk"), program).unwrap();
+        read(dir, &["graph"])["generator"]["args"].clone()
+    };
+    let src = r#"same : (d : Drv) -> d === d
+same = d => Refl
+Artifact : Drv -> Type
+Artifact = d => Store
+select : @{d : Drv} -> Store -> Store
+select = ignored => output d "dev"
+main = p => {
+  other = p.other;
+  dev = output p.cc "dev";
+  _ <- readText dev;
+  RESULT
+}"#;
+    let dev = json!([{"Named":{"drv":{"Input":"cc"},"name":"dev"}}]);
+    for result in [
+        "pure { default = transport (d => Store) (same other) dev }",
+        "move = transport (d => Store) (same other); pure { default = move dev }",
+        "pair <- independent @{Artifact other} @{Store} (pure dev) (pure dev); pure { default = pair.first }",
+    ] {
+        let program = src.replace("RESULT", result);
+        assert_eq!(args(&program), json!([dev]), "{result}");
+        // An inline projection still has to prove membership, but neither
+        // naming the producer nor changing the erased index adds an edge.
+        let inline = src
+            .replace("  other = p.other;\n", "")
+            .replace("RESULT", &result.replace("other", "p.other"));
+        for variant in [inline, program.replace("p.other", "p.cc")] {
+            let report = compare(&program, &variant, pins);
+            assert_eq!(
+                report["deferred"]["generator"]["status"], "unchanged",
+                "{report}"
+            );
+        }
+    }
+    assert_eq!(
+        args(&src.replace("RESULT", "pure { default = select @{other} dev }")),
+        json!([dev, [{"Producer":{"Input":"other"}}]])
+    );
+}
+
+#[test]
 fn wide_staged_rows_preserve_the_demanded_fields_or_the_whole_row() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

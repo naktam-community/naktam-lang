@@ -46,7 +46,6 @@ fn literal_field<'p>(row: &'p T, key: &str) -> Option<&'p T> {
 struct LiteralProbe<'a> {
     map: Id,
     key: &'a str,
-    manifest: &'a T,
 }
 
 // Map reads elaborate to an annotated lambda specialized to the manifest.
@@ -73,7 +72,7 @@ fn literal_probe(t: &T) -> Option<LiteralProbe<'_>> {
         [_] => binder(body)?.1,
         _ => return None,
     };
-    let ("#map.probe", [element, manifest, map, label, result, hit, miss]) = probe.named() else {
+    let ("#map.probe", [element, _, map, label, result, hit, miss]) = probe.named() else {
         return None;
     };
     let local = |x: &T, id| matches!(x, T::Local(i, _) if *i == id);
@@ -90,11 +89,7 @@ fn literal_probe(t: &T) -> Option<LiteralProbe<'_>> {
             return None;
         }
     }
-    Some(LiteralProbe {
-        map: *id,
-        key,
-        manifest,
-    })
+    Some(LiteralProbe { map: *id, key })
 }
 
 // In particular, never look through a pending replacement to its base map.
@@ -113,7 +108,6 @@ fn known_map<'p>(env: &Locals<'p>, id: Id) -> Option<Rc<Env<'p>>> {
 pub(super) enum Leaf {
     Artifact(Export),
     ProbeMap(Option<(String, Export)>),
-    Erased,
 }
 pub(super) type Leaves = BTreeMap<*const T, Leaf>;
 
@@ -135,23 +129,19 @@ impl Uses {
             return;
         }
         // Leave both checked branches intact. Only this argument site gets
-        // a smaller map; other uses of the same local see all keys. The
-        // probe's erased index must not embed the other keys in native code.
+        // a smaller map; other uses of the same local see all keys.
         if let T::App(_, args) = t
             && args.len() == 3
             && let Some(probe) = literal_probe(t)
             && let Some(binding) = c.probe_map(env, &probe)
         {
             self.leaves.insert(&args[1], binding);
-            self.leaves.insert(probe.manifest, Leaf::Erased);
         }
         match t {
             T::Local(id, _) => {
                 self.locals.insert(*id);
             }
-            T::Lam(_, _, body) | T::Ann(body, _) => self.visit(c, env, body),
-            T::Pi(..) => (),
-            _ => t.children(|x| self.visit(c, env, x)),
+            _ => runtime_children(c.machine, t, |x| self.visit(c, env, x)),
         }
     }
 }

@@ -11,6 +11,41 @@ macro_rules! call {
 mod identity;
 mod infer;
 mod lexical;
+
+// Preserve arity without compiling thunks the runtime always discards.
+// Only inspect direct heads and installed bindings, never force an alias.
+// Hidden arguments (including product labels) are not erased by default.
+fn runtime_args<'a, 'p: 'a>(
+    machine: &'a Machine<'p>,
+    head: &'p T,
+    args: &'p [T],
+) -> impl Iterator<Item = Option<&'p T>> + 'a {
+    let binding = match head {
+        T::Const(name) => machine.globals.get(name).map(Rc::as_ref),
+        _ => None,
+    };
+    args.iter().enumerate().map(move |(i, arg)| match binding {
+        Some(Transport(n)) if i < *n => None,
+        Some(Host(_, slots, _)) if slots.get(i) == Some(&false) => None,
+        None if matches!(head, T::Const(k) if product::slot(k, i) == product::Slot::Index) => None,
+        _ => Some(arg),
+    })
+}
+
+// Both native environments and inferred worker slots must follow the same
+// operands as code generation. Type checking still sees the complete term.
+fn runtime_children<'p>(machine: &Machine<'p>, t: &'p T, mut visit: impl FnMut(&'p T)) {
+    match t {
+        T::App(head, args) => {
+            visit(head);
+            runtime_args(machine, head, args).flatten().for_each(visit);
+        }
+        T::Ann(x, _) => visit(x),
+        T::Pi(..) => (),
+        _ => t.children(visit),
+    }
+}
+
 fn literal(x: &str) -> Expr {
     Expr::Data(x.as_bytes().to_vec())
 }
@@ -511,7 +546,6 @@ impl<'a, 'p> Compiler<'a, 'p> {
         if let Some(leaf) = self.leaves.get(&std::ptr::from_ref(t)).cloned() {
             return Ok(match leaf {
                 lexical::Leaf::Artifact(r) => self.shared_leaf(r),
-                lexical::Leaf::Erased => call!(Unit),
                 lexical::Leaf::ProbeMap(None) => call!(EmptyMap),
                 lexical::Leaf::ProbeMap(Some((key, r))) => {
                     call!(
@@ -548,11 +582,15 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 {
                     return Ok(worker);
                 }
-                let mut f = self.term(f)?;
-                for x in xs {
-                    f = call!(Apply, f, call!(Delay, current(), self.function(x)?));
+                let mut applied = self.term(f)?;
+                for arg in runtime_args(self.machine, f, xs) {
+                    let value = match arg {
+                        Some(x) => call!(Delay, current(), self.function(x)?),
+                        None => call!(Unit),
+                    };
+                    applied = call!(Apply, applied, value);
                 }
-                f
+                applied
             }
             T::Nat(n) => call!(Number, literal(&n.to_string())),
             T::Text(x) => call!(Text, literal(x)),
