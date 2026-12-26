@@ -39,6 +39,9 @@ pub enum Part {
     Output(Ref),
     Producer(Ref),
     Named { drv: Ref, name: String },
+    // The generator receives the producer and this selection's metadata,
+    // not the output's contents or access to other outputs.
+    Deferred { input: String, name: String },
     Store(String),
 }
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]

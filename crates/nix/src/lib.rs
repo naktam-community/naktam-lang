@@ -42,6 +42,7 @@ pub fn lower(program: &Verified) -> Result<Graph> {
 #[derive(Clone, Copy)]
 enum Edge<'a> {
     Source(&'a str),
+    Deferred(&'a str, &'a str),
     Producer(&'a Ref, Option<&'a str>),
 }
 impl<'a> From<&'a Export> for Edge<'a> {
@@ -56,6 +57,7 @@ impl<'a> From<&'a Export> for Edge<'a> {
 fn edge(part: &Part) -> Option<Edge<'_>> {
     match part {
         Part::Store(k) => Some(Edge::Source(k)),
+        Part::Deferred { input, name } => Some(Edge::Deferred(input, name)),
         Part::Producer(r) => Some(Edge::Producer(r, None)),
         Part::Output(r) => Some(Edge::Producer(r, Some("out"))),
         Part::Named { drv, name } => Some(Edge::Producer(drv, Some(name))),
@@ -65,6 +67,11 @@ fn edge(part: &Part) -> Option<Edge<'_>> {
 fn validate(program: &Verified, g: Graph) -> Result<Graph> {
     let check = |edge: Edge, limit: usize| -> Result<()> {
         match edge {
+            Edge::Deferred(k, name) => ensure!(
+                matches!(program.stores().get(k), Some(StoreInput::Selected(n)) if n == name)
+                    && output_name(name),
+                "invalid deferred selection for `{k}`"
+            ),
             Edge::Source(k) => ensure!(
                 program.stores().get(k) == Some(&StoreInput::Direct),
                 "unknown store input `{k}`"
@@ -371,7 +378,7 @@ fn schedule(g: &Graph) -> Schedule<'_> {
     ) {
         match edge {
             Edge::Producer(Ref::Node(i), _) => depth[*i] = depth[*i].max(Some(level)),
-            Edge::Source(k) => {
+            Edge::Source(k) | Edge::Deferred(k, _) => {
                 plan.inputs.insert(k);
             }
             Edge::Producer(Ref::Input(k), _) => {
@@ -440,6 +447,14 @@ fn specification(
                     };
                     srcs.insert(store_name(path).context("invalid source path")?.into());
                     text += path;
+                }
+                Part::Deferred { input, .. } => {
+                    // For a recursive selection only its root is a store path.
+                    // The full chain stays in the capture metadata below.
+                    let root = inputs[input].drv.split('^').next().unwrap();
+                    text += "/nix/store/";
+                    text += root;
+                    srcs.insert(root.to_owned());
                 }
                 Part::Producer(r) => {
                     let path = match r {
@@ -523,7 +538,9 @@ fn specification(
                     Ref::Input(k) => &inputs[k],
                 };
                 let mut info = format!("/nix/store/{} {}", producer.drv, selected.unwrap_or(""));
-                if selected.is_none() {
+                if let [Part::Deferred { name, .. }] = d.args[i].as_slice() {
+                    info += &format!(" {name} {}", producer.get(name)?);
+                } else if selected.is_none() {
                     for (k, v) in &producer.outputs {
                         info += &format!(" {k} {v}");
                     }

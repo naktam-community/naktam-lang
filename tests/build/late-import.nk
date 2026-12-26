@@ -1,0 +1,15 @@
+!{ O = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk", input : O.StoreRef = "input",
+   shell : O.StoreRef = "shell", file : O.StoreRef = "file" }
+
+-- The generator needs the bytes after the initial frontier. The recipe
+-- also gets the original selection, not the generator's resolved path.
+main = {
+  name <- readText (refStore input);
+  value <- readText (refStore file);
+  bash = P.render (P.bin (B.directory shell) "bash");
+  job = B.recipe name "x86_64-linux" bash [
+    "-ec", "test \"$(<\"$1\")\" = \"$2\"; printf '%s:%s' \"$0\" \"$2\" > \"$out\"",
+    name, (refStore file).path, value,
+  ];
+  pure { default = B.allocate evidence job }
+}

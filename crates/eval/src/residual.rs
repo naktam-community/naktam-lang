@@ -135,6 +135,7 @@ struct Compiler<'a, 'p> {
     rpc: bool,
     selects: bool,
     uses_workspace: bool,
+    uses_recipe: bool,
     workers: Option<Vec<Program>>,
     worker_body: bool,
     persistence_sites: Vec<PersistenceSite>,
@@ -183,6 +184,7 @@ fn compiler<'a, 'p>(m: &'a Machine<'p>, product: Product) -> Compiler<'a, 'p> {
         rpc: product == Product::Exports,
         selects: false,
         uses_workspace: false,
+        uses_recipe: false,
         globals: BTreeMap::new(),
         shared: BTreeMap::new(),
         captures: vec![],
@@ -223,9 +225,11 @@ pub(super) fn generate<'p>(
     }
     // Workspace argv must have resolved paths before effects start. Only
     // pure discovery can suspend to request a selected output later.
-    if product == Product::Exports && !compiler.uses_workspace {
-        compiler.defer_selections(c);
-    }
+    let deferred = if product == Product::Exports && !compiler.uses_workspace {
+        compiler.defer_selections(c)
+    } else {
+        BTreeMap::new()
+    };
     let arity = (compiler.captures.len() + compiler.arguments.len()) as u64;
     let program = identity::program(
         (arity << 8)
@@ -241,7 +245,8 @@ pub(super) fn generate<'p>(
     let args = compiler
         .captures
         .iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(slot, r)| {
             vec![match r {
                 Export::Store(k) => Part::Store(k.clone()),
                 Export::Selected { drv, name } if name == "out" => Part::Output(drv.clone()),
@@ -249,6 +254,12 @@ pub(super) fn generate<'p>(
                     drv: drv.clone(),
                     name: name.clone(),
                 },
+                Export::Drv(Ref::Input(input)) if let Some(name) = deferred.get(&(slot as u64)) => {
+                    Part::Deferred {
+                        input: input.clone(),
+                        name: name.clone(),
+                    }
+                }
                 Export::Drv(drv) => Part::Producer(drv.clone()),
             }]
         })
@@ -290,30 +301,44 @@ impl<'a, 'p> Compiler<'a, 'p> {
     }
     // Capture already described computations as producers, not requests to
     // realize every possible result. Keep the initial read frontier eager.
-    fn defer_selections(&mut self, c: &Computation<'p>) {
-        let Some(frontier) = c.frontier() else { return };
-        let reads = frontier.inputs();
+    fn defer_selections(&mut self, c: &Computation<'p>) -> BTreeMap<u64, String> {
         let mut selections = BTreeMap::new();
+        let Some(frontier) = c.frontier() else {
+            return selections;
+        };
+        let reads = frontier.inputs();
         for (slot, capture) in self.captures.iter_mut().enumerate() {
             if reads.contains(&&*capture) {
                 continue;
             }
-            let Export::Selected {
-                drv: Ref::Node(i),
-                name,
-            } = capture
-            else {
+            let Export::Selected { drv, name } = capture else {
                 continue;
             };
-            let node = &self.machine.nodes[*i];
-            if node.persistence.is_none() || node.native.as_ref().is_some_and(|n| n.generator) {
-                continue;
+            match drv {
+                Ref::Node(i) => {
+                    let node = &self.machine.nodes[*i];
+                    if node.persistence.is_none()
+                        || node.native.as_ref().is_some_and(|n| n.generator)
+                    {
+                        continue;
+                    }
+                }
+                // A recipe can refer to an imported selection without opening it.
+                // Preserve the import's exact output; don't widen it to a raw Drv.
+                Ref::Input(k) => {
+                    let pin = self.machine.verified.and_then(|p| p.stores().get(k));
+                    if !self.uses_recipe
+                        || !matches!(pin, Some(StoreInput::Selected(key)) if key == name)
+                    {
+                        continue;
+                    }
+                }
             }
             selections.insert(slot as u64, name.clone());
-            *capture = Export::Drv(Ref::Node(*i));
+            *capture = Export::Drv(drv.clone());
         }
         if selections.is_empty() {
-            return;
+            return selections;
         }
         // Restore the original selected Store at each use of its argv slot.
         let mut pending: Vec<_> = self.functions.iter_mut().collect();
@@ -334,6 +359,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 pending.extend(args);
             }
         }
+        selections
     }
     fn capture_slot(&mut self, r: Export) -> usize {
         self.captures
@@ -661,7 +687,9 @@ impl<'a, 'p> Compiler<'a, 'p> {
                             })
                         ),
                         Part::Store(k) => call!(Render, self.object(Export::Store(k.clone()))),
-                        Part::Producer(_) => bail!("cannot interpolate a producer"),
+                        Part::Producer(_) | Part::Deferred { .. } => {
+                            bail!("cannot interpolate a producer")
+                        }
                     };
                     s = call!(Push, s, x);
                 }
@@ -689,6 +717,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             Handler(i, args) => self.local(*i, args)?,
             Host(op, slots, args) => {
                 self.uses_workspace |= matches!(op, HostOp::Workspace);
+                self.uses_recipe |= matches!(op, HostOp::Node);
                 self.selects |= matches!(op, HostOp::Output);
                 self.rpc |= matches!(
                     op,

@@ -10,6 +10,45 @@ fn eval(src: &str) -> String {
 }
 
 #[test]
+fn recipe_discovery_keeps_only_frontier_selections_eager() {
+    use naktam_db::lock::Object;
+    let source = r#"!{ O = "Std/Object.nk", B = "Std/Build.nk",
+  plan : O.StoreRef = "plan", tool : O.StoreRef = "tool" }
+main = {
+  name <- readText (refStore plan);
+  builder = (refStore tool).path;
+  job = B.recipe name "x86_64-linux" builder [(refStore plan).path];
+  pure { default = B.allocate evidence job }
+}"#;
+    let pin = |key: &str| Object::Output {
+        drv: "symbolic.drv".into(),
+        name: key.into(),
+    };
+    for name in ["out", "bin"] {
+        let pins = [("plan".into(), pin("rows")), ("tool".into(), pin(name))].into();
+        let program =
+            verify(naktam_db::compile_with_inputs(source.into(), &pins).unwrap()).unwrap();
+        let graph = naktam_nix::lower(&program).unwrap();
+        assert!(graph.nodes.is_empty());
+        assert_eq!(
+            graph.generator.unwrap().args,
+            vec![
+                vec![Part::Named {
+                    drv: Ref::Input("plan".into()),
+                    name: "rows".into()
+                }],
+                vec![Part::Deferred {
+                    input: "tool".into(),
+                    name: name.into()
+                }],
+            ]
+        );
+        let report = naktam_nix::inspect(&program).unwrap();
+        assert!(report.contains(&format!("deferred selection: input tool^{name}")));
+    }
+}
+
+#[test]
 fn deferred_workspace_keeps_persisted_file_available() {
     let program = checked(
         r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",

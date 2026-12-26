@@ -48,6 +48,7 @@ pub fn inspect(program: &Verified) -> Result<String> {
                 Part::Literal(t) => s.push_str(t),
                 Part::Store(k) => s.push_str(&format!("<store {k}>")),
                 Part::Producer(r) => s.push_str(&format!("<{}>", producer(r))),
+                Part::Deferred { input, name } => s.push_str(&format!("<deferred {input}^{name}>")),
                 Part::Output(r) => s.push_str(&format!("<{}^out>", producer(r))),
                 Part::Named { drv, name } => s.push_str(&format!("<{}^{name}>", producer(drv))),
             }
@@ -134,6 +135,9 @@ pub fn inspect(program: &Verified) -> Result<String> {
         let mut drvs: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for dependency in parts(d).filter_map(edge) {
             match dependency {
+                Edge::Deferred(k, name) => {
+                    writeln!(report, "  deferred selection: input {k}^{name}")?
+                }
                 Edge::Source(key) => {
                     sources.insert(key);
                 }

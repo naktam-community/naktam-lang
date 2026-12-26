@@ -41,7 +41,7 @@ fn render(parts: &ContextText) -> String {
     for part in parts {
         match part {
             Part::Literal(s) => literal(&mut out, s),
-            Part::Named { .. } | Part::Store(_) | Part::Producer(_) => {
+            Part::Named { .. } | Part::Store(_) | Part::Producer(_) | Part::Deferred { .. } => {
                 unreachable!("legacy graph checked before rendering")
             }
             Part::Output(r) => write!(out, "${{{}.outPath}}", reference(r)).unwrap(),

@@ -767,6 +767,20 @@ operations need resolved paths and cannot suspend. See the [document
 example](docs/computation.md#choose-the-boundary) for dynamic selection
 among independently reusable computations.
 
+When that generator constructs recipes, an imported `Store` selection outside
+the initial read frontier can also travel by identity. `graph` shows this as
+`Deferred { input, name }`; `inspect` labels it a deferred selection. The
+generator depends on the root `.drv` and receives metadata for **only** the
+checked selection. A recipe using that selection gets the full dependency,
+including any recursive output chain. An unused selection need not build.
+This does not make the pin optional or defer validation of its producer.
+
+If discovery later reads the selection, it requests the contents in a
+resumption. The [late import test](tests/build/late-import.nk) reads the same
+file it passes to a recipe. Both an imported `dev` output and a recursive
+`out^out` selection take one resumption. Direct store inputs, initial reads
+and generators that replay workspace callbacks keep their existing edges.
+
 For ordinary recipes with only direct store inputs the generator registers
 input-addressed outputs, just like static registration. In particular the
 same source and compiler produce the same compilation `.drv` in the two

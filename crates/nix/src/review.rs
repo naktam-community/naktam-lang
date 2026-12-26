@@ -78,6 +78,7 @@ fn describe(f: &Fact) -> String {
         Fact::Store => "Store".into(),
         Fact::Drv => "Drv".into(),
         Fact::Output(s) => format!("Drv^{s}"),
+        Fact::Deferred(s) => format!("deferred Drv^{s}"),
     }
 }
 

@@ -364,9 +364,29 @@ main = {
     assert sorted(waits) == [f'drv:/nix/store/{producer}^{key}' for key in ('dev', 'out')]
     print('dynamic continuation: named batch and dependent read in two resumptions', flush=True)
 
-    # Reuse the real two-output producer above. Reading dev already supplies
-    # its selection, whether we name it first or select it again in the body.
+    # A later read restores exactly the imported selection, including a
+    # recursive generator path. Only the root .drv is a source store path.
     pair = f'drv:/nix/store/{producer}'
+    recursive = json.loads(call(CLI, 'add', fixtures / 'snapshot.nk', f'source=store:{src}',
+                                '--output', 'default'))['default']
+    assert recursive.endswith('.drv^out^out')
+    for selection, text in [(pair + '^dev', 'B'), (recursive, 'pair')]:
+        resumed = first_resume('late-import.nk', 1, f'pair:{text}',
+                               f'shell=store:{BASH}', f'file={selection}')
+        root = Path(selection.split('^')[0]).name
+        assert root in resumed['inputs']['srcs']
+        assert resumed['env']['naktamWait0'].split()[0] == selection
+        edge = resumed['inputs']['drvs'][root]
+        if selection == recursive:
+            assert edge['outputs'] == [] and edge['dynamicOutputs']['out']['outputs'] == ['out']
+        else:
+            assert edge['outputs'] == ['dev']
+            info, = [v for k, v in resumed['env'].items() if k.startswith('naktamRef')]
+            assert info.split(' ')[1:3] == ['', 'dev'] and len(info.split(' ')) == 4
+    print('recipe discovery: deferred named and recursive selections resume exactly once', flush=True)
+
+    # Reading dev first supplies its selection, whether we name it first
+    # or select it again in the body.
     pins = write_pins(tmp / 'pair.lock', [f'pair={pair}'])
     inline = '''!{ Object = "Std/Object.nk", pair : Object.ProducerRef = "pair" }
 main = {

@@ -22,6 +22,7 @@ pub(super) enum Fact {
     Literal(String),
     Store,
     Drv,
+    Deferred(String),
     Output(String),
 }
 
@@ -69,6 +70,7 @@ impl Recipe {
 
     fn link(&mut self, field: String, dep: Edge<'_>) {
         let (fact, target) = match dep {
+            Edge::Deferred(k, name) => (Fact::Deferred(name.into()), Target::Input(k.into())),
             Edge::Source(k) => (Fact::Store, Target::Input(k.into())),
             Edge::Producer(r, output) => (
                 output.map_or(Fact::Drv, |s| Fact::Output(s.into())),
