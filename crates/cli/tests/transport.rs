@@ -57,6 +57,18 @@ main = ok"#;
 }
 
 #[test]
+fn exposing_a_rewrite_result_substitutes_inferred_endpoints() {
+    // The implicit endpoint of transport is solved as z inside the motive.
+    // Applying the resulting function must replace it with y, not leave z free.
+    let src = r#"move : (x : Nat) -> (y : Nat) -> (h : x === y) -> transport (k => Nat) h x === x
+move = x => y => h => rewrite
+  (z => (eq : x === z) -> transport (k => Nat) eq x === x) h (eq => Refl) h
+main = move 3 3 Refl"#;
+    checked(src).unwrap();
+    reject(&src.replace("h x === x", "h x === y"), "Type mismatch");
+}
+
+#[test]
 fn erased_witnesses_do_not_make_neutral_transports_compute() {
     let src = r#"move : (x : Nat) -> (y : Nat) -> (x === y) -> Nat
 move = x => y => xy => transport (k => Nat) xy 5
