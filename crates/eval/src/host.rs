@@ -47,12 +47,16 @@ impl<'p> Machine<'p> {
                     Some(s) => Ctor(
                         "Just".into(),
                         0,
-                        vec![
+                        Rc::new(vec![
                             Implicit(Box::new(Erased)),
                             Str(Rc::new(vec![Part::Literal(s)])),
-                        ],
+                        ]),
                     ),
-                    None => Ctor("Nothing".into(), 0, vec![Implicit(Box::new(Erased))]),
+                    None => Ctor(
+                        "Nothing".into(),
+                        0,
+                        Rc::new(vec![Implicit(Box::new(Erased))]),
+                    ),
                 })
             }
             (HostOp::ReadText, [Object(r)]) => Ok(Build(Rc::new(Computation::ReadText(r.clone())))),

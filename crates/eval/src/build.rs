@@ -80,7 +80,7 @@ impl<'p> Machine<'p> {
         product::pair(
             first,
             second,
-            |name, args| Ctor(name.into(), 0, args),
+            |name, args| Ctor(name.into(), 0, Rc::new(args)),
             |x| Implicit(Box::new(x)),
             |key| Str(Rc::new(vec![Part::Literal(key.into())])),
             Erased,

@@ -44,7 +44,10 @@ impl<'p> Machine<'p> {
         let mut handler = self.force(&handlers[index])?;
         let mut hypotheses = vec![];
         let mut j = 0;
-        for field in fields.into_iter().skip(rec.implicit - 1) {
+        for field in Rc::unwrap_or_clone(fields)
+            .into_iter()
+            .skip(rec.implicit - 1)
+        {
             if let Implicit(hidden) = field {
                 handler = self.apply(handler, *hidden)?;
                 continue;

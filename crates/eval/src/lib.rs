@@ -121,7 +121,9 @@ enum Value<'p> {
     // across partial application without changing eager ordinary graph calls.
     Discard(Rc<Locals<'p>>, Binder, &'p T),
     Implicit(Box<Value<'p>>),
-    Ctor(String, usize, Vec<Value<'p>>),
+    // Copying a list of rows or binding a tree must not recursively clone
+    // every product cell. Only partial application extends the field list.
+    Ctor(String, usize, Rc<Vec<Value<'p>>>),
     // A partial host call borrows its remaining checked slots. Only explicit
     // operands enter the argument vector.
     Handler(usize, Vec<Value<'p>>),
@@ -275,7 +277,7 @@ struct Machine<'p> {
     nodes: Vec<Derivation>,
 }
 fn boolean<'p>(b: bool) -> Value<'p> {
-    Ctor(if b { "True" } else { "False" }.into(), 0, vec![])
+    Ctor(if b { "True" } else { "False" }.into(), 0, Rc::default())
 }
 impl<'p> Machine<'p> {
     fn bind(&mut self, env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
@@ -342,11 +344,12 @@ impl<'p> Machine<'p> {
                     let Seq(mut tail) = x else {
                         bail!("expected list tail")
                     };
-                    Rc::make_mut(&mut tail).push_front(args.pop().context("missing list head")?);
+                    let head = Rc::make_mut(&mut args).pop().context("missing list head")?;
+                    Rc::make_mut(&mut tail).push_front(head);
                     return Ok(Seq(tail));
                 }
                 let hidden = self.layouts.get(&c).is_some_and(|mask| !mask[args.len()]);
-                args.push(if hidden { Implicit(Box::new(x)) } else { x });
+                Rc::make_mut(&mut args).push(if hidden { Implicit(Box::new(x)) } else { x });
                 Ok(Ctor(c, k - 1, args))
             }
             Eliminator(rec, mut args) => {
@@ -431,7 +434,7 @@ impl<'p> Machine<'p> {
                 } else if n == compact::ZERO {
                     Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
-                    Ctor(n.clone(), layout.len(), vec![])
+                    Ctor(n.clone(), layout.len(), Rc::default())
                 } else {
                     Erased
                 }

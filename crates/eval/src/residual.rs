@@ -684,7 +684,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
                 Constructor,
                 literal(k),
                 mask(&self.machine.layouts[k]),
-                self.values(args)?
+                self.values(args.iter())?
             ),
             Handler(i, args) => self.local(*i, args)?,
             Host(op, slots, args) => {
