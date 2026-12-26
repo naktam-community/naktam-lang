@@ -3228,6 +3228,62 @@ main = {
 
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
+fn discovered_collection_errors_match_static_selection_before_rpc() {
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("key");
+    let builder = dir.path().join("builder");
+    for (key, entries, message) in [
+        (
+            "z",
+            r#"ExportStore key s, ExportStore "a" s"#,
+            "unknown output `missing`; choose --output from: a, z",
+        ),
+        (
+            "a",
+            r#"ExportStore key s, ExportStore "a" s"#,
+            "duplicate export `a`",
+        ),
+        (
+            "bad=name",
+            "ExportStore key s",
+            r#"invalid export name "bad=name""#,
+        ),
+        ("z", "ExportStore s.path s", "invalid ObjectEntry name"),
+        ("z", "", "empty package collection"),
+    ] {
+        let src = format!(
+            r#"!{{ O = "Std/Object.nk", tool : O.ProducerRef = "tool" }}
+main = {{
+  s = output tool "dev";
+  key <- readText s;
+  pure (Exports [{entries}])
+}}"#
+        );
+        let known = checked(&src.replace("readText s", &format!("pure \"{key}\"")));
+        let err = naktam_eval::selected_graph(&known, "missing").unwrap_err();
+        assert_eq!(err.to_string(), message);
+        let graph = naktam_eval::selected_graph(&checked(&src), "missing").unwrap();
+        let generator = graph.generator.unwrap();
+        assert_eq!(generator.args.len(), 1);
+        install(&builder, generator.native.as_ref().unwrap());
+        fs::write(&input, key).unwrap();
+        let result = Command::new(&builder)
+            .env_clear()
+            .env("naktamSelect", "missing")
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8_lossy(&result.stderr),
+            format!("naktam builder: {message}\n")
+        );
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
 fn native_continuation_publishes_a_single_persisted_reference() {
     let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", P = "Std/Persist.nk" }
 main = {

@@ -6,6 +6,19 @@ pub fn valid_key(key: &str) -> bool {
     !key.is_empty() && !key.starts_with('-') && !key.contains(['=', '\r', '\n', '\0'])
 }
 
+/// Static selection and staged publication must report the same available names.
+pub fn missing_output<T>(outputs: &BTreeMap<String, T>, name: &str) -> String {
+    if outputs.is_empty() {
+        return "empty package collection".into();
+    }
+    let names = outputs
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("unknown output `{name}`; choose --output from: {names}")
+}
+
 pub fn store_name(path: &str) -> Option<&str> {
     path.strip_prefix("/nix/store/").filter(|s| {
         !s.is_empty()

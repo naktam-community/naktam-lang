@@ -395,6 +395,11 @@ fn reference(value: &V) -> Artifact {
         _ => panic!("expected typed Ref value"),
     }
 }
+fn check_export_name(key: &str) {
+    if !objects::valid_key(key) {
+        builder_error(format_args!("invalid export name {key:?}"));
+    }
+}
 fn publish(v: V) {
     let exports = match v {
         KnownMap(r) => (*r).clone(),
@@ -409,14 +414,21 @@ fn publish(v: V) {
                     .iter()
                     .filter(|value| !matches!(value, Hidden(_)))
                     .collect::<Vec<_>>();
-                let k = plain(visible[0]);
-                assert!(objects::valid_key(&k), "invalid export name {k:?}");
+                let Text(k, refs) = force(visible[0]) else {
+                    panic!("expected export name")
+                };
+                if !refs.is_empty() {
+                    builder_error("invalid ObjectEntry name");
+                }
+                check_export_name(&k);
                 let value = match tag {
                     "ExportRef" => Object(reference(visible[1])),
-                    "ExportDrv" | "ExportStore" => visible[1].clone().clone(),
+                    "ExportDrv" | "ExportStore" => visible[1].clone(),
                     _ => panic!("invalid export"),
                 };
-                assert!(r.insert(k.clone(), value).is_none(), "duplicate export {k}");
+                if r.insert(k.clone(), value).is_some() {
+                    builder_error(format_args!("duplicate export `{k}`"));
+                }
             }
             r
         }
@@ -440,7 +452,7 @@ fn publish(v: V) {
         let mut version = 2;
         let mut inputs = Inputs::default();
         for (k, x) in exports {
-            assert!(objects::valid_key(&k));
+            check_export_name(&k);
             let a = artifact(&x);
             if a.drv.contains('^') {
                 version = 3;
@@ -461,7 +473,7 @@ fn publish(v: V) {
         let a = artifact(
             exports
                 .get(&key)
-                .unwrap_or_else(|| panic!("unknown export {key}")),
+                .unwrap_or_else(|| builder_error(objects::missing_output(&exports, &key))),
         );
         // A text-addressed .drv must have its statically declared name.
         // Keep the real producer intact (even for a non-default output).

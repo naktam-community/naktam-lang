@@ -353,13 +353,14 @@ fn immediate(f: impl Fn() -> V + 'static) -> V {
 fn pure(x: V) -> V {
     immediate(move || x.clone())
 }
+// Report user-facing failures without invoking the runtime panic hook.
+fn builder_error(message: impl std::fmt::Display) -> ! {
+    eprintln!("naktam builder: {message}");
+    std::process::exit(1);
+}
 fn failed(msg: &str) -> V {
     let s = msg.to_string();
-    // failBuild is an ordinary job failure, not a runtime invariant violation.
-    immediate(move || {
-        eprintln!("naktam builder: build failed: {s}");
-        std::process::exit(1);
-    })
+    immediate(move || builder_error(format_args!("build failed: {s}")))
 }
 fn read(v: V, binary: bool) -> V {
     Job(Rc::new(move |pending| {

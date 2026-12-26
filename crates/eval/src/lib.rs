@@ -646,13 +646,10 @@ fn graph_for(program: &Verified, output: Option<&str>) -> Result<Graph> {
         });
     }
     let r = build::exports(result)?;
-    if let Some(name) = output {
-        ensure!(!r.is_empty(), "empty package collection");
-        ensure!(
-            r.contains_key(name),
-            "unknown output `{name}`; choose --output from: {}",
-            r.keys().cloned().collect::<Vec<_>>().join(", ")
-        );
+    if let Some(name) = output
+        && !r.contains_key(name)
+    {
+        bail!("{}", naktam_core::objects::missing_output(&r, name));
     }
     let mut outputs = BTreeMap::new();
     for (k, v) in r.iter() {

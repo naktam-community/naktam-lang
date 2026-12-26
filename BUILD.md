@@ -797,7 +797,10 @@ path substitution and remains subject to OS argument limits.
   realizes one selector (`default` if omitted). Nix requires the submitted
   `.drv` to have the statically declared name, so the selector builds a
   symlink to the real output rather than renaming the producer. A selected
-  `Store` keeps its named edge. Unknown or duplicate keys fail on realization.
+  `Store` keeps its named edge. A deferred collection reports invalid names,
+  duplicates and missing outputs at realization with the same diagnostics as
+  static selection. A missing output lists the available names in sorted order.
+  An empty collection can publish a manifest but has no selectable output.
 - Recursive selectors use v3 manifests, e.g.
   `drv:/nix/store/…-naktam-exports.drv.drv^out^out`. All but the last
   selection produce derivations. Only the root and first selection can be
