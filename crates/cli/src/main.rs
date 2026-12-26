@@ -1,7 +1,11 @@
 use anyhow::{Context, Result, bail, ensure};
-use naktam_db::lock::{self, Object, Objects};
+use naktam_db::lock::{
+    self, Object, Objects,
+    external::{self, Bindings},
+};
 use std::{collections::BTreeMap, io::Write, path::Path};
 
+mod acquire;
 mod review;
 mod snapshot;
 mod sync;
@@ -10,6 +14,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   build [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Build an export (default: default) and link its result
   native [FILE] --output PATH          Extract the default Linux x86-64 ELF and print its argv as JSON
+  lock [FILE] [--update]                Pin external imports beside FILE; --update refreshes flakes
   lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
   package init|resolve|update|graph [DIR]
                                         Initialize or resolve a naktam.toml package
@@ -39,6 +44,7 @@ Explicit inputs replace the file's sibling naktam.lock.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
+Typed imports also accept nix:FLAKE#ATTR[^OUTPUT]. Only lock resolves flakes.
 Recursive selectors use drv:/nix/store/….drv^out^NAME (manifest v3).
 For deferred exports, add registers a manifest target unless --output is given.
 Bare .drv paths are also accepted. Names alone denote symbolic Drv inputs.";
@@ -94,13 +100,18 @@ fn main() -> Result<()> {
     let mut libraries = naktam_db::Libraries::default();
     let mut snapshot = snapshot::Mode::Off;
     let mut reduced = false;
+    let mut update = false;
     while let Some(flag) = args.next_if(|a| {
-        (cmd != "lock" && a == "--library")
+        a == "--library"
+            || (cmd == "lock" && a == "--update")
             || a == "--frozen"
             || a.starts_with("--frozen=")
             || (cmd == "check" && matches!(a.as_str(), "--reduced" | "--verbose"))
     }) {
-        if flag == "--library" {
+        if flag == "--update" {
+            ensure!(!update, "duplicate --update");
+            update = true;
+        } else if flag == "--library" {
             library(&mut libraries, args.next())?;
         } else if flag == "--frozen" || flag.starts_with("--frozen=") {
             snapshot.set_frozen(flag.strip_prefix("--frozen="))?;
@@ -115,9 +126,8 @@ fn main() -> Result<()> {
         }
     }
     let file = match cmd.as_str() {
-        "lock" => None,
-        "native" | "build" | "check" | "eval" | "types" | "graph" | "inspect" | "emit" | "add"
-        | "freeze" => args.next_if(|a| !a.starts_with("--") && !a.contains('=')),
+        "lock" | "native" | "build" | "check" | "eval" | "types" | "graph" | "inspect" | "emit"
+        | "add" | "freeze" => args.next_if(|a| !a.starts_with("--") && !a.contains('=')),
         _ => bail!("unknown command `{cmd}`\n{HELP}"),
     };
     let mut inputs = Objects::new();
@@ -125,11 +135,16 @@ fn main() -> Result<()> {
     let mut manifest = None;
     let mut source = None;
     while let Some(input) = args.next() {
+        if cmd == "lock" && input == "--update" {
+            ensure!(!update, "duplicate --update");
+            update = true;
+            continue;
+        }
         if input == "--frozen" || input.starts_with("--frozen=") {
             snapshot.set_frozen(input.strip_prefix("--frozen="))?;
             continue;
         }
-        if cmd != "lock" && input == "--library" {
+        if input == "--library" {
             library(&mut libraries, args.next())?;
             continue;
         }
@@ -182,7 +197,11 @@ fn main() -> Result<()> {
         ensure!(inputs.is_empty(), "--inputs replaces all explicit bindings");
         inputs = lock::manifest(Path::new(path))?;
     }
-    if cmd == "lock" {
+    if cmd == "lock" && (!inputs.is_empty() || source.is_some()) {
+        ensure!(
+            file.is_none() && !update && libraries.is_empty(),
+            "cannot mix lock discovery and explicit bindings"
+        );
         ensure!(!inputs.is_empty(), "usage: naktam lock KEY=OBJECT ...");
         let text = lock::encode(&inputs)?;
         naktam_nix::validate_inputs(&inputs).context("cannot pin inputs")?;
@@ -191,8 +210,21 @@ fn main() -> Result<()> {
     let file = file.unwrap_or_else(|| ".".into());
     let mut db = naktam_db::Database::default();
     let explicit = (source.is_some() || !inputs.is_empty()).then_some(inputs);
-    let (bundle, inputs, verified) = load(&mut db, file, libraries, explicit, snapshot, verbose)?;
+    let (bundle, inputs, verified) = load(
+        &mut db,
+        file,
+        libraries,
+        explicit,
+        snapshot,
+        verbose,
+        match cmd.as_str() {
+            "lock" => Bindings::Discover,
+            "build" | "add" => Bindings::Locked,
+            _ => Bindings::Symbolic,
+        },
+    )?;
     match &*cmd {
+        "lock" => return acquire::lock(bundle, update),
         "check" | "freeze" => {}
         "types" => {
             for (name, ty) in &verified.types {
@@ -266,6 +298,7 @@ fn load(
     inputs: Option<Objects>,
     snapshot: snapshot::Mode,
     verbose: bool,
+    mode: Bindings,
 ) -> Result<(&naktam_db::Bundle, Objects, naktam_verify::Verified)> {
     let file = resolve_entry(file)?;
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
@@ -274,9 +307,16 @@ fn load(
     if let Some(root) = naktam_db::packages::discover(parent)? {
         naktam_db::packages::resolve(&root, &mut libraries, None)?;
     }
-    let inputs = match inputs {
-        Some(inputs) => inputs,
-        None => lock::read(Path::new(&file))?,
+    let (mut inputs, mode) = match inputs {
+        Some(inputs) => (inputs, Bindings::Explicit),
+        None => (
+            lock::read(Path::new(&file))?,
+            if !matches!(snapshot, snapshot::Mode::Off) {
+                Bindings::Locked
+            } else {
+                mode
+            },
+        ),
     };
     // A library source may also be reachable relative to the entry. Use
     // the same absolute directory key without following a symlinked leaf.
@@ -292,6 +332,9 @@ fn load(
     };
     let ws = naktam_db::Workspace::with_libraries(db, libraries);
     let root = ws.put(db, file.clone(), text, vec![]);
+    if let Ok(parsed) = naktam_db::parse(db, root) {
+        external::bind(parsed, &mut inputs, mode)?;
+    }
     root.update_inputs(db, &inputs);
     ws.load(db, &file, &Default::default());
     let bundle = naktam_db::link(db, ws, root);

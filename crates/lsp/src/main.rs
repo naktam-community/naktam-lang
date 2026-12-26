@@ -648,7 +648,13 @@ impl Server {
                 && uri.starts_with("file://")
                 && let Some(path) = naktam_db::local_path(uri)
             {
-                match naktam_db::lock::read(path.as_ref()) {
+                use naktam_db::lock::{self, external};
+                match lock::read(path.as_ref()).and_then(|mut pins| {
+                    if let Ok(file) = naktam_db::parse(&self.db, doc.src) {
+                        external::bind(file, &mut pins, external::Bindings::Symbolic)?;
+                    }
+                    Ok(pins)
+                }) {
                     Ok(inputs) => doc.src.update_inputs(&mut self.db, &inputs),
                     Err(err) => {
                         doc.src.update_inputs(&mut self.db, &Default::default());

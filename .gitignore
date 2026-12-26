@@ -24,3 +24,7 @@ __pycache__/
 
 # Pinned source dependencies
 .naktam/
+
+# Locally resolved external-import demo
+/examples/external/naktam.lock
+/examples/external/result*

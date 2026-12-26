@@ -1388,7 +1388,10 @@ import with `{...} = "Lib.nk"` to keep its unqualified names.
 
 The entry file can bind immutable references from `naktam.lock` in the same
 map as source modules. The name on the left is local to `main`; the quoted
-name selects a lock entry. The checker sees only the declared inputs, not
+name selects a lock entry. A [source key](usage.md#import-a-nix-package) such as
+`"nix:nixpkgs#zlib^dev"` additionally declares how `naktam lock` acquires it.
+It uses the same reference types and readers as any other binding.
+The checker sees only the declared inputs, not
 any unrelated pins. Two annotations for the same key share one graph input,
 named for the first local binding. Source modules are still linked and checked
 before construction.

@@ -25,6 +25,7 @@ impl Project {
             inputs,
             self.snapshot,
             false,
+            lock::external::Bindings::Symbolic,
         )?;
         analyze(&verified, &inputs)
     }

@@ -480,6 +480,56 @@ naktam build --output greeting
 cd ..
 ```
 
+## Import a Nix package
+
+Use the existing reference types in your entry file. The quoted source is
+both the acquisition request and the manifest key. For example:
+
+```haskell
+!{ O = "Std/Object.nk",
+   compiler : O.ProducerRef = "nix:nixpkgs#stdenv.cc",
+   headers : O.StoreRef = "nix:nixpkgs#zlib^dev",
+   runtime : O.StoreRef = "nix:nixpkgs#zlib^out" }
+main = pure { default = headers, runtime, compiler }
+```
+
+```sh
+naktam check                # no Nix or lock required for these inputs
+naktam inspect
+naktam lock                 # creates or extends the sibling naktam.lock
+naktam build                # selects headers; link: result-dev
+naktam build --output runtime
+```
+
+See [the greeting example](../examples/external/main.nk) for a new derivation
+built on top of two imported producers. `naktam lock examples/external` also
+works from the repository root; pass a file, directory or package target.
+
+- `nix:FLAKE#ATTR` imports a producer, not a recipe. `^NAME` selects one
+  output, retaining the producer dependency. A local flake like
+  `nix:../tools#compiler` is relative to the entry directory. Registry names
+  and refs like `nix:github:NixOS/nixpkgs/nixos-unstable#hello` work too.
+  The existing import-key restrictions apply (in particular, no `=`).
+- `drv:/nix/store/…-foo.drv`, `drv:/nix/store/…-foo.drv^dev` and
+  `store:/nix/store/…-data` can be used directly as quoted sources. They
+  already specify concrete identities and don't need a lock or flakes.
+- `check`, `inspect`, `graph` and the editor infer the input shape without
+  running Nix. `build`, `add`, `freeze` and `--frozen` require concrete
+  bindings. Changing a source string cannot reuse the old key. Explicit
+  `KEY=OBJECT` or `--inputs` overrides replace **all** bindings; they may
+  use the local import names instead of source keys.
+
+With `nix-command` and `flakes` enabled, `lock` checks the program, resolves
+each flake once, evaluates derivation paths with import-from-derivation
+disabled, and validates the requested outputs before atomically writing.
+The v4 lock adds a JSON map of source keys to pinned flake URLs above the
+ordinary object lines. Re-running `lock` uses those URLs and rejects changed
+identities. Use `naktam lock --update` to refresh the entry's flakes.
+Unrelated bindings are preserved, since siblings can share a lock. Ordinary
+keys in a mixed project must already be bound. As with other manifests,
+pins are not GC roots; a URL pointing at a local path may need provisioning
+on another machine. Build and registration never resolve flakes implicitly.
+
 ## Pin a project's inputs
 
 Declare each external dependency in the import map. For example,
@@ -497,7 +547,8 @@ and `Just` the reference for a direct artifact or selected output. A whole
 producer is an error, not a missing key. Adding or removing `docs` changes
 frozen bindings; adding an undeclared key does not.
 
-Use `naktam lock` with the **complete** set of bindings. Local acquisition must
+Use `naktam lock KEY=OBJECT ...` with the **complete** set of manual bindings.
+This form replaces the lock rather than discovering sources. Local acquisition must
 be explicit, for example `nix store add ./source.txt`. These are the v2 forms
 (paths abbreviated):
 

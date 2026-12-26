@@ -65,8 +65,21 @@ naktam build examples/native.nk
 `build` realizes the same executable in the store and links it as `result`.
 Only `lock`, `add` and `build` invoke Nix. The flake package supplies a Nix
 CLI; a Cargo build needs one on `PATH` with `nix-command` enabled and
-support for derivation JSON v4. These commands use the store directly,
-without evaluating Nix expressions.
+support for derivation JSON v4. Registration and builds use the store directly.
+Only `lock` with `nix:` imports evaluates flake installables (requires `flakes`).
+
+To [use existing Nix packages](docs/usage.md#import-a-nix-package), write
+`hello : O.ProducerRef = "nix:nixpkgs#hello"` in the entry import map with
+`O = "Std/Object.nk"`. Try the [complete example](examples/external/main.nk):
+
+```sh
+cd examples/external
+naktam inspect             # symbolic, even before locking
+naktam lock                # resolve Bash and GNU Hello from nixpkgs
+naktam build
+cat result                 # Hello, world!
+cd ../..
+```
 
 To explore a larger project without building it, run
 `naktam inspect pkgs/tree.nk` or `naktam graph pkgs/main.nk`. The
