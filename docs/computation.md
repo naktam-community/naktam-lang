@@ -70,8 +70,9 @@ The [writer](../examples/representations/write.nk) uses the same computation
 twice but chooses different representations:
 
 ```haskell
-plain <- I.persist F.raw source;
-encoded <- I.persist F.framed source;
+text = load source;
+plain <- I.persist F.raw text;
+encoded <- I.persist F.framed text;
 pure (Exports [I.export F.raw plain, I.export F.framed encoded])
 ```
 
@@ -169,7 +170,7 @@ selected document:
 result <- P.persist (P.worker page [title] [doc.source]);
 ```
 
-`page` is an ordinary top-level function of type `List Text -> List Store
+`page` is an ordinary top-level function of type `List Text -> List Object.Store
 -> Build Text`. It receives a title and one source, not the entire input
 collection. The generator registers a separate job for each selected page.
 It then passes those pages' **references**, not their contents, to assembly:
@@ -203,7 +204,7 @@ render = source => D.render { title, source };
 P.persist (render doc.source)
 ```
 
-The page worker gets one `Store` and one `Text`. It never gets the order of
+The page worker gets one `Object.Store` and one `Text`. It never gets the order of
 the book or the other documents. The local `book` function takes the typed
 references directly and captures `names` from discovery:
 
@@ -311,10 +312,7 @@ The document suite requires the direct and wrapped variants to export
 identical derivation selections through all source edits, selection changes
 and formatting changes. The separate consumer remains unchanged.
 
-Previously, a helper taking `Build Text` reached persistence with only a
-runtime job parameter visible. Inspection reported `unsupported capture
-type: Build Text`, and the generator used checked execution. The compiler
-now follows checked forwarding calls and gives the existing worker planner
+The compiler follows checked forwarding calls and gives the worker planner
 the caller's original computation. Argument references keep their original
 lexical scopes. Binder identities from different definitions are kept
 separate throughout this analysis.

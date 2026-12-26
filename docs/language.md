@@ -2,6 +2,8 @@
 
 [Grammar](#minimal-grammar) · [Types](#types-and-evidence) · [Standard library](#standard-library) · [Modules](#modules-and-packages) · [Editor](#diagnostics-and-editor)
 
+For a step-by-step introduction, start with [your first program](tutorial.md).
+
 ## Minimal grammar
 
 The parser has no keywords, including contextual declaration words. `module`, `import`, `as`, `export` and `rec` are ordinary identifiers. Files define modules, records describe their public interfaces, and the checker detects recursion. Prelude names and special operations still have their own binding rules.
@@ -198,10 +200,9 @@ remaining hidden parameters. Here `natFirst` is still polymorphic in `b`.
 A typed hidden lambda needs no separate signature, including in a block:
 `id = @{a : Type} => (x : a) => x;`.
 
-**Migration:** Replace old `{a : Type} ->` binders with `@{a : Type} ->`.
-In expressions, bare braces denote records or blocks, including a single-field
-record used as a function domain. A `?{...}` argument no longer skips `@{...}`
-parameters: supply those first or leave the whole group to inference.
+`{a : Type} ->` takes a single-field record, while `@{a : Type} ->` takes
+an inferred type. To pass a `?{...}` argument explicitly, supply any preceding
+`@{...}` arguments first or leave the whole group to inference.
 
 #### Inferring a predicate under a binder
 
@@ -833,12 +834,6 @@ main = { first = M.fromMaybe 7 (predecessor 0),
 using `andThen`. It also proves both identities and associativity for
 left-biased choice. Choice is not commutative: the first `Just` wins.
 
-**Migration:** `Option`, `Some`, `None` and `optionMonad` have been replaced
-by `Maybe`, `Just`, `Nothing` and `maybeMonad`. Replace `Std/Option.nk` imports
-with `Std/Maybe.nk` and use `fromMaybe`, `isJust`, `andThen` and `maybeToList`
-in place of `getOr`, `isSome`, `bind` and `toList` from the removed module.
-The prelude's action-first `bind` is unchanged.
-
 #### Choice, containers and effects
 
 - `Std.Alternative.choice` takes the first `Just` for `Maybe` and concatenates
@@ -991,10 +986,9 @@ main = { name, count, next = count + 1 }
 -- { count = 42, name = "demo", next = 43 }
 ```
 
-Each value refers to the surrounding scope, not the other fields. **Migration:**
-if you used `{a}` to group a single name, write `(a)` instead. Semicolons
-still mark blocks: `{ a = 1; a }` returns `1`, while `{ a = 1; {a} }`
-returns `{ a = 1 }`.
+Each value refers to the surrounding scope, not the other fields. Use `(a)`
+to group a single name. Semicolons mark blocks: `{ a = 1; a }` returns `1`,
+while `{ a = 1; {a} }` returns `{ a = 1 }`.
 
 The checker sorts labels, so these two records have the same type and value:
 
@@ -1162,17 +1156,11 @@ This is a library option for stable structural keys, not a replacement for
 indexes composite option, mode and mapping keys without changing emission
 order. See [the Neovim measurement](../../naktam-neovim/LANGUAGE.md).
 
-#### Migrating from schema records
+#### Adding a field at an abstract key
 
-`Schema`, `Record`, `HasField`, `Missing` and `extend` are no longer prelude
-names. You can use these names in your own declarations. The old record
-representation has been removed; literals, field selection and record
-patterns all use the same GADT products.
-
-For a fixed layout, use an ordinary record type. For an abstract record,
-replace `HasField` with `R.Has` on the whole row or `R.Path` on its
-payload. To add a field at an abstract key, use `R.Fresh` on the label list
-and describe the new first cell in the result type:
+`R.Has` lets `name` read an existing field. To insert a new field, `putSeven`
+requires `R.Fresh key ks` as evidence that the label list `ks` does not
+already contain `key`. The result type includes the new label and cell:
 
 ```haskell
 !{ R = "Std/Record.nk" }
@@ -1290,7 +1278,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.File](../Std/File.nk) | `readText`, `readBytes`, `readLocal`, `writeText`, `writeBytes`, `mkdir`, `copy`, `install`, `Edit`, `MakeDir`, `Write`, `Replace`, `Rewrite`, `Template`, `InPlace`, `Change` for unpacked source trees |
 | [Std.Producer](../Std/Producer.nk) | `Fields`, `field`, `Contract`, `contract`, `Producer`, `assume`, `derive`, `views` |
 | [Std.Persist](../Std/Persist.nk) | `Persistent`, `persist`, `Plain`, `using`, `Job`, `workspace`, `direct` |
-| [Std.Build](../Std/Build.nk) | `pure`, `bind`, `map`, `then`, `sequence`, `traverse`, `forEach`, `both`, `environment`, `withBindings`, `construct`, `constructOutputs`, `workspace`, `workspaceBytes`, `publish`, `select`, `provided`, `exportRef`, `Recipe`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `bash`, `runCommand`, `fetchurl` |
+| [Std.Build](../Std/Build.nk) | `pure`, `bind`, `map`, `then`, `sequence`, `traverse`, `forEach`, `both`, `environment`, `withBindings`, `construct`, `constructOutputs`, `workspace`, `workspaceBytes`, `publish`, `select`, `provided`, `exportRef`, `Drv`, `derive`, `recipe`, `rename`, `appendArgs`, `withEnv`, `process`, `destination`, `bash`, `runCommand`, `fetchurl` |
 
 `V.head` and `V.tail` require a vector of length `n + 1`, so `V.head V.Nil` fails at check time. `V.reindex` takes an equality proof, not a new length. See [tests/stdlib.nk](../tests/stdlib.nk) for a complete program and [the library tests](../crates/cli/tests/stdlib.rs) for rejected examples.
 
@@ -1366,8 +1354,7 @@ selected names, write a final record such as `{ listMap, sum }`.
 
 Every direct import still makes its exported dictionary implementations
 available to search, regardless of name selection. Use `_` for an
-instance-only import. **Migration:** replace an old `_ = "Lib.nk"` open
-import with `{...} = "Lib.nk"` to keep its unqualified names.
+instance-only import.
 
 - Paths are literal `.nk` filenames. `"Totals.nk"` names a sibling;
   `"Algebra/Group/Basic.nk"` descends from the importing file's directory
@@ -1381,8 +1368,6 @@ import with `{...} = "Lib.nk"` to keep its unqualified names.
 - Each selected name must be exported, even when it is discarded with `= _`. Unqualified imports cannot conflict with each other or with local top-level declarations. Import patterns select names, not runtime values: they do not test constructors or unpack nested values.
 - Start the final record at column one on its own line. Indent a record argument when continuing an application on a new line. Export fields do not bind names for one another. A file without an export record is private by default.
 - Direct references preserve declaration identity, including types, constructors, generated eliminators and proofs. List each public name explicitly, as in [Std/Vec.nk](../Std/Vec.nk). Inline expressions are checked like ordinary definitions. The executable entry point is still a top-level `main`.
-
-**Migrating older programs:** delete module headers, explicit prelude imports and `rec` prefixes. Replace `import Build as Recipe` with `!{ Recipe = "Build.nk" }`. Move `export` annotations to a final record, for example `{ greeting }`. The old declaration syntax is no longer accepted.
 
 ### Artifact imports
 

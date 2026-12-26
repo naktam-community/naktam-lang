@@ -92,7 +92,7 @@ execution-time recognizer does not necessarily reduce logical trust. See the
 ### After the freeze: GADT records
 
 Source records now use [checked products](../crates/verify/src/product.nk).
-After the host extensions recorded in [the build milestones](MILESTONE.md),
+After adding workspace execution and standalone image publication,
 removing `#row.transfer` took the interface from **32 to 31 assumptions**,
 **22 to 21 executable bindings** and **five to four host reductions**. It
 removed a rule, not just a frontend call. No new assumption, recognizer,

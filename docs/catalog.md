@@ -36,7 +36,7 @@ main = {
 
 `Catalog.construct` [collects](../BUILD.md#select-or-collect-named-jobs)
 the whole record instead. In both cases the exported zlib is the one
-libpng uses. `Catalog.exports` projects the completed catalog to `Drv`s.
+libpng uses. `Catalog.exports` returns a record of producer identities.
 
 ## Use the catalog from another project
 
@@ -157,8 +157,8 @@ For example, with `Z` bound to [ZlibRecipe.nk](../pkgs/ZlibRecipe.nk) and `Png` 
 build = stage => {
   z <- Z.build stage;
   png <- Png.build stage z;
-  pure (Exports [B.exportDrv "default" png.drv, B.exportDrv "producer" z.drv,
-    B.exportRef "runtime" z.shared, B.exportRef "headers" z.headers])
+  pure { default = png.drv, producer = z.drv,
+         runtime = z.shared, headers = z.headers }
 }
 ```
 
@@ -171,7 +171,7 @@ adapt = d => {
 }
 ```
 
-The checker requires the declared stem, ABI and headers and checks each mapping against the declared output list. Graph construction also checks selected names against locally defined producers. For external derivations the manifest is a provider assertion: the checker cannot inspect the actual outputs, files or ABI. A bare `Drv` is not a library.
+The checker requires the declared stem, ABI and headers and checks each mapping against the declared output list. Graph construction also checks selected names against locally defined producers. For external derivations the manifest is a provider assertion: the checker cannot inspect the actual outputs, files or ABI. A producer identity alone is not a library.
 
 [The split adapter](../pkgs/png-split.nk) uses `Z.split` for a provider without an archive. [The direct adapter](../pkgs/png-stores.nk) uses `Z.fromStores` for independent roots with no common producer. Both pass just the two required fields to `Png.recipe`. With provisioned bootstrap and external zlib pins, `python3 tests/libraries.py` checks actual files, inspects dependency edges and builds libpng in all three configurations, including a native manifest round trip.
 

@@ -26,7 +26,7 @@ foldList : @{a : Type} -> @{b : Type} -> (a -> b -> b) -> b -> List a -> b
 foldList = step => base => iterList base step
 
 Packages : List Text -> Type
-Packages = KnownMap Drv
+Packages = KnownMap (Handle Producer)
 
 Requires : List Text -> List Text -> Prop
 Requires = needed => available => All (key => Member key available) needed
@@ -49,7 +49,7 @@ The [Rust reduction roadmap](ROADMAP.md) separates the **logical core** from the
 | --- | --- |
 | Logical core | Sorts, dependent functions, application, inductive declarations and elimination, equality and conversion. Source recursion lowers to checked eliminators, local bindings to lambda applications, and ordinary records and dependent pairs to library data. |
 | Other compiler-supported operations | Compact literal storage, arithmetic, text, known maps and evidence search. Comparison still produces `True` or `False`, and dynamic lookup produces `Just` or `Nothing`. |
-| Host interface | Supply a typed record or `KnownMap Drv keys`, preserve artifact and output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
+| Host interface | Supply a typed record or `Packages keys`, preserve artifact and output references in text, construct derivation nodes and lower machine programs to native images. Recipe and scheduling policy belong in Naktam. |
 
 The [trust inventory](../crates/verify/TRUST.md#assumed-signatures) lists every assumed signature and explains why it remains. A [bootstrap test](../crates/verify/src/audit.rs) checks the list and argument modes against the installed prelude. These signatures are **not** a complete list of compiler rules. For instance, equality and substitution have [typing rules in Rust](../crates/kernel/src/lib.rs). The [private build interface](../crates/verify/src/host.nk) accepts typed arguments from checked recipe adapters.
 
@@ -120,7 +120,7 @@ Native execution and the Nix backend use the same verified core; `build` can req
 
 Reduced replay checks the bundled prelude, including the proofs behind opaque signatures, and every linked user declaration without residual matches, recursive self-calls, certificate slots or theorem-driven arithmetic conversion. `naktam check --reduced` and `naktam_verify::verify_reduced` remain explicit spellings of the default. **There is no fallback.** The [integration suite](../tests/integration.sh) checks every top-level `tests/*.nk` program and `pkgs/main.nk` in both spellings.
 
-A replay failure can mean the elaborator could not construct the required term. For instance, arithmetic indices can use checked `transport` or `rewrite` applications in either direction, but this search is bounded and does not cross binders. The former `compat` feature, `--compat` option and `verify_compat` API have been removed.
+A replay failure can mean the elaborator could not construct the required term. For instance, arithmetic indices can use checked `transport` or `rewrite` applications in either direction, but this search is bounded and does not cross binders.
 
 The second pass checks inserted arguments even when a function ignores them. For example, `discard : @{a : Type} -> a -> Nat` cannot take a proof `p : 0 === 0`: the inferred argument `0 === 0` has sort `Prop`, not `Type`. The rechecker also checks erased evidence in its local context, reconstructs recursor layouts, and validates the entry application against the supplied names and object kinds. Only the rechecked definitions and layouts reach `Verified`. A `core check failed` diagnostic points to the declaration that failed replay.
 
@@ -141,8 +141,8 @@ The [soundness regression suite](../crates/cli/tests/soundness.rs) pairs invalid
 - There is no general tactic engine, unbounded conversion or complete inference. Explicit signatures or motive annotations may be needed. Equality and evidence are deliberately distinct from runtime comparison.
 - Inductives support direct, strictly positive recursive fields with uniform parameters. Mutual recursion, higher-order recursive fields, and general well-founded recursion are not supported. Index refinement is conservative. A match that binds a large field (such as an existential `Type`) must have a small result; a type index already determined by the scrutinee introduces no such binding. Naturals and lists retain `foldNat`, `foldList`, `inductNat` and `inductList`.
 - Outside bundled `Std.*`, the [source resolver](../crates/db/src/libraries.rs)
-  uses importer-relative module paths and explicit local library roots, not
-  a package registry. The library map is a workspace input. Discovery reads
+  uses importer-relative paths, [locked package dependencies](usage.md#share-source-packages)
+  and explicit local library roots. Checking never fetches packages. Discovery reads
   files or uses open buffers; linking resolves the same paths without I/O.
   A module's qualified names come from its path relative to the configured
   library root or entry directory, not the first importer's spelling.

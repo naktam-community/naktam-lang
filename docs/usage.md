@@ -1,7 +1,10 @@
 # Using the Naktam CLI
 
-Run these commands from the repository root with `naktam` on `PATH`.
-See the [installation instructions](../README.md#get-started) for setup.
+Unless noted otherwise, run these commands from the repository root with
+`naktam` on `PATH`.
+See the [installation instructions](../README.md#get-started) for setup. If you're
+new to the language, [write your first program](tutorial.md) before trying
+these examples.
 
 ## Write a construction
 
@@ -9,9 +12,15 @@ Return one `Build (Ref a)` computation for a single output:
 
 ```haskell
 !{ source : Ref Text = "source" }
-label = s => "source: ${s}"
-main = store (bind (load source) (s => pure (label s)))
+main = store {
+  text <- load source;
+  pure "source: ${text}"
+}
 ```
+
+Save this as `main.nk` in an empty directory. From there, try
+`naktam inspect main.nk source=store:/nix/store/example`. The path is a
+symbolic input; inspection doesn't need the file to exist.
 
 The CLI names the result `default`. `store` gives the labelled text its own
 identity. To forward the source unchanged, write `main = pure source`.
@@ -33,11 +42,10 @@ naktam native examples/native.nk --output ./hello-native
 ./hello-native   # Hello, Naktam!
 ```
 
-The example uses a named construction export. `M.compile` produces a
-program; `M.publish` describes an immutable executable and `B.exportRef`
-exports its producer as `default`. `naktam inspect examples/native.nk` shows
-the producer. With Nix, `naktam build examples/native.nk` realizes the same
-ELF in the store.
+`M.compile` produces a program. `main` returns `M.publish "hello" hello`
+directly, so the CLI names the single executable export `default`.
+`naktam inspect examples/native.nk` shows the producer. With Nix,
+`naktam build examples/native.nk` realizes the same ELF in the store.
 
 `native` extracts the closed `default` image without Nix, writes it atomically
 and prints its literal launch arguments as JSON (`[]` here). It does **not**
@@ -92,51 +100,60 @@ Both commands run the same reduced replay and remain silent on success.
 
 ## Share source packages
 
-Initialize a package with a `src/` source root and named target:
+From an empty directory, create two sibling packages. The first provides a
+module and the second uses it:
 
 ```sh
+naktam package init greetings
 naktam package init my-project
 cd my-project
 naktam graph my_project:default
 ```
 
 `init` converts hyphens in the directory name to underscores in the package
-name and creates a starter `src/Main.nk` if one does not exist. The package
-boundary is `naktam.toml`. For example, a library with a local dependency
-and a named entry can declare:
+name and creates a starter `src/Main.nk` if one does not exist. The graph
+above describes the starter program. Stay in `my-project` for the next steps.
 
-```toml
-[package]
-name = "App"
-source = "src"
-public = ["App/Api.nk"]
+Create `../greetings/src/Greeting.nk`:
 
-[targets]
-default = "App/Main.nk"
+```haskell
+greet : Text -> Text
+greet = name => "Hello, ${name}!"
 
-[dependencies]
-Mathlib = { path = "../naktam-mathlib" }
+{ greet }
 ```
 
-`public` lists exact paths relative to `source`, without the dependency alias.
-For example, a consumer that names this dependency `Util` imports
-`"Util/App/Api.nk"`, not `"Util/Api.nk"`. Modules inside the package may
-import private siblings. A consumer cannot import a private module even
-when the dependency is also reachable through a relative path. The
-package itself can use the existing module syntax for its dependencies:
-`!{ M = "Mathlib/GroupTheory.nk" }`.
+In `../greetings/naktam.toml`, replace `public = []` with
+`public = ["Greeting.nk"]`. These are exact paths relative to the source
+root, without a dependency alias. Modules inside the package can import
+private siblings; consumers can only import the listed modules.
 
-Resolve dependencies explicitly:
+Append this section to **`my-project`'s** `naktam.toml`:
+
+```toml
+[dependencies]
+Messages = { path = "../greetings" }
+```
+
+Replace `src/Main.nk` with:
+
+```haskell
+!{ G = "Messages/Greeting.nk" }
+main = G.greet "Ada"
+```
+
+Resolve the dependency explicitly, then check and evaluate the new entry:
 
 ```sh
 naktam package resolve
-naktam check App:default
-naktam eval App:default
+naktam check my_project:default
+naktam eval my_project:default  # "Hello, Ada!"
 ```
 
-`App:default` names a target in the current package. Entry-taking commands,
-including `why` and both sides of `diff`, also accept a package directory to
-select its default target. Without a default, a directory selects `main.nk`.
+`my_project:default` names a target in the current package. Commands that
+take an entry, including `why` and both sides of `diff`, also accept a package
+directory to select its default target. Without a default, a directory
+selects `main.nk`.
 Explicit file paths still select that file. Artifact pins come from the
 entry file's sibling `naktam.lock` unless supplied explicitly.
 
@@ -201,16 +218,21 @@ artifact manifest; it is separate from `naktam.package.lock`.
 
 ## Use a local source library
 
-A nested path like `"Algebra/Double.nk"` is relative to the importing file.
-To use a separate checkout, assign a directory to a prefix with
-`--library NAME=DIR`. For example, with `naktam-mathlib` beside this
-repository, the [Mathlib example client](../../naktam-mathlib/tests/research/m9/Client.nk) imports
-`"Mathlib/GroupTheory.nk"` without copying files:
+For a quick experiment outside a package, use `--library NAME=DIR` to
+map an import prefix directly to a source directory. From `my-project` in
+the [package example](#share-source-packages), copy the client outside both
+packages and run it without a package lock:
 
 ```sh
-naktam check --reduced ../naktam-mathlib/tests/research/m9/Client.nk --library Mathlib=../naktam-mathlib
-naktam eval ../naktam-mathlib/tests/research/m9/Client.nk --library Mathlib=../naktam-mathlib  # True
+cd ..
+cp my-project/src/Main.nk client.nk
+naktam check --reduced client.nk --library Messages=greetings/src
+naktam eval client.nk --library Messages=greetings/src  # "Hello, Ada!"
 ```
+
+The client still imports `"Messages/Greeting.nk"`. Without the flag, that
+path would be relative to `client.nk`. With the flag, it resolves to
+`greetings/src/Greeting.nk`.
 
 - Relative directories on the command line start at the working directory.
   Repeat the flag for disjoint libraries. Names are single module components;
@@ -218,8 +240,8 @@ naktam eval ../naktam-mathlib/tests/research/m9/Client.nk --library Mathlib=../n
   library roots are errors.
 - A configured prefix applies throughout the import graph and takes priority
   over a local directory of the same name. There is no fallback if a module
-  is missing. `"Mathlib.nk"` still names a sibling. Inside `GroupTheory.nk`,
-  `"Logic.nk"` still names its own sibling.
+  is missing. `"Messages.nk"` still names a sibling. Inside `Greeting.nk`,
+  `"Format.nk"` would name its own sibling.
 - The flag supplies source files, not construction inputs. It neither changes
   `naktam.lock` nor downloads, pins or executes dependencies. All imported
   declarations are checked, including private and unused ones. See
@@ -229,7 +251,7 @@ For `naktam-lsp`, send the same names with **absolute directory paths**
 in the client's initialization parameters:
 
 ```json
-{"initializationOptions":{"libraries":{"Mathlib":"/work/naktam-mathlib"}}}
+{"initializationOptions":{"libraries":{"Messages":"/work/greetings/src"}}}
 ```
 
 Open dependency buffers take priority over disk. Use
@@ -559,8 +581,8 @@ headers=drv:/nix/store/…-zlib.drv^dev
 source=store:/nix/store/…-source.txt
 ```
 
-The `drv:` form without a selection denotes a `Drv`; the other two bindings
-are `Store`. Even a `.drv` **file used as data** is `store:`, not `drv:`.
+The CLI labels the whole producer `Drv` and the two artifacts `Store`.
+Even a `.drv` **file used as data** is `store:`, not `drv:`.
 Repeated selectors such as `drv:/nix/store/…-generator.drv.drv^out^dev`
 use a v3 manifest. Only the final selector describes the artifact. See
 [dynamic exports](../BUILD.md#dynamic-exports-and-selectors) for the distinction
@@ -569,8 +591,14 @@ between registering a selector and realizing a manifest of original identities.
 `naktam.lock`. Bare `KEY=/nix/store/….drv` arguments and v1 locks remain
 valid derivation inputs. Pure commands use names and kinds, not store contents.
 
-- With no filename the entry is `main.nk`. The lock is **beside the entry**, not in parent directories. A missing sibling lock means no inputs.
-- Explicit inputs replace the entire sibling lock for one invocation. For example, `naktam check examples/main.nk bash hello` only needs names for `Drv` fields. `--inputs FILE` instead loads a required manifest; it does not merge bindings.
+- With no filename the CLI uses the package's default target, or `main.nk`
+  if there isn't one. It looks for `naktam.lock` **beside the entry**, not
+  in parent directories. [Source imports](#import-a-nix-package) can supply
+  symbolic input shapes even without a lock.
+- Explicit inputs replace the entire sibling lock for one invocation. For
+  example, `naktam check examples/main.nk bash hello` only needs names for
+  the two producers. `--inputs FILE` instead loads a required manifest; it
+  does not merge bindings.
 - **Manifests identify objects, not their availability.** They are not GC roots. Another machine needs the store objects, derivation closures or appropriate substitutes.
 
 ## From a program to a build

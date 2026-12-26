@@ -5,23 +5,9 @@ persistence. Compose functions over immutable inputs and choose which
 results deserve their own identities. You can check types and inspect
 dependencies without a Nix store, then ask Nix to realize an output.
 
-A construction is one `Build` computation. Return a [typed reference](docs/language.md#artifact-imports)
-for a single output, or a record of references for named outputs.
-
-```haskell
-!{ page : Ref Text = "article" }
-main = pure page
-```
-
-The CLI calls this output `default`. Forwarding preserves the input identity
-without a read or a new producer. The [text example](examples/persist.nk)
-uses `load` and `store` to give two computed results their own identities.
-
-The [independent compression projects](examples/projects/README.md) also build a C client against libpng and zlib through producer and artifact manifests.
-
-The [computation guide](docs/computation.md) shows how to edit one document
-and reuse the other rendered pages. [Compiling and linking C modules](examples/modules/Modules.nk)
-uses the same model for software construction.
+**New to Naktam?** [Write your first program](docs/tutorial.md). Start with
+`main = 2 + 3 * 4`, write a function, then use it to describe a build.
+The tutorial works without a Nix store.
 
 ## Get started
 
@@ -68,6 +54,8 @@ CLI; a Cargo build needs one on `PATH` with `nix-command` enabled and
 support for derivation JSON v4. Registration and builds use the store directly.
 Only `lock` with `nix:` imports evaluates flake installables (requires `flakes`).
 
+## Explore projects
+
 To [use existing Nix packages](docs/usage.md#import-a-nix-package), write
 `hello : O.ProducerRef = "nix:nixpkgs#hello"` in the entry import map with
 `O = "Std/Object.nk"`. Try the [complete example](examples/external/main.nk):
@@ -80,6 +68,11 @@ naktam build
 cat result                 # Hello, world!
 cd ../..
 ```
+
+The [document pipeline](docs/computation.md) shows how to edit one page and
+reuse the others. [Compiling and linking C modules](examples/modules/Modules.nk)
+uses the same model for software construction. The [compression projects](examples/projects/README.md)
+share libpng and zlib across projects through manifests.
 
 To explore a larger project without building it, run
 `naktam inspect pkgs/tree.nk` or `naktam graph pkgs/main.nk`. The
@@ -112,9 +105,10 @@ package. The compiler's `pkgs/` stays self-contained for compatibility tests.
 
 | Topic | Start here |
 | --- | --- |
+| Tutorial | [Your first program, from expressions to a build](docs/tutorial.md) |
 | Computation | [Values, persistence and reuse in a document pipeline](docs/computation.md) |
 | CLI and examples | [Inputs, manifests, named outputs and workspaces](docs/usage.md) |
-| Writing constructions | [Build, typed references, files and processes](BUILD.md) · [Derivation redesign roadmap](docs/DERIVATIONS-ROADMAP.md) |
+| Writing constructions | [Build, typed references, files and processes](BUILD.md) · [Recipes and identities](docs/DERIVATIONS.md) |
 | Language | [Grammar, types, evidence and modules](docs/language.md) · [Standard library](docs/language.md#standard-library) |
 | Editor | [Diagnostics and `naktam-lsp`](docs/language.md#diagnostics-and-editor) |
 | Packages | [Bootstrap inputs, recipes and benchmarks](docs/catalog.md) |
@@ -132,8 +126,8 @@ nix develop .#formal -c make verify  # also check the kernel boundary and Lean c
 
 The development shells supply the static runtime dependencies. Lean is
 optional for normal use. See [verification](BUILD.md#verification) for the
-separate dynamic and catalog suites, and the [kernel](docs/ROADMAP.md) and
-[Build](docs/MILESTONE.md) histories for earlier design decisions.
+separate dynamic and catalog suites, and the [kernel history](docs/ROADMAP.md)
+for earlier design decisions.
 
 The adapted Nixpkgs recipes retain their [upstream notice](pkgs/COPYING).
 

@@ -35,9 +35,10 @@ values, not implicit actions. Bind jobs explicitly with `<-` or use
 
 Declare external inputs in `!{ ... }`. The quoted key is required unless the
 import explicitly uses `Maybe`, as in `page : Maybe (Ref Text) = "article"`.
-The local name is not a fallback key. Construction commands require
-`main : Build a`. They neither apply a function to the manifest nor lift a
-bare result into `Build`. Pure values still work with `check` and `eval`.
+For [source keys](docs/usage.md#import-a-nix-package), explicit overrides
+can also use local names. Construction commands require `main : Build a`.
+They neither apply a function to the manifest nor lift a bare result into
+`Build`. Pure values still work with `check` and `eval`.
 
 For computed export names, return `Exports` with a list of
 `ExportRef key ref`, `ExportDrv key drv`
@@ -81,8 +82,8 @@ Use `Object.select producer "dev"` to choose an output. `Object.asArtifact r`
 forgets the reader of a `Ref a` without reading it: this selects `out` for a
 product and preserves an existing direct or named selection.
 See the [greeting example](examples/main.nk) and the
-[identity design](docs/DERIVATIONS.md). The [redesign roadmap](docs/DERIVATIONS-ROADMAP.md)
-tracks extended recipes and removal of the public identity aliases.
+[identity design](docs/DERIVATIONS.md) for how dependencies follow the
+final fields of a recipe.
 
 ## Execution contract
 
@@ -980,7 +981,7 @@ allocate producers. Independent `Store` references remain independent inputs.
 
 `Std.Persist` adds `persist` over the checked dictionary
 `Persistent result job`. `Plain a` selects a codec for `Build a`; `Job row`
-selects the artifact-publishing instance. `Pure`/`bind` remain computation
+selects the artifact-publishing instance. `pure`/`bind` remain computation
 operations and do not publish anything. Persisting is the independent identity
 boundary; `load` still reads a realized persistent value, whereas forwarding a
 reference preserves its selected store identity. A custom codec uses

@@ -1,12 +1,11 @@
 # Separating derivation descriptions and identities
 
-See the [redesign roadmap](DERIVATIONS-ROADMAP.md) for the implementation
-steps and their acceptance results.
+See [derivation records](../BUILD.md#derivation-records) for a working example.
 
 ## Implemented boundary
 
-A user should be able to write an ordinary record, pass it through functions,
-change its arguments, and *then* create one producer. Conversely, given an
+You can write an ordinary record, pass it through functions, change its
+arguments, and *then* create one producer. Conversely, given an
 imported `.drv` there may be no recipe available to the checker. Treating an
 editable record as the identity of a producer would either require reading
 that file or allow unrelated outputs to be spliced into a producer.
@@ -32,6 +31,21 @@ that file or allow unrelated outputs to be spliced into a producer.
   manifest versions and the native wire format. The index is part of a type,
   not a new operand. Exact slot checking must still distinguish two inputs of
   the same kind. The opaque family is not a data codec or a new trust rule.
+
+## Dependencies follow the final recipe
+
+An interpolated artifact carries its identity through the builder, arguments
+and environment. A literal string spelling the same path does not. Editing
+away the only use of `dev` removes that dependency from the new recipe
+without changing the original. Repeating a selection keeps every argument
+but only requires that output once. Forwarding a producer and its selected
+`out` preserves two different export kinds without adding a consumer.
+
+The [dependency fixture](../tests/build/recipe-dependencies.nk) exercises
+these cases. Run `python3 tests/derivation_baseline.py` after building the
+debug CLI to check graph counts and measure checking time offline. The
+[continuation tests](../crates/cli/tests/build.rs) cover deferred recipes;
+[store interchange](../tests/objects.sh) checks actual registration.
 
 ## Review before changing the frozen inventory
 
