@@ -1121,6 +1121,47 @@ into either half and skip proof fields. `R.insert` always prepends, and
 sorted or balanced literal. Without a layout or an expected row type,
 `finish` cannot infer an order.
 
+#### Encoding record fields
+
+`R.fields Target row` gives `List { key : Text, value : Target }` in layout
+order. The target need not be text. Supply one checked `R.Encode Source Target`
+dictionary per field type, not a second list of field names:
+
+```haskell
+!{ R = "Std/RecordGadt.nk", T = "Std/Text.nk" }
+
+count : R.Encode Nat Text
+count = { encode = T.decimal }
+flag : R.Encode Bool Text
+flag = { encode = \{ True => "yes"; False => "no"; } }
+
+main = R.fields Text { width = 80, enabled = True }
+-- [{ key = "enabled", value = "yes" }, { key = "width", value = "80" }]
+```
+
+`R.Fields Target payload` combines these dictionaries for cells and both
+halves of wide rows. There is no default for proof fields or unsupported
+values. To handle nested rows, define an encoder for `R.Row ks payload`
+requiring `?{R.Fields Target payload}` and combine the result of `R.fields`
+into a single target value. A library wrapping the operation can re-export
+`fieldsEnd`, `fieldsCell` and `fieldsFork` alongside its encoders so callers
+do not need a second direct import for dictionary resolution.
+
+#### Exact indexes for structured text keys
+
+`Std.TextIndex.key` encodes a list of **plain text** components injectively as a
+base-257 natural: UTF-8 bytes are digits 0 through 255 and 256 terminates a
+component. Thus `[]`, `[""]`, `["a", ""]` and `["a"]` remain different
+without delimiters, escaping conventions or hash collisions. `groupBy`
+partitions the key range into a reusable lookup tree. Equal keys retain all
+values in input order; a depth bound falls back to an exact leaf scan.
+The index never inspects the values and accepts contextual symbolic values.
+
+This is a library option for stable structural keys, not a replacement for
+`Std.Map` with an arbitrary `DecEq` instance. A producer-plan stress test
+indexes composite option, mode and mapping keys without changing emission
+order. See [the Neovim measurement](../../naktam-neovim/LANGUAGE.md).
+
 #### Migrating from schema records
 
 `Schema`, `Record`, `HasField`, `Missing` and `extend` are no longer prelude
@@ -1166,7 +1207,8 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Bool](../Std/Bool.nk) | `not`, `choose`, `and`, `or`, `xor`, `notNot` |
 | [Std.Nat](../Std/Nat.nk) | `succ`, `pred`, `even`, `odd`, `min`, `max`, `pow`, `factorial`, `succPositive` |
 | [Std.List](../Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Maybe` |
-| [Std.Text](../Std/Text.nk) | `join` preserves reference context and empty fields; `decimal` formats small naturals (one fold step per unit, not per digit) |
+| [Std.Text](../Std/Text.nk) | `join` preserves reference context and empty fields; `decimal` uses compact division and a bounded fast path |
+| [Std.TextIndex](../Std/TextIndex.nk) | Exact component-list keys and an order-preserving grouped lookup |
 | [Std.ListLaws](../Std/ListLaws.nk) | `lengthMap`, `lengthAppend`, `reverseReverse`, `appendAssociative`, `filterAppend`, `foldAppend` |
 | [Std.ListMembership](../Std/ListMembership.nk) | `Elem`, `here`, `there`, `decide`, `contains`, `Included`, `Disjoint`, `Unique` |
 | [Std.Set](../Std/Set.nk) | `Set`, `insert`, `fromList`, `contains`, `union`, `elemUnion`, `Same`, `unionCommutative` |
@@ -1222,7 +1264,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.State](../Std/State.nk) | `State`, `get`, `put`, `modify`, `run` |
 | [Std.Equality](../Std/Equality.nk) | `refl`, `join`, `cong2`, `applyAt` |
 | [Std.Record](../Std/Record.nk) | GADT-backed `name`, `version`, `withField`, `withVersion`, `view`, `put` |
-| [Std.RecordGadt](../Std/RecordGadt.nk) | `Row`, `Path`, `empty`, `insert`, `get`, `getAt`, `Has`, `view`, `put`, `Builder`, `start`, `add`, `lookup`, `finish` |
+| [Std.RecordGadt](../Std/RecordGadt.nk) | `Row`, `Path`, `empty`, `insert`, `get`, `getAt`, `Has`, `view`, `put`, `Builder`, `start`, `add`, `lookup`, `finish`, `Encode`, `Fields`, `fields` |
 | [Std.Platform](../Std/Platform.nk) | `Linux`, `X86_64`, `AArch64`, `system` |
 | [Std.Bytes](../Std/Bytes.nk) | `Bytes`, `empty`, `fromOctets`, `toOctets`, `length`, `append`, `slice`, `encodeUtf8`, `decodeUtf8`, `read`, `persist` |
 | [Std.Codec](../Std/Codec.nk) | `Codec`, `binary`, `text`, `natural`, `list`, `encode`, `decode` |

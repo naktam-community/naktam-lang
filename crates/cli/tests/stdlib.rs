@@ -1880,3 +1880,23 @@ main = {
     assert_eq!(eval(src), r#""a=1,b=yes,c=2,d=no,e=3,f=4,g=5,h=6,i=7""#);
     reject(&src.replace("i = 7", "i = Just 7"), "no implementation");
 }
+
+#[test]
+fn text_index_is_exact_and_preserves_duplicate_order() {
+    let src = r#"!{ I = "Std/TextIndex.nk", L = "Std/List.nk" }
+main = {
+  keys = [[], [""], ["a"], ["a", ""], ["a", "b"], ["a", "b"], ["雪", "x"]];
+  values = L.zipWith (key => value => { key = I.key key, value }) keys [0, 1, 2, 3, 4, 5, 6];
+  index = I.groupBy (entry => entry.key) values;
+  L.map (key => L.map (entry => entry.value) (I.lookup (I.key key) index)) keys
+}"#;
+    assert_eq!(eval(src), "[[0], [1], [2], [3], [4, 5], [4, 5], [6]]");
+}
+
+#[test]
+fn decimal_formats_large_naturals_without_unary_iteration() {
+    assert_eq!(
+        eval("!{ T = \"Std/Text.nk\" }\nmain = T.decimal (10 ^ 20 + 123)"),
+        format!("\"1{}123\"", "0".repeat(17))
+    );
+}

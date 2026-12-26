@@ -107,6 +107,7 @@ modules!(
     "Subset",
     "Task",
     "Text",
+    "TextIndex",
     "Toolchain",
     "Traversable",
     "TraversalLaws",

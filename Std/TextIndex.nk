@@ -1,0 +1,68 @@
+!{ L = "Std/List.nk", N = "Std/Nat.nk" }
+
+-- Injective, not a hash. In little-endian base 257, digits 0..255 are
+-- UTF-8 bytes and 256 terminates each component, including empty ones.
+-- The most significant digit is always nonzero. [] alone encodes as 0.
+Key ::= { Packed : Nat -> Key; }
+key : List Text -> Key
+key = parts => {
+  digit : Nat -> Nat -> Nat = b => high => high * 257 + b;
+  component : Text -> Nat -> Nat = s => high => foldList digit (digit 256 high) (utf8Bytes s);
+  Packed (foldList component 0 parts)
+}
+
+Entry ::= a => { At : Nat -> a -> Entry a; }
+Index ::= a => { Search : (Nat -> List a) -> Index a; }
+lookup : @{a : Type} -> Key -> Index a -> List a
+lookup = \{ Packed n => \{ Search find => find n; }; }
+
+-- A leaf retains *all* occurrences in source order. Never inspect the
+-- values themselves: an index may carry functions or symbolic references.
+leaf : @{a : Type} -> List (Entry a) -> Index a
+leaf = xs => Search (n => foldList (\{ At k v => rest => (\{
+  True => listCons v rest;
+  False => rest;
+}) (k == n); }) [] xs)
+
+Bounds ::= { Range : Nat -> Nat -> Bounds; }
+include : @{a : Type} -> Entry a -> Bounds -> Bounds
+include = \{ At k _ => \{ Range lo hi => Range (N.min k lo) (N.max k hi); }; }
+
+Split ::= a => { Sides : List (Entry a) -> List (Entry a) -> Split a; }
+partition : @{a : Type} -> Nat -> List (Entry a) -> Split a
+partition = pivot => foldList (\{ At k v => \{ Sides left right => (\{
+  True => Sides (listCons (At k v) left) right;
+  False => Sides left (listCons (At k v) right);
+}) ((k - pivot) == 0); }; }) (Sides [] [])
+
+branch : @{a : Type} -> Nat -> Index a -> Index a -> Index a
+branch = pivot => \{ Search left => \{ Search right => Search (n => (\{
+  True => left n;
+  False => right n;
+}) ((n - pivot) == 0)); }; }
+
+Builder : Type -> Type
+Builder = a => List (Entry a) -> Index a
+level : @{a : Type} -> Builder a -> Builder a
+level = next => xs => (\{
+  ListNil => leaf xs;
+  ListCons (At k _) tail => (\{
+    Range lo hi => (\{
+      True => leaf xs;
+      False => {
+        pivot = (lo + hi) / 2;
+        (\{ Sides left right => branch pivot (next left) (next right); }) (partition pivot xs)
+      };
+    }) (lo == hi);
+  }) (foldList include (Range k k) tail);
+}) xs
+
+-- Split the actual range, not the insertion order. Limit the depth on
+-- skewed key lengths; the exact-match leaf remains correct at any depth.
+groupBy : @{a : Type} -> (a -> Key) -> List a -> Index a
+groupBy = project => xs => {
+  entry : a -> Entry a = x => (\{ Packed n => At n x; }) (project x);
+  foldNat leaf (i => level) 32 (L.map entry xs)
+}
+
+{ Key, key, Index, groupBy, lookup }

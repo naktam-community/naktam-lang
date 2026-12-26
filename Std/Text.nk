@@ -11,18 +11,40 @@ join = sep => \{
   };
 }
 
--- Least significant ASCII digit first. Each carry consumes a digit;
--- converting the final list cannot fail because all bytes are 48..57.
-carry : List Nat -> List Nat
-carry = \{
-  ListNil => [49];
-  ListCons x xs => (\{
-    True => listCons 48 (carry xs);
-    False => listCons (x + 1) xs;
-  }) (x == 57);
-}
+-- Divide from the right, so each new digit can be prepended. Stop at
+-- the first zero quotient. Use the compact quotient, not unary increments.
+State ::= { More : Nat -> List Nat -> State; }
+step : State -> State
+step = \{ More n tail => {
+  q = n / 10;
+  More q (listCons (48 + (n - q * 10)) tail)
+}; }
+
+Pass : Type
+Pass = State -> State
+resume : Pass -> Pass
+resume = run => \{ More q xs => (\{
+  True => More 0 xs;
+  False => run (More q xs);
+}) (q == 0); }
+
+-- Double the budget at each level, visiting the second half only if
+-- digits remain. Most settings fit in four digits. The second pass has
+-- room for 2^64 digits with only 64 levels of structural recursion.
+twice : Pass -> Pass
+twice = run => state => resume run (run state)
+small : Pass
+small = twice (twice step)
+large : Pass
+large = foldNat small (i => twice) 62
+
+-- No truncation even beyond the fast path: the remaining quotient is
+-- itself a structural bound. For addressable strings this fold is empty.
+finish : State -> List Nat
+finish = \{ More n tail => (\{ More _ xs => xs; })
+  (foldNat (More n tail) (i => resume step) n); }
 
 decimal : Nat -> Text
-decimal = n => M.fromMaybe "" (decodeUtf8 (L.reverse (foldNat [48] (i => carry) n)))
+decimal = n => M.fromMaybe "" (decodeUtf8 (finish (resume large (small (More n [])))))
 
 { join, decimal }
