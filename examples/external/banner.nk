@@ -8,7 +8,7 @@ main = {
   original <- B.derive B.file recipe;
   banner <- store {
     text <- readText (refStore original);
-    pure "NixCon: ${text}"
+    pure "Build demo: ${text}"
   };
   pure { default = banner, original }
 }

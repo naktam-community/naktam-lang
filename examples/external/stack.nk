@@ -1,0 +1,14 @@
+!{ B = "Std/Build.nk", O = "Std/Object.nk",
+   bash : O.ProducerRef = "nix:nixpkgs#bash",
+   hello : O.ProducerRef = "nix:nixpkgs#hello" }
+
+makeGreeting = shell => tool => {
+  command = "${(O.default tool).path}/bin/hello";
+  recipe = B.bash shell "x86_64-linux" "greeting" "${command} > \"$out\"";
+  B.derive B.file recipe
+}
+
+main = {
+  greeting <- makeGreeting bash hello;
+  pure { default = greeting }
+}

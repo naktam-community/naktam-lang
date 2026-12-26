@@ -5,7 +5,7 @@ persistence. Compose functions over immutable inputs and choose which
 results deserve their own identities. You can check types and inspect
 dependencies without a Nix store, then ask Nix to realize an output.
 
-**Already use Nix?** [Which packages change if I override zlib?](docs/nixconf.md)
+**Already use Nix?** [Which packages change if I override zlib?](docs/from-nix-to-naktam.md)
 Translate a derivation, catch a missing `dev` output and trace a dependency
 change through a package set, all before building.
 
@@ -109,7 +109,8 @@ package. The compiler's `pkgs/` stays self-contained for compatibility tests.
 
 | Topic | Start here |
 | --- | --- |
-| Tutorials | [From Nix to Naktam](docs/nixconf.md) · [Your first program](docs/tutorial.md) |
+| Tutorials | [From Nix to Naktam](docs/from-nix-to-naktam.md) · [Your first program](docs/tutorial.md) |
+| Presentation guide | [From Nix to Naktam](docs/presentation.md) |
 | Computation | [Values, persistence and reuse in a document pipeline](docs/computation.md) |
 | CLI and examples | [Inputs, manifests, named outputs and workspaces](docs/usage.md) |
 | Writing constructions | [Build, typed references, files and processes](BUILD.md) · [Recipes and identities](docs/DERIVATIONS.md) |

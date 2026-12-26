@@ -1,6 +1,6 @@
 # Your first Naktam program
 
-**Coming from Nix?** Start with the [NixCon walkthrough](nixconf.md) to
+**Coming from Nix?** Start with the [Nix-to-Naktam walkthrough](from-nix-to-naktam.md) to
 translate a derivation, check a multi-output package and see which consumers
 change when you override zlib. No prior Naktam experience is needed.
 
@@ -240,7 +240,7 @@ input, exactly as `inspect` predicted.
 
 ## Where to go next
 
-- [From Nix to Naktam](nixconf.md): turn the greeting into a two-stage build with GNU Hello from Nixpkgs.
+- [From Nix to Naktam](from-nix-to-naktam.md): turn the greeting into a two-stage build with GNU Hello from Nixpkgs.
 - [Language reference](language.md): explore more patterns, type annotations and proofs.
 - [Computation and reuse](computation.md): edit one document without rebuilding every page.
 - [CLI guide](usage.md): save input bindings, share modules and inspect dependencies.

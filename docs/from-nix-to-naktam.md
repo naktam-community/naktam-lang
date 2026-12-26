@@ -15,11 +15,73 @@ without resolving a flake, fetching a source archive or building a package.
 
 **Live demo:** [set up the CLI](../README.md#get-started) beforehand. Run
 all commands from the repository root. For a short slot, start with
-[the override comparison](#4-which-consumers-change), then try the
-[missing output](#3-can-the-provider-supply-both-outputs). The only step
-that needs a store after setup is the [optional build](#5-build-with-nix).
+[the override comparison](#5-which-consumers-change), then try the
+[missing output](#4-can-the-provider-supply-both-outputs). The only step
+that needs a store after setup is the [optional build](#7-build-with-nix).
 
-## 1. Translate one derivation
+## 1. The Nix model in four objects
+
+Before translating syntax, separate four ideas that are often all called
+“the package”:
+
+1. A **recipe** says how to make something: builder, arguments, environment,
+   platform and output names.
+2. A **derivation** is the immutable build description Nix registers. Its
+   `.drv` path is a store object. It is not the output of running the build.
+3. A **store path** is an output of realizing that derivation, such as the
+   `out` or `dev` output. Store paths are immutable and can be passed to a
+   later build.
+4. A **composition** chooses which recipes consume which derivations and
+   which outputs. This is where overlays, package arguments and flake outputs
+   usually do their work.
+
+The same pipeline in Naktam is explicit and typed. `B.allocate` is the
+direct recipe-to-producer operation; `B.derive` is the `Build`-returning
+adapter when the caller also wants a typed artifact view:
+
+```text
+B.Drv recipe ──B.allocate──▶ Object.ProducerRef
+      │
+      └────B.derive B.file──▶ Build (Ref File)
+                                  │
+                         O.select "out" / "dev"
+                                  ▼
+                         Object.StoreRef / Ref a
+                                  │ load, readText, or pass to another recipe
+                                  ▼
+                              Build a
+```
+
+`B.Drv` is an editable **description**, not a producer identity. You can
+pass it through ordinary functions and use `override` before deriving it.
+`Object.ProducerRef` is opaque: it identifies one producer, including all of
+its dependency context, but does not expose a mutable record of attributes.
+`Object.StoreRef` identifies one direct artifact or one selected output from
+that producer. `O.select d "dev"` and `O.select d "out"` are different
+artifacts from the same producer.
+
+That distinction prevents a common category error: changing a recipe is not
+the same as changing an already-created store object, and selecting `dev` is
+not the same as pretending that `out` contains headers. Naktam carries these
+differences in types instead of relying on conventions around strings.
+
+The boundaries are deliberately familiar to Nix users:
+
+| Nix idea | Naktam model | What happens without Nix |
+| --- | --- | --- |
+| Derivation attributes | `B.Drv` | Checked as an ordinary record; no store access |
+| `.drv` / a derivation input | `Object.ProducerRef` | Kept as an opaque identity; graph edges remain visible |
+| `/nix/store/...-foo` or `foo^dev` | `Object.StoreRef` / `Ref a` | Selected symbolically; files are not opened |
+| `${foo.out}` | `O.default foo` followed by `.path` | Dependency context is preserved through the text |
+| `builtins.derivation` / `runCommand` | `B.derive`, `B.bash`, `B.runCommand` | Recipe is checked and scheduled, not realized |
+| `nix build` | `naktam build` | Explicit boundary: Nix realizes the selected output |
+
+`naktam check`, `types`, `eval`, `graph` and `inspect` stay on the left side
+of the last row. `lock` resolves `nix:` acquisition requests; `add` registers
+objects; `build` asks Nix to realize one selected export. This is why the
+examples below can answer dependency questions before any output exists.
+
+## 2. Translate one derivation
 
 Start with the sort of job you'd write with `pkgs.runCommand`: run GNU
 Hello and save its stdout in a file. Here's the Nix expression using
@@ -100,9 +162,9 @@ Look for `default: Drv #0 v2`. You edited the **recipe** before deriving
 anything. An imported `O.ProducerRef` is already an identity; it doesn't
 expose a record of Nixpkgs attributes for `overrideAttrs`.
 
-## 2. Read a build result without reading it during evaluation
+## 3. Read a build result without reading it during evaluation
 
-Now put `NixCon: ` before the greeting. In Nix you could do that in a
+Now put `Build demo: ` before the greeting. In Nix you could do that in a
 second builder. If you instead use `builtins.readFile greeting` to get a
 Nix string, forcing that string requires the output during evaluation
 (import from derivation).
@@ -114,7 +176,7 @@ the same. Replace the last expression of the block with these lines:
   original <- B.derive B.file recipe;
   banner <- store {
     text <- readText (refStore original);
-    pure "NixCon: ${text}"
+    pure "Build demo: ${text}"
   };
   pure { default = banner, original }
 ```
@@ -139,7 +201,7 @@ the second step in the same language as the recipe, without writing a
 second shell script. This example has a known graph; when file contents
 determine future jobs, [inspection can stop at a deferred step](../BUILD.md#dynamic-exports-and-selectors).
 
-## 3. Can the provider supply both outputs?
+## 4. Can the provider supply both outputs?
 
 Nixpkgs users often need `zlib.dev` for headers and `zlib.out` for the
 shared library. Naktam can select them directly with `O.select zlib "dev"`
@@ -198,12 +260,22 @@ inspected the external `.drv`, proved that `zlib.h` exists, or tested a
 binary's ABI. A provider that promises the wrong thing can still fail at
 build time.
 
-## 4. Which consumers change?
+## 5. Which consumers change?
 
 Return to the opening question. This time we use the repository's
 [15-package catalog](catalog.md), **not** the imported Nixpkgs zlib.
 The recipes build from source using [pinned bootstrap tools](../pkgs/naktam.lock).
 Both variants change the same flag in [Custom.nk](../pkgs/Custom.nk):
+
+Think of the composition as a graph, not as one giant package value:
+
+```text
+bootstrap tools ──▶ zlib ──▶ libpng
+                         └──▶ libdeflate
+```
+
+The question is whether replacing the `zlib` node changes both outgoing
+edges, or whether only the `libpng` edge should point at a second node.
 
 ```haskell
 options = override Zlib.options { flags = ["-O2", "-static-libgcc"] }
@@ -262,7 +334,85 @@ closures. A test-only dependency can affect a build without appearing in
 its installed output. Use `nix why-depends` on realized outputs when the
 question is what ships to users.
 
-## 5. Build with Nix
+## 6. A composition root instead of a flake
+
+A flake is a useful distribution boundary, but it often mixes several jobs:
+fetching `nixpkgs`, selecting a system, constructing a package set, and
+publishing the final attributes. For this small project, the composition
+itself can be one typed Naktam module:
+
+```haskell
+!{ B = "Std/Build.nk", O = "Std/Object.nk",
+   bash : O.ProducerRef = "nix:nixpkgs#bash",
+   hello : O.ProducerRef = "nix:nixpkgs#hello" }
+
+makeGreeting = shell => tool => {
+  command = "${(O.default tool).path}/bin/hello";
+  recipe = B.bash shell "x86_64-linux" "greeting" "${command} > \"$out\"";
+  B.derive B.file recipe
+}
+
+main = {
+  greeting <- makeGreeting bash hello;
+  pure { default = greeting }
+}
+```
+
+The [runnable composition root](../examples/external/stack.nk) has this
+exact shape. `makeGreeting` is the reusable package piece. `main` is the
+composition root: it supplies the two providers and publishes the one result
+the project wants. There is no special overlay scope, `self`/`super` dance or
+untyped attribute lookup. A function takes the inputs it uses, and its result
+type tells the caller what it produced.
+
+The source-package boundary is separate from the build boundary. If the
+function lived in a package called `Recipes`, the consumer could declare:
+
+```toml
+[package]
+name = "hello-stack"
+source = "src"
+
+[targets]
+default = "Main.nk"
+
+[dependencies]
+Recipes = { path = "../recipes" }
+```
+
+Then `src/Main.nk` could import `"Recipes/Greeting.nk"`. Run
+`naktam package resolve` to write a content-digest lock for source modules;
+run `naktam lock` separately to resolve `nix:` artifact inputs. One file
+describes source composition and the other describes external store objects.
+Checking either one remains offline after resolution.
+
+For comparison, the equivalent flake has to carry the system selection,
+`nixpkgs` input, package-set construction and output naming even though the
+interesting operation is only “apply this function to Bash and Hello”:
+
+```nix
+{
+  inputs.nixpkgs.url = "nixpkgs";
+
+  outputs = { nixpkgs, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+    in {
+      packages.${system}.default = import ./default.nix {
+        inherit (pkgs) bash hello;
+      };
+    };
+}
+```
+
+The Naktam version is not “better” for every Nix project. A flake remains a
+good way to publish a conventional Nix interface. The advantage here is
+smaller and more concrete: package policy is an ordinary checked library,
+the composition root names its typed inputs, and `inspect`/`diff` can explain
+which identities changed before Nix evaluates an installable.
+
+## 7. Build with Nix
 
 Optional, on [x86-64 Linux with Nix](../README.md#build-with-nix) and
 flakes enabled. Use the banner from step 2, not the catalog:
@@ -270,7 +420,7 @@ flakes enabled. Use the banner from step 2, not the catalog:
 ```sh
 naktam lock examples/external/banner.nk
 naktam build examples/external/banner.nk
-cat result                               # NixCon: Hello, world!
+cat result                               # Build demo: Hello, world!
 naktam build examples/external/banner.nk --output original
 cat result                               # Hello, world!
 ```
