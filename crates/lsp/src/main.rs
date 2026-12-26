@@ -967,27 +967,32 @@ fn workspace_libraries(init: &Value) -> Result<naktam_db::Libraries> {
     Ok(roots)
 }
 
-fn main() -> Result<()> {
-    let (conn, io) = Connection::stdio();
-    let init=conn.initialize(json!({"textDocumentSync":1,"hoverProvider":true,"completionProvider":{"triggerCharacters":[".","?","/"]},
-        "definitionProvider":true,"referencesProvider":true,"codeActionProvider":true,
-        "semanticTokensProvider":{"legend":{"tokenTypes":TOKEN_TYPES,"tokenModifiers":[]},"full":true}}))?;
-    let keys =
-        serde_json::from_value(init["initializationOptions"]["inputs"].clone()).unwrap_or_default();
-    let mut db = Database::default();
-    let ws = Workspace::with_libraries(&mut db, workspace_libraries(&init)?);
-    let mut server = Server {
-        db,
-        ws,
-        docs: BTreeMap::new(),
-        keys,
-    };
-    for msg in &conn.receiver {
+fn capabilities() -> Value {
+    json!({
+        "textDocumentSync": 1, "hoverProvider": true,
+        "completionProvider": {"triggerCharacters": [".", "?", "/"]},
+        "definitionProvider": true, "referencesProvider": true, "codeActionProvider": true,
+        "semanticTokensProvider": {"legend": {"tokenTypes": TOKEN_TYPES, "tokenModifiers": []}, "full": true}
+    })
+}
+
+impl Server {
+    fn new(init: Value) -> Result<Self> {
+        let keys = serde_json::from_value(init["initializationOptions"]["inputs"].clone())
+            .unwrap_or_default();
+        let mut db = Database::default();
+        let ws = Workspace::with_libraries(&mut db, workspace_libraries(&init)?);
+        Ok(Self {
+            db,
+            ws,
+            docs: BTreeMap::new(),
+            keys,
+        })
+    }
+
+    fn dispatch(&mut self, conn: &Connection, msg: Message) -> Result<()> {
         match msg {
             Message::Request(req) => {
-                if conn.handle_shutdown(&req)? {
-                    break;
-                }
                 let response = if matches!(
                     req.method.as_str(),
                     "textDocument/hover"
@@ -998,7 +1003,7 @@ fn main() -> Result<()> {
                         | "textDocument/codeAction"
                         | "textDocument/semanticTokens/full"
                 ) {
-                    Response::new_ok(req.id, server.request(&req.method, &req.params))
+                    Response::new_ok(req.id, self.request(&req.method, &req.params))
                 } else {
                     Response::new_err(req.id, -32601, "unsupported method".into())
                 };
@@ -1006,12 +1011,12 @@ fn main() -> Result<()> {
             }
             Message::Notification(n) => {
                 if n.method == "workspace/didChangeWatchedFiles" {
-                    server.refresh(&conn)?;
-                    continue;
+                    self.refresh(conn)?;
+                    return Ok(());
                 }
                 let d = &n.params["textDocument"];
                 let Some(uri) = d["uri"].as_str() else {
-                    continue;
+                    return Ok(());
                 };
                 let text = match n.method.as_str() {
                     "textDocument/didOpen" => d["text"].as_str(),
@@ -1020,44 +1025,91 @@ fn main() -> Result<()> {
                         .and_then(|c| c.last())
                         .and_then(|x| x["text"].as_str()),
                     "textDocument/didClose" => {
-                        if server.docs.remove(uri).is_some() {
-                            server.ws.remove(&mut server.db, uri);
+                        if self.docs.remove(uri).is_some() {
+                            self.ws.remove(&mut self.db, uri);
                             conn.sender.send(Message::Notification(Notification::new(
                                 "textDocument/publishDiagnostics".into(),
                                 json!({"uri":uri,"diagnostics":[]}),
                             )))?;
-                            server.refresh(&conn)?;
+                            self.refresh(conn)?;
                         }
-                        continue;
+                        return Ok(());
                     }
-                    _ => continue,
+                    _ => return Ok(()),
                 };
-                let Some(text) = text else { continue };
-                let src = if let Some(doc) = server.docs.get(uri) {
-                    doc.src.edit(&mut server.db, text.into());
+                let Some(text) = text else { return Ok(()) };
+                let src = if let Some(doc) = self.docs.get(uri) {
+                    doc.src.edit(&mut self.db, text.into());
                     doc.src
                 } else {
-                    server.ws.put(
-                        &mut server.db,
+                    self.ws.put(
+                        &mut self.db,
                         uri.into(),
                         text.into(),
-                        server.keys.clone().unwrap_or_default(),
+                        self.keys.clone().unwrap_or_default(),
                     )
                 };
-                let doc = server.docs.entry(uri.into()).or_insert_with(|| Document {
+                let doc = self.docs.entry(uri.into()).or_insert_with(|| Document {
                     src,
                     version: Value::Null,
                     last: None,
                     published: None,
                 });
                 doc.version = d["version"].clone();
-                server.refresh(&conn)?;
+                self.refresh(conn)?;
             }
             _ => (),
         }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn main() -> Result<()> {
+    let (conn, io) = Connection::stdio();
+    let mut server = Server::new(conn.initialize(capabilities())?)?;
+    for msg in &conn.receiver {
+        if let Message::Request(req) = &msg
+            && conn.handle_shutdown(req)?
+        {
+            break;
+        }
+        server.dispatch(&conn, msg)?;
     }
     drop(conn);
     io.join()?;
+    Ok(())
+}
+
+// WASI preview 1 cannot spawn the reader and writer threads used by
+// Connection::stdio. Drain all outgoing messages before blocking on stdin.
+#[cfg(target_os = "wasi")]
+fn main() -> Result<()> {
+    let (conn, out) = Connection::memory();
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    let Some(Message::Request(init)) = Message::read(&mut input)? else {
+        return Ok(());
+    };
+    ensure!(init.method == "initialize", "expected initialize");
+    let mut server = Server::new(init.params)?;
+    Message::Response(Response::new_ok(
+        init.id,
+        json!({"capabilities": capabilities()}),
+    ))
+    .write(&mut output)?;
+    while let Some(msg) = Message::read(&mut input)? {
+        match msg {
+            Message::Request(req) if req.method == "shutdown" => {
+                Message::Response(Response::new_ok(req.id, ())).write(&mut output)?;
+            }
+            Message::Notification(n) if n.method == "exit" => break,
+            msg => server.dispatch(&conn, msg)?,
+        }
+        for reply in out.receiver.try_iter() {
+            reply.write(&mut output)?;
+        }
+    }
     Ok(())
 }
 #[cfg(test)]
