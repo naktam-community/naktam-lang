@@ -355,7 +355,11 @@ fn pure(x: V) -> V {
 }
 fn failed(msg: &str) -> V {
     let s = msg.to_string();
-    immediate(move || panic!("build failed: {s}"))
+    // failBuild is an ordinary job failure, not a runtime invariant violation.
+    immediate(move || {
+        eprintln!("naktam builder: build failed: {s}");
+        std::process::exit(1);
+    })
 }
 fn read(v: V, binary: bool) -> V {
     Job(Rc::new(move |pending| {

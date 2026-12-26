@@ -673,9 +673,14 @@ transform = input => {
             r#"{defs}main = (\{{ Just x => B.map X.toOctets (transform x); Nothing => failBuild "bad"; }}) (X.fromOctets {data:?})"#
         )));
         if data == b"!" {
-            assert!(reference.unwrap_err().to_string().contains("stopped"));
-            assert!(!result.status.success() && !file("output").exists());
-            assert!(String::from_utf8_lossy(&result.stderr).contains("stopped"));
+            let error = reference.unwrap_err().to_string();
+            assert_eq!(error, "build failed: stopped");
+            assert_eq!(result.status.code(), Some(1));
+            assert!(!file("output").exists());
+            assert_eq!(
+                String::from_utf8_lossy(&result.stderr),
+                format!("naktam builder: {error}\n")
+            );
         } else {
             assert!(result.status.success(), "{result:?}");
             assert_eq!(
