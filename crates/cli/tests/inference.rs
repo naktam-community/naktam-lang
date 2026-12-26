@@ -152,6 +152,16 @@ main = {
 }
 
 #[test]
+fn transparent_type_aliases_expose_callback_domains() {
+    let src = r#"Computes : (Nat -> Nat) -> Prop
+Computes = f => (x : Nat) -> f x === x
+apply : (f : Nat -> Nat) -> Computes f -> (x : Nat) -> f x === x
+apply = f => calc => x => calc x
+main = apply (x => x) (x => Refl) 0"#;
+    check(src).unwrap();
+}
+
+#[test]
 fn result_guides_constructor_checking_but_cannot_supply_false_evidence() {
     let src = r#"!{ List = "Std/List.nk" }
 main : List (Sigma Nat (n => n > 0))

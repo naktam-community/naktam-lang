@@ -520,7 +520,13 @@ impl Checker {
         if matches!(ty, Pi(..)) {
             return ty;
         }
-        let reduced = self.nf(&ty);
+        // A solved implicit argument can mention the alias's lambda binder.
+        // Substitute through its solution before beta reduction drops the binder.
+        let exposed = self.expose_alias(&self.zonk(&ty));
+        if matches!(exposed, Pi(..)) {
+            return exposed;
+        }
+        let reduced = self.nf(&exposed);
         if matches!(reduced, Pi(..)) {
             reduced
         } else {
