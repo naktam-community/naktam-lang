@@ -1,0 +1,10 @@
+!{ O = "Std/Object.nk", S = "Packages/Stdenv.nk", Z = "Packages/ZlibInterface.nk",
+   zlib : O.ProducerRef = "nix:nixpkgs#zlib" }
+
+main = {
+  api = S.interface "z" "1" ["zlib.h", "zconf.h"];
+  outputs = ["dev", "out"];
+  keys = { headers = "dev", shared = "out" };
+  z <- Z.split api outputs keys zlib;
+  pure { default = z.shared, headers = z.headers }
+}

@@ -5,9 +5,13 @@ persistence. Compose functions over immutable inputs and choose which
 results deserve their own identities. You can check types and inspect
 dependencies without a Nix store, then ask Nix to realize an output.
 
-**New to Naktam?** [Write your first program](docs/tutorial.md). Start with
-`main = 2 + 3 * 4`, write a function, then use it to describe a build.
-The tutorial works without a Nix store.
+**Already use Nix?** [Which packages change if I override zlib?](docs/nixconf.md)
+Translate a derivation, catch a missing `dev` output and trace a dependency
+change through a package set, all before building.
+
+**New to the language?** [Write your first program](docs/tutorial.md).
+Start with `main = 2 + 3 * 4`, write a function, then use it to describe a
+build. Both tutorials work without a Nix store.
 
 ## Get started
 
@@ -105,7 +109,7 @@ package. The compiler's `pkgs/` stays self-contained for compatibility tests.
 
 | Topic | Start here |
 | --- | --- |
-| Tutorial | [Your first program, from expressions to a build](docs/tutorial.md) |
+| Tutorials | [From Nix to Naktam](docs/nixconf.md) · [Your first program](docs/tutorial.md) |
 | Computation | [Values, persistence and reuse in a document pipeline](docs/computation.md) |
 | CLI and examples | [Inputs, manifests, named outputs and workspaces](docs/usage.md) |
 | Writing constructions | [Build, typed references, files and processes](BUILD.md) · [Recipes and identities](docs/DERIVATIONS.md) |

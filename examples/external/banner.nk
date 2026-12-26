@@ -1,0 +1,14 @@
+!{ B = "Std/Build.nk", O = "Std/Object.nk",
+   bash : O.ProducerRef = "nix:nixpkgs#bash",
+   hello : O.ProducerRef = "nix:nixpkgs#hello" }
+
+main = {
+  cmd = "${(O.default hello).path}/bin/hello";
+  recipe = B.bash bash "x86_64-linux" "my-greeting" "${cmd} > \"$out\"";
+  original <- B.derive B.file recipe;
+  banner <- store {
+    text <- readText (refStore original);
+    pure "NixCon: ${text}"
+  };
+  pure { default = banner, original }
+}

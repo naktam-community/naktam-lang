@@ -58,6 +58,46 @@ fn symbolic_sources_share_inputs_but_never_escape_to_store_or_snapshot() {
 }
 
 #[test]
+fn banner_reads_the_greeting_at_build_time() {
+    let root = std::path::Path::new(offline::ROOT);
+    let path = offline::read(
+        root,
+        &[
+            "why",
+            "examples/external/banner.nk",
+            "default",
+            "input:hello",
+            "--json",
+        ],
+    );
+    assert_eq!(path["status"], "transitive");
+    assert_eq!(path["paths"][0][0]["dependency"], "original");
+    assert_eq!(path["paths"][0][1]["dependency"], "input:hello");
+}
+
+#[test]
+fn split_zlib_forwards_only_declared_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let library = format!("Packages={}/pkgs", offline::ROOT);
+    let source = include_str!("../../../examples/external/zlib.nk");
+    let file = dir.join("main.nk");
+    fs::write(&file, source).unwrap();
+    let graph = offline::read(dir, &["graph", "--library", &library]);
+    assert!(graph["nodes"].as_array().unwrap().is_empty());
+    for (export, output) in [("headers", "dev"), ("default", "out")] {
+        let selected = &graph["outputs"][export]["Selected"];
+        assert_eq!(selected["drv"]["Input"], "zlib");
+        assert_eq!(selected["name"], output);
+    }
+    fs::write(&file, source.replace(r#"["dev", "out"]"#, r#"["out"]"#)).unwrap();
+    reject(
+        offline::run(dir, &["check", "--library", &library]),
+        r#"Requires ["dev", "out"] ["out"]"#,
+    );
+}
+
+#[test]
 fn malformed_sources_and_wrong_types_fail_before_resolution() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
