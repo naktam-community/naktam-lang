@@ -1,0 +1,18 @@
+!{ B = "Std/Build.nk", O = "Std/Object.nk", P = "Std/Path.nk" }
+
+File = P.Path P.Store P.File
+
+greeting : O.ProducerRef -> O.ProducerRef -> Build (Ref File)
+greeting = shell => tool => {
+  command = "${(O.default tool).path}/bin/hello";
+  recipe = B.bash shell "x86_64-linux" "greeting" "${command} > \"$out\"";
+  B.derive B.file recipe
+}
+
+prefix : Text -> Ref File -> Build (Ref Text)
+prefix = label => file => store {
+  text <- readText (refStore file);
+  pure "${label}${text}"
+}
+
+{ greeting, prefix }
