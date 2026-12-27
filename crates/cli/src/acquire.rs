@@ -409,12 +409,29 @@ pub fn lock(
         }
     }
     ensure!(
-        !sources.is_empty(),
+        !sources.is_empty() || !catalog.absent.is_empty(),
         "no external imports in {file}; use `naktam lock KEY=OBJECT ...` for ordinary keys"
     );
     let mut project = lock::read_project(entry)?;
+    for (key, provider) in &catalog.absent {
+        ensure!(
+            update
+                || (!project.objects.contains_key(key)
+                    && project.absent.get(key).is_none_or(|old| old == provider)),
+            "manifest input `{key}` changed; run `naktam lock --update` to accept its absence"
+        );
+        project.objects.remove(key);
+        project.named.remove(key);
+        project.urls.remove(key);
+        project.absent.insert(key.clone(), provider.clone());
+    }
     for &key in sources.keys() {
         if let Some(provider) = catalog.provider(key)? {
+            ensure!(
+                update || !project.absent.contains_key(key),
+                "input `{key}` was locked absent; run `naktam lock --update` to accept it"
+            );
+            project.absent.remove(key);
             ensure!(
                 update || project.named.get(key).is_none_or(|old| old == provider),
                 "provider for `{key}` changed; run `naktam lock --update`"

@@ -36,6 +36,21 @@ pub struct ArtifactImport {
     pub ty: Option<Expr>,
 }
 impl ArtifactImport {
+    /// Discovery and linking must agree on the literal outer annotation.
+    pub fn applied_type(&self) -> Option<&str> {
+        let ExprKind::App(head, _) = &self.ty.as_ref()?.kind else {
+            return None;
+        };
+        let ExprKind::Var(name) = &head.kind else {
+            return None;
+        };
+        Some(name)
+    }
+
+    pub fn optional(&self) -> bool {
+        self.applied_type() == Some("Maybe")
+    }
+
     /// Dotted graph labels must not capture a qualified module reference.
     pub fn binder(&self) -> String {
         if self.ty.is_none() {

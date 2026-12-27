@@ -580,6 +580,29 @@ After locking, checking and [locked sync](#restore-locked-inputs) can use
 the copied manifest identities without the original file. If one of those
 objects is missing, its producer must provision it separately.
 
+### Optional manifest members
+
+A typed import can make **one member** of a named manifest optional:
+
+```haskell
+!{ extra : Maybe (Ref Text) = "input:tools#notice" }
+main = (\{ Nothing => store (pure "No notice"); Just file => pure file; }) extra
+```
+
+If the manifest contains no `notice`, the reader is still checked, but
+`Nothing` adds no input to the graph or exported Nix function. All imports
+of that key must be optional. For example, a `tools.notice` namespace use
+in another module makes it required. An unreadable manifest, an invalid
+selector or a present object of the wrong kind is an error, not a fallback.
+This does not probe flakes or suppress Git or Nix acquisition failures.
+
+`naktam lock` records a missing member as an `absent` entry in the v5
+provider table, not a fictitious object. This lets a locked consumer work
+without the upstream manifest even when no members were present. Adding or
+removing the member requires `naktam lock --update` and invalidates a frozen
+snapshot. Explicit `--inputs` bypasses provider lookup and uses the supplied
+manifest's membership instead.
+
 ### Select members from an input namespace
 
 An unannotated `input:` import exposes a provider to the file's definitions and exports.

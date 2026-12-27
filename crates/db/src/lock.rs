@@ -33,6 +33,10 @@ struct FlakePin {
 #[serde(untagged, deny_unknown_fields)]
 enum Provider {
     Pin(FlakePin),
+    Absent {
+        absent: String,
+        source: named::Provider,
+    },
     Named {
         input: String,
         source: named::Provider,
@@ -65,12 +69,14 @@ pub struct ProjectLock {
     pub objects: Objects,
     pub urls: BTreeMap<String, String>,
     pub named: BTreeMap<String, named::Provider>,
+    /// Negative manifest lookups are acquisition facts, never artifacts.
+    pub absent: BTreeMap<String, named::Provider>,
 }
 
 impl ProjectLock {
     pub fn encode(&self) -> Result<String> {
         let manifest = encode(&self.objects)?;
-        if self.urls.is_empty() && self.named.is_empty() {
+        if self.urls.is_empty() && self.named.is_empty() && self.absent.is_empty() {
             return Ok(manifest);
         }
         let mut providers = BTreeMap::new();
@@ -118,12 +124,31 @@ impl ProjectLock {
                 keys,
             });
         }
+        for (key, source) in &self.absent {
+            validate_absence(key, source, &self.objects)?;
+            table.push(Provider::Absent {
+                absent: key.clone(),
+                source: source.clone(),
+            });
+        }
         let (_, objects) = manifest.split_once('\n').unwrap();
         Ok(format!(
             "{PROVIDERS}\n{}\n{objects}",
             serde_json::to_string(&table)?
         ))
     }
+}
+
+fn validate_absence(key: &str, source: &named::Provider, objects: &Objects) -> Result<()> {
+    ensure!(
+        matches!(source, named::Provider::Manifest { .. })
+            && naktam_core::objects::valid_key(key)
+            && !objects.contains_key(key),
+        "invalid absent manifest member `{key}`"
+    );
+    source.validate(named::split(key)?.0)?;
+    source.member(key)?;
+    Ok(())
 }
 
 fn input_keys(objects: &Objects) -> BTreeMap<&str, Vec<&str>> {
@@ -255,6 +280,13 @@ fn parse_project(text: &str) -> Result<ProjectLock> {
         for provider in providers {
             match provider {
                 Provider::Pin(pin) => pins.push(pin),
+                Provider::Absent { absent, source } => {
+                    validate_absence(&absent, &source, &inputs)?;
+                    ensure!(
+                        project.absent.insert(absent.clone(), source).is_none(),
+                        "duplicate absence for `{absent}`"
+                    );
+                }
                 Provider::Named {
                     input,
                     source,
@@ -384,6 +416,25 @@ mod tests {
         assert_eq!(new.objects, original.objects);
         assert_eq!(new.urls, original.urls);
         assert_eq!(new.encode().unwrap(), text);
+    }
+
+    #[test]
+    fn absence_is_manifest_metadata_not_an_object() {
+        let entry = r#"{"absent":"input:tools#editor^bin","source":{"type":"manifest","path":"tools.lock"}}"#;
+        let text = format!("{PROVIDERS}\n[{entry}]\n");
+        let project = parse_project(&text).unwrap();
+        assert!(project.objects.is_empty());
+        assert_eq!(project.encode().unwrap(), text);
+        assert!(
+            parse(&format!(
+                "{text}input:tools#editor^bin=drv:/nix/store/e.drv^bin\n"
+            ))
+            .is_err()
+        );
+        assert!(parse(&format!("{PROVIDERS}\n[{entry},{entry}]\n")).is_err());
+        assert!(parse(&text.replace("^bin", "^bin^dev")).is_err());
+        assert!(parse(&text.replace("#editor^bin", "")).is_err());
+        assert!(parse(&text.replace(r#""manifest","path""#, r#""flake","url""#)).is_err());
     }
 
     #[test]

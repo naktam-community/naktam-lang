@@ -134,11 +134,13 @@ pub fn bind(
             } else if External::parse(key)?.is_none() {
                 continue;
             }
+            let mut optional = key.starts_with("input:");
             for spec in imports
                 .iter()
                 .filter_map(|i| i.artifact.as_ref())
                 .filter(|s| s.key == key)
             {
+                optional &= spec.optional();
                 if let Some(obj) = inputs.get(&spec.local).cloned() {
                     ensure!(
                         inputs.get(key).is_none_or(|v| *v == obj),
@@ -147,7 +149,15 @@ pub fn bind(
                     inputs.insert(key.into(), obj);
                 }
             }
-            ensure!(inputs.contains_key(key), "missing explicit input `{key}`");
+            ensure!(
+                optional || inputs.contains_key(key),
+                "missing explicit input `{key}`"
+            );
+            continue;
+        }
+        if catalog.absent.contains_key(key) {
+            // Discovery must check the new shape, not a formerly present pin.
+            inputs.remove(key);
             continue;
         }
         let Some(source) = catalog

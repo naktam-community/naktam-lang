@@ -930,3 +930,105 @@ main = { p = { value = p.git }; pure { default = p.value } }"#,
         reject(offline::run(dir, &["lock"]), message);
     }
 }
+
+#[test]
+fn optional_manifest_member_pins_absence_without_an_artifact() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("naktam.toml"),
+        r#"[package]
+name = "Demo"
+source = "."
+[inputs.base]
+type = "manifest"
+path = "objects"
+[inputs.tools]
+from = "base"
+prefix = "kit"
+output = "bin"
+"#,
+    )
+    .unwrap();
+    let objects = dir.join("objects");
+    let lock = dir.join("naktam.lock");
+    let main = dir.join("main.nk");
+    let absent = "# naktam.lock v2\nother=store:/nix/store/not-used\n";
+    fs::write(&objects, absent).unwrap();
+    fs::write(
+        dir.join("Local.nk"),
+        r#"!{ exe : Maybe (Ref Text) = "input:tools#cc" }
+{ exe }"#,
+    )
+    .unwrap();
+    fs::write(
+        &main,
+        r#"!{ L = "Local.nk" }
+main = (\{ Nothing => store (pure "fallback"); Just file => pure file; }) L.exe"#,
+    )
+    .unwrap();
+    let graph = offline::read(dir, &["graph"]);
+    assert_eq!(graph["inputs"], serde_json::json!({}));
+    assert_eq!(offline::read(dir, &["graph", "--inputs", "objects"]), graph);
+    reject(offline::run(dir, &["freeze"]), "unresolved external input");
+    success(offline::run(dir, &["lock"]));
+    let pinned = fs::read_to_string(&lock).unwrap();
+    assert!(pinned.contains("input:tools#cc") && !pinned.contains("/nix/store/"));
+    fs::remove_file(&objects).unwrap();
+    success(offline::run(dir, &["sync", "--locked", "--offline"]));
+    success(offline::run(dir, &["freeze"]));
+    assert_eq!(offline::read(dir, &["graph", "--frozen"]), graph);
+    assert_eq!(
+        offline::read(dir, &["inputs", "tools", "--json"]),
+        serde_json::json!([])
+    );
+    fs::write(
+        &objects,
+        "# naktam.lock v2\nkit.cc=drv:/nix/store/tool.drv\n",
+    )
+    .unwrap();
+    reject(offline::run(dir, &["lock"]), "--update");
+    assert_eq!(fs::read_to_string(&lock).unwrap(), pinned);
+    assert_eq!(offline::read(dir, &["graph"]), graph);
+    let manifest = dir.join("naktam.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, original.replace("kit", "other")).unwrap();
+    reject(
+        offline::run(dir, &["check"]),
+        "provider for `input:tools#cc` changed",
+    );
+    reject(offline::run(dir, &["lock"]), "--update");
+    fs::write(manifest, original).unwrap();
+    fs::write(
+        &main,
+        r#"!{ L = "Local.nk", tools = "input:tools" }
+main = pure tools.cc"#,
+    )
+    .unwrap();
+    reject(offline::run(dir, &["graph"]), "input:tools#cc");
+    fs::remove_file(&lock).unwrap();
+    let present = offline::read(dir, &["graph"]);
+    assert_eq!(present["inputs"]["tools.cc"]["Selected"]["name"], "bin");
+    fs::write(&objects, absent).unwrap();
+    reject(offline::run(dir, &["graph"]), "has no member");
+    fs::write(&main, r#"!{ L = "Local.nk" } main = pure {}"#).unwrap();
+    fs::write(
+        &objects,
+        "# naktam.lock v2\nkit.cc=drv:/nix/store/tool.drv^dev\n",
+    )
+    .unwrap();
+    reject(
+        offline::run(dir, &["graph"]),
+        "output selection does not match",
+    );
+    fs::remove_file(&objects).unwrap();
+    reject(offline::run(dir, &["graph"]), "cannot read");
+    fs::write(&objects, absent).unwrap();
+    fs::write(
+        dir.join("Local.nk"),
+        r#"!{ exe : Maybe (Ref Nat) = "input:tools#cc" }
+{ exe }"#,
+    )
+    .unwrap();
+    reject(offline::run(dir, &["check"]), "Reader Std.Object.Store Nat");
+}

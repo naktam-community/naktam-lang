@@ -49,7 +49,6 @@ impl Inputs {
             }
             // The outer annotation requests an adapter. The checked helper's
             // result type and dictionary search determine its payload, not us.
-            let applied = |name: &str| matches!(spec.ty.as_ref().map(|ty| &ty.kind), Some(App(head, _)) if matches!(&head.kind, Var(n) if n == name));
             let mut reader = |name: &str| {
                 reader_site.get_or_insert_with(|| span.clone());
                 let mut reader = Expr::from(Var(format!("Std.Artifact.{name}")));
@@ -74,14 +73,14 @@ impl Inputs {
                 let mut input =
                     Expr::from(Field(Box::new(Var("#inputs".into()).into()), slot.clone()));
                 input.span = Some(span.clone());
-                if applied("Maybe") {
+                if spec.optional() {
                     reader("present").app(input)
-                } else if stores.contains_key(key) || applied("Ref") {
+                } else if stores.contains_key(key) || spec.applied_type() == Some("Ref") {
                     reader("reference").app(input)
                 } else {
                     input
                 }
-            } else if applied("Maybe") {
+            } else if spec.optional() {
                 // No phantom slot: neither the graph nor the frozen binding set
                 // may claim an identity for an absent key.
                 reader("missing")

@@ -91,6 +91,26 @@ impl Provider {
         Ok(())
     }
 
+    pub(super) fn member<'a>(&'a self, key: &'a str) -> Result<(Cow<'a, str>, Option<&'a str>)> {
+        let (alias, member) = split(key)?;
+        let selector = member.with_context(|| format!("expected input:{alias}#MEMBER[^OUTPUT]"))?;
+        let (attr, output) = super::external::selector(selector, key)?;
+        // Keep the logical key unchanged. Only the upstream lookup uses the
+        // configured prefix; a written output takes precedence over the default.
+        let (prefix, default_output) = self.defaults();
+        let output = output.or(default_output);
+        let attr = if let Some(prefix) = prefix {
+            ensure!(
+                !attr.starts_with('.'),
+                "absolute member `{attr}` cannot be used with input prefix `{prefix}`"
+            );
+            Cow::Owned(format!("{prefix}.{attr}"))
+        } else {
+            Cow::Borrowed(attr)
+        };
+        Ok((attr, output))
+    }
+
     pub(super) fn select<'a>(
         &'a self,
         key: &'a str,
@@ -109,21 +129,7 @@ impl Provider {
                 name: name.as_deref().unwrap_or(alias),
             });
         }
-        let selector = member.with_context(|| format!("expected input:{alias}#MEMBER[^OUTPUT]"))?;
-        let (attr, output) = super::external::selector(selector, key)?;
-        // Keep the logical key unchanged. Only the upstream lookup uses the
-        // configured prefix; a written output takes precedence over the default.
-        let (prefix, default_output) = self.defaults();
-        let output = output.or(default_output);
-        let attr = if let Some(prefix) = prefix {
-            ensure!(
-                !attr.starts_with('.'),
-                "absolute member `{attr}` cannot be used with input prefix `{prefix}`"
-            );
-            Cow::Owned(format!("{prefix}.{attr}"))
-        } else {
-            Cow::Borrowed(attr)
-        };
+        let (attr, output) = self.member(key)?;
         if let Self::Flake { url, .. } = self {
             return Ok(External::Nix {
                 flake: url,
@@ -160,6 +166,7 @@ impl Provider {
 #[derive(Default)]
 pub struct Catalog {
     pub root: PathBuf,
+    pub absent: BTreeMap<String, Provider>,
     providers: BTreeMap<String, Provider>,
     members: Objects,
 }
@@ -171,17 +178,19 @@ impl Catalog {
         project: &ProjectLock,
         mode: Bindings,
     ) -> Result<Self> {
-        let mut keys = imports
-            .iter()
-            .filter_map(|i| i.artifact.as_ref())
-            .map(|s| s.key.as_str())
-            .filter(|k| k.starts_with("input:"))
-            .peekable();
+        // Required uses (including namespace projections) win across modules,
+        // regardless of the order in which files were discovered.
+        let mut keys = BTreeMap::new();
+        for spec in imports.iter().filter_map(|i| i.artifact.as_ref()) {
+            if spec.key.starts_with("input:") {
+                *keys.entry(spec.key.as_str()).or_insert(true) &= spec.optional();
+            }
+        }
         let mut namespaces = imports
             .iter()
             .filter_map(|i| i.input_namespace())
             .peekable();
-        if mode == Bindings::Explicit || (keys.peek().is_none() && namespaces.peek().is_none()) {
+        if mode == Bindings::Explicit || (keys.is_empty() && namespaces.peek().is_none()) {
             return Ok(Self::default());
         }
         let entry = std::path::absolute(entry)?;
@@ -203,9 +212,24 @@ impl Catalog {
         }
         let mut manifests = BTreeMap::new();
         let mut members = Objects::new();
-        for key in keys {
+        let mut absent = BTreeMap::new();
+        for (key, optional) in keys {
             let (alias, _) = split(key)?;
             let provider = lookup(alias)?;
+            if mode != Bindings::Discover
+                && let Some(old) = project.absent.get(key)
+            {
+                ensure!(
+                    old == provider,
+                    "provider for `{key}` changed; run `naktam lock --update`"
+                );
+                ensure!(
+                    optional,
+                    "required input `{key}` is locked absent; run `naktam lock --update`"
+                );
+                absent.insert(key.into(), old.clone());
+                continue;
+            }
             let pinned = mode != Bindings::Discover && project.objects.contains_key(key);
             if pinned {
                 ensure!(
@@ -227,6 +251,12 @@ impl Catalog {
                         e.insert(super::manifest(&root.join(path))?)
                     }
                 };
+                // Only absence of the member is optional. Malformed selectors,
+                // missing manifests and incompatible output kinds still fail.
+                if optional && !objects.contains_key(provider.member(key)?.0.as_ref()) {
+                    absent.insert(key.into(), provider.clone());
+                    continue;
+                }
                 let source = provider.select(key, objects, false)?;
                 if let External::Literal(object) = source {
                     members.insert(key.into(), object);
@@ -235,6 +265,7 @@ impl Catalog {
         }
         Ok(Self {
             root,
+            absent,
             providers,
             members,
         })

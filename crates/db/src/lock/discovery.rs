@@ -129,7 +129,12 @@ impl Index {
             }
             Provider::Manifest { path, .. } => {
                 let file = self.root.join(path);
-                if names.is_empty() || file.try_exists()? {
+                let locked = !names.is_empty()
+                    || project.absent.iter().any(|(key, source)| {
+                        source == provider
+                            && super::named::split(key).is_ok_and(|(name, _)| name == alias)
+                    });
+                if !locked || file.try_exists()? {
                     for key in super::manifest(&file)?.keys() {
                         if let Some(name) = child(key, &prefix) {
                             names.insert(name.to_owned());
