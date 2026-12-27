@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 // Escape every literal dollar, including at the boundary between two parts.
 // Only Part::Output may introduce a Nix interpolation.
-fn literal(out: &mut String, text: &str) {
+pub(super) fn literal(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
             '"' => out.push_str("\\\""),
@@ -22,7 +22,7 @@ fn literal(out: &mut String, text: &str) {
     }
 }
 
-fn quote(text: &str) -> String {
+pub fn quote(text: &str) -> String {
     let mut out = String::from("\"");
     literal(&mut out, text);
     out.push('"');

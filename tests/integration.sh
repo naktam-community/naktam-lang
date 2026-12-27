@@ -11,6 +11,7 @@ eval-cache = false"
 
 # Compare batched acquisition with Nix's own installable lookup on a local flake.
 bash tests/lock-flake.sh "$cli" "$tmp"
+bash tests/export.sh "$cli" "$tmp"
 
 # The default and explicit reduced paths must cover the whole corpus.
 for file in tests/*.nk tests/machine/{actions,native-files}.nk pkgs/main.nk; do

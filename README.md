@@ -64,6 +64,10 @@ support for derivation JSON v4. Registration and builds use the store directly.
 Flake evaluation requires `flakes` and is limited to `lock`, `sync --locked`
 and explicit name discovery with `inputs --refresh`.
 
+**Publishing to Nix users?** [Export a package flake](docs/usage.md#export-a-package-flake)
+from a checked static construction. The consumer can use `nix build`, `nix run`
+or `environment.systemPackages` without installing Naktam or importing a module.
+
 ## Explore projects
 
 To keep provider URLs out of program text, declare a [named input](docs/usage.md#name-an-input-provider)

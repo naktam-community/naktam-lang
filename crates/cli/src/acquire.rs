@@ -46,7 +46,7 @@ fn pin(dir: &Path, flake: &str) -> Result<String> {
 
 // Restrict generated Nix to quoted, literal components. Let the installable
 // parser handle quoted names, list indices, absolute selectors and escapes.
-fn simple_attr(attr: &str) -> bool {
+pub(super) fn simple_attr(attr: &str) -> bool {
     attr.split('.').all(|part| {
         matches!(
             part.as_bytes().first(),

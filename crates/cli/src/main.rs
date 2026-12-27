@@ -6,6 +6,7 @@ use naktam_db::lock::{
 use std::{collections::BTreeMap, io::Write, path::Path};
 
 mod acquire;
+mod export;
 mod inputs;
 mod review;
 mod snapshot;
@@ -39,6 +40,10 @@ const HELP: &str = "Usage: naktam COMMAND ...
     --left-library/--right-library NAME=DIR
                                         Map imports on one side only
   emit [FILE] [KEY ...]                 Print a Nix wrapper for the graph
+  export nix [FILE] --output FILE [--check]
+                                        Export a pure Nix function and its builders
+  export flake [FILE] --output DIR [--check] [--system SYSTEM] [--main-program KEY=CMD]...
+                                        Export a packages-only flake (default x86_64-linux)
   add [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Register and print objects as JSON
   std [Std.MODULE]                      List or print bundled modules
@@ -94,6 +99,9 @@ fn main() -> Result<()> {
     }
     if cmd == "inputs" {
         return inputs::run(args);
+    }
+    if cmd == "export" {
+        return export::run(args);
     }
     if cmd == "std" {
         if let Some(name) = args.next() {

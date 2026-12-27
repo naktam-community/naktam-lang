@@ -1028,3 +1028,83 @@ counts, sharing and reverse dependency results while printing median time and
 JSON size. Run a small correctness pass with `make test-review`; use
 `make bench-review` for three 2,048-node measurements. These times are
 machine- and build-profile-dependent.
+
+## Export a package flake
+
+Use `export` to **publish an already configured construction**. The program
+is still checked and replayed in Naktam. Export does not run Nix, resolve a
+registry, register derivations or read store contents. Restore source libraries
+first if necessary. The consumer only needs Nix with flakes.
+
+```sh
+# Run from this repo. The example produces an executable file, not a bin/ tree.
+dir=$(mktemp -d)
+naktam export flake examples/native.nk --output "$dir"
+naktam export flake examples/native.nk --output "$dir" --check
+nix flake check --no-build "$dir"
+"$(nix build --no-link --print-out-paths "$dir")"
+```
+
+For a project producing `bin/my-editor`, generate in a clean destination:
+
+```sh
+naktam export flake . --output . --main-program default=my-editor
+# In a Git checkout, add the expressions and any executable naktam-builder-*
+# files before asking Nix to evaluate the working tree.
+git add flake.nix naktam.generated.nix
+for file in naktam-builder-*; do if test -f "$file"; then git add "$file"; fi; done
+nix flake lock                 # track flake.lock too, if inputs were used
+nix run . -- --version
+nix shell . -c my-editor --version
+```
+
+`flake.nix` exposes `packages.<system>.<export>` only. Repeat `--main-program
+KEY=CMD` to set `meta.mainProgram` on other launchers. It neither renames a
+binary nor changes its derivation. `--system` defaults to `x86_64-linux` and
+selects the provider namespace; it is not a cross-compiler. An exported local
+derivation must target that system. `naktam.generated.nix` contains the graph,
+not a call back into Naktam. Shared nodes are let-bound once. Contextual strings
+select the requested outputs, including non-default ones. Native workspaces
+and published executables may need adjacent content-addressed builder files.
+Keep their executable bit. Review and trust them as you would other builders;
+the Nix consumer does not recheck the `.nk` source.
+
+Named and inline flake imports use simple dotted selectors. Lookup tries
+`packages.<system>`, `legacyPackages.<system>`, then the root; a leading dot
+selects only the root. Inputs with identical URLs are shared. Pinned HTTPS Git
+trees become non-flake inputs with the original store name. Use immutable
+source URLs where possible. **The Naktam lock and flake.lock are independent**:
+`nix flake lock` resolves the latter, not the former. A moving provider, a
+changed builder toolchain or an overridden flake input can change identities.
+To check a release, run the same export command with `--check` (no writes),
+then `nix flake check --no-update-lock-file --no-build`. Compare `naktam add .`
+with `nix eval --json .#packages.x86_64-linux --apply 'ps: builtins.mapAttrs
+(_: p: p.drvPath) ps'` for producer exports; for a selected export compare
+both the producer and `outputName` with the `drv:…^NAME` notation. Identical
+store outputs can use the same ordinary binary caches. Freshness checks cover
+expected generated files, not the Nix lock or unused old builders. Remove
+unreferenced builders when publishing. Generated expressions will not overwrite
+handwritten Nix files.
+
+### Supply your own Nix inputs
+
+`naktam export nix examples/providers --output packages.nix` emits a function
+instead of a flake. It also works for local providers and manifests. Import it
+from an existing Nix expression, passing the exact **local keys** shown by
+`naktam graph` (not necessarily the upstream attribute names):
+
+```nix
+pkgs: import ./packages.nix {
+  "tools.hello" = pkgs.hello;
+  "tools.bash" = pkgs.bash;
+}
+```
+
+Pass whole derivations even for `^bin` or `^dev`; the function applies the
+selection. For a direct store input, pass a path or contextual source string,
+not an untracked literal store path. `--inputs FILE` supplies a manifest for
+checking the function's input shapes; identities are not embedded. Both
+commands accept `--library NAME=DIR`. Direct store exports are values, not
+flake packages. Collections discovered by reading artifacts, deferred
+selections and generator RPC need native registration (`add --manifest`),
+not import-from-derivation. The older `emit` interface remains unchanged.

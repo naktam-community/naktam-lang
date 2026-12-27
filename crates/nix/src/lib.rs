@@ -11,6 +11,7 @@ use std::{
 
 mod derived;
 mod emit;
+pub mod export;
 mod hints;
 mod inspect;
 mod native;
