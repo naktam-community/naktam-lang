@@ -1,0 +1,27 @@
+-- A caller supplies a record, not a possibly failing lookup. The elaborator
+-- constructs the private adapter for concrete layouts. As with Build.Adapter,
+-- replay checks its projections and constructors as ordinary functions.
+Complete : Type -> Type -> Type -> Type
+Complete ::= defaults => input => result => {
+  Fill : (defaults -> input -> result) -> Complete defaults input result;
+}
+
+complete : @{d : Type} -> @{i : Type} -> @{r : Type}
+        -> ?{plan : Complete d i r} -> d -> i -> r
+complete = (\{ Fill f => f; }) plan
+
+-- The full schema is known from the base: all fields are optional.
+apply : @{d : Type} -> @{i : Type} -> ?{Complete d i d} -> d -> i -> d
+apply = base => patch => complete base patch
+
+-- Recursive patching is opt-in. Lists and other non-record values are
+-- replaced, never concatenated. The base fixes the entire result type.
+Deep : Type -> Type -> Type
+Deep ::= base => input => {
+  Patch : (base -> input -> base) -> Deep base input;
+}
+
+deep : @{d : Type} -> @{i : Type} -> ?{plan : Deep d i} -> d -> i -> d
+deep = (\{ Patch f => f; }) plan
+
+{ Complete, complete, apply, Deep, deep }

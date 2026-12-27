@@ -36,6 +36,7 @@ modules!(
     "Compose",
     "Config",
     "Decidable",
+    "Defaults",
     "Directory",
     "ELF",
     "Either",

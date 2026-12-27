@@ -4,6 +4,7 @@ mod arithmetic;
 #[cfg(test)]
 mod audit;
 mod contracts;
+mod defaults;
 mod diagnostics;
 mod dictionary;
 mod evidence;
@@ -182,6 +183,9 @@ pub struct Analysis {
     pub errors: Vec<Diagnostic>,
     pub info: Vec<Info>,
     pub types: BTreeMap<String, String>,
+    /// Absent configuration fields at a partial literal, even before the
+    /// user has supplied all required fields. Kept separate from hole fixes.
+    pub configurations: Vec<(Span, BTreeMap<String, String>)>,
 }
 #[derive(Debug)]
 pub struct Verified {

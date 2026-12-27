@@ -94,6 +94,21 @@ pub(super) enum Origin {
     Legacy,
 }
 impl Scope {
+    // Only an unconstrained argument of the same call can use this hint.
+    // A named abstract input still needs its lexical dictionary.
+    pub(super) fn configuration(&self, id: Id) -> Option<(Option<&Term>, &Term, bool)> {
+        self.pending.values().find_map(|r| match r.goal.named() {
+            ("Std.Defaults.Complete", [base, Meta(i), result]) if *i == id => {
+                Some((Some(base), result, false))
+            }
+            ("Std.Defaults.Complete", [Meta(d), _, result]) if *d == id => {
+                Some((None, result, false))
+            }
+            ("Std.Defaults.Deep", [base, Meta(i)]) if *i == id => Some((Some(base), base, true)),
+            _ => None,
+        })
+    }
+
     pub fn imports(&self, name: &str) -> bool {
         self.imports.contains(name)
     }
@@ -651,6 +666,10 @@ impl Checker {
     }
     fn resolve_dictionary(&mut self, id: Id, r: Request) -> Result<()> {
         let mut goal = self.zonk(&r.goal);
+        if let Some(adapter) = self.completion_adapter(&goal, r.span.clone())? {
+            self.solutions.insert(id, adapter);
+            return Ok(());
+        }
         if let ("Std.Build.Adapter", [row]) = goal.named()
             && self.nf(row).named().0 == records::GADT_ROW
         {

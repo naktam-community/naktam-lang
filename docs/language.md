@@ -1141,6 +1141,84 @@ into a single target value. A library wrapping the operation can re-export
 `fieldsEnd`, `fieldsCell` and `fieldsFork` alongside its encoders so callers
 do not need a second direct import for dictionary resolution.
 
+#### Checked record defaults
+
+[Std.Defaults](../Std/Defaults.nk) accepts partial records without changing
+record syntax or making fields nullable. For a complete base use `D.apply`:
+
+```haskell
+!{ D = "Std/Defaults.nk" }
+base = { flags = ["-O2"], parallel = True }
+main = D.apply base { flags = [] }
+-- { flags = [], parallel = True }
+```
+
+For concrete records this behaves like `override`. Its advantage is that
+you can pass `?{D.Complete base input base}` through a generic function
+without knowing which fields `input` will contain.
+
+Use `D.complete` when some fields **must** come from the caller. Give the
+result a type (here `Options`); it is the schema, not an inferred union.
+
+```haskell
+!{ D = "Std/Defaults.nk" }
+Defaults : Type
+Defaults = { flags : List Text, parallel : Bool }
+Options : Type
+Options = { name : Text, flags : List Text, parallel : Bool }
+defaults : Defaults
+defaults = { flags = ["-O2"], parallel = True }
+
+configure : @{input : Type} -> ?{D.Complete Defaults input Options}
+         -> input -> Options
+configure = input => D.complete defaults input
+
+main = configure { name = "hello", parallel = False }
+-- { flags = ["-O2"], name = "hello", parallel = False }
+```
+
+* Every default and input label must exist in the result at the declared
+  type. A bad default is rejected even if the caller overrides it.
+* Every field absent from the defaults is required in the input. Explicit
+  input wins, regardless of source order. The result is an ordinary record.
+* Literal patches get field types from the schema, including callbacks and
+  empty lists. Computed inputs work too; annotate an ambiguous value at its
+  definition. The language server suggests omitted fields with their types
+  and marks them required or optional. A generic function must carry the
+  constraint until the layouts are known. If a later dictionary depends on
+  the inferred type of a supplied field, put `Complete` before it.
+
+Both operations replace whole fields. For a **complete** base use `D.deep`
+to patch nested records recursively. Lists are replaced, never appended:
+
+```haskell
+!{ D = "Std/Defaults.nk" }
+base = { editor = { width = 80, wrap = False }, files = ["a"] }
+main = D.deep base { editor = { width = 100 }, files = ["b"] }
+-- { editor = { width = 100, wrap = False }, files = ["b"] }
+```
+
+The generic constraint for this operation is `?{D.Deep base input}`.
+None of these operations validates domain-specific rules such as "at least
+one command or event". The library consuming the record owns that policy.
+
+See the [platform-specific builder](../examples/defaults/Package.nk) and
+[client](../examples/defaults/main.nk). Inspect it offline with symbolic
+bindings (none of these paths needs to exist):
+
+```sh
+naktam graph examples/defaults/main.nk \
+  gcc=drv:/nix/store/gcc.drv^bin clang=drv:/nix/store/clang.drv^bin \
+  source=store:/nix/store/source
+```
+
+The default and alias share a producer. The default uses the
+overridden compiler; only the ARM node uses the original compiler. This
+changes dependency edges, not the declared input interface or lockfile.
+
+For [scale measurements](../examples/defaults/README.md), run the ignored
+release test `defaults_scale`. It checks all output values at each width.
+
 #### Exact indexes for structured text keys
 
 `Std.TextIndex.key` encodes a list of **plain text** components injectively as a

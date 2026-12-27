@@ -1,0 +1,10 @@
+!{ C = "Package.nk", O = "Std/Object.nk", P = "Std/Platform.nk",
+   gcc : O.StoreRef = "gcc", clang : O.StoreRef = "clang", source : O.StoreRef = "source" }
+
+-- Symbolic graph example, not a compiler toolchain bootstrap.
+main = {
+  request = { name = "hello", source, compiler = clang };
+  native = C.buildFor (P.Linux P.X86_64) gcc request;
+  arm = C.buildFor (P.Linux P.AArch64) gcc { name = "small", source };
+  pure { default = native, alias = native, arm }
+}

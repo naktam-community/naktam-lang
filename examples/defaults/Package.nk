@@ -1,0 +1,27 @@
+!{ D = "Std/Defaults.nk", B = "Std/Build.nk", O = "Std/Object.nk", P = "Std/Platform.nk" }
+
+-- Defaults are ordinary values, computed from an explicit target. No host
+-- inspection, placeholder package name, or fictitious source artifact.
+Defaults : Type
+Defaults = { compiler : O.StoreRef, flags : List Text }
+Package : Type
+Package = { name : Text, source : O.StoreRef, compiler : O.StoreRef, flags : List Text }
+
+defaultsFor : P.Platform -> O.StoreRef -> Defaults
+defaultsFor = platform => compiler => {
+  flags = (\{ P.Linux P.X86_64 => ["-O2"]; P.Linux P.AArch64 => ["-Os"]; }) platform;
+  { compiler, flags }
+}
+
+buildFor : @{input : Type} -> ?{D.Complete Defaults input Package}
+        -> P.Platform -> O.StoreRef -> input -> O.ProducerRef
+buildFor = platform => cc => input => {
+  cfg : Package = D.complete (defaultsFor platform cc) input;
+  B.allocate evidence {
+    name = cfg.name, system = P.system platform,
+    builder = "${(refStore cfg.compiler).path}/bin/cc",
+    args = listCons (refStore cfg.source).path cfg.flags,
+  }
+}
+
+{ Package, Defaults, defaultsFor, buildFor }

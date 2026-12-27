@@ -640,7 +640,61 @@ struct Server {
     docs: BTreeMap<String, Document>,
     keys: Option<Vec<String>>,
 }
+
+// Return the innermost opening brace only in a field-name position. Never
+// suggest an outer record's fields while editing a list or a field value.
+fn field_position(prefix: &str) -> Option<usize> {
+    if !prefix.trim_end().ends_with(['{', ',']) {
+        return None;
+    }
+    let tokens = naktam_syntax::tokens(prefix);
+    let mut stack = Vec::new();
+    for (at, token) in tokens {
+        match token {
+            "{" | "!{" | "@{" | "?{" | "\\{" | "[" | "(" => stack.push((at, token)),
+            "}" | "]" | ")" => {
+                stack.pop()?;
+            }
+            _ => (),
+        }
+    }
+    let (start, "{") = stack.pop()? else {
+        return None;
+    };
+    Some(start)
+}
+
+fn configuration_items(report: &Analysis, start: usize, typed: &str) -> Option<Value> {
+    let (_, fields) = report
+        .configurations
+        .iter()
+        .find(|(s, _)| s.start == start)?;
+    Some(Value::Array(fields.iter().filter(|(k,_)| k.starts_with(typed))
+        .map(|(label,detail)| json!({"label":label, "kind":5, "detail":detail, "insertText":format!("{label} = ")})).collect()))
+}
+
 impl Server {
+    // Recheck a repaired expression without changing the open document or
+    // its Salsa revision. Keep overlays and symbolic input shapes intact.
+    fn scratch(&self, uri: &str, src: Source, text: String) -> (Database, Workspace, Source) {
+        let mut db = Database::default();
+        let ws = Workspace::with_libraries(&mut db, self.ws.libraries(&self.db).clone());
+        for (path, other) in self.ws.sources(&self.db) {
+            if path != uri {
+                ws.put(&mut db, path.clone(), other.text(&self.db).clone(), vec![]);
+            }
+        }
+        let root = ws.put(&mut db, uri.into(), text, vec![]);
+        root.update_shape(
+            &mut db,
+            src.keys(&self.db).clone(),
+            src.stores(&self.db).clone(),
+        );
+        let open = self.docs.keys().cloned().collect();
+        ws.load(&mut db, uri, &open);
+        (db, ws, root)
+    }
+
     fn refresh(&mut self, conn: &Connection) -> Result<()> {
         let open = self.docs.keys().cloned().collect::<BTreeSet<_>>();
         for (uri, doc) in &mut self.docs {
@@ -831,6 +885,30 @@ impl Server {
             "textDocument/completion" => {
                 let prefix =
                     text[..at].trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+                if let Some(start) = field_position(prefix) {
+                    let typed = &text[prefix.len()..at];
+                    if let Some(items) = configuration_items(report, start, typed) {
+                        return items;
+                    }
+                    // An unfinished label may parse as an unbound pun. Remove
+                    // it and ask the checker for the remaining schema, not a
+                    // list of names guessed from the library source.
+                    if bundle.program.is_err()
+                        && (text[at..].trim().is_empty() || !typed.is_empty())
+                    {
+                        let mut repaired = text.to_owned();
+                        repaired.replace_range(prefix.len()..at, "");
+                        if text[at..].trim().is_empty() {
+                            repaired.push('}');
+                        }
+                        let (db, ws, root) = self.scratch(uri, doc.src, repaired);
+                        if let Some(items) =
+                            configuration_items(check_project(&db, ws, root), start, typed)
+                        {
+                            return items;
+                        }
+                    }
+                }
                 if let Some(before) = prefix.strip_suffix('"')
                     && import_path_position(&naktam_syntax::tokens(before))
                 {
@@ -898,22 +976,7 @@ impl Server {
                     if bundle.program.is_err() {
                         let mut scratch = text.to_owned();
                         scratch.remove(left.len());
-                        let mut db = Database::default();
-                        let ws =
-                            Workspace::with_libraries(&mut db, self.ws.libraries(&self.db).clone());
-                        for (path, src) in self.ws.sources(&self.db) {
-                            if path != uri {
-                                ws.put(&mut db, path.clone(), src.text(&self.db).clone(), vec![]);
-                            }
-                        }
-                        let root = ws.put(&mut db, uri.into(), scratch, vec![]);
-                        root.update_shape(
-                            &mut db,
-                            doc.src.keys(&self.db).clone(),
-                            doc.src.stores(&self.db).clone(),
-                        );
-                        let open = self.docs.keys().cloned().collect();
-                        ws.load(&mut db, uri, &open);
+                        let (db, ws, root) = self.scratch(uri, doc.src, scratch);
                         let b = link(&db, ws, root);
                         if let Some(exports) = b.exports.get(name) {
                             return complete(exports);
@@ -1140,6 +1203,61 @@ mod tests {
     fn scope(text: &str, at: usize, p: Option<&Program>) -> (BTreeMap<String, Expr>, Option<Expr>) {
         checked_scope(text, at, p, &Analysis::default())
     }
+    #[test]
+    fn configuration_completion_uses_checked_schema_and_omits_supplied_fields() {
+        let uri = "untitled:defaults";
+        let mut server = Server::new(json!({})).unwrap();
+        let src = server
+            .ws
+            .put(&mut server.db, uri.into(), String::new(), vec![]);
+        server.docs.insert(
+            uri.into(),
+            Document {
+                src,
+                version: json!(1),
+                last: None,
+                published: None,
+            },
+        );
+        let header = r#"!{ D = "Std/Defaults.nk" }
+Result : Type
+Result = { name : Text, flags : List Text, parallel : Bool }
+main : Result
+main = D.complete { flags = ["x"], parallel = True } "#;
+        for (tail, names) in [
+            ("{ flags = [], |}", vec!["name", "parallel"]),
+            ("{ flags = [], pa|", vec!["parallel"]),
+            ("{ na| }", vec!["name"]),
+        ] {
+            let at = header.len() + tail.find('|').unwrap();
+            let text = format!("{header}{}", tail.replace('|', ""));
+            src.edit(&mut server.db, text.clone());
+            let items = server.request(
+                "textDocument/completion",
+                &json!({"textDocument":{"uri":uri},"position":position(&text,at)}),
+            );
+            let labels: Vec<_> = items
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x["label"].as_str().unwrap())
+                .collect();
+            assert_eq!(labels, names, "{tail}: {items}");
+            for item in items.as_array().unwrap() {
+                assert_eq!(
+                    item["detail"],
+                    if item["label"] == "name" {
+                        "required: Text"
+                    } else {
+                        "optional: Bool"
+                    }
+                );
+            }
+            assert_eq!(src.text(&server.db), &text);
+        }
+        assert_eq!(field_position("f { flags = [1, "), None);
+    }
+
     #[test]
     fn library_buffers_navigation_diagnostics_and_scratch_completion_agree() {
         let tmp = tempfile::tempdir().unwrap();

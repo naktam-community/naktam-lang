@@ -116,7 +116,7 @@ impl Checker {
     // arguments. Reduction can nest two copies of one definition's binder
     // (e.g. wrap (wrap f)). Give just the shadowing copy a fresh identity
     // before emitting it. A product scopes its range, never its domain.
-    fn freshen_layout(&self, mut ty: Term) -> Term {
+    pub(super) fn freshen_layout(&self, mut ty: Term) -> Term {
         fn visit(env: &Checker, t: &mut Term, bound: &mut Vec<Id>) {
             if let Pi(_, _, _, domain, _) = t {
                 visit(env, domain, bound);

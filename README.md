@@ -13,6 +13,10 @@ change through a package set, all before building.
 Start with `main = 2 + 3 * 4`, write a function, then use it to describe a
 build. Both tutorials work without a Nix store.
 
+**Writing a configuration library?** [Checked record defaults](docs/language.md#checked-record-defaults)
+shows how to accept partial records, require specific fields and override
+platform defaults without placeholder store references.
+
 ## Get started
 
 The native backend targets **Linux x86-64**. From the repository root,

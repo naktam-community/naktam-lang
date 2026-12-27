@@ -660,6 +660,16 @@ impl Checker {
     // Retain the callback telescope until lowering. The head may be a
     // local function, and later arguments may still solve domain metas.
     fn check_argument(&mut self, e: &Expr, ty: &Term) -> Result<Term> {
+        if let Meta(id) = ty
+            && matches!(e.kind, E::Record(false, _))
+            && !self.solutions.contains_key(id)
+            && let Some((base, target, deep)) = self.dictionaries.configuration(*id)
+            && let Some(hint) =
+                self.partial_schema(e, base.map(|b| self.nf(b)).as_ref(), &self.nf(target), deep)?
+            && !self.unify(ty, &hint)
+        {
+            return Err(self.mismatch(e, ty, &hint));
+        }
         let value = self.check(e, ty)?;
         Ok(Self::callback(value, ty))
     }

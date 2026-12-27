@@ -31,6 +31,15 @@ returns small records, not records of polymorphic fields. Neither the search
 order nor the monad laws are kernel assumptions. There is no new primitive,
 erasure rule, trusted signature or runtime lookup.
 
+For concrete `Std.Defaults.Complete` and `Std.Defaults.Deep` requests, the
+[elaborator](src/defaults.rs) checks the labels and field types of both
+sources and proposes a function for a private constructor declared in
+[Std.Defaults](../../Std/Defaults.nk). It uses ordinary product projections,
+shared lets and constructors. Replay rechecks the function at the declared
+source and result types. Precedence, completeness diagnostics and rejecting
+unused invalid defaults are elaboration policy, not additional kernel rules.
+Abstract requests still pass evidence through the ordinary telescope.
+
 A single record pattern without constructor tests introduces local projections
 from one lambda parameter. In a constructor match, the [elaborator](src/records.rs)
 expands record patterns against the actual payload into `Wrap`, `Join`,
