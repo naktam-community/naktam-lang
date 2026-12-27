@@ -65,7 +65,7 @@ impl Index {
                 return None;
             }
         }
-        self.records = show(paths.values()).ok()?;
+        self.records = show(paths.values(), false).ok()?;
         self.candidates = paths;
         Some(())
     }

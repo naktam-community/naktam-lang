@@ -1372,14 +1372,28 @@ instance-only import.
 ### Artifact imports
 
 The entry file can bind immutable references from `naktam.lock` in the same
-map as source modules. The name on the left is local to `main`; the quoted
+map as source modules. A typed binding in the entry is local to `main`; the quoted
 name selects a lock entry. A [source key](usage.md#import-a-nix-package) such as
 `"nix:nixpkgs#zlib^dev"` additionally declares how `naktam lock` acquires it.
+A [named provider](usage.md#name-an-input-provider) such as `"input:tools#zlib^dev"`
+keeps the provider's location in `naktam.toml` instead.
+An unannotated import `headers = "input:tools^dev"` introduces an
+[input namespace](usage.md#select-members-from-an-input-namespace) in
+definition bodies and inline exports throughout the declaring file.
+`headers.zlib` then refers to the same key. Static projections are resolved
+before checking, respecting local binders; there is no runtime provider object.
 It uses the same reference types and readers as any other binding.
-The checker sees only the declared inputs, not
-any unrelated pins. Two annotations for the same key share one graph input,
-named for the first local binding. Source modules are still linked and checked
-before construction.
+For both typed imports and namespaces, the entry package can set a
+[member prefix and default output](usage.md#set-provider-defaults). A written
+`^OUTPUT` overrides the default, not an already selected artifact.
+
+[Imported modules](usage.md#request-inputs-in-a-module) can request `input:`
+keys from the entry package. In a module a typed request is a signed value,
+private unless exported. Inline source keys and manual lock keys are entry-only.
+The linker passes symbolic references to the definitions that need them.
+The checker sees only the declared inputs, not unrelated pins. Requests for
+the same key share one graph input even across modules. Source modules are
+still linked and checked before construction.
 
 ```haskell
 !{

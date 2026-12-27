@@ -53,12 +53,51 @@ naktam build examples/native.nk
 ```
 
 `build` realizes the same executable in the store and links it as `result`.
-Only `lock`, `add` and `build` invoke Nix. The flake package supplies a Nix
-CLI; a Cargo build needs one on `PATH` with `nix-command` enabled and
+Only `lock`, `inputs --refresh`, `sync --locked`, `sync --offline`, `add` and `build` invoke Nix.
+The flake package supplies the Nix CLI; a Cargo build needs `nix` and
+`nix-store` on `PATH` with `nix-command` enabled and
 support for derivation JSON v4. Registration and builds use the store directly.
-Only `lock` with `nix:` imports evaluates flake installables (requires `flakes`).
+Flake evaluation requires `flakes` and is limited to `lock`, `sync --locked`
+and explicit name discovery with `inputs --refresh`.
 
 ## Explore projects
+
+To keep provider URLs out of program text, declare a [named input](docs/usage.md#name-an-input-provider)
+in `naktam.toml`. With `output = "out"` as the [provider default](docs/usage.md#set-provider-defaults),
+import it once and use the members you need:
+
+```haskell
+!{ tools = "input:tools" }
+main = pure { default = tools.hello, shell = tools.bash }
+```
+
+Run `naktam graph examples/providers` to try [this example](examples/providers/src/Main.nk)
+without Nix. Its [manifest](examples/providers/naktam.toml) uses `from = "producers"`
+to [derive a namespace](docs/usage.md#derive-a-provider) of selected outputs.
+Replace the local object manifest with a flake exporting the same producers
+without changing the program.
+
+[Browse available inputs](docs/usage.md#browse-inputs) without building the project:
+
+```sh
+naktam inputs --entry examples/providers          # producers, tools
+naktam inputs tools --entry examples/providers    # bash, hello
+```
+
+In the editor, type `tools.` for offline suggestions. For flake providers,
+run `naktam inputs tools --refresh` in the project to discover additional names.
+
+Modules can [request their own inputs](docs/usage.md#request-inputs-in-a-module).
+For example, let [Tools.nk](examples/providers/src/Tools.nk) select `tools.hello`
+and `tools.bash`. The entry only needs the module's exports:
+
+```haskell
+!{ T = "Tools.nk" }
+main = pure { default = T.greeting, shell = T.shell }
+```
+
+Try `naktam graph examples/providers/src/Modular.nk`. The entry package
+chooses the provider, and modules requesting the same key share one pin.
 
 To [use existing Nix packages](docs/usage.md#import-a-nix-package), write
 `hello : O.ProducerRef = "nix:nixpkgs#hello"` in the entry import map with
@@ -72,6 +111,10 @@ naktam build
 cat result                 # Hello, world!
 cd ../..
 ```
+
+For an existing project with committed locks, use `naktam sync --locked`
+to [restore missing inputs](docs/usage.md#restore-locked-inputs) before building.
+Use `naktam sync --offline` to check availability without fetching anything.
 
 The [document pipeline](docs/computation.md) shows how to edit one page and
 reuse the others. [Compiling and linking C modules](examples/modules/Modules.nk)

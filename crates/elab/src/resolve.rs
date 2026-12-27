@@ -3,6 +3,9 @@ use naktam_core::{Diagnostic, Expr, ExprKind::*, ItemKind, Pattern, Span, body_t
 use naktam_syntax::{File, LambdaBinder};
 use std::collections::BTreeMap;
 
+mod namespace;
+pub use namespace::expand_inputs;
+
 // Public spelling -> canonical name, including across re-exports.
 pub type Exports = BTreeMap<String, String>;
 
@@ -75,14 +78,28 @@ pub fn declarations(file: &File, namespace: Option<&str>) -> Exports {
     }
     result
 }
-pub struct Resolver {
+/// Visit free names in an already qualified value with the same lexical
+/// scope rules as module resolution (including inferred hidden binders).
+pub fn globals(
+    expr: &mut Expr,
+    signature: Option<&Expr>,
+    mut visit: impl FnMut(&mut Expr),
+) -> Result<(), Diagnostic> {
+    let mut resolver = Resolver::new(0, BTreeMap::new(), BTreeMap::new());
+    resolver.visit = Some(&mut visit);
+    resolver.typed_expr(expr, signature)
+}
+
+pub struct Resolver<'a> {
     base: usize,
     pub names: Exports,
     imports: BTreeMap<String, Exports>,
     locals: Vec<String>,
     open_fields: bool,
+    namespaces: Option<namespace::Namespaces>,
+    visit: Option<&'a mut dyn FnMut(&mut Expr)>,
 }
-impl Resolver {
+impl Resolver<'_> {
     pub fn new(base: usize, names: Exports, imports: BTreeMap<String, Exports>) -> Self {
         Self {
             base,
@@ -90,6 +107,8 @@ impl Resolver {
             imports,
             locals: vec![],
             open_fields: false,
+            namespaces: None,
+            visit: None,
         }
     }
     pub fn items(&mut self, file: &mut File) -> Result<(), Diagnostic> {
@@ -163,7 +182,9 @@ impl Resolver {
         body: &mut Expr,
         ty: Option<&Expr>,
     ) -> Result<(), Diagnostic> {
-        self.pattern(pat)?;
+        if self.namespaces.is_none() && self.visit.is_none() {
+            self.pattern(pat)?;
+        }
         let mark = self.locals.len();
         let outer = self.open_fields;
         self.open_fields |= pat.opens_fields();
@@ -185,6 +206,9 @@ impl Resolver {
         }
         let mark = self.locals.len();
         let result = body_type(e, ty, |n| self.locals.push(n.into()));
+        if let Some(namespaces) = &mut self.namespaces {
+            namespaces.project(e, &self.locals)?;
+        }
         match &mut e.kind {
             Var(n) if !self.locals.contains(n) => {
                 // The checker knows which names `...` opens. Keep the qualified
@@ -193,6 +217,9 @@ impl Resolver {
                     e.local_candidate = Some(n.as_str().into());
                 }
                 self.qualify(n);
+                if let Some(visit) = &mut self.visit {
+                    visit(e);
+                }
             }
             Field(x, k) if matches!(&x.kind,Var(n) if self.imports.contains_key(n) && !self.locals.contains(n)) =>
             {

@@ -211,8 +211,9 @@ Git dependencies use an HTTPS URL and a full lowercase commit ID:
 Lib = { git = "https://example.org/team/lib.git", rev = "<40 hex digits>" }
 ```
 
-`naktam package update` refreshes the resolved graph. `naktam sync` remains an
-alias for package resolution. Fetching is never performed by checking or
+`naktam package update` refreshes the resolved graph. Plain `naktam sync` remains an
+alias for package resolution. Use [`sync --locked`](#restore-locked-inputs)
+to restore missing checkouts without updating the graph. Fetching is never performed by checking or
 editor loading. The existing `naktam.lock` file remains the construction
 artifact manifest; it is separate from `naktam.package.lock`.
 
@@ -502,6 +503,285 @@ naktam build --output greeting
 cd ..
 ```
 
+## Name an input provider
+
+Use `[inputs.NAME]` in the entry package's `naktam.toml` to separate the
+location of an artifact from its use in a construction. Unlike `[dependencies]`,
+these are not Naktam source modules. For example:
+
+```toml
+[package]
+name = "Editor"
+
+[targets]
+default = "Main.nk"
+
+[inputs.tools]
+type = "flake"
+url = "path:../tools"
+
+[inputs.theme]
+type = "git"
+url = "https://example.org/team/editor-theme.git"
+rev = "0123456789abcdef0123456789abcdef01234567"
+name = "editor-theme"
+```
+
+Replace the example locations and commit with your own. In `src/Main.nk`,
+import each provider once and select members in `main`:
+
+```haskell
+!{ tools = "input:tools^out", theme = "input:theme" }
+main = pure { editor = tools.editor, theme }
+```
+
+This is equivalent to using typed imports for the same two artifact keys:
+
+```haskell
+!{ O = "Std/Object.nk",
+   editor : O.StoreRef = "input:tools#editor^out",
+   theme : O.StoreRef = "input:theme" }
+main = pure { editor, theme }
+```
+
+- **Flake:** by default `input:tools#editor` selects a producer; `^out` selects its
+  `out` output. Nested paths such as `#plugins.editor^dev` work too. `url`
+  can be a registry name, local flake or remote reference such as
+  `git+https://example.org/team/tools?ref=stable`. Put the selector in the
+  import, not in `url`. Relative references in `naktam.toml` are relative
+  to the package directory, even if the entry is under `src/`.
+- **Git:** `input:theme` is a direct store reference, not a collection. Use
+  HTTPS or `file:///`, a full lowercase commit ID, and optionally a store
+  `name` (defaults to the provider name). The same checkout rules as for
+  [inline Git imports](#import-a-nix-package) apply.
+- **Manifest:** replace just `[inputs.tools]` above with the following to
+  use an existing object manifest, for example one emitted by `naktam add
+  --manifest tools.lock`. No changes to `Main.nk` are needed.
+
+  ```toml
+  [inputs.tools]
+  type = "manifest"
+  path = "tools.lock"
+  ```
+
+  The path is package-relative. `#editor` copies the exact `editor` binding
+  (producer, selected output or direct object). `#editor^out` selects `out`
+  from a producer or accepts that same selection. It cannot change an already
+  selected output or select an output of a direct object. Only the imported
+  identities are copied, not the upstream acquisition recipes.
+
+`naktam check` and the language server infer the shapes without running Git
+or Nix. Before locking, a manifest provider needs its local object manifest
+to determine those shapes. `naktam lock` validates the selected objects and
+records their providers and identities in `src/naktam.lock`. Unused providers
+are not fetched. A change of provider requires `naktam lock --update`, even
+when both providers export identical objects. Commit the updated lock.
+After locking, checking and [locked sync](#restore-locked-inputs) can use
+the copied manifest identities without the original file. If one of those
+objects is missing, its producer must provision it separately.
+
+### Select members from an input namespace
+
+An unannotated `input:` import exposes a provider to the file's definitions and exports.
+It does not enumerate or import the entire collection. For example:
+
+```haskell
+!{ producers = "input:tools",
+   apps = "input:tools^out",
+   bins = "input:tools^bin",
+   plugins = "input:tools#plugins^out" }
+
+main = pure {
+  compiler = producers.cc,
+  editor = apps.editor,
+  lint = bins.shellcheck,
+  search = plugins["search-plugin"]
+}
+```
+
+| Expression | Key in `naktam.lock` |
+| --- | --- |
+| `producers.cc` | `input:tools#cc` |
+| `apps.editor` | `input:tools#editor^out` |
+| `bins.shellcheck` | `input:tools#shellcheck^bin` |
+| `plugins["search-plugin"]` | `input:tools#plugins.search-plugin^out` |
+
+Without `^OUTPUT` or a [default output](#set-provider-defaults), a producer stays a `ProducerRef`; direct objects and
+already selected outputs are `StoreRef`s. `^OUTPUT` selects that output of
+each referenced producer. A Git input is a single `StoreRef`, used by its
+alias without a member. Keep a typed import for optional inputs, custom
+readers or selectors outside the namespace syntax.
+
+Dots and literal lookups form a static path. For instance,
+`apps.plugins["search-plugin"]` and `plugins["search-plugin"]` above share
+one graph input and one pin. Use one component per lookup, not a computed
+string. A local binding can shadow the namespace. `graph` and
+`why` use the first local slot for each key, e.g. `input:bins.shellcheck`.
+
+Try `naktam graph examples/providers` with the [offline example](../examples/providers/naktam.toml).
+Switching from typed imports to namespaces preserves existing lock keys but
+changes local labels and source text, so regenerate frozen snapshots.
+
+### Set provider defaults
+
+Move a common path and output into the entry package's `naktam.toml`:
+
+```toml
+[inputs.plugins]
+type = "flake"
+url = "path:../tools"
+prefix = "editor.plugins"
+output = "out"
+```
+
+```haskell
+!{ plugins = "input:plugins", commands = "input:plugins#extras^bin" }
+main = pure { search = plugins["search-plugin"], lint = commands.lint }
+```
+
+| Expression | Logical lock key | Upstream member and output |
+| --- | --- | --- |
+| `plugins["search-plugin"]` | `input:plugins#search-plugin` | `editor.plugins.search-plugin^out` |
+| `commands.lint` | `input:plugins#extras.lint^bin` | `editor.plugins.extras.lint^bin` |
+
+`prefix` and `output` are independently optional on **flake** and **manifest**
+providers. They also apply to typed requests and to imported modules. Git
+trees are single objects and accept neither option.
+
+- `prefix` is a dot-separated path of static member names. A path in the
+  import extends it. Absolute selectors like `#.editor` require an unprefixed
+  provider.
+- A written `^OUTPUT` overrides `output`. To request the whole producer,
+  use a provider without a default output. An output cannot be selected from
+  a direct store object or changed on an already selected manifest object.
+- The lock records defaults with the provider, not in the logical key. Run
+  `naktam lock --update` to accept changed defaults for existing pins. Distinct
+  keys that select the same flake attribute share one upstream evaluation.
+
+### Derive a provider
+
+Use `from` to share one upstream declaration across several namespaces.
+For example, the `plugins` provider above can be written as a view of `tools`:
+
+```toml
+[inputs.tools]
+type = "flake"
+url = "path:../tools"
+output = "out"
+
+[inputs.plugins]
+from = "tools"
+prefix = "editor.plugins"
+
+[inputs.commands]
+from = "plugins"
+prefix = "extras"
+output = "bin"
+```
+
+```haskell
+!{ plugins = "input:plugins", commands = "input:commands" }
+main = pure { search = plugins["search-plugin"], lint = commands.lint }
+```
+
+`plugins` inherits `out`. `commands` appends `extras` and overrides the
+default, so `commands.lint` selects `editor.plugins.extras.lint^bin`.
+An explicit `^OUTPUT` in an import still takes precedence.
+
+`from` names another input in the same `naktam.toml`, not a URL or a lock
+key. Declaration order doesn't matter. Views accept only `from`, `prefix`
+and `output`; the chain must end at a flake or manifest, not a Git tree.
+Missing parents and cycles are errors, even for unused views. Validation
+doesn't fetch providers or open unused object manifests.
+
+Lock entries use the requested name, e.g. `input:commands#lint`. The lock
+stores the resolved provider, not the chain of names. Replacing a repeated
+URL with an equivalent `from` leaves the lock unchanged. Changing an inherited
+URL, prefix or output that affects an existing pin requires `lock --update`.
+Views of the same flake share a pinned revision and evaluation batch.
+
+See the [offline example](../examples/providers/naktam.toml) for a view that
+selects outputs while leaving the original producers available.
+
+### Browse inputs
+
+From your package directory, list declared providers or the immediate members
+of a namespace. For example, with the providers above:
+
+```sh
+naktam inputs                            # commands, plugins, tools
+naktam inputs plugins                    # known names, offline
+naktam inputs plugins --refresh          # explicitly enumerate the flake namespace
+naktam inputs plugins --search search    # case-insensitive substring
+naktam inputs plugins.extras --json      # sorted JSON array, one level deeper
+```
+
+Use `--entry FILE` to select a different entry, directory or `Package:target`.
+Listing doesn't compile the program, so it works while the source is incomplete.
+`inputs` is a discovery command, separate from the `--inputs FILE` override.
+
+By default, discovery reads only matching lock entries, local object manifests
+and previously cached names. A Git tree is one object, not a namespace.
+`--refresh` requires a named flake. It uses the recorded flake revision when
+available, otherwise the configured reference, which may require network
+access. Nix lists attribute names under `packages.<system>`,
+`legacyPackages.<system>` and the root, applying the provider's prefix. It
+doesn't evaluate each member or build packages. Only static member names are
+shown. A name may be a subnamespace, not a producer; discovery does not
+guarantee the existence of a particular output.
+
+The full list for that level is cached under `.naktam/inputs/` even when
+`--search` filters the display. The cache is local to the package and keyed
+by the flake reference, pin and member path. Refresh after changing Nix systems
+or updating an unpinned source. Deleting the cache has no effect on checking,
+locking or builds. Discovery never writes `naktam.lock`.
+
+The native and WASM language servers use these same local names for `plugins.`
+and nested projections. Selecting `search-plugin` inserts `["search-plugin"]`
+in place of the dot and any partial identifier. Completion never invokes Nix
+or Git. If a module has no sibling lock, suggestions use the default entry's
+lock when available. Open the package root so the WASM server can see its
+manifest and cache.
+
+### Request inputs in a module
+
+Keep the list of tools with the feature that uses them. For example, given
+the `plugins` view above, `src/Editing.nk` can select a plugin itself:
+
+```haskell
+!{ plugins = "input:plugins" }
+search = plugins["search-plugin"]
+{ search }
+```
+
+`src/Main.nk` imports the result without passing a package record:
+
+```haskell
+!{ Editing = "Editing.nk", tools = "input:tools" }
+main = pure { editor = tools.editor, plugin = Editing.search }
+```
+
+Run `naktam lock` on the **entry**. Its `naktam.toml` chooses providers and
+its sibling `naktam.lock` records pins, including those requested through
+other modules or package dependencies. A library cannot introduce a download
+URL: use `input:NAME` there, not an inline `nix:` or `git:` key. A typed
+request such as `editor : O.StoreRef = "input:tools#editor^out"` is available
+to definitions throughout the imported module. In the entry, typed bindings
+remain local to `main`.
+
+Discovery follows source imports, not runtime execution. It includes references
+in unused definitions, exports and conditional branches of linked files, but
+ignores unrelated files. Two modules requesting the same key share one slot;
+different outputs such as `^out` and `^bin` stay distinct. Entry labels take
+precedence, then the first requesting module supplies a qualified label such
+as `Editing.plugins.search-plugin`. Use that label in `graph`, `why` and
+explicit overrides. Moving a request between files can change labels without
+changing any lock keys. Regenerate frozen snapshots after moving it.
+
+Try `naktam graph examples/providers/src/Modular.nk` without Nix to see the
+[module](../examples/providers/src/Tools.nk) and [entry](../examples/providers/src/Modular.nk)
+working with a local manifest.
+
 ## Import a Nix package
 
 Use the existing reference types in your entry file. The quoted source is
@@ -535,6 +815,20 @@ works from the repository root; pass a file, directory or package target.
 - `drv:/nix/store/…-foo.drv`, `drv:/nix/store/…-foo.drv^dev` and
   `store:/nix/store/…-data` can be used directly as quoted sources. They
   already specify concrete identities and don't need a lock or flakes.
+- `git:URL#COMMIT/NAME` imports a Git checkout as a direct store reference.
+  Use HTTPS or a local `file:///` URL, a full lowercase 40-digit commit ID,
+  and a Nix store name. For example:
+
+  ```haskell
+  !{ O = "Std/Object.nk",
+     plugin : O.StoreRef = "git:https://github.com/naktam-community/nvim-naktam#ca7071ea5e39f949fa9b4fb35139a5ec24519ad9/nvim-naktam" }
+  main = pure { plugin }
+  ```
+
+  `lock` checks out just that commit with Git, removes `.git`, and runs
+  `nix store add-path --name NAME`. As with source packages, Git symlinks
+  become plain files containing their targets and submodules aren't fetched.
+  The key records the recipe; its binding records the exact store path.
 - `check`, `inspect`, `graph` and the editor infer the input shape without
   running Nix. `build`, `add`, `freeze` and `--frozen` require concrete
   bindings. Changing a source string cannot reuse the old key. Explicit
@@ -544,13 +838,47 @@ works from the repository root; pass a file, directory or package target.
 With `nix-command` and `flakes` enabled, `lock` checks the program, resolves
 each flake once, evaluates derivation paths with import-from-derivation
 disabled, and validates the requested outputs before atomically writing.
-The v4 lock adds a JSON map of source keys to pinned flake URLs above the
-ordinary object lines. Re-running `lock` uses those URLs and rejects changed
-identities. Use `naktam lock --update` to refresh the entry's flakes.
-Unrelated bindings are preserved, since siblings can share a lock. Ordinary
-keys in a mixed project must already be bound. As with other manifests,
-pins are not GC roots; a URL pointing at a local path may need provisioning
-on another machine. Build and registration never resolve flakes implicitly.
+Ordinary dotted package names on the same pinned flake are evaluated in
+batches. Multiple outputs of one package share a lookup. Nix still resolves
+single targets and special selectors (such as `#.name`) individually.
+Run `naktam lock . --timings` to print the number of pinned flakes, distinct
+package targets and `nix eval` calls to stderr, with elapsed times for pinning,
+evaluation and validation/writing. These times exclude program checking.
+
+Projects with flakes or named inputs use a v5 lock: a JSON provider table above the ordinary
+object lines records named input declarations and stores each pinned flake URL once. A pin lists the flakes it
+covers, or exact keys if siblings use different revisions of the same flake.
+The CLI still reads v1–v4. Running `lock` on a v4 flake project upgrades
+the format; use a v5-aware CLI and language server to read the new file.
+Re-running `lock` reuses the provider even when you replace all its selectors,
+and rejects changed identities. Use `naktam lock --update` to refresh the
+entry's flakes. Unrelated bindings are preserved, since siblings can share a
+lock. Ordinary keys in a mixed project must already be bound.
+
+### Restore locked inputs
+
+```sh
+naktam sync --locked     # restore missing inputs for the default entry
+naktam sync --offline    # check availability and named outputs without fetching
+naktam build             # realize the desired export separately
+```
+
+Both flags accept an entry file, directory or `Package:target`. Neither command
+writes `naktam.package.lock` or `naktam.lock`. `--offline` also works together
+with `--locked` and disables fetching. Plain `sync` updates the **source package**
+lock only; it does not restore artifacts.
+
+`sync --locked` fetches missing Git source packages and checks the locked module
+digests and dependency graph. After verifying the entry, it uses `nix-store`
+to find missing derivations and direct store objects. It evaluates only the
+missing flake targets at their recorded URLs, restores missing Git snapshots,
+and rejects any changed identity or missing output. It does not build outputs
+or acquire unrelated artifact pins. Build and registration never resolve flakes
+implicitly. Ordinary `check` is symbolic and does not require a Nix store.
+
+Pins are not GC roots. A literal store path or a manual binding has no recipe:
+provision it separately if missing. Local path dependencies and `file:///`
+repositories must be available on the machine when needed.
 
 ## Pin a project's inputs
 

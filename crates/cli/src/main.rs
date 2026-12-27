@@ -6,6 +6,7 @@ use naktam_db::lock::{
 use std::{collections::BTreeMap, io::Write, path::Path};
 
 mod acquire;
+mod inputs;
 mod review;
 mod snapshot;
 mod sync;
@@ -14,11 +15,16 @@ const HELP: &str = "Usage: naktam COMMAND ...
   build [FILE] [KEY=OBJECT ...] [--output NAME]
                                         Build an export (default: default) and link its result
   native [FILE] --output PATH          Extract the default Linux x86-64 ELF and print its argv as JSON
-  lock [FILE] [--update]                Pin external imports beside FILE; --update refreshes flakes
+  lock [FILE] [--update] [--timings]    Pin external imports beside FILE; --update refreshes flakes
   lock KEY=OBJECT ...                   Validate and replace naktam.lock in this directory
+  inputs [NAME[.PATH]] [--search TEXT] [--json] [--entry FILE]
+                                        List providers or known members offline
+  inputs NAME[.PATH] --refresh          Discover flake names and refresh the local cache
   package init|resolve|update|graph [DIR]
                                         Initialize or resolve a naktam.toml package
   sync [DIR]                            Resolve a package (alias for package resolve)
+  sync --locked [FILE]                  Restore missing inputs without changing locks
+  sync --offline [FILE]                 Check locked inputs locally without fetching
   freeze [FILE] [--output PATH]         Check and snapshot sources and bindings (naktam.sources)
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
@@ -44,7 +50,11 @@ Explicit inputs replace the file's sibling naktam.lock.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
-Typed imports also accept nix:FLAKE#ATTR[^OUTPUT]. Only lock resolves flakes.
+Typed imports also accept input:NAME[#MEMBER[^OUTPUT]] from naktam.toml,
+nix:FLAKE#ATTR[^OUTPUT] and git:URL#COMMIT/NAME.
+Import a namespace with tools = \"input:NAME[#PREFIX][^OUTPUT]\" and use tools.editor.
+Imported modules may request input: keys from the entry package's providers and lock.
+Only lock, sync --locked and inputs --refresh evaluate flakes.
 Recursive selectors use drv:/nix/store/….drv^out^NAME (manifest v3).
 For deferred exports, add registers a manifest target unless --output is given.
 Bare .drv paths are also accepted. Names alone denote symbolic Drv inputs.";
@@ -82,6 +92,9 @@ fn main() -> Result<()> {
     if cmd == "package" {
         return sync::package(args);
     }
+    if cmd == "inputs" {
+        return inputs::run(args);
+    }
     if cmd == "std" {
         if let Some(name) = args.next() {
             ensure!(args.next().is_none(), "usage: naktam std [Std.MODULE]");
@@ -101,14 +114,18 @@ fn main() -> Result<()> {
     let mut snapshot = snapshot::Mode::Off;
     let mut reduced = false;
     let mut update = false;
+    let mut timings = false;
     while let Some(flag) = args.next_if(|a| {
         a == "--library"
-            || (cmd == "lock" && a == "--update")
+            || (cmd == "lock" && matches!(a.as_str(), "--update" | "--timings"))
             || a == "--frozen"
             || a.starts_with("--frozen=")
             || (cmd == "check" && matches!(a.as_str(), "--reduced" | "--verbose"))
     }) {
-        if flag == "--update" {
+        if flag == "--timings" {
+            ensure!(!timings, "duplicate --timings");
+            timings = true;
+        } else if flag == "--update" {
             ensure!(!update, "duplicate --update");
             update = true;
         } else if flag == "--library" {
@@ -135,6 +152,11 @@ fn main() -> Result<()> {
     let mut manifest = None;
     let mut source = None;
     while let Some(input) = args.next() {
+        if cmd == "lock" && input == "--timings" {
+            ensure!(!timings, "duplicate --timings");
+            timings = true;
+            continue;
+        }
         if cmd == "lock" && input == "--update" {
             ensure!(!update, "duplicate --update");
             update = true;
@@ -199,7 +221,7 @@ fn main() -> Result<()> {
     }
     if cmd == "lock" && (!inputs.is_empty() || source.is_some()) {
         ensure!(
-            file.is_none() && !update && libraries.is_empty(),
+            file.is_none() && !update && !timings && libraries.is_empty(),
             "cannot mix lock discovery and explicit bindings"
         );
         ensure!(!inputs.is_empty(), "usage: naktam lock KEY=OBJECT ...");
@@ -210,21 +232,29 @@ fn main() -> Result<()> {
     let file = file.unwrap_or_else(|| ".".into());
     let mut db = naktam_db::Database::default();
     let explicit = (source.is_some() || !inputs.is_empty()).then_some(inputs);
-    let (bundle, inputs, verified) = load(
+    let Loaded {
+        bundle,
+        inputs,
+        verified,
+        catalog,
+    } = load(
         &mut db,
         file,
         libraries,
         explicit,
-        snapshot,
-        verbose,
-        match cmd.as_str() {
-            "lock" => Bindings::Discover,
-            "build" | "add" => Bindings::Locked,
-            _ => Bindings::Symbolic,
+        LoadOptions {
+            snapshot,
+            verbose,
+            fetch: None,
+            mode: match cmd.as_str() {
+                "lock" => Bindings::Discover,
+                "build" | "add" => Bindings::Locked,
+                _ => Bindings::Symbolic,
+            },
         },
     )?;
     match &*cmd {
-        "lock" => return acquire::lock(bundle, update),
+        "lock" => return acquire::lock(bundle, &catalog, update, timings),
         "check" | "freeze" => {}
         "types" => {
             for (name, ty) in &verified.types {
@@ -291,26 +321,54 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+struct LoadOptions {
+    snapshot: snapshot::Mode,
+    verbose: bool,
+    mode: Bindings,
+    fetch: Option<naktam_db::packages::Fetch>,
+}
+
+struct Loaded<'a> {
+    bundle: &'a naktam_db::Bundle,
+    inputs: Objects,
+    verified: naktam_verify::Verified,
+    catalog: lock::named::Catalog,
+}
+
 fn load(
     db: &mut naktam_db::Database,
     file: String,
     mut libraries: naktam_db::Libraries,
     inputs: Option<Objects>,
-    snapshot: snapshot::Mode,
-    verbose: bool,
-    mode: Bindings,
-) -> Result<(&naktam_db::Bundle, Objects, naktam_verify::Verified)> {
+    options: LoadOptions,
+) -> Result<Loaded<'_>> {
+    let LoadOptions {
+        snapshot,
+        verbose,
+        mode,
+        fetch,
+    } = options;
     let file = resolve_entry(file)?;
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
     let path = std::path::absolute(&file)?;
     let parent = path.parent().context("missing entry directory")?;
     if let Some(root) = naktam_db::packages::discover(parent)? {
-        naktam_db::packages::resolve(&root, &mut libraries, None)?;
+        if let Some(fetch) = fetch {
+            naktam_db::packages::restore(&root, &mut libraries, fetch)?;
+        } else {
+            naktam_db::packages::resolve(&root, &mut libraries, None)?;
+        }
     }
-    let (mut inputs, mode) = match inputs {
-        Some(inputs) => (inputs, Bindings::Explicit),
+    let (project, mode) = match inputs {
+        Some(objects) => (
+            lock::ProjectLock {
+                objects,
+                ..Default::default()
+            },
+            Bindings::Explicit,
+        ),
         None => (
-            lock::read(Path::new(&file))?,
+            lock::read_project(Path::new(&file))?,
             if !matches!(snapshot, snapshot::Mode::Off) {
                 Bindings::Locked
             } else {
@@ -332,11 +390,9 @@ fn load(
     };
     let ws = naktam_db::Workspace::with_libraries(db, libraries);
     let root = ws.put(db, file.clone(), text, vec![]);
-    if let Ok(parsed) = naktam_db::parse(db, root) {
-        external::bind(parsed, &mut inputs, mode)?;
-    }
+    let requirements = ws.load(db, &file, &Default::default());
+    let (inputs, catalog) = external::bind(&path, &requirements, project, mode)?;
     root.update_inputs(db, &inputs);
-    ws.load(db, &file, &Default::default());
     let bundle = naktam_db::link(db, ws, root);
     let verified = bundle.verify_with_diagnostics(verbose)?;
     let inputs = bundle
@@ -345,7 +401,12 @@ fn load(
         .map(|(local, key)| (local.clone(), inputs[key].clone()))
         .collect();
     snapshot.apply(bundle, ws.libraries(db), &inputs)?;
-    Ok((bundle, inputs, verified))
+    Ok(Loaded {
+        bundle,
+        inputs,
+        verified,
+        catalog,
+    })
 }
 
 fn resolve_entry(file: String) -> Result<String> {

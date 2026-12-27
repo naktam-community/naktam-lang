@@ -14,19 +14,36 @@ pub struct File {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Import {
-    /// A source module's dotted path. Artifact imports leave this empty.
+    /// A source module's dotted path or an `input:` namespace. Individual
+    /// artifact imports leave this empty.
     pub name: String,
     /// A namespace, `_`, or a flat pattern over the public export names.
     pub binding: Pattern,
-    /// A typed artifact imported from the project lock, if present.
+    /// An individual artifact imported from the project lock, if present.
     pub artifact: Option<ArtifactImport>,
     pub span: Span,
+}
+impl Import {
+    pub fn input_namespace(&self) -> Option<&str> {
+        self.name.strip_prefix("input:")
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArtifactImport {
     pub local: String,
     pub key: String,
-    pub ty: Expr,
+    /// Namespace projections infer the reference type from the input shape.
+    pub ty: Option<Expr>,
+}
+impl ArtifactImport {
+    /// Dotted graph labels must not capture a qualified module reference.
+    pub fn binder(&self) -> String {
+        if self.ty.is_none() {
+            format!("#artifact.{}", self.local)
+        } else {
+            self.local.clone()
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternField {
@@ -208,6 +225,13 @@ fn ident(s: &str) -> bool {
 /// One literal directory or filename stem, never an operator or a path.
 pub fn module_component(s: &str) -> bool {
     ident(s) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+pub fn provider_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 fn lex(src: &str, base: usize) -> Result<Vec<Token<'_>>> {
     let mut ts = vec![];
@@ -432,29 +456,45 @@ impl<'a> Parser<'a> {
                             artifact: Some(ArtifactImport {
                                 local,
                                 key: key.into(),
-                                ty,
+                                ty: Some(ty),
                             }),
                             span,
                         });
                     } else {
                         let binding = Pattern::variable(local, span.clone());
                         self.need("=")?;
-                        // Static components give each path one dotted spelling. Never
-                        // accept absolute paths, traversal, escapes or interpolation.
-                        let path = self
+                        let span = self.token_span();
+                        let quoted = self
                             .peek()
                             .strip_prefix('"')
-                            .and_then(|s| s.strip_suffix(".nk\""));
-                        let Some(path) = path else {
-                            bail!("expected a quoted .nk module path")
+                            .and_then(|s| s.strip_suffix('"'));
+                        let name = if let Some(body) = quoted.and_then(|s| s.strip_prefix("input:"))
+                        {
+                            let (origin, output) = body
+                                .split_once('^')
+                                .map_or((body, None), |(a, b)| (a, Some(b)));
+                            let (alias, prefix) = origin
+                                .split_once('#')
+                                .map_or((origin, None), |(a, b)| (a, Some(b)));
+                            ensure!(
+                                provider_name(alias)
+                                    && binding.name != "_"
+                                    && prefix.is_none_or(|path| path.split('.').all(provider_name))
+                                    && output
+                                        .is_none_or(|name| !name.is_empty() && !name.contains('^')),
+                                "expected a named input namespace: NAME = \"input:PROVIDER[#PREFIX][^OUTPUT]\""
+                            );
+                            format!("input:{body}")
+                        } else if let Some(path) = quoted.and_then(|s| s.strip_suffix(".nk")) {
+                            ensure!(
+                                path.split('/').all(module_component)
+                                    && !path.strip_prefix("Std/").is_some_and(|s| s.contains('/')),
+                                "expected a relative module path with identifier components or Std/NAME.nk"
+                            );
+                            path.replace('/', ".")
+                        } else {
+                            bail!("expected a quoted .nk module path or input:PROVIDER")
                         };
-                        let span = self.token_span();
-                        ensure!(
-                            path.split('/').all(module_component)
-                                && !path.strip_prefix("Std/").is_some_and(|s| s.contains('/')),
-                            "expected a relative module path with identifier components or Std/NAME.nk"
-                        );
-                        let name = path.replace('/', ".");
                         self.bump();
                         imports.push(Import {
                             name,
@@ -1153,6 +1193,27 @@ mod tests {
         }
     }
     #[test]
+    fn input_namespaces_are_lossless_and_distinct_from_source_paths() {
+        let src = r#"!{ pkgs = "input:local-tools^out", plugins = "input:local-tools#vimPlugins^out" }
+main = pure { package = pkgs.git, plugin = plugins["some-name"] }"#;
+        let file = parse(src).unwrap();
+        assert_eq!(file.tree.to_string(), src);
+        assert_eq!(file.imports[0].input_namespace(), Some("local-tools^out"));
+        assert_eq!(file.imports[1].binding.name, "plugins");
+        for key in [
+            "input:",
+            "input:../x",
+            "input:p#",
+            "input:p#foo..bar",
+            "input:p^",
+            "input:p^out^bin",
+            "input:${p}",
+        ] {
+            assert!(parse(&format!(r#"!{{ p = "{key}" }}"#)).is_err(), "{key}");
+        }
+    }
+
+    #[test]
     fn artifact_import_types_are_ordinary_expressions() {
         for ty in [
             "Ref Text",
@@ -1170,7 +1231,7 @@ mod tests {
         let file = parse(src).unwrap();
         assert_eq!(file.tree.to_string(), src);
         for (import, expected) in file.imports.iter().zip(["Ref X.Bytes", "Ref (List Nat)"]) {
-            let arg = &import.artifact.as_ref().unwrap().ty;
+            let arg = import.artifact.as_ref().unwrap().ty.as_ref().unwrap();
             assert_eq!(&src[arg.span.clone().unwrap()], expected);
         }
         let identities =

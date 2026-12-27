@@ -103,6 +103,140 @@ fn versioned_diagnostics_and_goal_hover() {
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":mixed}}}));
     assert_eq!(recv()["params"]["diagnostics"], json!([]));
 
+    // A provider can be checked symbolically, even without an artifact lock.
+    std::fs::remove_file(&lock).unwrap();
+    let manifest = dir.path().join("naktam.toml");
+    let provider = "[package]\nname='Demo'\nsource='.'\n[inputs.tools]\nfrom='sdk'\nprefix='tools'\n[inputs.sdk]\ntype='flake'\nurl='path:./not-present'\nprefix='sdk'\n";
+    std::fs::write(&manifest, format!("{provider}output='dev'\n")).unwrap();
+    let text = text.replace("\"src\"", "\"input:tools#headers^dev\"");
+    send(
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":mixed,"version":1,"text":text}}}),
+    );
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    let ns = "!{ p = \"input:tools^dev\" }\nmain = pure { a = p.headers, b = p.headers }";
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":2},"contentChanges":[{"text":ns}]}}),
+    );
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    send(
+        json!({"id":103,"method":"textDocument/hover","params":{"textDocument":{"uri":mixed},"position":{"line":1,"character":37}}}),
+    );
+    let hover = recv();
+    assert!(
+        hover["result"]["contents"]["value"]
+            .as_str()
+            .is_some_and(|s| s.contains("p.headers") && s.contains("Store")),
+        "{hover}"
+    );
+    // The editor must collect requirements from the unsaved imported module,
+    // not its disk copy or the set of all open documents.
+    let child = format!("file://{}/Tools.nk", dir.path().display());
+    std::fs::write(dir.path().join("Tools.nk"), "{ headers = 0 }").unwrap();
+    let tools = "!{ p = \"input:tools\" }\n{ headers = p.headers }";
+    send(
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":child,"version":1,"text":tools}}}),
+    );
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    let entry = "!{ T = \"Tools.nk\", O = \"Std/Object.nk\" }\nmain = { h : O.StoreRef = T.headers; pure { h } }";
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":3},"contentChanges":[{"text":entry}]}}),
+    );
+    let response = recv();
+    assert_eq!(response["params"]["version"], 3);
+    assert_eq!(response["params"]["diagnostics"], json!([]));
+    // Changing only the parent changes the imported member's symbolic type.
+    std::fs::write(&manifest, provider).unwrap();
+    send(json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}));
+    let response = recv();
+    assert_eq!(response["params"]["uri"], mixed);
+    assert!(
+        !response["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    std::fs::write(&manifest, format!("{provider}output='dev'\n")).unwrap();
+    send(json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":child}}}));
+    assert_eq!(recv()["params"]["uri"], child);
+    let response = recv();
+    assert_eq!(response["params"]["uri"], mixed);
+    assert!(
+        !response["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":mixed,"version":4},"contentChanges":[{"text":ns}]}}),
+    );
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    std::fs::write(&manifest, "[package]\nname='Demo'\nsource='.'\n").unwrap();
+    send(json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}));
+    assert!(
+        recv()["params"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown input `tools`")
+    );
+    send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":mixed}}}));
+    assert_eq!(recv()["params"]["diagnostics"], json!([]));
+
+    // Incomplete projections need only the import map and a local name index.
+    std::fs::write(&manifest, "[package]\nname='Demo'\nsource='.'\n[inputs.tools]\ntype='manifest'\npath='objects'\n[inputs.plugins]\nfrom='tools'\nprefix='suite'\n").unwrap();
+    std::fs::write(
+        dir.path().join("objects"),
+        concat!(
+            "# naktam.lock v2\n",
+            "suite.extras.search-plugin=drv:/nix/store/plugin.drv\n",
+            "suite.extras.syntax.rust=drv:/nix/store/lang.drv\n",
+            "suite.extras.search-plugin.nvim=drv:/nix/store/nvim.drv\n",
+            "other=store:/nix/store/other\n"
+        ),
+    )
+    .unwrap();
+    let complete = |send: &mut dyn FnMut(Value), version, body: &str| {
+        let text = format!("!{{ p = \"input:plugins#extras^out\" }}\nmain = {body}");
+        send(
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":mixed,"version":version,"text":text}}}),
+        );
+        assert_eq!(recv()["params"]["version"], version);
+        send(
+            json!({"id":104,"method":"textDocument/completion","params":{"textDocument":{"uri":mixed},"position":{"line":1,"character":7 + body.encode_utf16().count()}}}),
+        );
+        let items = recv()["result"].clone();
+        send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":mixed}}}));
+        assert_eq!(recv()["params"]["diagnostics"], json!([]));
+        items
+    };
+    let items = complete(&mut send, 1, "p.");
+    assert_eq!(items.as_array().unwrap().len(), 2, "{items}");
+    assert_eq!(items[0]["label"], "search-plugin");
+    assert_eq!(items[1]["label"], "syntax");
+    let items = complete(&mut send, 2, "p.se");
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(
+        items[0]["textEdit"],
+        json!({"newText":"[\"search-plugin\"]", "range":{"start":{"line":1,"character":8},"end":{"line":1,"character":11}}})
+    );
+    assert_eq!(
+        complete(&mut send, 3, "p.syntax."),
+        json!([{"label":"rust"}])
+    );
+    assert_eq!(
+        complete(&mut send, 4, "p[\"search-plugin\"]."),
+        json!([{"label":"nvim"}])
+    );
+    let shadow = complete(&mut send, 5, "{ p = { local = 1 }; p.");
+    assert!(
+        !shadow
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["label"] == "syntax")
+    );
+
     let uri = "file:///test.nk";
     let prefix = "proof = n => { label = \"🍵\"; ";
     let col = prefix.encode_utf16().count();

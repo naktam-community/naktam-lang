@@ -1,0 +1,3 @@
+!{ T = "Tools.nk" }
+
+main = pure { default = T.greeting, shell = T.shell }

@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod inputs;
+
 pub const MANIFEST_FILE: &str = "naktam.toml";
 pub const LOCK_FILE: &str = "naktam.package.lock";
 const LOCK_VERSION: u32 = 2;
@@ -26,6 +28,8 @@ pub struct Manifest {
     pub targets: BTreeMap<String, String>,
     #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
+    #[serde(default, deserialize_with = "inputs::deserialize")]
+    pub inputs: BTreeMap<String, crate::lock::named::Provider>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -89,8 +93,15 @@ fn default_source() -> PathBuf {
 pub fn read_manifest(dir: &Path) -> Result<Manifest> {
     let path = dir.join(MANIFEST_FILE);
     let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
-    toml::from_str(std::str::from_utf8(&bytes).context("manifest is not UTF-8")?)
-        .with_context(|| format!("invalid {}", path.display()))
+    let manifest: Manifest =
+        toml::from_str(std::str::from_utf8(&bytes).context("manifest is not UTF-8")?)
+            .with_context(|| format!("invalid {}", path.display()))?;
+    for (name, provider) in &manifest.inputs {
+        provider
+            .validate(name)
+            .with_context(|| format!("invalid [inputs.{name}] in {}", path.display()))?;
+    }
+    Ok(manifest)
 }
 
 /// Find the closest package to an entry, independent of the working directory.
@@ -108,6 +119,13 @@ pub fn discover(dir: &Path) -> Result<Option<PathBuf>> {
 
 pub type Fetch = fn(url: &str, rev: &str, dest: &Path) -> Result<()>;
 
+pub(crate) fn git_revision(rev: &str) -> bool {
+    rev.len() == 40
+        && rev
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
 /// Resolve the package graph. With no fetcher this is an offline operation and
 /// requires a matching package lock whenever the manifest has dependencies.
 /// Supplying a fetcher is reserved for explicit package resolve/update commands
@@ -117,10 +135,24 @@ pub fn resolve(
     libraries: &mut Libraries,
     fetch: Option<Fetch>,
 ) -> Result<BTreeMap<String, PathBuf>> {
+    resolve_graph(dir, libraries, fetch, fetch.is_some())
+}
+
+/// Restore absent checkouts but still require and verify the original graph.
+pub fn restore(dir: &Path, libraries: &mut Libraries, fetch: Fetch) -> Result<()> {
+    resolve_graph(dir, libraries, Some(fetch), false).map(|_| ())
+}
+
+fn resolve_graph(
+    dir: &Path,
+    libraries: &mut Libraries,
+    fetch: Option<Fetch>,
+    update: bool,
+) -> Result<BTreeMap<String, PathBuf>> {
     let root = dir.canonicalize()?;
     let package = read_manifest(&root)?;
     let lock_path = root.join(LOCK_FILE);
-    let locked = if fetch.is_none() && lock_path.try_exists()? {
+    let locked = if !update && lock_path.try_exists()? {
         let bytes =
             fs::read(&lock_path).with_context(|| format!("cannot read {}", lock_path.display()))?;
         let lock: LockFile =
@@ -144,7 +176,7 @@ pub fn resolve(
     } else {
         None
     };
-    if fetch.is_none() && !package.dependencies.is_empty() && locked.is_none() {
+    if !update && !package.dependencies.is_empty() && locked.is_none() {
         anyhow::bail!(
             "missing {}; run `naktam package resolve`",
             lock_path.display()
@@ -162,7 +194,7 @@ pub fn resolve(
     // from a failed lock check.
     let mut resolved = libraries.clone();
     let (graph, roots) = resolver.install(&root, &mut resolved, locked.as_ref())?;
-    if fetch.is_some() {
+    if update {
         write_lock(&lock_path, &graph)?;
     }
     *libraries = resolved;
@@ -430,10 +462,7 @@ impl Resolver {
             }
             (None, Some(url), Some(rev)) => {
                 ensure!(
-                    rev.len() == 40
-                        && rev
-                            .bytes()
-                            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                    git_revision(rev),
                     "package `{name}` needs a full lowercase Git commit ID"
                 );
                 ensure!(
@@ -442,9 +471,9 @@ impl Resolver {
                 );
                 let dest = self.cache.join(rev);
                 if !dest.try_exists()? {
-                    let fetch = self
-                        .fetch
-                        .with_context(|| format!("missing `{name}` at {rev}; run `naktam sync`"))?;
+                    let fetch = self.fetch.with_context(|| {
+                        format!("missing `{name}` at {rev}; run `naktam sync --locked`")
+                    })?;
                     fetch(url, rev, &dest)?;
                 }
                 Ok((dest, true))

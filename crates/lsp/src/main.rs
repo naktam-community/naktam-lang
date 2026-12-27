@@ -8,6 +8,8 @@ use naktam_verify::{Analysis, Info};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod inputs;
+
 fn show(t: &Expr) -> String {
     if let App(f, y) = &t.kind
         && let App(head, x) = &f.kind
@@ -322,19 +324,21 @@ fn checked_scope(
             "=" if scopes.len() == 1 => {
                 scopes[0].clear();
                 ty = p.and_then(|p| p.types.get(prev?));
-                if prev == Some("main") {
-                    if let Some(map) = import_map
-                        && let Ok(file) = naktam_syntax::parse(map)
-                    {
-                        for spec in file.imports.into_iter().filter_map(|i| i.artifact) {
-                            scopes[0].insert(spec.local, spec.ty);
+                if prev == Some("main")
+                    && let Some(map) = import_map
+                    && let Ok(file) = naktam_syntax::parse(map)
+                {
+                    for spec in file.imports.into_iter().filter_map(|i| i.artifact) {
+                        if let Some(ty) = spec.ty {
+                            scopes[0].insert(spec.local, ty);
                         }
                     }
-                    if let Some(Pi(_, binder, _, result)) = ty.map(|ty| &ty.kind)
-                        && binder == "#inputs"
-                    {
-                        ty = Some(result);
-                    }
+                }
+                // A helper can have the same linker-supplied parameter as main.
+                if let Some(Pi(_, binder, _, result)) = ty.map(|ty| &ty.kind)
+                    && binder == "#inputs"
+                {
+                    ty = Some(result);
                 }
                 goal = ty.cloned();
             }
@@ -639,21 +643,22 @@ struct Server {
 impl Server {
     fn refresh(&mut self, conn: &Connection) -> Result<()> {
         let open = self.docs.keys().cloned().collect::<BTreeSet<_>>();
-        for uri in &open {
-            self.ws.load(&mut self.db, uri, &open)
-        }
         for (uri, doc) in &mut self.docs {
+            let requirements = self.ws.load(&mut self.db, uri, &open);
             let mut lock_error = None;
             if self.keys.is_none()
                 && uri.starts_with("file://")
                 && let Some(path) = naktam_db::local_path(uri)
             {
                 use naktam_db::lock::{self, external};
-                match lock::read(path.as_ref()).and_then(|mut pins| {
-                    if let Ok(file) = naktam_db::parse(&self.db, doc.src) {
-                        external::bind(file, &mut pins, external::Bindings::Symbolic)?;
-                    }
-                    Ok(pins)
+                match lock::read_project(path.as_ref()).and_then(|project| {
+                    external::bind(
+                        path.as_ref(),
+                        &requirements,
+                        project,
+                        external::Bindings::Symbolic,
+                    )
+                    .map(|(inputs, _)| inputs)
                 }) {
                     Ok(inputs) => doc.src.update_inputs(&mut self.db, &inputs),
                     Err(err) => {
@@ -848,6 +853,11 @@ impl Server {
                     );
                 }
                 if let Some(left) = prefix.strip_suffix('.') {
+                    if let Some(items) =
+                        inputs::complete(uri, text, left.len(), at, doc.last.as_ref(), report)
+                    {
+                        return items;
+                    }
                     let name = left
                         .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
                         .next()
@@ -1450,6 +1460,15 @@ main = sum (transform NatSucc [1])"#;
         assert_eq!(show(&s["xs"]), "List Nat");
         assert_eq!(show(&s["f"]), "@{a : Type} -> a -> a");
         assert!(!s.contains_key("Nat") && !s.contains_key("a"));
+    }
+    #[test]
+    fn completion_skips_the_symbolic_inputs_of_a_module_helper() {
+        let src = r#"!{ p = "input:tools", O = "Std/Object.nk" }
+helper : Nat -> O.ProducerRef
+helper = count => p.editor"#;
+        let program = naktam_db::compile(src.into(), vec!["input:tools#editor".into()]).unwrap();
+        let (names, _) = scope(src, src.len(), Some(&program));
+        assert_eq!(show(&names["count"]), "Nat");
     }
     #[test]
     fn hidden_binders_use_local_names_in_completion_and_highlighting() {

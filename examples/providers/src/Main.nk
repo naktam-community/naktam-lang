@@ -1,0 +1,3 @@
+!{ tools = "input:tools" }
+
+main = pure { default = tools.hello, shell = tools.bash }

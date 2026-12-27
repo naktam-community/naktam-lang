@@ -1,0 +1,4 @@
+!{ tools = "input:tools" }
+
+greeting = tools.hello
+{ greeting, shell = tools.bash }

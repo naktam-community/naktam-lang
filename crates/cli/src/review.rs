@@ -18,14 +18,19 @@ impl Project {
             .map(|p| lock::manifest(Path::new(p)))
             .transpose()?;
         let mut db = naktam_db::Database::default();
-        let (_, inputs, verified) = load(
+        let super::Loaded {
+            inputs, verified, ..
+        } = load(
             &mut db,
             path.to_owned(),
             self.libraries,
             inputs,
-            self.snapshot,
-            false,
-            lock::external::Bindings::Symbolic,
+            super::LoadOptions {
+                snapshot: self.snapshot,
+                verbose: false,
+                mode: lock::external::Bindings::Symbolic,
+                fetch: None,
+            },
         )?;
         analyze(&verified, &inputs)
     }

@@ -2,15 +2,40 @@ use anyhow::{Context, Result, ensure};
 use naktam_db::{Libraries, packages};
 use std::{fs, io::Write, path::Path, process::Command};
 
-pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
-    let dir = args.next().unwrap_or_else(|| ".".into());
-    ensure!(args.next().is_none(), "usage: naktam sync [DIR]");
-    let root = packages::discover(Path::new(&dir))?.context("no naktam.toml found")?;
-    let roots = packages::resolve(&root, &mut Libraries::default(), Some(fetch))?;
-    for (name, path) in roots {
-        println!("{name}={}", path.display());
+pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
+    let (mut locked, mut offline, mut entry) = (false, false, None);
+    for arg in args {
+        match arg.as_str() {
+            "--locked" if !locked => locked = true,
+            "--offline" if !offline => offline = true,
+            _ if !arg.starts_with('-') && entry.is_none() => entry = Some(arg),
+            _ => anyhow::bail!(
+                "usage: naktam sync [DIR] or naktam sync [--locked] [--offline] [FILE]"
+            ),
+        }
     }
-    Ok(())
+    if !locked && !offline {
+        return package(std::iter::once("resolve".to_owned()).chain(entry));
+    }
+    let mut db = naktam_db::Database::default();
+    let super::Loaded {
+        bundle,
+        inputs,
+        catalog,
+        ..
+    } = super::load(
+        &mut db,
+        entry.unwrap_or_else(|| ".".into()),
+        Libraries::default(),
+        None,
+        super::LoadOptions {
+            snapshot: super::snapshot::Mode::Off,
+            verbose: false,
+            mode: super::Bindings::Locked,
+            fetch: (!offline).then_some(fetch),
+        },
+    )?;
+    super::acquire::restore(bundle, &catalog, &inputs, offline)
 }
 
 pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
@@ -81,7 +106,7 @@ fn init(dir: &Path) -> Result<()> {
 
 // Fetch only the requested commit. Keep the Git metadata out of the package
 // and publish a complete checkout in one rename, never a partial download.
-fn fetch(url: &str, rev: &str, dest: &Path) -> Result<()> {
+pub(super) fn fetch(url: &str, rev: &str, dest: &Path) -> Result<()> {
     let cache = dest.parent().unwrap();
     fs::create_dir_all(cache)?;
     let tmp = tempfile::tempdir_in(cache)?;
@@ -96,6 +121,8 @@ fn fetch(url: &str, rev: &str, dest: &Path) -> Result<()> {
                 "core.hooksPath=/dev/null",
                 "-c",
                 "core.symlinks=false",
+                "-c",
+                "core.autocrlf=false",
             ])
             .args(args)
             .output()
@@ -108,7 +135,7 @@ fn fetch(url: &str, rev: &str, dest: &Path) -> Result<()> {
         );
         Ok(output.stdout)
     };
-    git(&["init", "--quiet"])?;
+    git(&["init", "--quiet", "--object-format=sha1"])?;
     git(&[
         "fetch",
         "--depth=1",

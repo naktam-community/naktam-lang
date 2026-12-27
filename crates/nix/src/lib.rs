@@ -239,9 +239,10 @@ fn static_output(d: &Value, name: &str) -> Option<String> {
     Some(path.into())
 }
 
-fn show<'a>(paths: impl Iterator<Item = &'a String>) -> Result<Value> {
+fn show<'a>(paths: impl Iterator<Item = &'a String>, offline: bool) -> Result<Value> {
     let result = Command::new("nix")
         .args(["derivation", "show"])
+        .args(offline.then_some("--offline"))
         .args(paths)
         .output()
         .context("failed to run nix derivation show")?;
@@ -256,6 +257,7 @@ fn show<'a>(paths: impl Iterator<Item = &'a String>) -> Result<Value> {
 // One Nix startup per batch, not per pinned source archive.
 fn inspect_drvs<K: Ord + Clone + std::fmt::Display>(
     paths: &BTreeMap<K, String>,
+    offline: bool,
 ) -> Result<BTreeMap<K, Path>> {
     if paths.is_empty() {
         return Ok(BTreeMap::new());
@@ -266,7 +268,7 @@ fn inspect_drvs<K: Ord + Clone + std::fmt::Display>(
             "input `{key}`: expected {key}=/nix/store/….drv with valid output selectors"
         );
     }
-    let data = show(paths.values())?;
+    let data = show(paths.values(), offline)?;
     paths
         .iter()
         .map(|(key, path)| {
@@ -278,32 +280,70 @@ fn inspect_drvs<K: Ord + Clone + std::fmt::Display>(
         .collect()
 }
 
-fn inspect_inputs(objects: &Objects) -> Result<BTreeMap<String, Path>> {
+fn input_root<'a>(key: &str, obj: &'a Object) -> Result<&'a str> {
+    let root = match obj {
+        Object::Drv(drv) | Object::Output { drv, .. } => {
+            let root = naktam_core::objects::deriving_path(drv)
+                .with_context(|| format!("expected {key}=/nix/store/….drv"))?;
+            ensure!(
+                root == drv || matches!(obj, Object::Output { .. }),
+                "a recursive path needs a final output selection"
+            );
+            root
+        }
+        Object::Store(path) => path,
+    };
+    ensure!(
+        concrete_name(root).is_some(),
+        "input `{key}`: expected a concrete /nix/store/ path, got `{root}`"
+    );
+    Ok(root)
+}
+
+/// Query validity, not substitutability. Never realize an output or interpret
+/// an unvalidated string as an installable. Aliases share one root lookup.
+pub fn missing_inputs(objects: &Objects) -> Result<BTreeSet<String>> {
+    let mut roots = BTreeMap::<_, Vec<_>>::new();
+    for (key, obj) in objects {
+        roots.entry(input_root(key, obj)?).or_default().push(key);
+    }
+    let mut missing = BTreeSet::new();
+    if !roots.is_empty() {
+        let result = Command::new("nix-store")
+            .args(["--check-validity", "--print-invalid"])
+            .args(roots.keys())
+            .output()
+            .context("failed to run nix-store --check-validity")?;
+        ensure!(
+            result.status.success(),
+            "cannot check store validity: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        for path in std::str::from_utf8(&result.stdout)?.lines() {
+            let keys = roots
+                .get(path)
+                .with_context(|| format!("unexpected store path `{path}`"))?;
+            missing.extend(keys.iter().copied().cloned());
+        }
+    }
+    Ok(missing)
+}
+
+fn inspect_inputs(objects: &Objects, offline: bool) -> Result<BTreeMap<String, Path>> {
     let mut drvs = BTreeMap::new();
     let mut sources = BTreeSet::new();
     for (key, obj) in objects {
-        match obj {
-            Object::Drv(drv) | Object::Output { drv, .. } => {
-                let root = naktam_core::objects::deriving_path(drv)
-                    .with_context(|| format!("expected {key}=/nix/store/….drv"))?;
-                ensure!(
-                    root == drv || matches!(obj, Object::Output { .. }),
-                    "a recursive path needs a final output selection"
-                );
-                drvs.insert(key.clone(), root.to_string());
-            }
-            Object::Store(path) => {
-                ensure!(
-                    concrete_name(path).is_some(),
-                    "expected {key}=store:/nix/store/…"
-                );
-                sources.insert(path);
-            }
+        let root = input_root(key, obj)?;
+        if matches!(obj, Object::Store(_)) {
+            sources.insert(root);
+        } else {
+            drvs.insert(key.clone(), root.to_string());
         }
     }
     if !sources.is_empty() {
         let check = Command::new("nix")
             .arg("path-info")
+            .args(offline.then_some("--offline"))
             .args(sources)
             .output()
             .context("failed to run nix path-info")?;
@@ -313,7 +353,7 @@ fn inspect_inputs(objects: &Objects) -> Result<BTreeMap<String, Path>> {
             String::from_utf8_lossy(&check.stderr)
         );
     }
-    let mut paths = inspect_drvs(&drvs)?;
+    let mut paths = inspect_drvs(&drvs, offline)?;
     for (key, obj) in objects {
         if let Object::Output { drv, name } = obj {
             ensure!(output_name(name), "invalid output selector");
@@ -331,7 +371,11 @@ fn inspect_inputs(objects: &Objects) -> Result<BTreeMap<String, Path>> {
 }
 
 pub fn validate_inputs(objects: &Objects) -> Result<()> {
-    inspect_inputs(objects).map(|_| ())
+    inspect_inputs(objects, false).map(|_| ())
+}
+
+pub fn validate_local_inputs(objects: &Objects) -> Result<()> {
+    inspect_inputs(objects, true).map(|_| ())
 }
 
 pub fn register(program: &Verified, paths: Objects) -> Result<Objects> {
@@ -640,7 +684,7 @@ fn register_graph(
     let plan = schedule(&g);
     let mut paths = paths;
     paths.retain(|key, _| plan.inputs.contains(key.as_str()));
-    let inputs = inspect_inputs(&paths)?;
+    let inputs = inspect_inputs(&paths, false)?;
     for (key, export) in &g.outputs {
         if let Edge::Producer(r, selected) = export.into()
             && let Some(name) = selected.or(realize.then_some("out"))
@@ -689,7 +733,7 @@ fn register_graph(
             })?;
         }
         if depth > 0 {
-            for (id, mut producer) in inspect_drvs(&batch)? {
+            for (id, mut producer) in inspect_drvs(&batch, false)? {
                 if generates(id) {
                     producer.drv.push_str("^out");
                     producer.outputs = BTreeMap::from([(

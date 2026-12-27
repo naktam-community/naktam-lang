@@ -104,6 +104,53 @@ public = ["Api.nk"]
 }
 
 #[test]
+fn library_requests_use_the_consumers_providers_and_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    write(
+        d,
+        "lib/naktam.toml",
+        "[package]\nname='Lib'\npublic=['Api.nk']\n[inputs.tools]\ntype='manifest'\npath='absent.lock'\n",
+    );
+    write(
+        d,
+        "lib/src/Api.nk",
+        "!{ X = \"Private.nk\" }\n{ editor = X.editor }",
+    );
+    write(
+        d,
+        "lib/src/Private.nk",
+        "!{ p = \"input:tools^out\" }\n{ editor = p.editor }",
+    );
+    write(d, "lib/src/naktam.lock", "not an artifact lock\n");
+    write(
+        d,
+        "app/naktam.toml",
+        "[package]\nname='App'\n[dependencies]\nLib={path='../lib'}\n[inputs.tools]\ntype='manifest'\npath='tools.lock'\n",
+    );
+    write(
+        d,
+        "app/tools.lock",
+        "# naktam.lock v2\neditor=drv:/nix/store/00000000000000000000000000000000-chosen.drv\n",
+    );
+    write(
+        d,
+        "app/src/Main.nk",
+        "!{ L = \"Lib/Api.nk\" }\nmain = pure { default = L.editor }",
+    );
+    let app = &d.join("app");
+    assert!(run(app, &["package", "resolve"]).status.success());
+    let graph = read(app, &["graph", "src/Main.nk"]);
+    assert_eq!(graph["outputs"]["default"]["Selected"]["name"], "out");
+    fails(app, &["freeze", "src/Main.nk"], "unresolved external input");
+    assert!(!app.join("src/naktam.lock").exists());
+    assert_eq!(
+        fs::read_to_string(d.join("lib/src/naktam.lock")).unwrap(),
+        "not an artifact lock\n"
+    );
+}
+
+#[test]
 fn imported_output_views_share_the_callers_selected_artifact() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
@@ -303,6 +350,7 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
     );
     write(d, "app/main.nk", "!{ V = \"Lib/Value.nk\" }\nmain = V.n");
     fails(d, &["check", "app/main.nk"], "naktam package resolve");
+    fails(d, &["sync", "--locked", "app"], "naktam package resolve");
     assert!(!d.join("app/.naktam").exists());
     let out = Command::new(env!("CARGO_BIN_EXE_naktam"))
         .current_dir(d)
@@ -310,7 +358,23 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{out:?}");
+    let lock = d.join("app/naktam.package.lock");
+    let pinned = format!(
+        "# keep this comment\n{}",
+        fs::read_to_string(&lock).unwrap()
+    );
+    fs::write(&lock, &pinned).unwrap();
+    fs::remove_dir_all(d.join("app/.naktam")).unwrap();
+    fails(d, &["sync", "app", "--offline"], "missing `Lib`");
+    let out = Command::new(env!("CARGO_BIN_EXE_naktam"))
+        .current_dir(d)
+        .args(["sync", "--locked", "app"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&lock).unwrap(), pinned);
     fs::remove_dir_all(&repo).unwrap();
+    assert!(run(d, &["sync", "--offline", "app"]).status.success());
     assert!(run(d, &["sync", "app"]).status.success());
     assert_eq!(read(d, &["eval", "app/main.nk"]), 17);
 }

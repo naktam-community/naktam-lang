@@ -1,16 +1,52 @@
 //! External source strings are manifest keys. Only the acquisition command
 //! resolves flakes; checking a source needs just the shape of its selection.
-use super::{Object, Objects, binding, validate};
+use super::{Object, Objects, ProjectLock, binding, named::Catalog, validate};
 use anyhow::{Context, Result, ensure};
 use naktam_core::objects::output_name;
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeSet, path::Path};
+
+pub(super) fn validate_git(url: &str, rev: &str, name: &str) -> Result<()> {
+    ensure!(
+        (url.starts_with("https://") || url.starts_with("file:///"))
+            && !url.contains(char::is_whitespace)
+            && !url.contains(char::is_control)
+            && !url.contains('#')
+            && crate::packages::git_revision(rev)
+            && naktam_core::objects::derivation_name(name),
+        "expected an HTTPS or file URL, full lowercase Git commit ID and store name"
+    );
+    Ok(())
+}
+
+pub(super) fn selector<'a>(value: &'a str, key: &str) -> Result<(&'a str, Option<&'a str>)> {
+    let (attr, output) = match value.split_once('^') {
+        Some((base, name)) => {
+            ensure!(output_name(name), "invalid output selector in `{key}`");
+            (base, Some(name))
+        }
+        None => (value, None),
+    };
+    ensure!(
+        !attr.is_empty()
+            && !attr.contains('#')
+            && !attr.contains(char::is_whitespace)
+            && !attr.contains(char::is_control),
+        "invalid member in `{key}`"
+    );
+    Ok((attr, output))
+}
 
 #[derive(Debug)]
 pub enum External<'a> {
     Literal(Object),
+    Git {
+        url: &'a str,
+        rev: &'a str,
+        name: &'a str,
+    },
     Nix {
         flake: &'a str,
-        attr: &'a str,
+        attr: Cow<'a, str>,
         output: Option<&'a str>,
     },
 }
@@ -22,57 +58,46 @@ impl<'a> External<'a> {
             validate(key, &object)?;
             return Ok(Some(Self::Literal(object)));
         }
+        if let Some(source) = key.strip_prefix("git:") {
+            let (url, snapshot) = source.split_once('#').unwrap_or_default();
+            let (rev, name) = snapshot.split_once('/').unwrap_or_default();
+            validate_git(url, rev, name)
+                .with_context(|| format!("expected git:URL#COMMIT/NAME, got `{key}`"))?;
+            return Ok(Some(Self::Git { url, rev, name }));
+        }
         let Some(source) = key.strip_prefix("nix:") else {
             return Ok(None);
         };
-        let (installable, output) = match source.split_once('^') {
-            Some((base, name)) => {
-                ensure!(output_name(name), "invalid output selector in `{key}`");
-                (base, Some(name))
-            }
-            None => (source, None),
-        };
-        let (flake, attr) = installable.split_once('#').unwrap_or_default();
+        let (flake, member) = source.split_once('#').unwrap_or_default();
         ensure!(
             !flake.is_empty()
                 && !flake.starts_with('-')
-                && !attr.is_empty()
-                && !attr.contains('#')
-                && !source.contains(char::is_whitespace)
-                && !source.contains(char::is_control),
+                && !flake.contains('^')
+                && !flake.contains(char::is_whitespace)
+                && !flake.contains(char::is_control),
             "expected nix:FLAKE#ATTR or nix:FLAKE#ATTR^OUTPUT, got `{key}`"
         );
+        let (attr, output) = selector(member, key)?;
         Ok(Some(Self::Nix {
             flake,
-            attr,
+            attr: Cow::Borrowed(attr),
             output,
         }))
     }
 
-    pub fn object(&self, drv: String) -> Object {
+    pub fn object(&self, path: String) -> Object {
         match self {
             Self::Literal(obj) => obj.clone(),
-            Self::Nix { output: None, .. } => Object::Drv(drv),
+            Self::Git { .. } => Object::Store(path),
+            Self::Nix { output: None, .. } => Object::Drv(path),
             Self::Nix {
                 output: Some(name), ..
             } => Object::Output {
-                drv,
+                drv: path,
                 name: (*name).into(),
             },
         }
     }
-}
-
-fn declarations(file: &naktam_syntax::File) -> Result<BTreeMap<&str, External<'_>>> {
-    let mut sources = BTreeMap::new();
-    for spec in file.imports.iter().filter_map(|i| i.artifact.as_ref()) {
-        if let Some(source) =
-            External::parse(&spec.key).with_context(|| format!("input `{}`", spec.local))?
-        {
-            sources.insert(spec.key.as_str(), source);
-        }
-    }
-    Ok(sources)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -86,11 +111,30 @@ pub enum Bindings {
 /// Fill in symbolic shapes for the editor and pure commands, never for
 /// registration, realization or snapshots. Explicit overrides may use the
 /// local name instead of spelling a full source string on the command line.
-pub fn bind(file: &naktam_syntax::File, inputs: &mut Objects, mode: Bindings) -> Result<()> {
-    for (key, source) in declarations(file)? {
+pub fn bind(
+    entry: &Path,
+    imports: &[naktam_syntax::Import],
+    project: ProjectLock,
+    mode: Bindings,
+) -> Result<(Objects, Catalog)> {
+    let catalog = Catalog::load(entry, imports, &project, mode)?;
+    let mut inputs = project.objects;
+    let mut seen = BTreeSet::new();
+    for spec in imports.iter().filter_map(|i| i.artifact.as_ref()) {
+        let key = spec.key.as_str();
+        if !seen.insert(key) {
+            continue;
+        }
         if mode == Bindings::Explicit {
-            for spec in file
-                .imports
+            if key.starts_with("input:") {
+                let (_, member) = super::named::split(key)?;
+                if let Some(member) = member {
+                    selector(member, key)?;
+                }
+            } else if External::parse(key)?.is_none() {
+                continue;
+            }
+            for spec in imports
                 .iter()
                 .filter_map(|i| i.artifact.as_ref())
                 .filter(|s| s.key == key)
@@ -106,6 +150,12 @@ pub fn bind(file: &naktam_syntax::File, inputs: &mut Objects, mode: Bindings) ->
             ensure!(inputs.contains_key(key), "missing explicit input `{key}`");
             continue;
         }
+        let Some(source) = catalog
+            .source(key)
+            .with_context(|| format!("input `{}`", spec.local))?
+        else {
+            continue;
+        };
         let expected = source.object(key.split('^').next().unwrap().into());
         if mode == Bindings::Discover {
             inputs.insert(key.into(), expected);
@@ -115,7 +165,7 @@ pub fn bind(file: &naktam_syntax::File, inputs: &mut Objects, mode: Bindings) ->
             ensure!(
                 match &source {
                     External::Literal(_) => pin == &expected,
-                    External::Nix { .. } =>
+                    External::Git { .. } | External::Nix { .. } =>
                         pin.store_input() == expected.store_input()
                             && !matches!(pin, Object::Output { drv, .. } if drv.contains('^')),
                 },
@@ -129,5 +179,5 @@ pub fn bind(file: &naktam_syntax::File, inputs: &mut Objects, mode: Bindings) ->
             inputs.insert(key.into(), expected);
         }
     }
-    Ok(())
+    Ok((inputs, catalog))
 }

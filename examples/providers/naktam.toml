@@ -1,0 +1,17 @@
+[package]
+name = "Providers"
+
+[targets]
+default = "Main.nk"
+modular = "Modular.nk"
+
+# Reuse the existing example producers. A flake exporting the same names
+# can be used instead without changing Main.nk.
+[inputs.producers]
+type = "manifest"
+path = "../naktam.lock"
+
+# Keep the original producers available while exposing their `out` artifacts.
+[inputs.tools]
+from = "producers"
+output = "out"
