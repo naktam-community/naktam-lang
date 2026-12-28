@@ -379,6 +379,47 @@ reader for `a` and makes absence explicit. Only direct artifacts and selected
 outputs qualify; a malformed binding cannot trigger a fallback. See
 [artifact imports](docs/language.md#artifact-imports).
 
+Wide manifests can be forwarded by one typed consumer. The [offline
+regression](crates/cli/tests/backends.rs) checks 1,024 imports, including a
+producer, a direct store and distinct named outputs. It reverses publication
+order and checks each symbolic identity without Nix or any graph nodes:
+
+```sh
+cargo test --locked --release -p naktam-cli --test backends -- wide_typed_imports
+cargo build --locked --release -p naktam-cli
+python3 tests/import_scale.py --sizes 512 1024 2048 4096 --runs 3
+```
+
+The compiler shares checked product projections instead of copying the
+complete layout per slot. Replay, executable export and evaluation walk
+the resulting sequence of local bindings iteratively. This is independent
+of the number of names a *dynamic* `Exports` value can publish.
+
+The [timing comparison](tests/import_scale.py) holds the manifest and
+export count fixed. Its control forwards one input repeatedly, then the
+wide consumer forwards a different named output for every key. It times
+the complete `graph` command and checks all identities outside the timer.
+Neither run requires Nix. Times are informational, not test thresholds.
+
+Local Linux release medians in seconds (three runs). Both versions already
+share product projections. The second also avoids repeated binder scans
+and tracks visible dictionary candidates as the lexical scope changes.
+
+| Exports | Wide before | Wide after | One import after |
+| ---: | ---: | ---: | ---: |
+| 512 | 0.475 | 0.283 | 0.090 |
+| 1,024 | 1.538 | 0.535 | 0.105 |
+| 2,048 | 5.538 | 1.054 | 0.127 |
+| 4,096 | 24.704 | 2.257 | 0.175 |
+
+In a local Linux release run, `naktam graph` forwarding `n` explicit
+`O.StoreRef` imports from a manifest (one `ExportRef` per key, empty
+`PATH`) peaked at 1,740 MiB for 128 keys before sharing, versus 25 MiB
+after. The same program used 121 MiB at 1,024 keys and 238 MiB at 2,048.
+These are process high-water marks, not budgets. The [staging test](crates/cli/tests/review.rs)
+also checks that sharing does not pull unrelated fields into a deferred
+job, whether a product branch is suspended or already evaluated.
+
 Use `I.get` on a record of raw identities when the field is required by the
 type. For a computed `Objects` value (not an implicit lock argument to `main`),
 a helper can instead use the same ports:
@@ -521,6 +562,14 @@ non-octets; `utf8Bytes` rejects contextual text. User codecs supply a tag,
 encoder and `Maybe` decoder. Their round-trip laws are the author's
 responsibility. File contents cannot create `Store` or `Drv` identities.
 
+`unframe` folds right with a private constructor for each decoder state.
+The current frame and the list of finished frames are separate values, so
+decoding does not retain a chain of delayed record projections. In native
+continuations `listCons` shares its tail, including packed input bytes. A
+head/tail match can inspect that prefix directly; a full fold materializes
+the sequence in order. The runtime drops unshared prefixes iteratively.
+None of this changes the envelope or specializes a particular user codec.
+
 Try the [raw text example](examples/persist.nk) or [typed chain](tests/build/typed.nk):
 
 ```sh
@@ -576,9 +625,13 @@ OS argument and environment size limits still apply.
   workspace or explicit worker, numbered from zero) and fixed argv count above it.
   Explicit workers take variable argv and a `naktamLabels` count. Inferred
   workers use product tag 5, a `naktamCaptureShape` layout, framed plain data
-  and separate contextual argv entries. The remaining header contains
+  and separate contextual argv entries. Command workers use tag 6 and
+  variable argv. Each command starts with `argc:envc`, followed by that
+  many arguments (including the executable) and environment bindings.
+  The final command captures stdout; entries zero and one in this worker
+  are the checked receive and finish adapters. The remaining header contains
   64-bit code offsets indexed by function ID. Entry zero constructs the job
-  or the worker function that accepts the decoded arguments.
+  or, for the data workers, the function that accepts the decoded arguments.
   Literal offsets point to a 64-bit byte length followed by raw bytes.
 - [Generated functions](crates/eval/src/residual.rs) take a borrowed environment
   pointer and helper-table pointer in the System V ABI, returning one owned
@@ -753,7 +806,23 @@ belong to child derivations. A resumed read uses the resolved identity from
 its wait list. A builder failure or an explicit rebuild is not covered by
 this replay guarantee.
 
-A workspace callback replays the producers described before it, in order.
+A `workspaceBytes` callback with zero or more `run` actions followed by
+one terminal `capture` can avoid replay. The compiler uses the same
+[command worker](crates/eval/src/residual/commands.rs) for static jobs and
+for jobs described after an artifact read. A generator follows only pure
+returns, binds and the successful, empty result of `run`. It never runs a
+command or guesses the result of `capture`. At that point the only remaining
+continuations must be the two closed Std adapters for receiving the bytes
+and publishing their octets. Their checked code runs in the worker. A failed
+command stops the worker before any later command or publication.
+
+The worker receives the command arguments, environment bindings and search
+path with their original artifact contexts. Discovery inputs used only to
+choose commands are not dependencies of that worker. If a callback instead
+inspects stdout, writes a file, or contains another unsupported action, the
+generator retains the entire callback. See the [paired cases](tests/build/late-workspace.nk).
+
+A general workspace callback replays the producers described before it, in order.
 If an earlier branch is blocked, it could still insert producers into that
 sequence. The generator postpones scheduling the workspace until that prefix
 is known. In particular, grouping reads does not make independent workspace
@@ -763,12 +832,12 @@ An export generator without workspace effects can capture a previously
 described, non-generating data producer by its `.drv` instead of demanding
 its selected output. The continuation restores the selection; a later
 `load` requests that output only if needed. Initial reads still take their
-outputs directly. Workspace continuations retain eager inputs because local
-operations need resolved paths and cannot suspend. See the [document
+outputs directly. Local data producers remain eager in generators that
+describe workspaces. See the [document
 example](docs/computation.md#choose-the-boundary) for dynamic selection
 among independently reusable computations.
 
-When that generator constructs recipes, an imported `Store` selection outside
+When a generator constructs recipes or workspaces, an imported `Store` selection outside
 the initial read frontier can also travel by identity. `graph` shows this as
 `Deferred { input, name }`; `inspect` labels it a deferred selection. The
 generator depends on the root `.drv` and receives metadata for **only** the
@@ -779,8 +848,11 @@ This does not make the pin optional or defer validation of its producer.
 If discovery later reads the selection, it requests the contents in a
 resumption. The [late import test](tests/build/late-import.nk) reads the same
 file it passes to a recipe. Both an imported `dev` output and a recursive
-`out^out` selection take one resumption. Direct store inputs, initial reads
-and generators that replay workspace callbacks keep their existing edges.
+`out^out` selection take one resumption. Direct store inputs and initial reads
+keep their existing edges. A general workspace that needs replay takes all
+deferred import selections as dependencies of the **child**, so their paths
+are resolved before the first local effect. Bare producer references are not
+requests for `out`.
 
 For ordinary recipes with only direct store inputs the generator registers
 input-addressed outputs, just like static registration. In particular the

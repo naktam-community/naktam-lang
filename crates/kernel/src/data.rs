@@ -70,7 +70,7 @@ impl Kernel {
         let mut args = Vec::new();
         while let Pi(mode, id, name, domain, body) = ty {
             let var = Local(self.env.id(), name);
-            ty = self.env.subst(&body, id, &var);
+            ty = normalize::subst_owned(&self.env, *body, id, &var);
             args.push(Binder {
                 mode,
                 domain: *domain,

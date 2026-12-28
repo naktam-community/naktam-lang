@@ -585,6 +585,7 @@ fn specification(
                 let mut info = format!("/nix/store/{} {}", producer.drv, selected.unwrap_or(""));
                 if let [Part::Deferred { name, .. }] = d.args[i].as_slice() {
                     info += &format!(" {name} {}", producer.get(name)?);
+                    env[format!("naktamDeferred{i}")] = json!(name);
                 } else if selected.is_none() {
                     for (k, v) in &producer.outputs {
                         info += &format!(" {k} {v}");

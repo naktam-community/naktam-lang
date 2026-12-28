@@ -13,6 +13,23 @@ pub(super) enum Action<'a> {
 }
 
 impl State {
+    // Observe the key before lookup, including misses, demand prediction and
+    // cache hits. This is distinct from actually spending fuel on unfolding.
+    pub(super) fn lookup_body(&self, name: &str) -> Option<&Term> {
+        #[cfg(feature = "test-support")]
+        testing::read_body(name);
+        self.defs.get(name)
+    }
+
+    // Compact operations use their own dispatcher, not ordinary delta.
+    pub(super) fn transparent_body(&self, name: &str) -> Option<&Term> {
+        let body = self.lookup_body(name)?;
+        (name != compact::ZERO
+            && self.integer(name).is_none()
+            && !self.list_operations.contains_key(name))
+        .then_some(body)
+    }
+
     // Delay compact operations until their arguments are available. Cache
     // only closed globals reduced to literal manifests, never open tails.
     pub(super) fn unfold_global(
@@ -24,16 +41,17 @@ impl State {
         if name == compact::ZERO {
             return Some(Nat(0u8.into()));
         }
-        if self.integer(name).is_some() || self.list_operations.contains_key(name) {
-            return None;
-        }
-        let body = self.defs.get(name)?;
+        let body = self.transparent_body(name)?;
         if !matches!(body, App(..) | Const(_)) {
+            #[cfg(feature = "test-support")]
+            testing::unfolded(name);
             return Some(reduce(body));
         }
         if let Some(list) = cache.borrow().get(name) {
             return Some(list.clone());
         }
+        #[cfg(feature = "test-support")]
+        testing::unfolded(name);
         let value = reduce(body);
         if matches!(&value, List(xs) if xs.iter().all(|x| matches!(x, Text(_)))) {
             cache.borrow_mut().insert(name.to_owned(), value.clone());
@@ -44,7 +62,7 @@ impl State {
     pub(super) fn representation(
         &self,
         name: &str,
-        args: &[Term],
+        args: &mut [Term],
         mut element: impl FnMut(&Term) -> Term,
     ) -> Action<'_> {
         if let Some(contract) = self.integer(name) {
@@ -56,7 +74,7 @@ impl State {
                 .map_or(Action::Neutral, Action::Step);
         }
         if let Some(op) = self.list_operations.get(name)
-            && let Some(body) = self.defs.get(name)
+            && let Some(body) = self.lookup_body(name)
         {
             use compact::ListCall;
             let result = op.apply(
@@ -84,13 +102,13 @@ impl State {
             .map_or(Action::Neutral, Action::Step)
     }
 
-    fn primitive_step(&self, op: &str, args: &[Term]) -> Option<Term> {
+    fn primitive_step(&self, op: &str, args: &mut [Term]) -> Option<Term> {
         use interface::Primitive::*;
         if let Some(slots) = self.host_layouts.get(op) {
             if args.len() != slots.len() {
                 return None;
             }
-            return Some(match (interface::primitive(op)?, args) {
+            return Some(match (interface::primitive(op)?, &*args) {
                 (Run(HostOp::HasPrefix), [Text(prefix), Text(value)]) => {
                     boolean(value.starts_with(prefix))
                 }
@@ -98,13 +116,26 @@ impl State {
                 _ => return None,
             });
         }
-        Some(match (op, args) {
+        // Only consume storage on a successful, saturated step. A neutral
+        // result must leave the entire argument spine available to the caller.
+        if op == compact::CONS
+            && let [_, v, List(xs)] = args
+        {
+            #[cfg(feature = "test-support")]
+            if testing::copying_lists() {
+                return Some(List(std::iter::once(v.clone()).chain(xs.clone()).collect()));
+            }
+            let mut items = std::mem::take(xs);
+            items.reserve_exact(1);
+            // Neither consumed slot escapes this successful step. Move even
+            // a compound head instead of cloning its entire subtree.
+            items.insert(0, std::mem::replace(v, List(Vec::new())));
+            return Some(List(items));
+        }
+        Some(match (op, &*args) {
             (compact::SUCC, [Nat(n)]) => Nat(n + 1u8),
             (compact::SUCC, [n]) if self.steps.is_some() => call("+", [n.clone(), Nat(1u8.into())]),
             (compact::NIL, [_]) => List(vec![]),
-            (compact::CONS, [_, v, List(xs)]) => {
-                List(std::iter::once(v.clone()).chain(xs.clone()).collect())
-            }
             _ => return None,
         })
     }

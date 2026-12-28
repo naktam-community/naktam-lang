@@ -45,9 +45,11 @@ impl Checker {
         // Specialize the manifest binder, not the map or key. A normal
         // closure would evaluate that inferred index eagerly. Replay checks
         // the specialized body at its substituted type as an ordinary term.
-        let (Lam(i, _, body), Pi(Mode::Implicit, j, _, _, result), App(_, args)) =
-            (&self.defs[adapter], &self.globals[adapter].ty, term)
-        else {
+        let (Lam(i, _, body), Pi(Mode::Implicit, j, _, _, result), App(_, args)) = (
+            Bodies::new(self).require(adapter),
+            &self.globals[adapter].ty,
+            term,
+        ) else {
             return Err(self.error(e, "invalid map adapter"));
         };
         let mut args = args.into_iter();
@@ -341,7 +343,11 @@ impl Checker {
         let (GADT_ROW, [keys, payload]) = row.named() else {
             return None;
         };
-        let mut value = call("#product.unpack", [keys.clone(), payload.clone(), record]);
+        let value = call("#product.unpack", [keys.clone(), payload.clone(), record]);
+        Self::read_cell(value, payload, k)
+    }
+
+    fn read_cell(mut value: Term, payload: &Term, k: &str) -> Option<Judgment> {
         let mut cell = payload;
         loop {
             if let ("#product.Fork", [left, right]) = cell.named() {
@@ -371,6 +377,53 @@ impl Checker {
             value = call(rest, args);
             cell = tail;
         }
+    }
+
+    // A separate `unpack` per import copies both indices of the entire
+    // product into every projection. Bind each fork path once under the
+    // linker's private parameter, leaving only a bounded cell read per key.
+    pub(super) fn input_block(
+        &mut self,
+        var: Term,
+        keys: &Term,
+        layout: &Term,
+        body: &Expr,
+        want: Option<&Term>,
+    ) -> Result<Judgment> {
+        fn split(env: &mut Checker, ids: &mut Vec<Id>, value: Term, layout: &Term) {
+            let id = env.id();
+            env.let_values.insert(id, value);
+            ids.push(id);
+            let local = Local(id, String::new());
+            if let ("#product.Fork", [l, r]) = layout.named() {
+                for (op, part) in [("#product.leftPart", l), ("#product.rightPart", r)] {
+                    let path = call(op, [l.clone(), r.clone(), local.clone()]);
+                    split(env, ids, path, part);
+                }
+                return;
+            }
+            let mut cell = layout;
+            while let ("#product.Cell", [Text(k), _, tail]) = cell.named() {
+                if let Some(field) = Checker::read_cell(local.clone(), layout, k) {
+                    env.input_fields.insert(k.clone(), field);
+                }
+                cell = tail;
+            }
+        }
+        let mut ids = Vec::new();
+        let root = call("#product.unpack", [keys.clone(), layout.clone(), var]);
+        split(self, &mut ids, root, layout);
+        let result = self.judge(body, want);
+        self.input_fields.clear();
+        let (mut value, mut ty) = result?;
+        for id in ids.into_iter().rev() {
+            let rhs = self.let_values[&id].clone();
+            if ty.free(id) {
+                ty = self.subst(&ty, id, &rhs);
+            }
+            value = Lam(id, String::new(), Box::new(value)).app(rhs);
+        }
+        Ok((value, ty))
     }
 
     // A family projection may mention only a subset of the dictionary's
@@ -588,6 +641,11 @@ impl Checker {
     }
 
     pub(super) fn project(&mut self, e: &Expr, r: &Expr, k: &str) -> Result<Judgment> {
+        if matches!(&r.kind, E::Var(n) if n == "#inputs")
+            && let Some(field) = self.input_fields.get(k)
+        {
+            return Ok(field.clone());
+        }
         let (v, t) = self.judge(r, None)?;
         self.field_access(e, v, t, k, false)
     }

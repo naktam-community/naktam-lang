@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 macro_rules! call {
     ($op:ident $(,$x:expr)* $(,)?) => {Expr::Call(Helper::$op,vec![$($x),*])};
 }
+mod commands;
 mod identity;
 mod infer;
 mod lexical;
@@ -197,7 +198,13 @@ pub(super) fn generate<'p>(
     product: Product,
 ) -> Result<Derivation> {
     let mut first = compiler(m, product);
-    first.functions[0] = first.job(c)?;
+    let commands = match product {
+        Product::Workspace(id) => first.commands(id, c)?,
+        _ => None,
+    };
+    if commands.is_none() {
+        first.functions[0] = first.job(c)?;
+    }
     // A later capture (e.g. the other arm of `independent`) can supply an
     // earlier selection. Only then redo closure conversion with those exact
     // identities available from the start. Allocate slots in use order as
@@ -223,25 +230,28 @@ pub(super) fn generate<'p>(
     {
         compiler.rpc = true;
     }
-    // Workspace argv must have resolved paths before effects start. Only
-    // pure discovery can suspend to request a selected output later.
-    let deferred = if product == Product::Exports && !compiler.uses_workspace {
+    let deferred = if product == Product::Exports {
         compiler.defer_selections(c)
     } else {
         BTreeMap::new()
     };
-    let arity = (compiler.captures.len() + compiler.arguments.len()) as u64;
-    let program = identity::program(
-        (arity << 8)
-            | match product {
-                Product::Exports => 0,
-                Product::Text => 1,
-                Product::Bytes => 2,
-                Product::Workspace(_) => 3,
-            },
-        compiler.functions,
-        0,
-    );
+    let program = if let Some((program, argv)) = commands {
+        compiler.arguments = argv;
+        program
+    } else {
+        let arity = (compiler.captures.len() + compiler.arguments.len()) as u64;
+        identity::program(
+            (arity << 8)
+                | match product {
+                    Product::Exports => 0,
+                    Product::Text => 1,
+                    Product::Bytes => 2,
+                    Product::Workspace(_) => 3,
+                },
+            compiler.functions,
+            0,
+        )
+    };
     let args = compiler
         .captures
         .iter()
@@ -316,18 +326,21 @@ impl<'a, 'p> Compiler<'a, 'p> {
             };
             match drv {
                 Ref::Node(i) => {
+                    // A replaying workspace still needs local data producers
+                    // up front. Only imported selections have a fallback slot.
                     let node = &self.machine.nodes[*i];
-                    if node.persistence.is_none()
+                    if self.uses_workspace
+                        || node.persistence.is_none()
                         || node.native.as_ref().is_some_and(|n| n.generator)
                     {
                         continue;
                     }
                 }
-                // A recipe can refer to an imported selection without opening it.
+                // Recipes and process workers can render a selection without opening it.
                 // Preserve the import's exact output; don't widen it to a raw Drv.
                 Ref::Input(k) => {
                     let pin = self.machine.verified.and_then(|p| p.stores().get(k));
-                    if !self.uses_recipe
+                    if !(self.uses_recipe || self.uses_workspace)
                         || !matches!(pin, Some(StoreInput::Selected(key)) if key == name)
                     {
                         continue;
@@ -746,7 +759,11 @@ impl<'a, 'p> Compiler<'a, 'p> {
                         bail!("cannot stage a machine image from runtime data")
                     }
                 };
-                call!(Host, Word(tag as u64), mask(slots), self.values(args)?)
+                let mut values = self.values(args)?;
+                if matches!(op, HostOp::Workspace) && args.is_empty() && self.workers.is_some() {
+                    values = self.command_worker_args(values)?;
+                }
+                call!(Host, Word(tag as u64), mask(slots), values)
             }
             Integer(op, args) => {
                 use compact::Integer::*;

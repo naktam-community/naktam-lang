@@ -18,11 +18,11 @@ lookup = \{ Packed n => \{ Search find => find n; }; }
 
 -- A leaf retains *all* occurrences in source order. Never inspect the
 -- values themselves: an index may carry functions or symbolic references.
-leaf : @{a : Type} -> List (Entry a) -> Index a
-leaf = xs => Search (n => foldList (\{ At k v => rest => (\{
+leaf : @{a : Type} -> Nat -> List (Entry a) -> List a
+leaf = n => xs => foldList (\{ At k v => rest => (\{
   True => listCons v rest;
   False => rest;
-}) (k == n); }) [] xs)
+}) (k == n); }) [] xs
 
 Bounds ::= { Range : Nat -> Nat -> Bounds; }
 include : @{a : Type} -> Entry a -> Bounds -> Bounds
@@ -35,34 +35,65 @@ partition = pivot => foldList (\{ At k v => \{ Sides left right => (\{
   False => Sides left (listCons (At k v) right);
 }) ((k - pivot) == 0); }; }) (Sides [] [])
 
-branch : @{a : Type} -> Nat -> Index a -> Index a -> Index a
-branch = pivot => \{ Search left => \{ Search right => Search (n => (\{
-  True => left n;
-  False => right n;
-}) ((n - pivot) == 0)); }; }
-
-Builder : Type -> Type
-Builder = a => List (Entry a) -> Index a
-level : @{a : Type} -> Builder a -> Builder a
-level = next => xs => (\{
-  ListNil => leaf xs;
+-- Lookups need all values; enumeration also needs one position per key.
+-- At a uniform leaf collect once, not once per occurrence of that key.
+Builder : Type -> Type -> Type
+Builder = a => b => List (Entry a) -> Nat -> b
+level : @{a : Type} -> @{b : Type} -> (List a -> b) -> Builder a b -> Builder a b
+level = collect => next => xs => (\{
+  ListNil => n => collect [];
   ListCons (At k _) tail => (\{
     Range lo hi => (\{
-      True => leaf xs;
+      True => {
+        hit = collect (leaf k xs);
+        n => (\{ True => hit; False => collect []; }) (n == k)
+      };
       False => {
         pivot = (lo + hi) / 2;
-        (\{ Sides left right => branch pivot (next left) (next right); }) (partition pivot xs)
+        (\{ Sides left right => {
+          below = next left;
+          above = next right;
+          n => (\{ True => below n; False => above n; }) ((n - pivot) == 0)
+        }; }) (partition pivot xs)
       };
     }) (lo == hi);
   }) (foldList include (Range k k) tail);
 }) xs
 
--- Split the actual range, not the insertion order. Limit the depth on
--- skewed key lengths; the exact-match leaf remains correct at any depth.
+-- Limit depth on skewed key lengths. A mixed leaf still scans for exact hits.
+build : @{a : Type} -> @{b : Type} -> (List a -> b) -> Builder a b
+build = collect => foldNat (xs => n => collect (leaf n xs)) (i => level collect) 32
+
 groupBy : @{a : Type} -> (a -> Key) -> List a -> Index a
 groupBy = project => xs => {
   entry : a -> Entry a = x => (\{ Packed n => At n x; }) (project x);
-  foldNat leaf (i => level) 32 (L.map entry xs)
+  Search (build (vs => vs) (L.map entry xs))
 }
 
-{ Key, key, Index, groupBy, lookup }
+-- A right fold numbers rows from the end, but preserves their order.
+Numbered ::= a => { Row : Nat -> a -> Numbered a; }
+Counted ::= a => { Rows : Nat -> List (Entry (Numbered a)) -> Counted a; }
+
+bucket : @{a : Type} -> List (Numbered a) -> Maybe (Numbered (List a))
+bucket = foldList (\{ Row i x => \{
+  Nothing => Just (Row i [x]);
+  Just (Row j rest) => Just (Row j (listCons x rest));
+}; }) Nothing
+
+-- Pass the last occurrence and the entire group (including it) to f.
+-- Emit at that position, never in partition order. No equality on a.
+mapGroups : @{a : Type} -> @{b : Type} -> (a -> Key) -> (a -> List a -> b) -> List a -> List b
+mapGroups = project => f => xs => {
+  tag : a -> Counted a -> Counted a = x => \{ Rows i rest => (\{
+    Packed k => Rows (i + 1) (listCons (At k (Row i x)) rest);
+  }) (project x); };
+  (\{ Rows _ entries => {
+    find = build bucket entries;
+    emit : Entry (Numbered a) -> List b -> List b = \{ At k (Row i x) => rest => (\{
+      Nothing => rest;
+      Just (Row j group) => (\{ True => listCons (f x group) rest; False => rest; }) (i == j);
+    }) (find k); };
+    foldList emit [] entries
+  }; }) (foldList tag (Rows 0 []) xs)
+}
+{ Key, key, Index, groupBy, lookup, mapGroups }

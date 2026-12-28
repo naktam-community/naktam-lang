@@ -135,12 +135,51 @@ pub fn resolve(
     libraries: &mut Libraries,
     fetch: Option<Fetch>,
 ) -> Result<BTreeMap<String, PathBuf>> {
-    resolve_graph(dir, libraries, fetch, fetch.is_some())
+    resolve_graph(dir, libraries, fetch, fetch.is_some(), None)
 }
 
 /// Restore absent checkouts but still require and verify the original graph.
 pub fn restore(dir: &Path, libraries: &mut Libraries, fetch: Fetch) -> Result<()> {
-    resolve_graph(dir, libraries, Some(fetch), false).map(|_| ())
+    resolve_graph(dir, libraries, Some(fetch), false, None).map(|_| ())
+}
+
+/// A portable view of declared edges, not a new lock format. In particular,
+/// two aliases of one instance can be a path dependency and a Git pin.
+#[derive(Default, Serialize)]
+pub struct Graph {
+    lock_version: Option<u32>,
+    name: String,
+    dependencies: BTreeMap<String, Edge>,
+    packages: BTreeMap<String, Instance>,
+}
+
+#[derive(Serialize)]
+struct Instance {
+    name: String,
+    digest: String,
+    public: Vec<String>,
+    dependencies: BTreeMap<String, Edge>,
+}
+
+#[derive(Serialize)]
+struct Edge {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rev: Option<String>,
+}
+
+/// Report the same offline resolution used by the compiler, without reading
+/// manifests again or exposing local checkout paths and acquisition URLs.
+pub fn graph(dir: &Path) -> Result<Graph> {
+    let mut report = Graph::default();
+    resolve_graph(
+        dir,
+        &mut Libraries::default(),
+        None,
+        false,
+        Some(&mut report),
+    )?;
+    Ok(report)
 }
 
 fn resolve_graph(
@@ -148,6 +187,7 @@ fn resolve_graph(
     libraries: &mut Libraries,
     fetch: Option<Fetch>,
     update: bool,
+    report: Option<&mut Graph>,
 ) -> Result<BTreeMap<String, PathBuf>> {
     let root = dir.canonicalize()?;
     let package = read_manifest(&root)?;
@@ -193,7 +233,29 @@ fn resolve_graph(
     // Publish the entire mapping at once, never partially installed roots
     // from a failed lock check.
     let mut resolved = libraries.clone();
-    let (graph, roots) = resolver.install(&root, &mut resolved, locked.as_ref())?;
+    let ids = resolver.routes(&root, locked.as_ref())?;
+    let (graph, roots) = resolver.install(&ids, &mut resolved, locked.as_ref())?;
+    if let Some(report) = report {
+        report.lock_version = locked.as_ref().map(|lock| lock.version);
+        for (&dir, id) in &ids {
+            let node = &resolver.nodes[dir];
+            if id.is_empty() {
+                report.name = node.name.clone();
+                report.dependencies = node.edges(&graph.dependencies);
+            } else {
+                let package = &graph.packages[id];
+                report.packages.insert(
+                    id.clone(),
+                    Instance {
+                        name: node.name.clone(),
+                        digest: package.digest.clone(),
+                        public: package.public.clone(),
+                        dependencies: node.edges(&package.dependencies),
+                    },
+                );
+            }
+        }
+    }
     if update {
         write_lock(&lock_path, &graph)?;
     }
@@ -243,9 +305,35 @@ fn write_lock(path: &Path, lock: &LockFile) -> Result<()> {
 }
 
 struct Node {
+    name: String,
     source: PathBuf,
     public: Vec<String>,
-    dependencies: BTreeMap<String, PathBuf>,
+    dependencies: BTreeMap<String, Child>,
+}
+
+struct Child {
+    dir: PathBuf,
+    rev: Option<String>,
+}
+
+impl Node {
+    // Take identities from the checked graph and revisions from the
+    // corresponding manifest edges. Neither package names nor pins are IDs.
+    fn edges(&self, imports: &Imports) -> BTreeMap<String, Edge> {
+        imports
+            .iter()
+            .map(|(alias, id)| {
+                let rev = self.dependencies[alias].rev.clone();
+                (
+                    alias.clone(),
+                    Edge {
+                        id: id.clone(),
+                        rev,
+                    },
+                )
+            })
+            .collect()
+    }
 }
 
 struct Resolver {
@@ -299,12 +387,19 @@ impl Resolver {
                     .and_then(|package| self.visit(&child, package, child_fetched))
                     .with_context(|| format!("package `{name}` required by {}", dir.display()))?;
             }
-            dependencies.insert(name, child);
+            dependencies.insert(
+                name,
+                Child {
+                    dir: child,
+                    rev: dependency.rev,
+                },
+            );
         }
         self.visiting.remove(dir);
         self.nodes.insert(
             dir.to_owned(),
             Node {
+                name: package.package.name,
                 source,
                 public: package.package.public,
                 dependencies,
@@ -326,7 +421,7 @@ impl Resolver {
         let mut queue = VecDeque::from([root]);
         while let Some(dir) = queue.pop_front() {
             let owner = ids[dir].clone();
-            for (alias, child) in &self.nodes[dir].dependencies {
+            for (alias, Child { dir: child, .. }) in &self.nodes[dir].dependencies {
                 if ids.contains_key(child.as_path()) {
                     continue;
                 }
@@ -361,7 +456,7 @@ impl Resolver {
 
     fn install(
         &self,
-        root: &Path,
+        ids: &BTreeMap<&Path, String>,
         libraries: &mut Libraries,
         locked: Option<&LockFile>,
     ) -> Result<(LockFile, BTreeMap<String, PathBuf>)> {
@@ -372,13 +467,12 @@ impl Resolver {
             packages: BTreeMap::new(),
         };
         let mut roots = BTreeMap::new();
-        let ids = self.routes(root, locked)?;
-        for (&dir, id) in &ids {
+        for (&dir, id) in ids {
             let node = &self.nodes[dir];
             let imports: Imports = node
                 .dependencies
                 .iter()
-                .map(|(alias, child)| (alias.clone(), ids[child.as_path()].clone()))
+                .map(|(alias, child)| (alias.clone(), ids[child.dir.as_path()].clone()))
                 .collect();
             if let Some(lock) = locked
                 && !legacy

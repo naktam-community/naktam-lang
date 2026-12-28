@@ -123,9 +123,12 @@ workspace = env => name => kind => body => {
     (S.publish env name ["out"] check (w => then (body w) (pure [])))
 }
 
+finishBytes : X.Bytes -> Build (List Nat)
+finishBytes = bytes => pure (X.toOctets bytes)
+
 workspaceBytes : @{caps : Perm.Effects} -> S.Environment caps -> Text -> (S.Workspace caps -> Build X.Bytes) -> Build (Ref X.Bytes)
 workspaceBytes = env => name => body => bind
-  (S.publish env name ["out"] "bytes" (w => map X.toOctets (body w)))
+  (S.publish env name ["out"] "bytes" (w => bind (body w) finishBytes))
   (d => pure (DataRef (refStore (Object.select d "out")) X.fromOctets))
 
 destination : @{kind : Path.Kind} -> Path.Path Path.Output kind -> Text

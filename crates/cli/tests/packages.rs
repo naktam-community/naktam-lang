@@ -78,6 +78,15 @@ public = ["Api.nk"]
         "app/naktam.toml",
         "[package]\nname = \"App\"\nsource = \".\"\n\n[dependencies]\nLib = { path = \"../lib\" }\n",
     );
+    // Report the declared edges, not additional aliases visible because of
+    // legacy flat lookup. Inspection must not migrate this lock.
+    let legacy = read(d, &["package", "graph", "--json", "app"]);
+    assert_eq!(legacy["lock_version"], 1);
+    assert_eq!(legacy["dependencies"], json!({"Lib": {"id": "Lib"}}));
+    assert_eq!(
+        legacy["packages"]["Lib"]["dependencies"]["Base"]["id"],
+        "Base"
+    );
     assert_eq!(read(d, &["eval", entry, "--frozen"]), 42);
     write(d, "other/N.nk", "{ n = 11 }");
     write(
@@ -101,6 +110,22 @@ public = ["Api.nk"]
     assert!(run(d, &["package", "resolve", "app"]).status.success());
     assert_eq!(read(d, &["eval", entry]), 32);
     fails(d, &["eval", entry, "--frozen"], "frozen project mismatch");
+}
+
+#[test]
+fn package_graph_needs_no_lock_for_an_empty_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let app = "[package]\nname='App'\nsource='.'\n";
+    write(d, "naktam.toml", app);
+    let graph = &["package", "graph", "--json"];
+    assert_eq!(
+        read(d, graph),
+        json!({"name":"App", "lock_version":null, "dependencies":{}, "packages":{}})
+    );
+    assert!(!d.join("naktam.package.lock").exists());
+    fails(d, &["package", "resolve", "--json"], "usage:");
+    fails(d, &["package", "graph", "--json", "--json"], "usage:");
 }
 
 #[test]
@@ -366,6 +391,7 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
     fs::write(&lock, &pinned).unwrap();
     fs::remove_dir_all(d.join("app/.naktam")).unwrap();
     fails(d, &["sync", "app", "--offline"], "missing `Lib`");
+    fails(d, &["package", "graph", "app", "--json"], "missing `Lib`");
     let out = Command::new(env!("CARGO_BIN_EXE_naktam"))
         .current_dir(d)
         .args(["sync", "--locked", "app"])
@@ -374,6 +400,13 @@ fn pinned_git_is_explicit_and_cached_without_a_working_remote() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(fs::read_to_string(&lock).unwrap(), pinned);
     fs::remove_dir_all(&repo).unwrap();
+    let graph = read(d, &["package", "graph", "app", "--json"]);
+    assert_eq!(
+        graph["dependencies"],
+        json!({"Lib":{"id":"Lib", "rev":rev}})
+    );
+    assert!(!graph.to_string().contains(d.to_str().unwrap()));
+    assert_eq!(fs::read_to_string(&lock).unwrap(), pinned);
     assert!(run(d, &["sync", "--offline", "app"]).status.success());
     assert!(run(d, &["sync", "app"]).status.success());
     assert_eq!(read(d, &["eval", "app/main.nk"]), 17);
@@ -580,6 +613,12 @@ fn independent_dependencies_share_only_the_same_package_instance() {
     // The same checkout under a different local name still has one Token.
     dependency("right", "Other", "old");
     resolve();
+    let shared = read(d, &["package", "graph", "app", "--json"]);
+    assert_eq!(shared["packages"].as_object().unwrap().len(), 3);
+    assert_eq!(
+        shared["packages"]["Right"]["dependencies"],
+        json!({"Other":{"id":"Left:Base"}})
+    );
     assert_eq!(read(d, &["eval", entry]), 11);
     assert!(run(d, &["freeze", entry]).status.success());
     assert_eq!(apis(), ["library/Left:Base/Api.nk"]);
@@ -677,18 +716,43 @@ Base = {{ path = "../{dir}" }}
 main = X.value + Y.value + L.value"#,
     );
     use_base("a");
+    let graph = &["package", "graph", "app", "--json"];
+    fails(d, graph, "missing");
     assert!(run(d, &["package", "resolve", "app"]).status.success());
+    let shared = read(d, graph);
+    assert_eq!(shared["lock_version"], 2);
+    assert_eq!(
+        shared["dependencies"],
+        json!({"A":{"id":"A"}, "B":{"id":"B"}, "Lib":{"id":"Lib"}})
+    );
+    let packages = &shared["packages"];
+    assert_eq!(packages["A"], packages["B"]);
+    assert_eq!(
+        packages["A"],
+        json!({
+            "name":"Base", "public":["N.nk"], "dependencies":{},
+            "digest": naktam_db::packages::source_digest(&d.join("a/src")).unwrap()
+        })
+    );
+    assert_eq!(packages["Lib"]["dependencies"], json!({"Base":{"id":"A"}}));
     assert!(run(d, &["freeze", "app"]).status.success());
     let before = fs::read(d.join("app/naktam.package.lock")).unwrap();
     use_base("b");
     fails(d, &["eval", "app"], "package dependencies changed at `Lib`");
+    fails(d, graph, "package dependencies changed at `Lib`");
     assert_eq!(fs::read(d.join("app/naktam.package.lock")).unwrap(), before);
     assert!(run(d, &["package", "resolve", "app"]).status.success());
     assert_ne!(fs::read(d.join("app/naktam.package.lock")).unwrap(), before);
+    assert_eq!(
+        read(d, graph)["packages"]["Lib"]["dependencies"],
+        json!({"Base":{"id":"B"}})
+    );
     assert_eq!(read(d, &["eval", "app"]), 42);
     fails(
         d,
         &["eval", "app", "--frozen"],
         "resolved imports changed: library/Lib/Api.nk",
     );
+    write(d, "b/src/Draft.nk", "{ value = 15 }");
+    fails(d, graph, "source changed");
 }

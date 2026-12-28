@@ -44,6 +44,29 @@ fn checks_inserted_arguments_before_computing_the_result() {
     replace(src, call("ignore", [c("Nat")]), "expected Nat");
 }
 
+#[test]
+fn conversion_does_not_compute_a_discarded_fold_but_checks_its_type() {
+    let src = r#"
+twice : (Nat -> Nat) -> Nat -> Nat
+twice = f => x => f (f x)
+skip : Nat -> Nat
+skip = x => 4
+p : skip ((foldNat ((x : Nat) => x) (i => twice) 12) 4) === 4
+p = Refl
+"#;
+    // This used to exhaust conversion during replay, despite a constant
+    // result. Replacing the checked operand must still invalidate the proof.
+    reject(
+        src,
+        |core| {
+            let bad = call("=", [c("Nat"), c("skip").app(c("False")), Nat(4u8.into())]);
+            core.signatures.insert("p".into(), bad.clone());
+            core.globals.get_mut("p").unwrap().ty = bad;
+        },
+        "expected Nat",
+    );
+}
+
 // Small literal products are chains of cells. Mutate the actual field
 // value without changing the type or the indices under test.
 fn product_field<'a>(spec: &'a mut Term, key: &str) -> &'a mut Term {
@@ -1830,6 +1853,32 @@ fn a_corrupt_table_cannot_return_the_universe() {
         },
         "expected Type",
     );
+}
+
+#[test]
+fn replay_opens_let_chains_in_order_and_closes_dependent_results() {
+    let mut base = Checker::default();
+    base.prelude();
+    let mut k = base.kernel();
+    let bind = |i, rhs, body| Lam(i, String::new(), Box::new(body)).app(rhs);
+    let var = |i| Local(i, String::new());
+    // A = Nat; B = A; x = (0 : B); x. Discharge B, then A, from
+    // the synthesized result, not just the last binder.
+    let value = Nat(0u8.into()).annotated(var(2));
+    let chain = bind(1, c("Nat"), bind(2, var(1), bind(3, value, var(3))));
+    assert_eq!(k.infer(&chain).unwrap(), c("Nat"));
+    k.check(&chain, &c("Nat")).unwrap();
+    assert!(k.check(&chain, &c("Bool")).is_err());
+    // A bad unused RHS must still be checked in its preceding context.
+    let bad = bind(
+        1,
+        c("Nat"),
+        bind(2, c("True").annotated(var(1)), Nat(0u8.into())),
+    );
+    assert!(k.check(&bad, &c("Nat")).is_err());
+    assert!(k.infer(&bad).is_err());
+    assert!(k.locals_empty());
+    assert!(k.environment().let_values.is_empty());
 }
 
 #[test]

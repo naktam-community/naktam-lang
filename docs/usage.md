@@ -195,6 +195,30 @@ not new import syntax. A shared instance takes its shortest route from the
 app, breaking ties by alias order. Changing which instance a library uses
 requires explicit resolution even if no `.nk` file changed.
 
+To diagnose a type mismatch across packages, inspect the source graph
+without compiling a target or fetching anything:
+
+```sh
+naktam package graph --json
+```
+
+Start with the root `dependencies`. Each key is a local alias; follow its
+`id` into `packages` to see the declared `name`, source `digest`, `public`
+modules and that package's own `dependencies`. For example, compare
+`packages.Left.dependencies.Base.id` with `packages.Right.dependencies.Base.id`.
+If both are `Left:Base`, the two libraries share one instance. If the second
+is `Right:Base`, their declarations are distinct even if the names and
+digests match. Compare IDs **within** a graph; they can change when routes
+change. Git edges also include the `rev` from the declaring manifest. Paths
+and URLs are omitted. The report describes all declared source dependencies
+except builtin `Std`, not just modules linked by a particular target.
+
+`lock_version` is `null` when no lock is present or required, `1` for a legacy
+lock and `2` for a scoped lock. With version 1 the report still shows the
+declared edges, not the extra aliases made visible by flat lookup. Inspection
+does not write the lock. Missing checkouts and stale locks fail just as they
+do for the plain text `package graph` command.
+
 **Migrating:** existing version 1 locks retain flat lookup and the original
 whole-directory digest until `naktam package resolve` or `update`. Declare
 any dependencies previously used only through another package before
@@ -1035,6 +1059,14 @@ naktam inspect examples/workspace.nk
 naktam build examples/workspace.nk
 cat result/greeting.txt
 ```
+
+When a file chooses which tools to run, you can construct `B.workspaceBytes`
+after reading it. If the body consists of `Cmd.execute` calls followed by a
+final `Cmd.capture`, only the chosen commands and their inputs go into the
+worker. You can also use `Cmd.capture` alone. A file used only to make the
+choice is still a generator input, not a worker input. If you transform the
+captured bytes inside the workspace, Naktam keeps the general callback and
+its dependencies instead. See [the two cases](../tests/build/late-workspace.nk).
 
 The [native compiler](../BUILD.md#native-execution) directly lowers checked
 closures, operations and captured environments to Cranelift. Its internal

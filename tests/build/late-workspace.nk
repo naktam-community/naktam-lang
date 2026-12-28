@@ -1,0 +1,23 @@
+!{ O = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk", X = "Std/Bytes.nk",
+   Cmd = "Std/Process.nk", Perm = "Std/Permission.nk", T = "Std/Platform.nk",
+   input : O.StoreRef = "input", shell : O.StoreRef = "shell", file : O.StoreRef = "file" }
+
+-- Both workspaces use a selection discovered before entering the workspace.
+-- Only the first has a final capture; the second needs the full continuation.
+main = {
+  label <- readText (refStore input);
+  env = B.environment (override Perm.none { process = True }) (T.Linux T.X86_64) "";
+  bash = P.bin (B.directory shell) "bash";
+  test = Cmd.command bash ["-ec", "test -f \"$SOURCE\""];
+  show = Cmd.command bash ["-ec", "printf '%s:%s' \"$0\" \"$(<\"$SOURCE\")\"", label];
+  vars = [Cmd.Set "SOURCE" (refStore file).path];
+  direct <- B.workspaceBytes env "late-command" (w => {
+    _ <- Cmd.execute w test vars;
+    Cmd.capture w show vars
+  });
+  twice <- B.workspaceBytes env "late-repeat" (w => {
+    result <- Cmd.capture w show vars;
+    pure (X.append result result)
+  });
+  pure { direct, twice }
+}

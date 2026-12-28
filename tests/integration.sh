@@ -4,7 +4,13 @@ cd "$(dirname "$0")/.."
 root=$PWD
 cli=$root/target/debug/naktam
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+cleanup() {
+    # Local test stores contain read-only source directories. Only the
+    # directories need to be writable to unlink their contents.
+    find "$tmp" -type d -exec chmod u+w {} +
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
 export NIX_CONFIG="allow-import-from-derivation = false
 pure-eval = true
 eval-cache = false"

@@ -39,6 +39,77 @@ impl Fuel {
     }
 }
 
+// Opening a binder substitutes one fresh local. Test its ID first: scanning
+// every remaining let body would be quadratic. For compound replacements,
+// check the body first so an absent target never scans a large argument.
+fn captures(i: Id, body: &Term, id: Id, value: &Term) -> bool {
+    match value {
+        // These leaves contain no locals. Repeatedly looking for the target
+        // in every remaining product would rescan the entire telescope.
+        Const(_) | Nat(_) | Text(_) | Meta(_) | Certificate(_) => false,
+        Local(j, _) => i == *j && body.free(id),
+        _ => body.free(id) && value.free(i),
+    }
+}
+
+// The caller is about to discard the entire old tree. Reuse its storage on
+// straight-line paths. Delegate renaming and spine reconstruction to subst,
+// including malformed spines (map_children also collapses empty applications).
+pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Term) -> Term {
+    #[cfg(feature = "test-support")]
+    let _clock = testing::Clock::work(testing::WorkKind::Substitution);
+    fn visit(env: &impl Normalize, t: &mut Term, id: Id, value: &Term) {
+        match t {
+            Local(i, _) if *i == id => *t = value.clone(),
+            Lam(i, _, body) | Pi(_, i, _, _, body) => {
+                if *i != id {
+                    if *i != 0 && captures(*i, body, id, value) {
+                        *t = env.subst(t, id, value);
+                        return;
+                    }
+                    visit(env, body, id, value);
+                }
+                // Match subst's fresh-ID order: range before domain. A
+                // shadowing binder still doesn't scope over its domain.
+                if let Pi(_, _, _, domain, _) = t {
+                    visit(env, domain, id, value);
+                }
+            }
+            App(head, args) => {
+                if args.is_empty()
+                    || matches!(**head, App(..))
+                    || (matches!(**head, Local(i, _) if i == id) && matches!(value, App(..)))
+                {
+                    *t = env.subst(t, id, value);
+                    return;
+                }
+                visit(env, head, id, value);
+                for arg in args {
+                    visit(env, arg, id, value);
+                }
+            }
+            Ann(x, ty) => {
+                visit(env, x, id, value);
+                visit(env, ty, id, value);
+            }
+            List(xs) => xs.iter_mut().for_each(|x| visit(env, x, id, value)),
+            Case(_, arms) => arms.iter_mut().for_each(|(_, x)| visit(env, x, id, value)),
+            Local(..) | Const(_) | Meta(_) | Certificate(_) | Text(_) | Nat(_) => (),
+        }
+    }
+    if id != 0 {
+        #[cfg(feature = "test-support")]
+        let expected = testing::reference_subst(env.fresh.get(), &t, id, value);
+        visit(env, &mut t, id, value);
+        #[cfg(feature = "test-support")]
+        if let Some((reference, fresh)) = expected {
+            assert_eq!(t, reference);
+            assert_eq!(env.fresh.get(), fresh);
+        }
+    }
+    t
+}
+
 // Only elaboration implements optional resolution, pattern and rewrite hooks.
 pub trait Normalize: std::ops::Deref<Target = State> + Sized {
     fn global_type(&self, name: &str) -> Option<&Term>;
@@ -69,11 +140,9 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
             return t.clone();
         }
         let under = |i: Id, name: &str, body: &Term| {
-            // Most binder bodies do not mention the substitution target. Avoid
-            // scanning a potentially large replacement until capture is possible.
             if i == id {
                 (i, body.clone())
-            } else if i != 0 && body.free(id) && value.free(i) {
+            } else if i != 0 && captures(i, body, id, value) {
                 let j = self.id();
                 let renamed = self.subst(body, i, &Local(j, name.into()));
                 (j, self.subst(&renamed, id, value))
@@ -107,12 +176,19 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
         {
             return self.zonk(v);
         }
-        if !t.metas() {
+        // A block is a chain of immediate lambda applications. A meta at
+        // the end would make a pre-scan revisit every remaining suffix.
+        // Mapping either node is an exact clone when there are no metas:
+        // the head is a lambda, never another application to flatten.
+        let binder = matches!(t, Lam(..)) || matches!(t.split(), (Lam(..), [_]));
+        if !binder && !t.metas() {
             return t.clone();
         }
         t.map_children(|x| self.zonk(x))
     }
     fn nf(&self, t: &Term) -> Term {
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::nf();
         self.reduce(t, 0, &mut Fuel::new(Reduction::Compute))
     }
 
@@ -168,12 +244,39 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
     }
 }
 
+// A representation step hands us an owned term. On a flat literal list
+// reduce would charge the list root, then clone each inert element. Move
+// the completed term instead. Exhaustion and nonliteral elements still take
+// the ordinary path, with the original mode, depth and shared fuel.
+fn finish_step(env: &impl Normalize, step: Term, depth: usize, fuel: &mut Fuel) -> Term {
+    #[cfg(feature = "test-support")]
+    if testing::copying_lists() {
+        let _built = testing::demand::constructed(&step);
+        return env.reduce(&step, depth, fuel);
+    }
+    if let List(items) = &step
+        && depth < 96
+        && fuel.steps > 0
+        && items.iter().all(|x| matches!(x, Nat(_) | Text(_)))
+    {
+        fuel.steps -= 1;
+        #[cfg(feature = "test-support")]
+        testing::demand::reused(items.len());
+        return step;
+    }
+    #[cfg(feature = "test-support")]
+    let _built = testing::demand::constructed(&step);
+    env.reduce(&step, depth, fuel)
+}
+
 // No external implementation chooses individual reduction or conversion
 // steps. Replay and elaboration share this engine, not the optional hooks.
 impl<T: Normalize> Reduce for T {}
 trait Reduce: Normalize {
     // Compute only on canonical inputs. A stuck eliminator is neutral, never a proof.
     fn reduce(&self, t: &Term, depth: usize, fuel: &mut Fuel) -> Term {
+        #[cfg(feature = "test-support")]
+        testing::demand::visit();
         // Atomic literals cannot reduce or contain metas. Traversing a flat
         // literal list should not consume the budget for its enclosing call.
         if matches!(t, Nat(_) | Text(_)) {
@@ -183,6 +286,10 @@ trait Reduce: Normalize {
         // application, and comparison opens both bodies at one rigid local.
         if depth >= 96 || fuel.steps == 0 || matches!(t, Lam(..)) {
             return self.zonk(t);
+        }
+        #[cfg(feature = "test-support")]
+        if let List(xs) = t {
+            testing::demand::list(t, xs);
         }
         // Select a handler before forcing the others. A neutral eliminator
         // is not a step: charge the selection only when it can actually
@@ -256,7 +363,49 @@ trait Reduce: Normalize {
                 }
             }
             App(f, args) => {
-                let mut xs: Vec<_> = args.iter().map(&mut next).collect();
+                // Inspect a visible lambda prefix without spending fuel on
+                // the head before its arguments. A solved meta could reveal
+                // a use, so predict nothing for a body containing metas.
+                let mut head = match &**f {
+                    Const(n) => self.transparent_body(n).unwrap_or(f),
+                    Local(i, _) => self.let_values.get(i).unwrap_or(f),
+                    Ann(term, _) => term.as_ref(),
+                    _ => f.as_ref(),
+                };
+                #[cfg(feature = "test-support")]
+                if mode == Reduction::Compute
+                    && let Some(list) = testing::batch_list(self, t, head, depth, &mut fuel.steps)
+                {
+                    return list;
+                }
+                #[cfg(feature = "test-support")]
+                let mut pending = args.len();
+                #[cfg(feature = "test-support")]
+                let mut next = |x: &Term| self.reduce(x, depth + 1, fuel);
+                let mut xs: Vec<_> = args
+                    .iter()
+                    .map(|x| {
+                        #[cfg(feature = "test-support")]
+                        let _argument = {
+                            pending -= 1;
+                            testing::demand::argument(head, pending)
+                        };
+                        if let Lam(id, _, body) = head {
+                            head = body;
+                            if !matches!(x, Nat(_) | Text(_) | Lam(..))
+                                && !body.free(*id)
+                                && !body.metas()
+                            {
+                                // Keep the real argument for substitution or
+                                // a residual, not an erased placeholder.
+                                #[cfg(feature = "test-support")]
+                                testing::demand::skipped();
+                                return self.zonk(x);
+                            }
+                        }
+                        next(x)
+                    })
+                    .collect();
                 let mut g = next(f);
                 if let App(h, mut prev) = g {
                     prev.append(&mut xs);
@@ -274,44 +423,53 @@ trait Reduce: Normalize {
                     }
                     // A comparison callback stays in this pass and mode. It
                     // cannot restart normalization with fresh fuel.
-                    match self.representation(n, &xs, |test| {
+                    match self.representation(n, &mut xs, |test| {
                         fuel.element(|f| self.reduce(test, depth + 1, f))
                     }) {
                         Action::Value(value) => return value,
-                        Action::Step(step) => return self.reduce(&step, depth + 1, fuel),
+                        Action::Step(step) => return finish_step(self, step, depth + 1, fuel),
                         Action::Neutral => (),
                         Action::Unfold(body) => g = body.clone(),
                     }
                 }
                 if let Some(x) = xs.first() {
-                    let step = match &g {
-                        Lam(i, _, b) => Some(self.subst(b, *i, x)),
-                        Case(_, arms) if self.is_constructor(x) => self.match_pattern(arms, x),
-                        _ => None,
-                    };
-                    if let Some(mut v) = step {
-                        // Arguments have already been reduced together. Consume
-                        // consecutive lambdas without normalizing the remaining
-                        // spine again after every beta step. Charge each step
-                        // against the same budget, including on exhaustion.
-                        let mut rest = xs.into_iter().skip(1);
-                        while let Lam(id, _, body) = &v
-                            && fuel.steps > 0
-                            && let Some(x) = rest.next()
-                        {
-                            fuel.steps -= 1;
-                            v = self.subst(body, *id, &x);
-                        }
-                        let applied = rest.fold(v, Term::app);
-                        return self.reduce(&applied, depth + 1, fuel);
+                    #[cfg(feature = "test-support")]
+                    let forwarded = testing::demand::forwarded(&g, &xs, args.len());
+                    #[cfg(feature = "test-support")]
+                    if let Lam(i, _, body) = &g {
+                        testing::demand::beta(*i, body, xs.len() - 1);
                     }
-                    // Unfolding a definition can expose a partial
-                    // application. Otherwise the spine is already flat.
-                    return if matches!(g, App(..)) {
-                        xs.into_iter().fold(g, Term::app)
-                    } else {
-                        App(Box::new(g), xs)
+                    let mut v = match g {
+                        Lam(i, _, b) => subst_owned(self, *b, i, x),
+                        Case(_, ref arms)
+                            if self.is_constructor(x)
+                                && let Some(step) = self.match_pattern(arms, x) =>
+                        {
+                            step
+                        }
+                        // Unfolding a definition can expose a partial
+                        // application. Otherwise the spine is already flat.
+                        App(..) => return xs.into_iter().fold(g, Term::app),
+                        _ => return App(Box::new(g), xs),
                     };
+                    // Arguments have already been visited together. Consume
+                    // consecutive lambdas without normalizing the remaining
+                    // spine again after every beta step. Charge each step
+                    // against the same budget, including on exhaustion.
+                    let mut rest = xs.into_iter().skip(1);
+                    while fuel.steps > 0
+                        && rest.len() > 0
+                        && let Lam(id, _, body) = v
+                    {
+                        fuel.steps -= 1;
+                        #[cfg(feature = "test-support")]
+                        testing::demand::beta(id, &body, rest.len() - 1);
+                        v = subst_owned(self, *body, id, &rest.next().unwrap());
+                    }
+                    let applied = rest.fold(v, Term::app);
+                    #[cfg(feature = "test-support")]
+                    let _scope = testing::demand::applied(&applied, forwarded);
+                    return self.reduce(&applied, depth + 1, fuel);
                 }
                 return g;
             }
@@ -342,6 +500,11 @@ trait Reduce: Normalize {
     // Transport invokes conversion *inside* normalization. Share the caller's
     // budget when opening binders rather than restarting reduction recursively.
     fn same_nf(&self, a: &Term, b: &Term, depth: usize, fuel: &mut Fuel) -> bool {
+        #[cfg(feature = "test-support")]
+        let _clock = {
+            testing::Clock::comparison_call();
+            testing::Clock::comparison()
+        };
         if a == b {
             return true;
         }
@@ -375,6 +538,211 @@ trait Reduce: Normalize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn batching_preserves_residuals_budget_and_body_reads() {
+        use naktam_core::compact::CONS;
+        use testing::{body_reads, demand::measure, header, with_batched_lists};
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let wrapper = |id| Lam(1, "a".into(), Box::new(c(CONS).app(Local(id, "a".into()))));
+        env.state.defs.insert("alias".into(), wrapper(1));
+        let chain = |op: &str, ty: Term, x: Term, tail: Term| {
+            (0..2).fold(tail, |rest, _| call(op, [ty.clone(), x.clone(), rest]))
+        };
+        let check = |env: &Environment, t: &Term, mode, depth, steps, batches| {
+            let run = || {
+                let mut fuel = Fuel::new(mode);
+                fuel.steps = steps;
+                let mut result = None;
+                let reads = body_reads(|| {
+                    let _header = header();
+                    result = Some(env.reduce(t, depth, &mut fuel));
+                });
+                (result, fuel.steps, reads)
+            };
+            let expected = run();
+            let (actual, [counts, ..]) = with_batched_lists(|| measure(run));
+            assert_eq!(actual, expected, "depth={depth} steps={steps}");
+            assert_eq!(counts.batches, batches, "depth={depth} steps={steps}");
+        };
+        let x = || Nat(1u8.into());
+        let tail = || List(vec![Nat(2u8.into()), Nat(3u8.into())]);
+        for (op, extra_depth, cost) in [(CONS, 0, 5), ("alias", 1, 11)] {
+            let term = chain(op, c("Nat"), x(), tail());
+            for mode in [Reduction::Compute, Reduction::WithLaws] {
+                for depth in [0, 92, 93, 94, 95, 96] {
+                    for steps in 0..=13 {
+                        let eligible = mode == Reduction::Compute
+                            && depth + 2 + extra_depth < 96
+                            && steps >= cost;
+                        check(&env, &term, mode, depth, steps, usize::from(eligible));
+                    }
+                }
+            }
+        }
+        let term = chain("alias", c("Nat"), x(), tail());
+        for t in [
+            chain("alias", c("Nat"), c("open"), tail()),
+            chain("alias", c("Nat"), x(), List(vec![Meta(1)])),
+            chain("alias", c("Nat"), x(), Local(1, "xs".into())),
+            chain("alias", c("alias"), x(), tail()),
+            call("alias", [c("Nat"), x()]),
+        ] {
+            check(&env, &t, Reduction::Compute, 0, 30, 0);
+        }
+        env.state.defs.insert("alias".into(), wrapper(2));
+        check(&env, &term, Reduction::Compute, 0, 30, 0);
+        env.state.defs.insert("alias".into(), wrapper(1));
+        env.state.host_layouts.insert(CONS.into(), vec![]);
+        check(&env, &term, Reduction::Compute, 0, 30, 0);
+        env.state.host_layouts.clear();
+        env.state.defs.insert(CONS.into(), c("different"));
+        check(&env, &term, Reduction::Compute, 0, 30, 0);
+    }
+
+    #[test]
+    fn moving_a_constructed_list_matches_reduction_at_the_budget_edges() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state
+            .defs
+            .insert("open".into(), Text("resolved".into()));
+        for items in [
+            vec![],
+            vec![Text("first".into()), Text("second".into())],
+            vec![Nat(1u8.into()), Nat(2u8.into())],
+            vec![Text("x".into()), c("open"), c("open")],
+            vec![List(vec![c("open")])],
+        ] {
+            let t = List(items);
+            for mode in [Reduction::Compute, Reduction::WithLaws] {
+                for depth in [0, 95, 96] {
+                    for steps in 0..=4 {
+                        let mut before = Fuel::new(mode);
+                        before.steps = steps;
+                        let mut after = Fuel::new(mode);
+                        after.steps = steps;
+                        let expected = env.reduce(&t, depth, &mut before);
+                        assert_eq!(finish_step(&env, t.clone(), depth, &mut after), expected);
+                        assert_eq!(after.steps, before.steps);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cons_only_takes_saturated_arguments_and_keeps_both_payloads() {
+        use naktam_core::compact::CONS;
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let head = String::from("head");
+        let tail = String::from("original tail");
+        let allocations = (head.as_ptr(), tail.as_ptr());
+        let mut args = vec![c("Text"), Text(head), List(vec![Text(tail)])];
+        let original = args.clone();
+        for len in 0..3 {
+            assert!(matches!(
+                env.representation(CONS, &mut args[..len], |_| unreachable!()),
+                Action::Neutral
+            ));
+            assert_eq!(args, original);
+        }
+        args.push(c("extra"));
+        assert!(matches!(
+            env.representation(CONS, &mut args, |_| unreachable!()),
+            Action::Neutral
+        ));
+        assert_eq!(args.pop(), Some(c("extra")));
+        assert_eq!(args, original);
+        let Action::Step(step) = env.representation(CONS, &mut args, |_| unreachable!()) else {
+            panic!()
+        };
+        let result = finish_step(&env, step, 1, &mut Fuel::new(Reduction::Compute));
+        let List(items) = result else { panic!() };
+        let [Text(h), Text(t)] = &items[..] else {
+            panic!()
+        };
+        assert_eq!((h.as_str(), t.as_str()), ("head", "original tail"));
+        assert_eq!((h.as_ptr(), t.as_ptr()), allocations);
+    }
+
+    #[test]
+    fn atomic_replacements_preserve_binders_but_an_open_local_still_renames() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.fresh.set(100);
+        let body = Local(1, "x".into());
+        let under = |id, t| Lam(id, "inner".into(), Box::new(t));
+        for value in [
+            c("inner"),
+            Nat(2u8.into()),
+            Text("inner".into()),
+            Meta(2),
+            Certificate(2),
+        ] {
+            let expected = under(2, value.clone());
+            let term = under(2, body.clone());
+            assert_eq!(env.subst(&term, 1, &value), expected);
+            assert_eq!(subst_owned(&env, term, 1, &value), expected);
+            assert_eq!(env.fresh.get(), 100);
+        }
+        let open = Local(2, "inner".into());
+        assert_eq!(
+            subst_owned(&env, under(2, body), 1, &open),
+            under(101, open)
+        );
+        assert_eq!(env.fresh.get(), 101);
+    }
+
+    #[test]
+    fn owned_substitution_matches_borrowed_even_on_shadowing_and_nonflat_spines() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let target = Local(1, "target".into());
+        let capture = Lam(2, "inner".into(), Box::new(target.clone()));
+        let pi = |i, a, b| Pi(Mode::Explicit, i, "binder".into(), Box::new(a), Box::new(b));
+        let terms = [
+            pi(1, target.clone(), target.clone()),
+            pi(3, capture.clone(), capture.clone()),
+            Lam(1, "shadow".into(), Box::new(target.clone())),
+            List(vec![
+                target.clone().annotated(capture),
+                Meta(4),
+                Certificate(5),
+            ]),
+            target.clone().app(c("argument")),
+            App(Box::new(target.clone()), vec![]),
+            App(Box::new(target.clone().app(c("a"))), vec![target.clone()]),
+        ];
+        for value in [
+            Local(2, "outside".into()),
+            c("f").app(Local(2, "outside".into())),
+            target,
+        ] {
+            for term in &terms {
+                for id in [0, 1, 2, 99] {
+                    env.fresh.set(100);
+                    let expected = env.subst(term, id, &value);
+                    let fresh = env.fresh.replace(100);
+                    assert_eq!(subst_owned(&env, term.clone(), id, &value), expected);
+                    assert_eq!(env.fresh.get(), fresh);
+                }
+            }
+        }
+    }
 
     #[test]
     fn substitution_skips_capture_checks_when_the_target_is_absent() {
@@ -524,6 +892,72 @@ mod tests {
             assert_eq!(term, expected);
             assert_eq!(fuel.steps, 0);
         }
+    }
+
+    #[test]
+    fn discarded_arguments_do_not_spend_the_selected_arguments_budget() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.fresh.set(10);
+        // Unfolding a constant whose body is another global would leave
+        // evidence in the literal cache even if the final answer were right.
+        env.state.defs.insert("unused".into(), c("names"));
+        env.state
+            .defs
+            .insert("names".into(), List(vec![Text("a".into())]));
+        env.state.defs.insert("answer".into(), Nat(4u8.into()));
+        let selected = Local(2, "selected".into());
+        let project = lambdas(
+            [
+                Local(1, "before".into()),
+                selected.clone(),
+                Local(3, "after".into()),
+            ]
+            .into_iter(),
+            selected,
+        );
+        env.state.defs.insert("project".into(), project);
+        let term = call("project", [c("unused"), c("answer"), c("unused")]);
+        // Application, project, answer and two more beta steps. Partial
+        // results retain even the uncomputed arguments until consumed.
+        for steps in 0..=5 {
+            let mut fuel = Fuel::new(Reduction::Compute);
+            fuel.steps = steps;
+            let result = env.reduce(&term, 0, &mut fuel);
+            if steps == 4 {
+                assert!(matches!(result.split(), (Lam(3, ..), [Const(n)]) if n == "unused"));
+            }
+            assert_eq!(result == Nat(4u8.into()), steps == 5);
+            assert_eq!(env.nf(&result), Nat(4u8.into()));
+            assert!(env.text_lists.borrow().is_empty());
+        }
+        assert_eq!(env.nf(&c("unused")), List(vec![Text("a".into())]));
+        assert!(env.text_lists.borrow().contains_key("unused"));
+    }
+
+    #[test]
+    fn used_arguments_still_reduce_before_unfolding_the_head() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.state.defs.insert(
+            "take".into(),
+            Lam(1, "x".into(), Box::new(Local(1, "x".into()))),
+        );
+        env.state.defs.insert("answer".into(), Nat(4u8.into()));
+        let mut fuel = Fuel::new(Reduction::Compute);
+        fuel.steps = 2;
+        let term = c("take").app(c("answer"));
+        // Application and argument consume both steps. Unfolding take
+        // first would instead leave its operand unreduced.
+        assert_eq!(
+            env.reduce(&term, 0, &mut fuel),
+            c("take").app(Nat(4u8.into()))
+        );
+        assert_eq!(fuel.steps, 0);
     }
 
     #[test]

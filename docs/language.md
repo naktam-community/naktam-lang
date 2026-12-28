@@ -20,6 +20,24 @@ main = {
 
 The block binds `x` and then `y` with inferred types, and returns its last expression. The condition uses `==` (a `Bool`), not `===` (a proposition).
 
+### When does an expression run?
+
+`naktam eval` normally evaluates block bindings and ordinary function
+arguments eagerly. `B.choose condition left right` from `Std/Bool.nk` is
+an ordinary call: both alternatives can run. Use a matching lambda when
+the unselected computation must not run.
+
+For a selected construction output, the evaluator can defer bindings,
+function arguments and record fields, then share their values on demand.
+This lets it skip unrelated recipes. It is not a general promise of lazy
+evaluation: for example, constructing a list evaluates its elements. Graph
+construction is separate from realizing artifacts.
+
+`naktam check` has a different reason to compute: it may need to compare
+types or prove an equality. For `skip = (x : Nat) => 4`, checking
+`skip expensive === 4` can avoid computing `expensive`, but it still has
+to check that `expensive` has type `Nat`. See [demand during conversion](DEMAND.md).
+
 ### Infix operators
 
 `a + b` means `_+_ a b`. Likewise `a N.+ b` means `N._+_ a b`.
@@ -1229,6 +1247,22 @@ partitions the key range into a reusable lookup tree. Equal keys retain all
 values in input order; a depth bound falls back to an exact leaf scan.
 The index never inspects the values and accepts contextual symbolic values.
 
+When the caller needs one result per key rather than random access, use
+`mapGroups project f rows`. It passes `f` the last row for a key and **all**
+its rows in source order, including that last row. Results follow the order
+of the last occurrences, not the numeric order of the packed keys. For
+example, `b` precedes `a` in this result:
+
+```haskell
+!{ I = "Std/TextIndex.nk", T = "Std/Text.nk" }
+main = I.mapGroups (s => I.key [s]) (last => group => T.join "+" group) ["a", "b", "a"]
+-- ["b", "a+a"]
+```
+
+The projection supplies the only equality test. A row can carry a function
+or a typed reference. `mapGroups` keeps duplicates within groups; it does
+not silently resolve conflicts such as two requests for one export name.
+
 This is a library option for stable structural keys, not a replacement for
 `Std.Map` with an arbitrary `DecEq` instance. A producer-plan stress test
 indexes composite option, mode and mapping keys without changing emission
@@ -1274,7 +1308,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Nat](../Std/Nat.nk) | `succ`, `pred`, `even`, `odd`, `min`, `max`, `pow`, `factorial`, `succPositive` |
 | [Std.List](../Std/List.nk) | `map`, `filter`, `foldLeft`, `append`, `concat`, `reverse`, `sum`, `head` returning `Maybe` |
 | [Std.Text](../Std/Text.nk) | `join` preserves reference context and empty fields; `decimal` uses compact division and a bounded fast path |
-| [Std.TextIndex](../Std/TextIndex.nk) | Exact component-list keys and an order-preserving grouped lookup |
+| [Std.TextIndex](../Std/TextIndex.nk) | Exact component-list keys, `groupBy`/`lookup` and `mapGroups` |
 | [Std.ListLaws](../Std/ListLaws.nk) | `lengthMap`, `lengthAppend`, `reverseReverse`, `appendAssociative`, `filterAppend`, `foldAppend` |
 | [Std.ListMembership](../Std/ListMembership.nk) | `Elem`, `here`, `there`, `decide`, `contains`, `Included`, `Disjoint`, `Unique` |
 | [Std.Set](../Std/Set.nk) | `Set`, `insert`, `fromList`, `contains`, `union`, `elemUnion`, `Same`, `unionCommutative` |

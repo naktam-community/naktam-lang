@@ -81,9 +81,15 @@ labels `first` and `second` in that order. Type indices are erased, and a
 suspended payload need not be forced to construct the pair. These execution
 conventions are not part of conversion or proved in Lean.
 
-The normalization schedule changed, not the set of equations. Consecutive
-beta steps use the same capture-avoiding substitution and share one reduced
-argument spine. Inert heads do not consume unfolding fuel; reductions in
+The normalization schedule changed, not the set of equations. Ordinary
+applications inspect the visible lambda prefix without spending fuel on
+the head. If the body is meta-free and the binder has no free occurrence
+in it, the argument is zonked but need not compute. It remains in the spine
+for ordinary substitution or a partial result. Other arguments still reduce
+before the head. [Demand during conversion](../../docs/DEMAND.md) explains
+why this is not permission to skip argument checking. Consecutive beta steps
+use the same capture-avoiding substitution and share one argument spine.
+Inert heads do not consume unfolding fuel; reductions in
 their arguments still share the depth and step limits. A suspended lambda
 costs no step until applied. A `Pi` has no head step; both domain and range
 use the same budget. A direct, saturated non-fold recursor first reduces
@@ -145,8 +151,11 @@ bindings, solutions or theorem rewrites. Both passes use the same conversion
 implementation; only elaboration implements its resolution, pattern and
 rewrite hooks. Compact computation, including successor offsets, stays
 enabled once its dependencies are checked. The local stack holds only fresh
-IDs and checked domains. A checked let computing a literal text list may
-cache that result until the binder leaves scope. The temporary
+IDs and checked domains. For the grouped manifest proofs, a checked let
+applying `#list.blocks` may cache a fully reduced literal text list until
+the binder leaves scope. The head is just a cache hint, not a reduction
+rule. Other `List Text` bindings are not normalized speculatively; their
+definitions remain available to conversion like other lets. The temporary
 candidate probe used by elaboration never supplies this environment.
 
 [Logical reduction](../kernel/src/normalize.rs) owns beta, recursor
@@ -204,6 +213,20 @@ retains its original signature and body. The [shared term builder](../core/src/p
 fixes each `#input:i` by manifest position, not sorted label position. Replay
 reconstructs both the product type and the exact argument from keys and
 kinds, so even two `Store` slots cannot be exchanged by an entry proposal.
+
+For wide mixed import blocks the [elaborator](src/records.rs) shares the
+unpacked product and its fork projections with ordinary local bindings.
+The remaining reads traverse the small cell chains at the leaves. No
+projection table crosses the replay boundary. [Replay of sequential lets](../kernel/AUDIT.md#replay-of-sequential-lets)
+checks every binding, including unused readers.
+
+The [dictionary index](src/dictionary.rs) tests annotated locals for the
+same nominal heads as signed definitions. It records changes to the set of
+visible candidates as bindings enter and leave scope. A noncandidate can
+still hide a candidate by name. Each request snapshots the visible IDs at
+its source position, **including other interfaces** needed by prerequisites.
+Resolving it later does not consult the then-current visibility set. Search
+and its index still propose ordinary terms, never replay assumptions.
 
 The slots are not a primitive family or an operation for looking up inputs.
 Only the canonical explicit argument receives their types, after a collision
@@ -960,6 +983,9 @@ development dependency; it is not part of the production call graph.
   literals used as rule heads. It discards function bodies after collecting
   literals. It is a change alarm, not a semantic diff: changes inside methods,
   computed names and macros still need review against the [audit](../kernel/AUDIT.md).
+- The [definition access test](tests/definition_access.rs) separately flags
+  changes to direct uses of raw definition maps. This guards the experimental
+  elaboration trace, not kernel acceptance. Replay never consumes the trace.
 - The [bootstrap test](src/audit.rs) independently locks [assumptions.txt](../kernel/assumptions.txt)
   against the actual admitted types, primitive classes, four integer tags,
   two list plans and five erased prefixes. `$0` denotes the nearest binder,

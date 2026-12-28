@@ -207,7 +207,10 @@ impl<'p> Value<'p> {
         if name != "#product.Wrap" {
             return None;
         }
-        let mut pending = vec![args.last()?];
+        args.last()?.payload_fields()
+    }
+    fn payload_fields(&self) -> Option<Env<'p>> {
+        let mut pending = vec![self];
         let mut fields = Env::new();
         while let Some(cell) = pending.pop() {
             let Ctor(name, 0, args) = cell else {
@@ -284,7 +287,7 @@ fn boolean<'p>(b: bool) -> Value<'p> {
 }
 impl<'p> Machine<'p> {
     fn bind(&mut self, env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
-        if !self.demand {
+        if !self.demand || matches!(term, T::Const(name) if name == "#inputs") {
             return self.eval(env, term);
         }
         Self::delay(env, term)
@@ -425,6 +428,19 @@ impl<'p> Machine<'p> {
     fn eval(&mut self, env: &Rc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
         Ok(match t {
             T::Meta(never) | T::Certificate(never) | T::Case(never, _) => match *never {},
+            // Immediate applications are the checked encoding of a block.
+            // Extend the environment in order without retaining one Rust
+            // call frame per binding. A suspension still sees the old scope.
+            T::App(f, xs) if matches!(**f, T::Lam(..)) && xs.len() == 1 => {
+                let mut scope = env.clone();
+                let mut tail = t;
+                while let (T::Lam(binder, _, body), [rhs]) = tail.split() {
+                    let value = self.bind(&scope, rhs)?;
+                    Rc::make_mut(&mut scope).insert(binder.id, Rc::new(value));
+                    tail = body;
+                }
+                self.eval(&scope, tail)?
+            }
             T::Local(i, n) => self.force(
                 env.get(i)
                     .with_context(|| format!("unbound core local {n}"))?,
@@ -480,7 +496,6 @@ impl<'p> Machine<'p> {
                     } else if self.demand
                         && (matches!(value, Closure(..) | Host(HostOp::Pure, ..))
                             || slot == product::Slot::Field)
-                        && !matches!(x,T::Const(name) if name=="#inputs")
                     {
                         // Semicolon blocks elaborate to lambda applications.
                         self.bind(env, x)?

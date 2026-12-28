@@ -66,6 +66,15 @@ fn capture(i: usize) -> V {
         while let Some(k) = pieces.next() {
             a.outputs.insert(k.into(), pieces.next().unwrap().into());
         }
+        // In a generator the marker names an output. A replay child instead
+        // gets its resolved path, and can use only that one output locally.
+        if env::var_os("naktamProduct").is_some()
+            && let Ok(path) = env::var(format!("naktamDeferred{i}"))
+        {
+            assert_eq!(a.outputs.len(), 1);
+            *a.outputs.values_mut().next().unwrap() = path;
+            a.ready = true;
+        }
     }
     Object(a)
 }

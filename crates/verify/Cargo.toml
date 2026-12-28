@@ -12,6 +12,8 @@ naktam-syntax.workspace = true
 num-bigint.workspace = true
 
 [dev-dependencies]
+# The ignored declaration census links real projects, never part of verification.
+naktam-db.workspace = true
 naktam-kernel = { workspace = true, features = ["test-support"] }
 # Parse the Rust surface in a regression test only, never during replay.
 syn = { version = "3", features = ["full", "visit-mut"] }

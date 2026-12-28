@@ -5,6 +5,14 @@ use naktam_kernel::{Declaration, Header, Kernel, Submission};
 
 impl Checker {
     pub(super) fn submission<'a>(&'a self, program: &'a Program) -> Submission<'a> {
+        Self::submission_from(program, &self.state, self.globals.iter())
+    }
+    // A completed proposal needs no mutable elaborator or solver for replay.
+    pub(super) fn submission_from<'a>(
+        program: &'a Program,
+        state: &'a State,
+        globals: impl Iterator<Item = (&'a String, &'a Binding)>,
+    ) -> Submission<'a> {
         let headers = program
             .items
             .iter()
@@ -23,15 +31,11 @@ impl Checker {
             headers,
             keys: &program.keys,
             stores: &program.stores,
-            types: self
-                .globals
-                .iter()
-                .map(|(n, b)| (n.as_str(), &b.ty))
-                .collect(),
-            signatures: &self.signatures,
-            defs: &self.defs,
-            recursors: &self.recursors,
-            entry: self.entry.as_ref(),
+            types: globals.map(|(n, b)| (n.as_str(), &b.ty)).collect(),
+            signatures: &state.signatures,
+            defs: &state.defs,
+            recursors: &state.recursors,
+            entry: state.entry.as_ref(),
         }
     }
     pub(super) fn kernel(&self) -> Kernel {

@@ -21,8 +21,8 @@ const HELP: &str = "Usage: naktam COMMAND ...
   inputs [NAME[.PATH]] [--search TEXT] [--json] [--entry FILE]
                                         List providers or known members offline
   inputs NAME[.PATH] --refresh          Discover flake names and refresh the local cache
-  package init|resolve|update|graph [DIR]
-                                        Initialize or resolve a naktam.toml package
+  package init|resolve|update [DIR]      Initialize or resolve a naktam.toml package
+  package graph [DIR] [--json]          Inspect locked packages or their dependency edges offline
   sync [DIR]                            Resolve a package (alias for package resolve)
   sync --locked [FILE]                  Restore missing inputs without changing locks
   sync --offline [FILE]                 Check locked inputs locally without fetching

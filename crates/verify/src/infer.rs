@@ -126,7 +126,7 @@ impl Checker {
             }
         });
         let result = self.infer(e, expected.as_ref(), original);
-        self.locals.truncate(mark);
+        self.truncate_locals(mark);
         let (mut v, mut ty) = result?;
         if expected
             .as_ref()
@@ -246,7 +246,12 @@ impl Checker {
             };
             if method.is_none() {
                 self.let_values.insert(id, v.clone());
-                if binding.annotation.is_some() {
+                if binding.annotation.is_some()
+                    && self
+                        .dictionaries
+                        .candidate_head(&ty, Bodies::new(self))
+                        .is_some()
+                {
                     self.dictionaries.local(id);
                 }
             }
@@ -473,7 +478,15 @@ impl Checker {
                 if let LambdaBinder::Record(pat) = param {
                     self.bind_fields(&var, &domain, pat, &mut BTreeSet::new())?;
                 }
-                let (value, ty) = self.judge(body, target.as_ref())?;
+                let (value, ty) = if name == "#inputs"
+                    && matches!(&body.kind, E::Block(fields, _) if fields.len() > 1)
+                    && let (records::GADT_ROW, [keys, layout]) = domain.named()
+                    && layout.named().0 == "#product.Fork"
+                {
+                    self.input_block(var, keys, layout, body, target.as_ref())?
+                } else {
+                    self.judge(body, target.as_ref())?
+                };
                 (
                     Lam(id, name.into(), Box::new(value)),
                     Pi(mode, id, name.into(), Box::new(domain), Box::new(ty)),
@@ -542,7 +555,7 @@ impl Checker {
         for _ in 0..96 {
             let (f, args) = head.split();
             let (body, rest) = match (f, args) {
-                (Const(n), _) if let Some(body) = self.defs.get(n) => (body.clone(), args),
+                (Const(n), _) if let Some(body) = Bodies::new(self).get(n) => (body.clone(), args),
                 (Lam(id, _, body), [x, rest @ ..]) => (self.subst(body, *id, x), rest),
                 _ => break,
             };
@@ -854,14 +867,11 @@ impl Checker {
                 }
                 // The checked prelude itself uses the concrete Build primitives.
                 // Local bindings and qualified calls are never redirected.
-                let lookup = if !self.builtin && !self.locals.iter().any(|b| b.name == n) {
-                    match n {
-                        "pure" => "monadPure",
-                        "bind" => "monadBind",
-                        _ => n,
-                    }
-                } else {
-                    n
+                let redirect = || !self.builtin && !self.locals.iter().rev().any(|b| b.name == n);
+                let lookup = match n {
+                    "pure" if redirect() => "monadPure",
+                    "bind" if redirect() => "monadBind",
+                    _ => n,
                 };
                 let binding = self.find(lookup).cloned().ok_or_else(|| {
                     match naktam_syntax::operator::by_identifier(n) {
@@ -955,16 +965,21 @@ impl Checker {
             };
             // A dependent argument must be available for substitution before
             // we inspect the rest of the telescope. Never guess its value.
-            let dependent = i != 0 && b.any(&|t| matches!(t, Local(j, _) if *j == i));
-            let rest = if !dependent && a.metas() {
+            // Occurrence only affects scheduling when the domain is still
+            // unknown. Don't walk the remaining telescope just to decide
+            // to check an already determined argument now.
+            let unknown = a.metas();
+            let rest = if unknown && (i == 0 || !b.any(&|t| matches!(t, Local(j, _) if *j == i))) {
                 plan.push(Argument::Later(arg, *a));
                 *b
             } else {
-                if dependent && a.metas() {
+                if unknown {
                     self.check_data(&mut plan)?;
                 }
                 let x = self.check_argument(arg, &a)?;
-                let rest = self.subst(&b, i, &x);
+                // Anonymous arrows have no substitution target. Keep the
+                // owned range instead of making the identity substitution.
+                let rest = if i == 0 { *b } else { self.subst(&b, i, &x) };
                 plan.push(Argument::Ready(x));
                 rest
             };
@@ -1190,7 +1205,10 @@ impl Checker {
     fn register_comparator(&mut self, name: &str) -> anyhow::Result<()> {
         use Mode::{Explicit, Implicit};
         use anyhow::{bail, ensure};
-        ensure!(self.defs.contains_key(name), "missing comparator `{name}`");
+        ensure!(
+            Bodies::new(self).contains(name),
+            "missing comparator `{name}`"
+        );
         let (args, result) = inductive::peel(self.globals[name].ty.clone());
         let [prefix @ .., (Explicit, .., left), (Explicit, .., right)] = args.as_slice() else {
             bail!("invalid comparator `{name}`")

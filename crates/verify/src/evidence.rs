@@ -103,7 +103,7 @@ impl Checker {
     // Keep the name of a defined predicate while displaying computed arguments.
     fn evidence_error(&self, goal: &Term) -> String {
         let (name, args) = goal.named();
-        let shown = if self.defs.contains_key(name) {
+        let shown = if Bodies::new(self).contains(name) {
             call(name, args.iter().map(|arg| self.simplify(arg)))
         } else {
             self.simplify(goal)

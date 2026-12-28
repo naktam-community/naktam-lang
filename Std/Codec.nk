@@ -49,24 +49,32 @@ natural = {
 frame : Bytes -> Bytes -> Bytes
 frame = xs => rest => foldList (x => tail => listCons x (listCons 1 tail)) (listCons 0 rest) xs
 
-State : Type
-State = { payload : Bool, parts : List Bytes }
+-- Keep the partial frame separate from the completed frames. A lazy record
+-- field for the growing list would retain one suspended state per octet.
+State ::= {
+  Start : State;
+  Part : Bytes -> List Bytes -> State;
+  Payload : Bytes -> List Bytes -> State;
+}
+
+next : Nat -> State -> Maybe State
+next = b => \{
+  Start => (\{ True => Just (Part [] []); False => Nothing; }) (b == 0);
+  Part part rest => (\{
+    True => Just (Part [] (listCons part rest));
+    False => (\{ True => Just (Payload part rest); False => Nothing; }) (b == 1);
+  }) (b == 0);
+  Payload part rest => Just (Part (listCons b part) rest);
+}
 
 unframe : Bytes -> Maybe (List Bytes)
 unframe = xs => {
-  step : Nat -> State -> Maybe State = b => s => (\{
-    True => (\{
-      ListNil => Nothing;
-      ListCons part rest => Just { payload = False, parts = listCons (listCons b part) rest };
-    }) s.parts;
-    False => (\{
-      True => Just { payload = False, parts = listCons [] s.parts };
-      False => (\{ True => Just { payload = True, parts = s.parts }; False => Nothing; }) (b == 1);
-    }) (b == 0);
-  }) s.payload;
-  initial : State = { payload = False, parts = [] };
-  end = foldList (b => M.andThen (step b)) (Just initial) xs;
-  M.andThen (s => (\{ True => Nothing; False => Just s.parts; }) s.payload) end
+  end = foldList (b => M.andThen (next b)) (Just Start) xs;
+  M.andThen (\{
+    Start => Just [];
+    Part part rest => Just (listCons part rest);
+    Payload _ _ => Nothing;
+  }) end
 }
 
 list : @{a : Type} -> Codec a -> Codec (List a)

@@ -267,25 +267,33 @@ fn wide_staged_rows_preserve_the_demanded_fields_or_the_whole_row() {
     fs::write(dir.join("naktam.lock"), pins).unwrap();
     // The first read may leave the input row entirely suspended. The local
     // product is also lazy, with fields on both sides of the input fork.
-    let graph = |result: &str| {
+    let graph = |start: &str, result: &str| {
         let src = r#"!{ Object = "Std/Object.nk", a : Object.StoreRef = "a", b : Object.StoreRef = "b", c : Object.StoreRef = "c", d : Object.StoreRef = "d", e : Object.StoreRef = "e", f : Object.StoreRef = "f", g : Object.StoreRef = "g", h : Object.StoreRef = "h", i : Object.StoreRef = "i", j : Object.StoreRef = "j", k : Object.StoreRef = "k", l : Object.StoreRef = "l" }
 main = {
   r = { left = b, right = k, unused = d };
-  start <- store (pure "start");
-  _ <- load start;
+  START
   pure RESULT
 }"#
+        .replace("START", start)
         .replace("RESULT", result);
         fs::write(dir.join("main.nk"), src).unwrap();
         read(dir, &["graph"])["generator"]["args"].clone()
     };
+    let suspended = r#"start <- store (pure "start"); _ <- load start;"#;
+    let pair = "{ default = r.left, second = r.right }";
     assert_eq!(
-        graph("{ default = r.left, second = r.right }"),
+        graph(suspended, pair),
         json!([
             [{"Output":{"Node":0}}], [{"Store":"b"}], [{"Store":"k"}]
         ])
     );
-    let all = graph("{ a, b, c, d, e, f, g, h, i, j, k, l }");
+    // Reading a first memoizes a shared payload on the left. The remaining
+    // projections must work for both that value and the pending right side.
+    assert_eq!(
+        graph("_ <- readText (refStore a);", pair),
+        json!([[{"Store":"a"}], [{"Store":"b"}], [{"Store":"k"}]])
+    );
+    let all = graph(suspended, "{ a, b, c, d, e, f, g, h, i, j, k, l }");
     assert_eq!(all.as_array().unwrap().len(), 13);
     for key in 'a'..='l' {
         assert!(all.as_array().unwrap().contains(&json!([{"Store":key}])));

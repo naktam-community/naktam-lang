@@ -33,9 +33,12 @@ run : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> @{
 run = \{ Active base handle => exe => args => vars =>
   bind (handle "run" (listCons (P.resolve (destination P.output) exe) args) (L.append base vars) []) (ignored => pure Done); }
 
+-- Keep the result adapter closed so it can travel with a command worker.
+received : List Nat -> Build X.Bytes
+received = xs => (\{ Just b => pure b; Nothing => failBuild "invalid workspace bytes"; }) (X.fromOctets xs)
+
 receive : @{caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> Build X.Bytes
-receive = \{ Active base handle => op => args => vars => bind (handle op args (L.append base vars) []) (xs =>
-  (\{ Just b => pure b; Nothing => failBuild "invalid workspace bytes"; }) (X.fromOctets xs)); }
+receive = \{ Active base handle => op => args => vars => bind (handle op args (L.append base vars) []) received; }
 
 capture : @{caps : Perm.Effects} -> Workspace caps -> ?{caps.process === True} -> @{root : P.Root}
         -> P.Path root P.Executable -> List Text -> List Text -> Build X.Bytes

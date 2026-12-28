@@ -24,6 +24,23 @@ impl Normalize for Checker {
 mod tests {
     use super::*;
     #[test]
+    fn zonking_a_block_resolves_both_sides_without_reducing_the_application() {
+        let mut env = Checker::default();
+        env.solutions.insert(1, c("f").app(c("a")));
+        env.solutions.insert(2, c("b"));
+        let block = |f: Term, x| {
+            let body = f.app(Local(3, "x".into()));
+            Lam(3, "x".into(), Box::new(body)).app(x)
+        };
+        let expected = block(c("f").app(c("a")), c("b"));
+        assert_eq!(env.zonk(&block(Meta(1), Meta(2))), expected);
+        assert_eq!(env.zonk(&expected), expected);
+        // A meta-free malformed application must not be repaired by zonk.
+        let malformed = App(Box::new(Lam(3, "x".into(), Box::new(c("b")))), vec![]);
+        assert_eq!(env.zonk(&malformed), malformed);
+    }
+
+    #[test]
     fn comparison_callbacks_and_manifest_caches_keep_the_callers_mode() {
         let mut base = Checker::default();
         base.prelude();

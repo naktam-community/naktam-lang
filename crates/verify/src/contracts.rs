@@ -42,7 +42,7 @@ impl Checker {
         // atomically: falling back to eager calls could evaluate an index.
         let state = &mut checked.state;
         for name in &state.order[self.order.len()..] {
-            let count = erased_prefix(&state.defs[name])
+            let count = erased_prefix(Bodies::new(state).require(name))
                 .with_context(|| format!("invalid equality wrapper `{name}`"))?;
             state.erased_prefixes.insert(name.clone(), count);
         }
@@ -89,7 +89,7 @@ impl Checker {
             let (lhs, rhs) = checked.computation(name, &goal, "Bool")?;
             let (target, args) = lhs.named();
             ensure!(
-                target.starts_with("#cmp.") && self.defs.contains_key(target),
+                target.starts_with("#cmp.") && Bodies::new(self).contains(target),
                 "not a checked comparison: {name}"
             );
             if let [a @ Local(_, _), xs @ Local(i, _), ys @ Local(j, _)] = args {

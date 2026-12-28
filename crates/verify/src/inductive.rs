@@ -153,7 +153,7 @@ impl Checker {
         }
         self.families
             .insert(n.into(), ctors.iter().map(|x| x.0.clone()).collect());
-        self.locals.clear();
+        self.truncate_locals(0);
         if existing {
             return Ok(());
         }
@@ -265,7 +265,7 @@ impl Checker {
             };
             if kind == Elimination::Fold {
                 let adapter = self.fold_adapter(n, &layout);
-                self.defs.insert(name.clone(), adapter);
+                self.define(name.clone(), adapter);
             }
             self.recursors.insert(name, layout);
         }
@@ -427,7 +427,7 @@ impl Checker {
                 }
             }
             cases.push((lowered, term));
-            self.locals.truncate(mark);
+            self.truncate_locals(mark);
             self.let_values = lets;
         }
         if !self.covered(domain, &cases) {

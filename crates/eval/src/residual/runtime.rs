@@ -25,11 +25,17 @@ enum V {
     KnownMap(Rc<BTreeMap<String, V>>),
     Number(Natural),
     Sequence(Rc<VecDeque<V>>),
+    Cons(Rc<Prefix>),
     // A read produces List Nat, but a snapshot need not allocate a V per
     // byte. Only materialize the list when a list operation inspects it.
     Octets(Rc<Vec<u8>>),
     Text(String, Vec<Artifact>),
     Object(Artifact),
+    // Keep the pure spine inspectable. Planning a workspace never invokes
+    // a Step, even if a continuation would attempt a read or another job.
+    Return(Rc<V>),
+    BindJob(Rc<(V, V)>),
+    LocalStep(Rc<Vec<V>>),
     Job(Rc<Step>),
 }
 use V::*;
@@ -103,10 +109,42 @@ fn row_fields(row: &V) -> BTreeMap<String, V> {
 fn list(xs: Vec<V>) -> V {
     Sequence(Rc::new(xs.into()))
 }
+// A closure can still own the old tail at every ListCons. Copy-on-write
+// on the whole deque therefore copied the entire framed payload per byte.
+// Share prepends, keeping literal lists and packed input as flat suffixes.
+struct Prefix {
+    head: V,
+    tail: V,
+}
+impl Drop for Prefix {
+    fn drop(&mut self) {
+        // Release long unique spines iteratively. Stop at a shared suffix.
+        while let Cons(link) = std::mem::replace(&mut self.tail, Unit) {
+            let Ok(mut next) = Rc::try_unwrap(link) else {
+                break;
+            };
+            self.tail = std::mem::replace(&mut next.tail, Unit);
+        }
+    }
+}
 fn items(v: &V) -> Rc<VecDeque<V>> {
     match force(v) {
         Sequence(xs) => xs,
         Octets(xs) => Rc::new(xs.iter().copied().map(num).collect()),
+        Cons(first) => {
+            let mut xs = VecDeque::new();
+            let mut link = &first;
+            loop {
+                xs.push_back(link.head.clone());
+                match &link.tail {
+                    Cons(next) => link = next,
+                    tail => {
+                        xs.extend(items(tail).iter().cloned());
+                        return Rc::new(xs);
+                    }
+                }
+            }
+        }
         _ => panic!("expected list"),
     }
 }
@@ -141,11 +179,10 @@ fn constructor(k: &'static str, mask: &'static [u8], args: Vec<V>) -> V {
             "NatZero" => num(0),
             "NatSucc" => Number(nat(&args[0]).add(&one())),
             "ListNil" => list(vec![]),
-            "ListCons" => {
-                let mut xs = items(&args[2]);
-                Rc::make_mut(&mut xs).push_front(force(&args[1]));
-                Sequence(xs)
-            }
+            "ListCons" => Cons(Rc::new(Prefix {
+                head: force(&args[1]),
+                tail: force(&args[2]),
+            })),
             _ => Tag(k, args),
         };
     }
@@ -208,9 +245,18 @@ fn eliminate(r: &Layout, h: &[V], x: V) -> V {
             }
             acc
         }
-        Sequence(_) | Octets(_) => {
-            let xs = items(&x);
+        Sequence(_) | Octets(_) | Cons(_) => {
             assert_eq!(r.branches[0].0, "ListNil");
+            if let Cons(link) = &x {
+                let step = force(&h[1]);
+                if r.rec && unused(&step, 2) {
+                    return apply(
+                        apply(apply(step, link.head.clone()), link.tail.clone()),
+                        Unit,
+                    );
+                }
+            }
+            let xs = items(&x);
             let Some(head) = xs.front() else {
                 return force(&h[0]);
             };
@@ -329,7 +375,7 @@ fn bytes(data: &[u8]) -> V {
 fn octets(v: &V) -> Option<Vec<u8>> {
     match force(v) {
         Octets(xs) => Some((*xs).clone()),
-        Sequence(xs) => xs.iter().map(|x| nat(x).byte()).collect(),
+        Sequence(_) | Cons(_) => items(v).iter().map(|x| nat(x).byte()).collect(),
         _ => panic!("expected list"),
     }
 }
@@ -342,16 +388,22 @@ fn run(m: &V) -> V {
 }
 // Bind keeps a pure payload suspended until the continuation needs it.
 fn step_job(m: &V, pending: &mut Pending) -> Option<V> {
-    let Job(f) = force(m) else {
-        panic!("expected Build")
-    };
-    f(pending)
+    match force(m) {
+        Return(x) => Some((*x).clone()),
+        BindJob(pair) => {
+            let value = step_job(&pair.0, pending)?;
+            step_job(&apply(pair.1.clone(), value), pending)
+        }
+        LocalStep(args) => Some(perform_local(&args)),
+        Job(f) => f(pending),
+        _ => panic!("expected Build"),
+    }
 }
 fn immediate(f: impl Fn() -> V + 'static) -> V {
     Job(Rc::new(move |_| Some(f())))
 }
 fn pure(x: V) -> V {
-    immediate(move || x.clone())
+    Return(Rc::new(x))
 }
 // Report user-facing failures without invoking the runtime panic hook.
 fn builder_error(message: impl std::fmt::Display) -> ! {
@@ -382,10 +434,7 @@ fn member(root: V, parts: V) -> V {
     }))
 }
 fn bind(m: V, k: V) -> V {
-    Job(Rc::new(move |pending| {
-        let value = step_job(&m, pending)?;
-        step_job(&apply(k.clone(), value), pending)
-    }))
+    BindJob(Rc::new((m, k)))
 }
 fn both(a: V, b: V) -> V {
     Job(Rc::new(move |pending| {
@@ -467,6 +516,7 @@ fn data(v: &V, binary: bool) -> Vec<u8> {
     }
 }
 enum Product {
+    Commands,
     InferredWorker,
     Worker,
     Workspace,
@@ -481,6 +531,11 @@ fn main() {
     }));
     if matches!(product(), Product::InferredWorker) {
         run_inferred_worker();
+        return;
+    }
+    if matches!(product(), Product::Commands) {
+        LIVE.set(true);
+        run_commands();
         return;
     }
     if matches!(product(), Product::Worker) {

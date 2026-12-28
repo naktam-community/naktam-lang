@@ -84,6 +84,7 @@ fn handlers(out: &mut String) {
             arrow(arg(1), arrow(arg(2), arg(3))),
             c("Nat").annotated(lam(4, body.clone())),
             call("=", [arg(1), arg(2), arg(3)]),
+            lam(4, lam(5, arg(3)).app(arg(2))).app(arg(1)),
         ] {
             usage(out, &lam(1, lam(2, lam(3, t))));
         }
@@ -511,6 +512,19 @@ family = a => x => x === x
             );
         }
     }
+    // A beta redex under an unused argument need not compute. Formation
+    // still rejects a bad annotation on exactly that argument.
+    for (arg, valid) in [(lit(5), true), (lit(5).annotated(c("Type")), false)] {
+        let unused = lam(3, var(3)).app(arg);
+        let result = lam(1, lit(4)).app(unused);
+        for answer in [4, 5] {
+            let goal = eq(result.clone(), lit(answer));
+            assert_eq!(
+                judgment(out, base, &c("#proof"), &goal),
+                valid && answer == 4
+            );
+        }
+    }
     let beta = lam(1, var(1)).app(lit(4));
     let mut terms = vec![
         c("Prop"),
@@ -523,6 +537,9 @@ family = a => x => x === x
         lam(1, lam(2, var(1))),
         lam(1, lam(2, var(2))),
         beta.clone(),
+        // Sequential lets, including a discarded ill-typed inner argument.
+        lam(1, lam(2, var(2)).app(var(1))).app(lit(4)),
+        lam(1, lam(2, var(1)).app(var(1).annotated(c("Type")))).app(lit(4)),
         id.clone().app(c("Nat")).app(lit(4)),
         id.app(c("Nat")).app(c("Nat")),
         lam(1, lit(4)).app(lit(4).annotated(c("Type"))),

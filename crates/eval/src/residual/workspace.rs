@@ -20,27 +20,32 @@ fn local(args: Vec<V>) -> V {
             local(xs)
         });
     }
-    immediate(move || {
-        let resolve = |x: &V| {
-            let Text(s, refs) = force(x) else {
-                panic!("expected workspace text")
-            };
-            assert!(
-                refs.iter().all(|r| r.ready),
-                "workspace dependency not available; publish and load it before entering the workspace"
-            );
-            const OUT: &str = "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9";
-            if s.contains(OUT) {
-                s.replace(OUT, &var("out"))
-            } else {
-                s
-            }
+    LocalStep(Rc::new(args))
+}
+fn resolve_output(s: String) -> String {
+    const OUT: &str = "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9";
+    if s.contains(OUT) {
+        s.replace(OUT, &var("out"))
+    } else {
+        s
+    }
+}
+fn perform_local(args: &[V]) -> V {
+    assert!(LIVE.get(), "workspace effects require a live handler");
+    let resolve = |x: &V| {
+        let Text(s, refs) = force(x) else {
+            panic!("expected workspace text")
         };
-        let xs = items(&args[1]).iter().map(resolve).collect::<Vec<_>>();
-        let vars = items(&args[2]).iter().map(resolve).collect::<Vec<_>>();
-        let data = octets(&args[3]).expect("invalid workspace octet");
-        bytes(&perform(&plain(&args[0]), &xs, &vars, &data))
-    })
+        assert!(
+            refs.iter().all(|r| r.ready),
+            "workspace dependency not available; publish and load it before entering the workspace"
+        );
+        resolve_output(s)
+    };
+    let xs = items(&args[1]).iter().map(resolve).collect::<Vec<_>>();
+    let vars = items(&args[2]).iter().map(resolve).collect::<Vec<_>>();
+    let data = octets(&args[3]).expect("invalid workspace octet");
+    bytes(&perform(&plain(&args[0]), &xs, &vars, &data))
 }
 // Resolve writable paths lexically, rejecting parent traversal and symlink
 // components (including a destination planted by an earlier command).
@@ -266,7 +271,10 @@ fn remember(a: Artifact) -> Artifact {
     PRODUCERS.with_borrow_mut(|xs| xs.push(a.clone()));
     a
 }
-fn dynamic_workspace(args: Vec<V>) -> V {
+fn dynamic_workspace(mut worker: Vec<V>) -> V {
+    // The optional prefix contains the worker key and checked adapters.
+    // The last six arguments are always the original workspace operands.
+    let args = worker.split_off(worker.len() - 6);
     Job(Rc::new(move |pending| {
         // A workspace replays a positional prefix of producer identities.
         // A blocked sibling may still add producers to that prefix. Do not
@@ -284,22 +292,62 @@ fn dynamic_workspace(args: Vec<V>) -> V {
             finish_workspace(v);
             std::process::exit(0)
         }
+        let names: Vec<_> = items(&args[2]).iter().map(plain).collect();
+        assert!(
+            names.iter().all(|key| !key.starts_with("naktam")),
+            "reserved workspace output name"
+        );
+        if let [slot, received, finish] = worker.as_slice()
+            && names == ["out"]
+            && plain(&args[4]) == "bytes"
+        {
+            // Describe commands, never run them. Only the worker executes IO.
+            LIVE.set(true);
+            let script = command_plan(&args[5], [finish, received]);
+            LIVE.set(false);
+            if let Some(argv) = script {
+                let builder = var(&plain(slot));
+                let mut inputs = Inputs::default();
+                inputs.srcs.insert(base(&builder));
+                let argv = argv.iter().map(|x| inputs.string(x)).collect();
+                let vars = BTreeMap::from([
+                    ("PATH".into(), inputs.string(&args[3])),
+                    ("naktamProduct".into(), plain(&args[4])),
+                ]);
+                return Some(Object(inputs.add(
+                    plain(&args[0]),
+                    plain(&args[1]),
+                    builder,
+                    argv,
+                    vars,
+                    names,
+                    None,
+                    true,
+                )));
+            }
+        }
         let mut inputs = Inputs::default();
         let argv: Vec<_> = env::args().skip(1).collect();
         inputs.srcs.insert(base(&var("builder")));
-        // A selected artifact has a producer even when its path is known.
-        // A bare producer is itself an input source, not a request for out.
-        for (i, p) in argv.iter().enumerate() {
-            let input = capture(i);
-            if artifact(&input).selected.is_empty() {
-                inputs.srcs.insert(base(p));
-            } else {
-                inputs.string(&render(input));
-            }
-        }
         let mut vars: BTreeMap<_, _> = env::vars()
             .filter(|(k, _)| k.starts_with("naktamRef"))
             .collect();
+        // A selected artifact has a producer even when its path is known.
+        // A bare producer is itself an input source, not a request for out.
+        for (i, p) in argv.iter().enumerate() {
+            let input = artifact(&capture(i));
+            if input.selected.is_empty() {
+                inputs.srcs.insert(base(p));
+                // Only imports marked deferred (not arbitrary bare producers)
+                // must have their checked selection ready in the replay child.
+                let key = format!("naktamDeferred{i}");
+                if let Ok(name) = env::var(&key) {
+                    vars.insert(key, inputs.string(&render(Object(input.select(name)))));
+                }
+            } else {
+                inputs.string(&render(Object(input)));
+            }
+        }
         for n in 0..USED_WAITS.get() {
             let key = format!("naktamWait{n}");
             let old = var(&key);
@@ -317,11 +365,6 @@ fn dynamic_workspace(args: Vec<V>) -> V {
         });
         vars.insert("PATH".into(), inputs.string(&args[3]));
         vars.insert("naktamProduct".into(), plain(&args[4]));
-        let names: Vec<_> = items(&args[2]).iter().map(plain).collect();
-        assert!(
-            names.iter().all(|key| !key.starts_with("naktam")),
-            "reserved workspace output name"
-        );
         Some(Object(inputs.add(
             plain(&args[0]),
             plain(&args[1]),
@@ -333,4 +376,76 @@ fn dynamic_workspace(args: Vec<V>) -> V {
             true,
         )))
     }))
+}
+
+// Inspect only inert local operations. Do not step a Job:
+// a read, both, failBuild or any other opaque action requires normal replay.
+fn command_plan(body: &V, adapters: [&V; 2]) -> Option<Vec<V>> {
+    let mut job = apply(body.clone(), local(vec![]));
+    let mut stack = vec![];
+    let mut argv = vec![];
+    loop {
+        let value = match force(&job) {
+            BindJob(pair) => {
+                stack.push(pair.1.clone());
+                job = pair.0.clone();
+                continue;
+            }
+            Return(x) => (*x).clone(),
+            LocalStep(args) => {
+                let [op, xs, vars, data] = args.as_slice() else {
+                    return None;
+                };
+                let op = plain(op);
+                if !matches!(op.as_str(), "run" | "capture") || !items(data).is_empty() {
+                    return None;
+                }
+                let (xs, vars) = (items(xs), items(vars));
+                argv.push(text(&format!("{}:{}", xs.len(), vars.len())));
+                argv.extend(xs.iter().chain(vars.iter()).cloned());
+                if op == "capture" {
+                    if stack.len() != adapters.len() {
+                        return None;
+                    }
+                    for (actual, expected) in stack.iter().zip(adapters) {
+                        let (Function(_, a), Function(_, b)) = (force(actual), force(expected))
+                        else {
+                            return None;
+                        };
+                        if !Rc::ptr_eq(&a, &b) {
+                            return None;
+                        }
+                    }
+                    return Some(argv);
+                }
+                // Successful run has no result data. Failure still stops the
+                // worker before executing any subsequent command.
+                list(vec![])
+            }
+            _ => return None,
+        };
+        job = apply(stack.pop()?, value);
+    }
+}
+
+// Each command is framed by its argv and environment lengths. The last
+// command is the only capture. Do not split strings or scan for store paths.
+fn run_commands() {
+    let argv = env::args().skip(1).map(resolve_output).collect::<Vec<_>>();
+    let mut rest = argv.as_slice();
+    loop {
+        let (header, args) = rest.split_first().expect("missing command");
+        let (argc, envc) = header.split_once(':').expect("invalid command frame");
+        let (xs, args) = args.split_at(argc.parse().unwrap());
+        let (vars, tail) = args.split_at(envc.parse().unwrap());
+        if tail.is_empty() {
+            let data = perform("capture", xs, vars, &[]);
+            let receive = invoke(0, &Env::new());
+            let finish = invoke(1, &Env::new());
+            finish_workspace(run(&bind(apply(receive, bytes(&data)), finish)));
+            return;
+        }
+        perform("run", xs, vars, &[]);
+        rest = tail;
+    }
 }

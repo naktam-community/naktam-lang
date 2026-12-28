@@ -18,6 +18,24 @@ fn replay_snapshot_drops_every_transient_value() {
 }
 
 #[test]
+fn runtime_text_lists_are_not_forced_by_let_replay() {
+    // Use the global literal cache to observe unfolding without a large or
+    // nonterminating fixture. Checking the local's type needs no elements.
+    let ty = call("List", [c("Text")]);
+    let mut seed = State::default();
+    seed.defs.insert("names".into(), c("items"));
+    let items = List(vec![Text("mirror-0".into())]);
+    seed.defs.insert("items".into(), items.clone());
+    let mut k = Kernel::new(&seed, BTreeMap::from([("names".into(), ty.clone())]));
+    let term = Lam(1, "xs".into(), Box::new(Local(1, "xs".into()))).app(c("names"));
+    assert_eq!(k.infer(&term).unwrap(), ty);
+    assert!(k.env.text_lists.borrow().is_empty());
+    // Conversion can still demand the list.
+    assert_eq!(k.env.nf(&term), items);
+    assert!(k.env.text_lists.borrow().contains_key("names"));
+}
+
+#[test]
 fn replay_requires_the_submitted_binding_to_fit_its_declared_domain() {
     let globals = BTreeMap::from([("Type".into(), c("#Kind")), ("Nat".into(), c("Type"))]);
     let name = String::from("identity");
@@ -79,4 +97,121 @@ fn logical_heads_have_no_partial_or_overapplied_typing_rule() {
             .is_ok()
     );
     assert!(k.check(&c("#proof"), &c("Nat")).is_err());
+}
+
+fn product(id: Id, domain: Term, range: Term) -> Term {
+    Pi(
+        Mode::Explicit,
+        id,
+        String::new(),
+        Box::new(domain),
+        Box::new(range),
+    )
+}
+
+fn local(id: Id) -> Term {
+    Local(id, String::new())
+}
+
+fn equality(n: Term) -> Term {
+    call("=", [c("Nat"), n.clone(), n])
+}
+
+#[test]
+fn application_domains_check_every_argument_and_return_an_instantiated_tail() {
+    let globals = BTreeMap::from([("Nat".into(), c("Type")), ("Text".into(), c("Type"))]);
+    let mut k = Kernel::new(&State::default(), globals);
+    let ty = product(
+        1,
+        c("Type"),
+        product(2, local(1), arrow(equality(local(2)), local(1))),
+    );
+    let n = Nat(7u8.into());
+    let args = [c("Nat"), n.clone(), c("#proof")];
+    assert_eq!(
+        k.application(ty.clone(), &args[..2]).unwrap(),
+        arrow(equality(n), c("Nat"))
+    );
+    assert_eq!(k.application(ty.clone(), &args).unwrap(), c("Nat"));
+    // The third parameter is anonymous and doesn't occur in the result.
+    for bad in [
+        vec![c("Nat"), Text("wrong domain".into())],
+        vec![c("Nat"), Nat(1u8.into()), Nat(2u8.into())],
+    ] {
+        assert!(k.application(ty.clone(), &bad).is_err());
+    }
+    // A replacement can expose a new telescope after an anonymous arrow.
+    let ty = product(1, c("Type"), arrow(c("Nat"), local(1)));
+    assert_eq!(
+        k.application(
+            ty,
+            &[arrow(c("Nat"), c("Nat")), Nat(1u8.into()), Nat(2u8.into())]
+        )
+        .unwrap(),
+        c("Nat")
+    );
+}
+
+#[test]
+fn application_domains_preserve_shadowing_and_open_argument_capture_order() {
+    let mut k = Kernel::new(
+        &State::default(),
+        BTreeMap::from([("Nat".into(), c("Type"))]),
+    );
+    // Probe a shadowed ID directly: admitted closed types would reject the
+    // duplicate, but the domain must still see the outer binding.
+    let ty = product(1, c("Type"), product(1, local(1), equality(local(1))));
+    let n = Nat(2u8.into());
+    assert_eq!(
+        k.application(ty, &[c("Nat"), n.clone()]).unwrap(),
+        equality(n)
+    );
+
+    k.env.fresh.set(100);
+    k.locals.push((3, c("Nat")));
+    // The second argument is open. A collision in the *remaining* range
+    // must be resolved before checking the following lambda (fresh 102).
+    let ty = product(
+        1,
+        c("Type"),
+        product(
+            2,
+            local(1),
+            arrow(
+                arrow(c("Nat"), c("Nat")),
+                product(3, c("Nat"), call("=", [local(1), local(2), local(3)])),
+            ),
+        ),
+    );
+    let lambda = Lam(4, String::new(), Box::new(local(4)));
+    let result = k.application(ty, &[c("Nat"), local(3), lambda]).unwrap();
+    assert_eq!(
+        result,
+        product(101, c("Nat"), call("=", [c("Nat"), local(3), local(101)]))
+    );
+    assert_eq!(k.env.fresh.get(), 102);
+}
+
+#[test]
+#[ignore = "bounded application scaling probe; see docs/DEMAND.md"]
+fn telescope_scale() {
+    use std::time::Instant;
+    // Alternate value and evidence domains. The later proof depends on the
+    // preceding value; the result depends on the very first one.
+    for pairs in [8, 32, 64, 128] {
+        let mut k = Kernel::new(&State::default(), BTreeMap::new());
+        let mut ty = equality(local(1));
+        for i in (1..=pairs).rev() {
+            ty = product(i, c("Nat"), arrow(equality(local(i)), ty));
+        }
+        let args: Vec<_> = (1..=pairs)
+            .flat_map(|i| [Nat(i.into()), c("#proof")])
+            .collect();
+        let start = Instant::now();
+        for _ in 0..8 {
+            let result = k.application(ty.clone(), &args).unwrap();
+            assert_eq!(result, equality(Nat(1u8.into())));
+        }
+        eprintln!("pairs={pairs} elapsed_us={}", start.elapsed().as_micros());
+    }
 }

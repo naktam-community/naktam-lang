@@ -1806,6 +1806,59 @@ main = pure { note, again = note, headers = file, default = bytes, raw }"#;
 }
 
 #[test]
+fn wide_typed_imports_forward_each_slot_in_one_checked_block() {
+    // Source order, lexical slot order and publication order differ. Include
+    // distinct selections as well as a direct store and a bare producer.
+    let mut imports = vec![r#"O = "Std/Object.nk""#.to_string()];
+    let mut bindings = Vec::new();
+    let mut exports = Vec::new();
+    for i in 0..1024 {
+        let (ty, ctor, object) = match i {
+            0 => ("ProducerRef", "ExportDrv", "drv:/nix/store/tool.drv".into()),
+            31 => ("StoreRef", "ExportRef", "store:/nix/store/source".into()),
+            _ => (
+                "StoreRef",
+                "ExportRef",
+                format!("drv:/nix/store/tool.drv^part{i}"),
+            ),
+        };
+        imports.push(format!(r#"x{i} : O.{ty} = "copy-{i}""#));
+        bindings.push(format!("copy-{i}={object}"));
+        exports.push(format!(r#"{ctor} "result-{i}" x{i}"#));
+    }
+    exports.reverse();
+    let src = format!(
+        "!{{ {} }}\nmain = pure (Exports [{}])",
+        imports.join(", "),
+        exports.join(", ")
+    );
+    let args = bindings.iter().map(String::as_str).collect::<Vec<_>>();
+    let out = run("graph", &src, &args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let graph: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(graph["nodes"], serde_json::json!([]));
+    assert_eq!(graph["outputs"].as_object().unwrap().len(), bindings.len());
+    for i in 0..bindings.len() {
+        let output = &graph["outputs"][format!("result-{i}")];
+        assert_eq!(*output, graph["inputs"][format!("x{i}")]);
+        if !matches!(i, 0 | 31) {
+            assert_eq!(output["Selected"]["name"], format!("part{i}"));
+        }
+    }
+    // A bad reader is not legitimized by dropping its publication.
+    imports[32] = r#"x31 : O.ProducerRef = "copy-31""#.into();
+    let bad = format!(
+        "!{{ {} }}\nmain = pure {{ default = x0 }}",
+        imports.join(", ")
+    );
+    reject("graph", &bad, &args, "expected Std.Object.ProducerRef");
+}
+
+#[test]
 fn optional_artifacts_distinguish_absence_from_invalid_inputs() {
     let source = r#"!{ doc : Maybe (Ref Text) = "manual" }
 main : Build (Ref Text)

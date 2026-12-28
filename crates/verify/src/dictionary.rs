@@ -8,7 +8,7 @@ pub(super) fn unary(t: &Term) -> bool {
 
 // A specialized family has a trailing telescope (a : Type) -> ... -> D m a.
 // Keep D m as its nominal search key, without unfolding structural aliases.
-pub(super) fn key(mut ty: &Term) -> Option<Term> {
+fn key_parts(mut ty: &Term) -> Option<(&str, &[Term])> {
     let mut params = vec![];
     while let Pi(Mode::Explicit, i, _, a, b) = ty {
         if **a != c("Type") {
@@ -29,15 +29,20 @@ pub(super) fn key(mut ty: &Term) -> Option<Term> {
     {
         return None;
     }
-    Some(call(name, fixed.iter().cloned()))
+    Some((name, fixed))
 }
 
-pub(super) fn record_family(defs: &BTreeMap<String, Term>, name: &str) -> bool {
+pub(super) fn key(ty: &Term) -> Option<Term> {
+    let (name, args) = key_parts(ty)?;
+    Some(call(name, args.iter().cloned()))
+}
+
+pub(super) fn record_family(definitions: Bodies<'_>, name: &str) -> bool {
     // Follow aliases only for classification; the search key always keeps
     // the declared head, not the structurally identical underlying record.
     let mut next = name;
     for _ in 0..96 {
-        let Some(mut body) = defs.get(next) else {
+        let Some(mut body) = definitions.get(next) else {
             return false;
         };
         while let Lam(_, _, inner) = body {
@@ -50,7 +55,7 @@ pub(super) fn record_family(defs: &BTreeMap<String, Term>, name: &str) -> bool {
     }
     false
 }
-fn namespace(name: &str) -> &str {
+pub(super) fn namespace(name: &str) -> &str {
     // Dots in lens identifiers are not namespace separators.
     let name = if name.ends_with('_') {
         naktam_syntax::operator::OPERATORS
@@ -71,9 +76,15 @@ pub(super) struct Scope {
     // the checked prelude snapshot and fresh for each subsequent declaration.
     pub binders: BTreeMap<Id, Option<Span>>,
     locals: BTreeMap<Id, usize>,
+    bindings: BTreeMap<Id, Binding>,
+    visible: BTreeSet<Id>,
+    named: BTreeMap<String, Id>,
+    changes: Vec<(usize, Option<Id>, Option<Id>)>,
     pub depth: usize,
     pending: BTreeMap<Id, Request>,
     candidates: BTreeMap<String, Vec<Binding>>,
+    #[cfg(test)]
+    pub registrations: BTreeMap<String, String>,
     // Source inductive head -> number of uniform parameters before indices.
     pub inductives: BTreeMap<String, usize>,
     module: String,
@@ -84,7 +95,7 @@ struct Request {
     goal: Term,
     span: Option<Span>,
     origin: Origin,
-    locals: Vec<Binding>,
+    locals: Vec<Id>,
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Origin {
@@ -115,6 +126,44 @@ impl Scope {
 
     pub fn local(&mut self, id: Id) {
         self.locals.insert(id, self.depth);
+    }
+
+    // Track only changes to dictionary visibility. A plain binding can
+    // shadow a named candidate; anonymous parameters never shadow each other.
+    pub fn push(&mut self, position: usize, b: &Binding) {
+        let hidden = self.named.remove(&b.name);
+        if let Some(id) = hidden {
+            self.visible.remove(&id);
+        }
+        let added = if let Local(id, _) = b.value
+            && self.locals.contains_key(&id)
+        {
+            self.bindings.insert(id, b.clone());
+            self.visible.insert(id);
+            if !b.name.is_empty() {
+                self.named.insert(b.name.clone(), id);
+            }
+            Some(id)
+        } else {
+            None
+        };
+        if added.is_some() || hidden.is_some() {
+            self.changes.push((position, added, hidden));
+        }
+    }
+
+    pub fn truncate(&mut self, mark: usize) {
+        while self.changes.last().is_some_and(|(pos, ..)| *pos >= mark) {
+            let (_, added, hidden) = self.changes.pop().unwrap();
+            if let Some(id) = added {
+                self.visible.remove(&id);
+                self.named.remove(&self.bindings[&id].name);
+            }
+            if let Some(id) = hidden {
+                self.visible.insert(id);
+                self.named.insert(self.bindings[&id].name.clone(), id);
+            }
+        }
     }
     // Print the frontend telescope rather than its replay encoding. In
     // particular, the trailing family parameters have no source-level names.
@@ -166,30 +215,30 @@ impl Scope {
         }
     }
     pub fn reset(&mut self) {
+        self.truncate(0);
         self.locals.clear();
+        self.bindings.clear();
         self.pending.clear();
     }
-    pub fn register(
-        &mut self,
-        b: &Binding,
-        mut ty: &Term,
-        defs: &BTreeMap<String, Term>,
-        prelude: bool,
-    ) {
+    // Local annotations and signed definitions have the same possible
+    // nominal heads. Retain all such heads, not just the current goal:
+    // selecting a candidate may introduce prerequisites of another family.
+    pub fn candidate_head<'a>(&self, mut ty: &'a Term, definitions: Bodies<'_>) -> Option<&'a str> {
         while let Pi(Mode::Implicit, _, _, _, rest) = ty {
             ty = rest;
         }
-        if let Some(head) = key(ty)
-            && (record_family(defs, head.named().0) || self.inductives.contains_key(head.named().0))
-        {
+        let (head, _) = key_parts(ty)?;
+        (record_family(definitions, head) || self.inductives.contains_key(head)).then_some(head)
+    }
+    pub fn register(&mut self, b: &Binding, ty: &Term, definitions: Bodies<'_>, prelude: bool) {
+        if let Some(head) = self.candidate_head(ty, definitions) {
+            #[cfg(test)]
+            self.registrations.insert(b.name.clone(), head.into());
             let mut b = b.clone();
             if prelude {
                 b.span = None;
             }
-            self.candidates
-                .entry(head.named().0.into())
-                .or_default()
-                .push(b);
+            self.candidates.entry(head.into()).or_default().push(b);
         }
     }
 }
@@ -271,7 +320,7 @@ impl Checker {
             && args
                 .iter()
                 .all(|(mode, _, _, a)| *mode == Mode::Explicit && *a == c("Type"))
-            && record_family(&self.defs, v.named().0)
+            && record_family(Bodies::new(self), v.named().0)
         {
             let mut ids = vec![];
             for _ in args {
@@ -294,7 +343,7 @@ impl Checker {
     }
     pub(super) fn interface_key(&self, ty: &Term) -> Option<Term> {
         key(ty).filter(|k| {
-            record_family(&self.defs, k.named().0)
+            record_family(Bodies::new(self), k.named().0)
                 || (!matches!(ty, Pi(..)) && self.dictionaries.inductives.contains_key(k.named().0))
         })
     }
@@ -305,15 +354,7 @@ impl Checker {
         origin: Origin,
     ) -> Term {
         let id = self.id();
-        let locals = self
-            .locals
-            .iter()
-            .filter(|b| {
-                matches!(b.value, Local(i,_) if self.dictionaries.locals.contains_key(&i))
-                    && (b.name.is_empty() || self.find(&b.name).is_some_and(|v| v.value == b.value))
-            })
-            .cloned()
-            .collect();
+        let locals = self.dictionaries.visible.iter().copied().collect();
         self.dictionaries.pending.insert(
             id,
             Request {
@@ -353,16 +394,14 @@ impl Checker {
         output
     }
 
-    fn candidates<'a>(&'a self, goal: &Term, locals: &'a [Binding]) -> Vec<Vec<&'a Binding>> {
+    fn candidates<'a>(&'a self, goal: &Term, locals: &[Id]) -> Vec<Vec<&'a Binding>> {
         // Equal rank is an ambiguity, never a source-order tie break.
         let mut levels = BTreeMap::<usize, Vec<&Binding>>::new();
-        for b in locals {
-            if let Local(id, _) = b.value {
-                levels
-                    .entry(3 + self.dictionaries.locals[&id])
-                    .or_default()
-                    .push(b);
-            }
+        for id in locals {
+            levels
+                .entry(3 + self.dictionaries.locals[id])
+                .or_default()
+                .push(&self.dictionaries.bindings[id]);
         }
         for b in self
             .dictionaries
@@ -461,7 +500,7 @@ impl Checker {
     fn find_dictionary(
         &self,
         goal: &Term,
-        locals: &[Binding],
+        locals: &[Id],
         stack: &mut Vec<Term>,
         budget: &mut usize,
     ) -> std::result::Result<Selection, Failure> {
@@ -485,6 +524,10 @@ impl Checker {
             candidates.sort_by_key(|b| &b.name);
             let mut matches = vec![];
             'candidate: for b in candidates {
+                #[cfg(test)]
+                if let Const(name) = &b.value {
+                    naktam_kernel::testing::candidate(name);
+                }
                 let mut ty = &b.ty;
                 let mut params = vec![];
                 let mut vars = BTreeSet::new();

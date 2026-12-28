@@ -49,6 +49,51 @@ main = {
 }
 
 #[test]
+fn late_command_defers_imported_selections_and_shares_the_static_worker() {
+    use naktam_db::lock::Object;
+    let source = r#"!{ O = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk",
+  Cmd = "Std/Process.nk", Perm = "Std/Permission.nk", T = "Std/Platform.nk",
+  plan : O.StoreRef = "plan", tool : O.StoreRef = "tool" }
+main = {
+  label <- readText (refStore plan);
+  cmd = Cmd.command (B.executable tool) [label];
+  env = B.environment (override Perm.none { process = True }) (T.Linux T.X86_64) "";
+  B.workspaceBytes env "job" (w => Cmd.capture w cmd [])
+}"#;
+    let pin = |name: &str| Object::Output {
+        drv: "symbolic.drv".into(),
+        name: name.into(),
+    };
+    let pins = [("plan".into(), pin("rows")), ("tool".into(), pin("bin"))].into();
+    let lower = |s: &str| {
+        let program = verify(naktam_db::compile_with_inputs(s.into(), &pins).unwrap()).unwrap();
+        naktam_nix::lower(&program).unwrap()
+    };
+    let late = lower(source);
+    assert!(late.nodes.is_empty());
+    let generator = late.generator.unwrap();
+    assert_eq!(
+        generator.args,
+        vec![
+            vec![Part::Named {
+                drv: Ref::Input("plan".into()),
+                name: "rows".into()
+            }],
+            vec![Part::Deferred {
+                input: "tool".into(),
+                name: "bin".into()
+            }],
+        ]
+    );
+    let direct = lower(&source.replace("label <- readText (refStore plan)", "label = \"known\""));
+    let image = direct.nodes[0].native.as_ref().unwrap().image().unwrap();
+    let generator = generator.native.unwrap();
+    let mut workers = generator.worker_images();
+    assert_eq!(workers.next().unwrap().unwrap(), image);
+    assert!(workers.next().is_none());
+}
+
+#[test]
 fn deferred_workspace_keeps_persisted_file_available() {
     let program = checked(
         r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", B = "Std/Build.nk", F = "Std/File.nk", P = "Std/Path.nk",
@@ -599,6 +644,49 @@ main = {
     assert_eq!(g.nodes.len(), 1);
 }
 
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn native_codec_decodes_a_large_framed_plan_without_retaining_the_fold() {
+    use std::{fs, process::Command};
+    let src = r#"!{ O = "Std/Object.nk", tool : O.ProducerRef = "tool",
+  C = "Std/Codec.nk", L = "Std/List.nk" }
+main = {
+  file <- persistBytes ({
+    raw <- O.readOutputBytes tool "dev";
+    (\{ Nothing => failBuild "invalid plan"; Just rows => pure (L.concat rows); }) (C.decode (C.list C.bytes) raw)
+  });
+  pure { default = file }
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("decode");
+    let input = dir.path().join("plan");
+    let out = dir.path().join("out");
+    install(&exe, graph.nodes[0].native.as_ref().unwrap());
+    let frame = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .flat_map(|&b| [b, 1])
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let rows = (0..256).map(|i| vec![i as u8; 32]).collect::<Vec<_>>();
+    let body = rows.iter().flat_map(|row| frame(row)).collect::<Vec<_>>();
+    fs::write(&input, [frame(b"NK\x01\x02\x03"), frame(&body)].concat()).unwrap();
+    let result = Command::new(exe)
+        .arg(&input)
+        .env_clear()
+        .env("out", &out)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(out).unwrap(), rows.concat());
+}
+
 #[test]
 fn versioned_data_round_trips_and_rejects_malformed_payloads() {
     let run = |body: &str| {
@@ -634,6 +722,9 @@ main = {body}"#
         "C.decode C.text [78,1,75,1,1,1,1,1,0,255,1,0]",
         "C.decode C.text (L.append (C.encode C.text \"ok\") [0])",
         "C.decode C.text (C.encode C.bytes [97])",
+        "(C.list C.bytes).decode [7,1]", // missing frame terminator
+        "(C.list C.bytes).decode [1,0]", // marker without payload
+        "(C.list C.bytes).decode [2,0]", // invalid marker
         "C.natural.decode [1,0]",
         "C.natural.decode [256]",
         "C.bytes.decode [300]",

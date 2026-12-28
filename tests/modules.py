@@ -383,7 +383,23 @@ main = {
             assert edge['outputs'] == ['dev']
             info, = [v for k, v in resumed['env'].items() if k.startswith('naktamRef')]
             assert info.split(' ')[1:3] == ['', 'dev'] and len(info.split(' ')) == 4
+
+        # An env binding carries exactly the same edge, but only the workspace
+        # needs it. The transformed capture must keep the general callback.
+        generator = json.loads(call(CLI, 'add', fixtures / 'late-workspace.nk', f'input=store:{src}',
+                                    f'shell=store:{BASH}', f'file={selection}',
+                                    '--manifest', 'projection.lock'))['manifest']
+        assert not edges(generator.split('^')[0].removeprefix('drv:'))
+        jobs = selected_objects()
+        for key, copies in [('direct', 1), ('twice', 2)]:
+            drv = jobs[key].removeprefix('drv:').removesuffix('^out')
+            inputs = show(drv)['inputs']
+            assert inputs['drvs'] == {root: edge}
+            assert (Path(src).name in inputs['srcs']) == (key == 'twice')
+            path = call('nix', 'build', '--no-link', '--print-out-paths', drv + '^out')
+            assert artifact(path).read_text() == f'pair:{text}' * copies
     print('recipe discovery: deferred named and recursive selections resume exactly once', flush=True)
+    print('late commands: selected env edge isolated; transformed capture replayed', flush=True)
 
     # Reading dev first supplies its selection, whether we name it first
     # or select it again in the body.

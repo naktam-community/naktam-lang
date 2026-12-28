@@ -25,7 +25,7 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | --- | --- | --- |
 | `form`, `classifier`, `infer(Pi)` | Form only at `Prop`, `Type` or internal `#Kind`. The classifier is not first class. Evidence domains are propositions. Large domains raise non-propositional products. Products bind only in their ranges. | `exhausted_unfolding_cannot_resize_a_product_field`, `a_forged_role_or_certificate_cannot_erase_a_data_argument`; Lean `small_product`, `type_not_small`. |
 | `bind`, `infer(Local/Const/Ann)`, `check(Lam)` | Resolve only active locals or admitted globals. Check annotations before discarding them. Open function body and range at one fresh variable and restore scope on failure. | `local_definitions_cannot_rewrite_the_expected_types_binders`, `replay_locals_and_let_values_are_scoped_even_on_failure`; Lean `check_sound` on closed logical terms. |
-| `infer(App)`, `application`, `let_body` | Check each argument before dependent substitution. An immediate lambda checks even a discarded argument; its fresh definition is scoped. Only computed literal text lists are memoized as manifests. | `checks_inserted_arguments_before_computing_the_result`, `shared_manifest_tails_are_checked_before_use`; Lean `HasType.sub`. Rust let-bound conversion is stronger than ordinary lambda typing. |
+| `infer(App)`, `application`, `let_body` | Check each argument before dependent substitution. An immediate lambda checks even a discarded argument; its fresh definition is scoped. A checked let frame retains no redundant RHS restoration copy; inference preserves originals for dependent result types. Only grouped `#list.blocks` tails that reduce to literal text lists are eagerly memoized; runtime lists stay suspended. | `checks_inserted_arguments_before_computing_the_result`, `shared_manifest_tails_are_checked_before_use`, [runtime lists](src/tests.rs); Lean `HasType.sub`. Rust let-bound conversion is stronger than ordinary lambda typing. |
 | `primitive(=)`, `check(#proof)` | Check endpoints at one classifier; require conversion, not an erased slot or proposition search. | `equality_replay_never_reorients_or_reorders_submitted_proofs`. The Rust internal `#Kind` carrier is outside Lean's equality fragment. |
 | `primitive(#subst)`, `substitution` | Check both endpoints, result sort, motive, directed witness and payload. Computational transport permits a small carrier or `Type`; proof transport accepts a well-formed carrier. No special typing rule for derived equality helpers. | `transport_checks_the_witness_and_payload_even_when_the_result_is_constant`, `large_carrier_substitutions_follow_the_supplied_direction`. Lean checks dependent transport; it does not prove Rust erasure. |
 | `infer(Nat/Text/List)`, `check(List)` | Literal carriers come from the fixed prefix. Empty lists need a contextual element type. Inferred lists require an element type at `Type`; check all elements. | `specializes_hidden_products_and_literal_domains_before_checking_arguments`, `literal_bridge_rejects_an_incompatible_checked_family`. Rust literal typing is trusted. |
@@ -36,10 +36,33 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | --- | --- | --- |
 | [Data](src/data.rs) `declare`, `data`, `instance` | Form family and constructors, fix arity, explicit indices, uniform parameters and exact repeats. Recursive occurrences are strictly positive direct fields only. Rebuild hidden/plain/child slots. | `kernel_rejects_negative_and_nonuniform_constructor_types`, `recursor_metadata_must_match_constructor_fields`. No general Lean positivity theorem for these Rust declarations. |
 | `interface`, `take`, `consume`, [elimination](src/eliminate.rs) | Reconstruct the handler domains, child indices, motives and results of recursors, induction, folds, private family and family-table eliminators. Check large-field eligibility and the actual fold adapter. Compare proposals before normalizing them. | `generated_eliminators_must_realize_the_constructor_rules`, `indexed_handlers_must_use_the_actual_constructor_and_checked_index`, `type_elimination_rechecks_eligibility_and_fixed_result`. Lean `Data` covers specified layouts, not all dependent families. |
-| [Conversion](src/normalize.rs) `subst`, `reduce`, `logical_step`, `same_nf` | Capture avoidance, beta, local substitution, checked delta, annotation erasure, selected branch computation and reflexive transport. Preserve extra arguments. Compare modes, spines and binders structurally. Fuel exhaustion cannot identify distinct residuals. Inert heads, suspended lambdas and Pi itself need no unfolding step; both Pi children share the caller’s budget. Direct non-fold recursors charge selection only when it fires; the scrutinee and remaining spine share the same budget. Consecutive beta steps reuse reduced arguments and charge each substitution. No elaborator hooks in `Environment`. | `product_children_share_one_budget`, `neutral_elimination_preserves_the_budget_but_selection_spends_it`, `replay_does_not_capture_an_endpoint_when_unfolding_a_global`, `substitution_reconstructs_the_goal_before_it_can_reduce`, `fused_beta_keeps_extra_arguments_and_does_not_capture`. Lean `Red.confluent` and `Converts.after_steps` require modeled reductions; no Rust termination claim. |
+| [Conversion](src/normalize.rs) `subst`, `reduce`, `logical_step`, `same_nf` | Capture avoidance, beta, local substitution, checked delta, annotation erasure, selected branch computation and reflexive transport. Preserve extra arguments. Compare modes, spines and binders structurally. Fuel exhaustion cannot identify distinct residuals. Inert heads, suspended lambdas and Pi itself need no unfolding step; both Pi children share the caller’s budget. Direct non-fold recursors charge selection only when it fires; the scrutinee and remaining spine share the same budget. Consecutive beta steps reuse the visited argument spine and charge each substitution. [Unused arguments](../../docs/DEMAND.md) stay available for substitution, never replaced by placeholders. No elaborator hooks in `Environment`. | `product_children_share_one_budget`, `neutral_elimination_preserves_the_budget_but_selection_spends_it`, `replay_does_not_capture_an_endpoint_when_unfolding_a_global`, `substitution_reconstructs_the_goal_before_it_can_reduce`, `fused_beta_keeps_extra_arguments_and_does_not_capture`. Lean `Red.confluent` and `Converts.after_steps` require modeled reductions; no Rust termination claim. |
 | [Representation](src/representation.rs) and `reduce_recursor` | Expose one literal constructor, including the checked successor offset. Delay branches until selection. For indexed children substitute through the checked telescope. Keep neutral computations stuck. | `successor_handlers_cannot_assume_the_refined_index`, `fold_adapter_reuses_formation_of_stuck_dependent_fields`. Compact evaluator loops are separate execution dependencies. |
 | [Integer steps](src/integer.rs), [compact workers](../core/src/compact.rs) | Flat linear patterns, exhaustive nonoverlapping cases, simultaneous substitution, saturation, literal projection and no zero divisor. List comparison walks in order with the four checked terminal results. A blocked callback cannot retry by unfolding. | [Integer tests](../verify/src/arithmetic.rs), [list tests](../verify/src/contracts.rs). Lean `Arithmetic.literal_correct`, `Lists.loop_of_contract`, `length_of_contract`. The four integer and two list shortcuts still influence replay. |
 | `primitive_step`, `unfold_global` | Only saturated admitted host operations reduce: plain prefix and literal joining. Cache only closed literal manifests in the current mode. | `removed_record_operations_are_neither_admitted_nor_reduced`, [cache test](../verify/src/normalize.rs). Lean `Lists.textEq_correct` covers the plain comparator, not Rust caches. |
+
+`subst_owned` is an implementation of `subst` on a consumed tree, not a
+different substitution rule. It must return the same term **and** advance
+the fresh supply identically. Visit a product's range before its domain;
+shadowing applies only to the range. Delegate capture and application-spine
+rebuilding to `subst`. See `owned_substitution_matches_borrowed_even_on_shadowing_and_nonflat_spines`
+and the [differential probe](../../docs/DEMAND.md#profiling-independent-replay).
+The comparison is a regression check, not a proof of the Rust traversal.
+
+`primitive_step` may take the owned head and tail vector only on a successful,
+fully saturated `ListCons` step. The old argument spine is then discarded;
+neutral, partial and overapplied calls must retain it. `finish_step` can move
+an owned list of `Nat`/`Text` literals instead of rebuilding it: `reduce` charges one
+step for that root and immediately clones each literal without spending fuel,
+consulting the environment or opening a binder. Keep that root charge and
+use ordinary reduction for exhaustion, the depth boundary and nonliteral
+contents. This is not a rule for arbitrary normal forms or constructors.
+See `moving_a_constructed_list_matches_reduction_at_the_budget_edges`,
+`cons_only_takes_saturated_arguments_and_keeps_both_payloads` and the
+[copying control](../../docs/DEMAND.md#reusing-owned-list-results).
+The [chain experiment](../../docs/DEMAND.md#can-consecutive-prepends-share-one-allocation)
+is opt-in under `test-support` only. Its comparison against a clean check
+must run outside the experiment; it is not a production reduction rule.
 
 [Export](../core/src/term.rs), closure usage, wrapper projection, host layout
 consumption, evaluator recursion, native output and Nix interchange affect
@@ -106,6 +129,40 @@ original order, retaining selected output names. [Execution fixtures](../cli/tes
 compare these identities against the manifest in Lean, not a proof of the
 builder or runtime. The [native test](../cli/tests/build.rs) covers sharing
 and direct and named captures without a store.
+
+### Replay of sequential lets
+
+`let_body` still checks an immediate lambda application, not a new term
+form. Opening the entire remaining block for each binder retained a copy
+of every suffix. Instead, open each argument under the preceding renamings,
+infer it **before** extending the context, and open the final body once.
+The replacement locals are distinct and reserved above the entire body.
+Consequently one renaming cannot rewrite another's result. Nested binders
+that shadow a source ID use ordinary capture-avoiding substitution. The
+expected type is outside the renaming; an inferred result is closed in
+reverse order with the original opened arguments, not cached normal forms.
+Unwind local types and definitions on failure as well as success.
+
+Two traversal changes in [normalization](src/normalize.rs) avoid scanning
+every suffix again when opening the surrounding lambda. For a `Local(j)`
+replacement, `value.free(i)` is exactly `i == j`, so test it before asking
+whether the target occurs under the binder. A collision still requires
+the occurrence test and ordinary freshening; compound replacements retain
+the body-first check. `zonk` descends through a lambda or an immediate
+one-argument lambda application without a preliminary metavariable scan.
+Mapping either node on a meta-free term preserves its shape: the application
+head is a lambda, and the argument list is neither empty nor flattened.
+This performs no beta step. `substitution_still_renames_capturing_binders_and_respects_shadowing`
+and `zonking_a_block_resolves_both_sides_without_reducing_the_application`
+cover these conditions. The Rust/Lean substitution comparison includes
+collisions under both lambdas and dependent products.
+
+`replay_opens_let_chains_in_order_and_closes_dependent_results` checks both
+modes, including an invalid unused argument. The [reference comparison](../verify/src/kernel/crosscheck.rs)
+includes sequential applications, a bad inner annotation and usage under
+blocks. Lean checks the common logical fragment, not Rust's implementation
+of renaming or conversion with local definitions. No new rule, fuel allowance,
+submission field or erasure mask is involved.
 
 ### Known-map replacement
 

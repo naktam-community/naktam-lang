@@ -596,6 +596,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "naktam-core",
+ "naktam-db",
  "naktam-elab",
  "naktam-kernel",
  "naktam-syntax",

@@ -3,11 +3,15 @@
 mod arithmetic;
 #[cfg(test)]
 mod audit;
+mod bodies;
+use bodies::Bodies;
 mod contracts;
 mod defaults;
 mod diagnostics;
 mod dictionary;
 mod evidence;
+#[cfg(test)]
+mod global_reads;
 mod host;
 mod indices;
 mod inductive;
@@ -38,6 +42,32 @@ use std::{
 
 type Result<T> = std::result::Result<T, Diagnostic>;
 type Judgment = (Term, Term); // value, type
+
+// One declaration stream, even when a test resumes it in fragments. Input
+// shapes are shared, and a failed signature suppresses its body across cuts.
+struct Batch<'a> {
+    program: &'a Program,
+    inputs: Term,
+    failed: BTreeSet<String>,
+}
+
+impl<'a> Batch<'a> {
+    fn new(program: &'a Program) -> Self {
+        let inputs = if program.stores.is_empty() {
+            call(
+                "Packages",
+                [List(program.keys.iter().cloned().map(Text).collect())],
+            )
+        } else {
+            naktam_kernel::inputs(&program.keys, &program.stores)
+        };
+        Self {
+            program,
+            inputs,
+            failed: BTreeSet::new(),
+        }
+    }
+}
 
 // Aliases of checked prelude bindings, not additional kernel declarations.
 const PRELUDE_ALIASES: &[(&str, &str)] = &[
@@ -284,9 +314,18 @@ struct Hints {
 }
 #[derive(Default)]
 struct Checker {
+    // Test-only checkpoints for resuming at an exact linked header boundary.
+    #[cfg(test)]
+    header_marks: Option<Vec<(Id, usize)>>,
+    #[cfg(test)]
+    list_origins: [BTreeMap<String, usize>; 2],
     state: State,
+    #[cfg(not(test))]
     globals: BTreeMap<String, Binding>,
+    #[cfg(test)]
+    globals: global_reads::Globals,
     locals: Vec<Binding>,
+    input_fields: BTreeMap<String, Judgment>,
     // Preserve local predicate arities for match lowering after judge pops
     // the lexical context, including unannotated block bindings.
     local_predicates: BTreeMap<Id, usize>,
@@ -417,13 +456,19 @@ impl Checker {
         } else {
             Role::Ordinary
         };
-        self.locals.push(Binding {
+        let binding = Binding {
             name: n.into(),
             ty,
             value,
             span,
             role,
-        });
+        };
+        self.dictionaries.push(self.locals.len(), &binding);
+        self.locals.push(binding);
+    }
+    fn truncate_locals(&mut self, mark: usize) {
+        self.dictionaries.truncate(mark);
+        self.locals.truncate(mark);
     }
     fn record(&mut self, span: Span, ty: &Term, definition: Option<Span>) {
         // Only editor analysis consumes hover text and completion fields.
@@ -438,7 +483,7 @@ impl Checker {
         }
         // Keep the alias on hover, but expose its fields for completion.
         let head = ty.named().0;
-        let shape = (self.defs.contains_key(head)
+        let shape = (Bodies::new(self).contains(head)
             || matches!(head, "KnownMap" | records::GADT_ROW))
         .then(|| self.nf(&ty));
         let family;
@@ -751,24 +796,26 @@ impl Checker {
         (s.report, None)
     }
     fn elaborate(&mut self, p: &Program) {
-        let mut failed = BTreeSet::new();
-        let inputs = if p.stores.is_empty() {
-            call(
-                "Packages",
-                [List(p.keys.iter().cloned().map(Text).collect())],
-            )
-        } else {
-            naktam_kernel::inputs(&p.keys, &p.stores)
-        };
-        for item in &p.items {
+        self.elaborate_range(&mut Batch::new(p), 0..p.items.len());
+        self.finish_info(p);
+    }
+    fn elaborate_range(&mut self, batch: &mut Batch<'_>, range: std::ops::Range<usize>) {
+        let p = batch.program;
+        for item in &p.items[range] {
             if let ItemKind::Def(n, _) = &item.kind
-                && failed.contains(n)
+                && batch.failed.contains(n)
             {
                 continue;
             }
+            #[cfg(test)]
+            let _timer = naktam_kernel::testing::header();
+            #[cfg(test)]
+            if self.header_marks.is_some() {
+                self.globals.begin();
+            }
             self.dictionaries.enter(item, p);
             let before = self.report.errors.len();
-            let result = self.item(item, &inputs, &p.keys).and_then(|()| {
+            let result = self.item(item, &batch.inputs, &p.keys).and_then(|()| {
                 self.finish_proofs();
                 self.expand_item(&item.kind)
             });
@@ -787,6 +834,26 @@ impl Checker {
             self.locals.clear();
             self.local_predicates.clear();
             self.let_values.clear();
+            #[cfg(test)]
+            if let Some(marks) = &mut self.header_marks {
+                self.globals.end();
+                let caches = [
+                    self.state.text_lists.borrow(),
+                    self.simplified_text_lists.borrow(),
+                ];
+                for (origins, cache) in self.list_origins.iter_mut().zip(&caches) {
+                    // Only closed text lists are cached. Record the first
+                    // header to populate each key, separately for each mode.
+                    if origins.len() != cache.len() {
+                        for key in cache.keys() {
+                            if !origins.contains_key(key) {
+                                origins.insert(key.clone(), marks.len());
+                            }
+                        }
+                    }
+                }
+                marks.push((self.state.fresh.get(), caches.iter().map(|c| c.len()).sum()));
+            }
             if let Err(mut d) = result {
                 if d.span.is_none() {
                     d.span = Some(item.name_span.clone())
@@ -795,10 +862,12 @@ impl Checker {
                     self.report.errors.push(d);
                 }
                 if let ItemKind::Signature(n, _) = &item.kind {
-                    failed.insert(n.clone());
+                    batch.failed.insert(n.clone());
                 }
             }
         }
+    }
+    fn finish_info(&mut self, p: &Program) {
         for (span, name) in &p.export_refs {
             if let Some(binding) = self.find(name).cloned() {
                 self.record(span.clone(), &binding.ty, binding.span);
@@ -937,12 +1006,12 @@ impl Checker {
                 if !self.signatures.contains_key(n) {
                     self.global(n, ty, span);
                 }
-                self.defs.insert(n.clone(), v);
+                self.define(n.clone(), v);
                 if let Some(ty) = self.state.signatures.get(n) {
                     self.dictionaries.register(
                         &self.globals[n],
                         ty,
-                        &self.state.defs,
+                        Bodies::new(&self.state),
                         self.builtin,
                     );
                 }

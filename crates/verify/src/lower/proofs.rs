@@ -23,13 +23,13 @@ impl Checker {
                 self.signatures.insert(n.clone(), signature);
             }
             ItemKind::Def(n, expr) => {
-                if let Some(body) = self.expanded_proofs(&self.defs[n], false) {
-                    self.defs.insert(n.clone(), body);
+                if let Some(body) = self.expanded_proofs(Bodies::new(self).require(n), false) {
+                    self.define(n.clone(), body);
                 }
                 if let Some(ty) = self.expanded_proofs(&self.globals[n].ty, false) {
                     self.globals.get_mut(n).unwrap().ty = ty;
                 }
-                self.require_lowered(n, expr, &self.defs[n])?;
+                self.require_lowered(n, expr, Bodies::new(self).require(n))?;
                 self.require_lowered(n, expr, &self.globals[n].ty)?;
                 if n == "main"
                     && let Some(entry) = self.entry.take()

@@ -4,16 +4,23 @@ use super::*;
 // Only the checked eliminator chain for a direct projection. Wide products
 // can descend both sides of a fork before reaching the selected cell.
 pub(super) fn field(t: &T) -> Option<(Id, &str)> {
+    let (root, key) = field_root(t)?;
+    let ("#product.unpack", [_, _, T::Local(id, _)]) = root.named() else {
+        return None;
+    };
+    Some((*id, key))
+}
+
+fn field_root(t: &T) -> Option<(&T, &str)> {
     let ("#product.first", [T::Text(key), _, _, payload]) = t.named() else {
         return None;
     };
     let mut cell = payload;
     loop {
         cell = match cell.named() {
-            ("#product.unpack", [_, _, T::Local(id, _)]) => return Some((*id, key)),
             ("#product.rest", [_, _, _, tail])
             | ("#product.leftPart" | "#product.rightPart", [_, _, tail]) => tail,
-            _ => return None,
+            _ => return Some((cell, key)),
         };
     }
 }
@@ -141,15 +148,37 @@ pub(super) fn selected_ref_adapter(program: &Verified) -> bool {
 // Keep the original delayed field (including its reader) rather than
 // serializing unrelated siblings when the projection is not a raw handle.
 fn projected<'p>(env: &Locals<'p>, t: &'p T) -> Option<Rc<Value<'p>>> {
-    let (id, key) = field(t)?;
-    let mut fields = match env.get(&id)?.as_ref() {
+    let (root, key) = field_root(t)?;
+    project_cells(env, root, key)
+}
+
+// Wide inputs share unpack and fork projections through ordinary lets.
+// Follow only those checked steps, in each suspension's own environment.
+// A forced prefix is a payload, not a wrapped row. Both representations
+// must still have a unique literal field; never force a pending sibling.
+fn project_cells<'p>(env: &Locals<'p>, root: &'p T, key: &str) -> Option<Rc<Value<'p>>> {
+    let (id, wrapped) = match root.named() {
+        ("#product.unpack", [_, _, T::Local(id, _)]) => (id, true),
+        ("#product.leftPart" | "#product.rightPart", [_, _, T::Local(id, _)]) => (id, false),
+        _ if let T::Local(id, _) = root => (id, false),
+        _ => return None,
+    };
+    let fields = |v: &Value<'p>| {
+        if wrapped {
+            v.row_fields()
+        } else {
+            v.payload_fields()
+        }
+    };
+    let mut fields = match env.get(id)?.as_ref() {
         Deferred(cell) => match &*cell.try_borrow().ok()? {
-            Suspension::Ready(row) => row.row_fields()?,
+            Suspension::Ready(row) => fields(row)?,
+            Suspension::Pending(e, step) if !wrapped => return project_cells(e, step, key),
             Suspension::Pending(e, row) => {
                 return Some(Rc::new(Machine::delay(e, literal_field(row, key)?).ok()?));
             }
         },
-        row => row.row_fields()?,
+        row => fields(row)?,
     };
     fields.remove(key)
 }

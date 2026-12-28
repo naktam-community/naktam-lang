@@ -131,11 +131,49 @@ fn nearer_blocks_shadow_but_siblings_are_ambiguous() {
         eval(&format!("{INTERFACE}{DEFAULT}{locals}")),
         "[False, True, False]"
     );
+    // Resolution is delayed, but each request sees its own lexical scope.
+    let shadow = locals.replace(
+        "inner : Equal Nat = { equal = x => y => True }",
+        "outer = 0",
+    );
+    assert_eq!(
+        eval(&format!("{INTERFACE}{DEFAULT}{shadow}")),
+        "[False, True, False]"
+    );
     reject(
         &format!(
             "{INTERFACE}{DEFAULT}main = {{ a : Equal Nat = nat; b : Equal Nat = nat; same 1 1 }}"
         ),
         "ambiguous implementation",
+    );
+}
+
+#[test]
+fn dictionary_prerequisites_use_the_request_site_even_across_match_arms() {
+    // The request is for Policy, not Equal. Its prerequisite must still
+    // see the local Equal except where a plain annotation shadows it.
+    let program = r#"Policy : Type
+Policy = { answer : Bool }
+policy : ?{eq : Equal Nat} -> Policy
+policy = { answer = eq.equal 1 1 }
+answer : ?{p : Policy} -> Bool
+answer = p.answer
+main = {
+  outer : Equal Nat = { equal = x => y => False };
+  before = answer;
+  choose : Bool -> Bool = \{
+    True => { outer : Nat = 9; answer };
+    False => answer;
+  };
+  [before, choose True, choose False, answer]
+}"#;
+    assert_eq!(
+        eval(&format!("{INTERFACE}{DEFAULT}{program}")),
+        "[False, True, False, False]"
+    );
+    reject(
+        &format!("{INTERFACE}{program}"),
+        "no implementation of Equal Nat",
     );
 }
 

@@ -40,12 +40,17 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
 
 pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
     let action = args.next().unwrap_or_else(|| "resolve".into());
-    let dir = args.next().unwrap_or_else(|| ".".into());
-    ensure!(
-        args.next().is_none(),
-        "usage: naktam package init|resolve|update|graph [DIR]"
-    );
-    let dir = Path::new(&dir);
+    let (mut dir, mut json) = (None, false);
+    for arg in args {
+        match arg.as_str() {
+            "--json" if action == "graph" && !json => json = true,
+            _ if !arg.starts_with('-') && dir.is_none() => dir = Some(arg),
+            _ => anyhow::bail!(
+                "usage: naktam package init|resolve|update [DIR] or naktam package graph [DIR] [--json]"
+            ),
+        }
+    }
+    let dir = Path::new(dir.as_deref().unwrap_or("."));
     match action.as_str() {
         "init" => init(dir),
         "resolve" | "update" => {
@@ -58,6 +63,13 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         "graph" => {
             let root = packages::discover(dir)?.context("no naktam.toml found")?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&packages::graph(&root)?)?
+                );
+                return Ok(());
+            }
             let mut libraries = Libraries::default();
             let roots = packages::resolve(&root, &mut libraries, None)?;
             for (name, path) in roots {

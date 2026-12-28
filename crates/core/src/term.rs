@@ -175,7 +175,33 @@ impl Term {
                 }
                 payload.export(used)?
             }
-            App(f, xs) => App(Box::new(f.export(used)?), terms(xs, used)?),
+            App(mut f, mut xs) => {
+                // A block is a spine of immediate applications. Keep each
+                // argument outside its binder, restoring usage in reverse.
+                // Leave the final lambda to the normal lookahead above.
+                let mut frames = Vec::new();
+                let mut tail = loop {
+                    match *f {
+                        Lam(i, name, body) if matches!(body.split(), (Lam(..), [_])) => {
+                            frames.push((i, name, xs, used.remove(&i)));
+                            let App(next, args) = *body else {
+                                unreachable!()
+                            };
+                            (f, xs) = (next, args);
+                        }
+                        head => break App(Box::new(head.export(used)?), terms(xs, used)?),
+                    }
+                };
+                for (id, name, args, outer) in frames.into_iter().rev() {
+                    let unused = u8::from(!used.remove(&id));
+                    if outer {
+                        used.insert(id);
+                    }
+                    let f = Lam(Binder { id, unused }, name, Box::new(tail));
+                    tail = App(Box::new(f), terms(args, used)?);
+                }
+                tail
+            }
             Ann(x, a) => Ann(Box::new(x.export(used)?), Box::new(a.export(used)?)),
             Nat(n) => Nat(n),
             Text(t) => Text(t),
@@ -615,6 +641,27 @@ mod canonical_tests {
         };
         assert!(inner.discards(0));
         assert_eq!(*value, Nat(7u8.into()));
+    }
+
+    #[test]
+    fn block_export_keeps_arguments_outside_their_binders() {
+        let lam = |i, b| Lam(i, String::new(), Box::new(b));
+        let x = Local(1, "x".into());
+        let tail = lam(2, lam(3, c("True"))).app(x.clone());
+        let block = lam(1, tail).app(x);
+        let Lam(outer, _, body) = lam(1, block).into_code().unwrap() else {
+            panic!()
+        };
+        assert!(!outer.discards(0)); // only used by the outer RHS
+        let (Lam(first, _, tail), [_]) = body.split() else {
+            panic!()
+        };
+        assert!(!first.discards(0)); // only used by the inner RHS
+        assert!(!first.discards(1)); // application interrupts lookahead
+        let (Lam(last, ..), [_]) = tail.split() else {
+            panic!()
+        };
+        assert!(last.discards(0) && last.discards(1));
     }
 
     #[test]

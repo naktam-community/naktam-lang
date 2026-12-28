@@ -152,7 +152,7 @@ pub trait Eliminate: Normalize {
         // occur in several alternative arms; expanding its entire body
         // before choosing an arm would duplicate the recursion tree.
         let apply = |f: Term, x: Term| match f {
-            Lam(id, _, body) => self.subst(&body, id, &x),
+            Lam(id, _, body) => normalize::subst_owned(self, *body, id, &x),
             f => f.app(x),
         };
         let mut handler = args[rec.handlers()][index].clone();
@@ -169,7 +169,7 @@ pub trait Eliminate: Normalize {
                 let Pi(_, id, _, domain, rest) = ty else {
                     return None;
                 };
-                telescope = Some(self.subst(&rest, id, x));
+                telescope = Some(normalize::subst_owned(self, *rest, id, x));
                 Some(domain)
             } else {
                 None

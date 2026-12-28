@@ -1894,6 +1894,38 @@ main = {
 }
 
 #[test]
+fn text_index_maps_each_group_at_its_last_occurrence() {
+    let src = r#"!{ I = "Std/TextIndex.nk", L = "Std/List.nk" }
+Item = { key : List Text, f : Nat -> Nat }
+main = {
+  rows : List Item = L.zipWith (key => n => { key, f = x => x + n })
+    [["ab", "c"], ["a", "bc"], [], ["ab", "c"], [""], [], ["雪"]] [0,1,2,3,4,5,6];
+  render = (last : Item) => (all : List Item) => listCons (last.f 10) (L.map (x => x.f 0) all);
+  I.mapGroups ((row : Item) => I.key row.key) render rows
+}"#;
+    assert_eq!(
+        eval(src),
+        "[[11, 1], [13, 0, 3], [14, 4], [15, 2, 5], [16, 6]]"
+    );
+    // More than 32 different key lengths leave a mixed fallback leaf.
+    let skewed = r#"!{ I = "Std/TextIndex.nk", L = "Std/List.nk" }
+main = {
+  key = (n : Nat) => I.key [foldNat "" (i => s => "a${s}") n];
+  rows = foldNat [0, 1, 0] (i => xs => listCons i xs) 40;
+  groups = I.mapGroups key (n => xs => L.length xs) rows;
+  [L.length groups, L.sum groups]
+}"#;
+    assert_eq!(eval(skewed), "[40, 43]");
+    assert_eq!(
+        eval(
+            r#"!{ I = "Std/TextIndex.nk" }
+main = I.mapGroups (s => I.key [s]) (s => xs => s) []"#
+        ),
+        "[]"
+    );
+}
+
+#[test]
 fn decimal_formats_large_naturals_without_unary_iteration() {
     assert_eq!(
         eval("!{ T = \"Std/Text.nk\" }\nmain = T.decimal (10 ^ 20 + 123)"),

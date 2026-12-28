@@ -66,6 +66,7 @@ pub(super) fn product() -> Product {
         3 => Product::Workspace,
         4 => Product::Worker,
         5 => Product::InferredWorker,
+        6 => Product::Commands,
         _ => unreachable!(),
     }
 }

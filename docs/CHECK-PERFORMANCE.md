@@ -1,5 +1,8 @@
 # Checking performance
 
+For the separate experiment on unnecessary argument evaluation and
+duplicated function bodies, see [Demand during conversion](DEMAND.md).
+
 The M24 performance work follows the M23 fraction-arithmetic milestone in the
 separate Mathlib repository. Checking large concrete rational theorems had become
 expensive even with an optimized compiler.

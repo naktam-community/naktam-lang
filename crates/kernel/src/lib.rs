@@ -372,9 +372,15 @@ impl Kernel {
     }
 
     fn replay(&mut self, core: &Submission<'_>) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        let _validation = testing::Clock::work(testing::WorkKind::Validation);
         declarations(core)?;
+        #[cfg(feature = "test-support")]
+        drop(_validation);
         // Open binders above every ID in the submitted terms, not above an
         // unchecked counter from the elaborator.
+        #[cfg(feature = "test-support")]
+        let _scan = testing::Clock::work(testing::WorkKind::ScopeScan);
         let largest = core
             .types
             .values()
@@ -385,9 +391,13 @@ impl Kernel {
             .map(highest)
             .max()
             .unwrap_or_default();
+        #[cfg(feature = "test-support")]
+        drop(_scan);
         self.reserve(largest)
             .map_err(|e| Diagnostic::new(None, format!("core check failed: {e}")))?;
         for item in &core.headers {
+            #[cfg(feature = "test-support")]
+            let _timer = testing::header();
             if let Err(e) = self.declaration(item, core) {
                 return Err(Diagnostic::new(
                     item.name_span.clone(),
@@ -450,14 +460,24 @@ impl Kernel {
     }
 
     pub fn recheck(mut self, core: &Submission<'_>) -> Result<Executable> {
-        self.replay(core)?;
+        {
+            #[cfg(feature = "test-support")]
+            let _clock = testing::Clock::phase();
+            self.replay(core)?;
+        }
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::phase();
         // Export only what was admitted here, not the elaborator's maps.
         let mut layouts = BTreeMap::new();
         for (name, slots) in &self.env.constructors {
             let layout = slots.iter().map(|s| *s != Slot::Hidden).collect();
             layouts.insert(name.clone(), layout);
         }
-        let export = |t: Term| t.into_code().map_err(|msg| Diagnostic::new(None, msg));
+        let export = |t: Term| {
+            #[cfg(feature = "test-support")]
+            let _clock = testing::Clock::work(testing::WorkKind::Serialization);
+            t.into_code().map_err(|msg| Diagnostic::new(None, msg))
+        };
         let definition_types = self
             .env
             .state
@@ -496,8 +516,14 @@ impl Kernel {
                 self.form(ty)?;
                 self.env.signatures.insert(n.clone(), ty.clone());
             }
-            Declaration::Data(n, params, ref ctors) => self.data(n, params, ctors, core)?,
+            Declaration::Data(n, params, ref ctors) => {
+                #[cfg(feature = "test-support")]
+                let _clock = testing::Clock::work(testing::WorkKind::Data);
+                self.data(n, params, ctors, core)?
+            }
             Declaration::Def(n) => {
+                #[cfg(feature = "test-support")]
+                let _preflight = testing::Clock::work(testing::WorkKind::Preflight);
                 ensure!(!self.env.globals.contains_key(n), "cannot redefine `{n}`");
                 let ty = *core.types.get(n.as_str()).context("missing type")?;
                 let body = core.defs.get(n).context("missing definition")?;
@@ -510,6 +536,10 @@ impl Kernel {
                 if body.references_global(n) {
                     bail!("residual recursion in `{n}`");
                 }
+                #[cfg(feature = "test-support")]
+                drop(_preflight);
+                #[cfg(feature = "test-support")]
+                let _checking = testing::Clock::work(testing::WorkKind::Checking);
                 self.check(body, ty).with_context(|| format!("in `{n}`"))?;
                 self.env.globals.insert(n.clone(), ty.clone());
                 self.env.defs.insert(n.clone(), body.clone());
@@ -581,7 +611,7 @@ impl Kernel {
             } else {
                 self.check(arg, &a)?;
             }
-            ty = self.env.nf(&self.env.subst(&b, i, arg));
+            ty = self.env.nf(&normalize::subst_owned(&self.env, *b, i, arg));
         }
         ensure!(
             supplied && !matches!(ty, Pi(Mode::Implicit | Mode::Evidence, ..)),
@@ -591,6 +621,8 @@ impl Kernel {
     }
 
     fn convert(&self, got: &Term, want: &Term) -> Checked<()> {
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::call(testing::CallKind::Convert);
         ensure!(
             self.env.defeq(got, want),
             "expected {}, found {}",
@@ -629,6 +661,8 @@ impl Kernel {
     }
 
     fn check(&mut self, t: &Term, want: &Term) -> Checked<()> {
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::call(testing::CallKind::Check);
         // Only introduction forms need the expected type's outer shape.
         // Conversion and evidence already normalize their own goals. Keep
         // the rest of a visible telescope intact until its arguments arrive.
@@ -692,32 +726,89 @@ impl Kernel {
         v: &Term,
         want: Option<&Term>,
     ) -> Checked<Term> {
-        let a = self.infer(v)?;
-        let (fresh, x) = self.bind(name, &a);
-        let body = self.env.subst(body, id, &x);
-        // A chain of shared manifest tails should pay the conversion
-        // budget per checked let, not unfold the entire chain at every use.
-        // Cache only a fully computed literal, never a stuck open reduction.
-        let value = if matches!(a.named(), ("List", [Const(n)]) if n == "Text")
-            && let list @ List(_) = self.env.nf(v)
-            && matches!(&list, List(xs) if xs.iter().all(|x| matches!(x, Text(_))))
-        {
-            list
-        } else {
-            v.clone()
-        };
-        self.env.let_values.insert(fresh, value);
-        let result = if let Some(want) = want {
-            self.check(&body, want).map(|_| want.clone())
-        } else {
-            self.infer(&body).map(|ty| self.env.subst(&ty, fresh, v))
-        };
-        self.env.let_values.remove(&fresh);
-        self.locals.pop();
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::call(testing::CallKind::LetBody);
+        // Open a run of lets one RHS at a time. Substituting into the whole
+        // suffix at every level keeps all those copies alive during replay.
+        // The replacements are distinct fresh locals above the entire body,
+        // so we can defer each substitution until we reach its uses.
+        fn open(env: &Environment, t: &Term, names: &BTreeMap<Id, Term>) -> Term {
+            match t {
+                Local(i, _) => names.get(i).unwrap_or(t).clone(),
+                // A nested binder can shadow a name in an open probe. Use
+                // ordinary capture-avoiding substitution in that case.
+                Lam(i, ..) | Pi(_, i, ..) if names.contains_key(i) => names
+                    .iter()
+                    .fold(t.clone(), |t, (id, x)| env.subst(&t, *id, x)),
+                _ => t.map_children(|x| open(env, x, names)),
+            }
+        }
+        self.reserve(highest(body))?;
+        let mut names = BTreeMap::new();
+        let mut frames = Vec::new();
+        let mut result = (|| {
+            let mut current = (id, name, body, v.clone());
+            let tail = loop {
+                let (id, name, body, arg) = current;
+                let a = self.infer(&arg)?;
+                let (fresh, x) = self.bind(name, &a);
+                // Checked results never restore an RHS after removing its
+                // temporary local. Keep every inferred RHS as before: testing
+                // each nested suffix for occurrence would itself be quadratic.
+                let restore = want.is_none();
+                // Only the grouped manifest proof needs a fresh conversion
+                // budget per shared tail. A runtime List Text (e.g. generated
+                // names) may be expensive to normalize and never used in a type.
+                let manifest = if matches!(arg.named(), ("#list.blocks", [_, _, _]))
+                    && matches!(a.named(), ("List", [Const(n)]) if n == "Text")
+                {
+                    match self.env.nf(&arg) {
+                        list @ List(_) if matches!(&list, List(xs) if xs.iter().all(|x| matches!(x, Text(_)))) => {
+                            Some(list)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let (value, saved) = match (manifest, restore) {
+                    (Some(value), true) => (value, Some(arg)),
+                    (Some(value), false) => (value, None),
+                    (None, true) => (arg.clone(), Some(arg)),
+                    (None, false) => (arg, None),
+                };
+                self.env.let_values.insert(fresh, value);
+                frames.push((fresh, saved));
+                if id != 0 {
+                    names.insert(id, x);
+                }
+                let (Lam(next, label, tail), [rhs]) = body.split() else {
+                    break open(&self.env, body, &names);
+                };
+                current = (*next, label, tail, open(&self.env, rhs, &names));
+            };
+            match want {
+                Some(want) => self.check(&tail, want).map(|_| want.clone()),
+                None => self.infer(&tail),
+            }
+        })();
+        for (fresh, arg) in frames.into_iter().rev() {
+            if want.is_none()
+                && let Ok(ty) = &mut result
+                && ty.free(fresh)
+                && let Some(arg) = arg
+            {
+                *ty = self.env.subst(ty, fresh, &arg);
+            }
+            self.env.let_values.remove(&fresh);
+            self.locals.pop();
+        }
         result
     }
 
     fn infer(&mut self, t: &Term) -> Checked<Term> {
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::call(testing::CallKind::Infer);
         Ok(match t {
             Certificate(_) => bail!("proof needs an expected proposition"),
             Nat(_) => c("Nat"),
@@ -787,6 +878,8 @@ impl Kernel {
     }
 
     fn application(&mut self, mut ty: Term, args: &[Term]) -> Checked<Term> {
+        #[cfg(feature = "test-support")]
+        let _clock = testing::Clock::call(testing::CallKind::Application);
         for arg in args {
             if !matches!(ty, Pi(..)) {
                 ty = self.env.nf(&ty);
@@ -798,7 +891,7 @@ impl Kernel {
             ty = if i == 0 {
                 *b
             } else {
-                self.env.subst(&b, i, arg)
+                normalize::subst_owned(&self.env, *b, i, arg)
             };
         }
         Ok(ty)
