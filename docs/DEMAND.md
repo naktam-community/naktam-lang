@@ -1531,3 +1531,12 @@ do not justify changing substitution semantics or adding retained free-variable
 metadata. The counters are test-only and were collected on the same replay
 profile; timings with these extra per-node counters are not comparable to the
 prior phase timing samples.
+
+A second census on RationalRing (478 headers) found 13,110 application
+arguments, of which 12,734 were dependent; 113 non-`Pi` argument types needed
+normalization. It made 30,299 owned substitutions traversing 580,823 term nodes,
+with 30,019 replacements and 94 capture/spine fallbacks. Compared with
+naktam-pkgs, substitutions are fewer but average more visited nodes per call.
+Both projects have a small count of fallback reconstructions, so reducing that
+fallback is unlikely to help broadly. This is still only a shape census; it
+isn't evidence that a new traversal strategy will improve wall time.
