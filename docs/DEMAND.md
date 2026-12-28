@@ -1613,3 +1613,10 @@ large warm-check reductions persist on both projects, but these test-process
 timings still include instrumentation and are not CLI speedup claims. They do
 confirm that dependency-aware rejoining—not shortening the matching scan—is
 the useful optimization on these representative edits.
+
+After adding the matching-candidate invariant, the entire locked release
+workspace suite was run sequentially with one Cargo build job, one Rust test
+thread, a 6 GiB cgroup ceiling, and a 900-second timeout. All workspace unit,
+integration and doc tests completed successfully; the scope peak was
+509,177,856 bytes. The eight ignored verifier probes remain explicitly
+opt-in and are covered separately by the project runs above.
