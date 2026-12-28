@@ -1301,10 +1301,11 @@ PROBE=phases incremental "$PWD/../naktam-pkgs/main.nk"
 ```
 
 The [probe](../crates/verify/src/kernel/incremental.rs) checks the linked
-program first. It then submits the same proposal three times each with and
-without [timing hooks](../crates/kernel/src/testing.rs) active. Each submission
-has a new prelude-only kernel. The test compares the exported terms, types,
-layouts, order, operation tables and entry on every pass. No linking,
+program first. After an untimed capture census it submits the same proposal
+three times each with and without [timing hooks](../crates/kernel/src/testing.rs)
+active. Each submission has a new prelude-only kernel. The test compares
+the exported terms, types, layouts, order, operation tables and entry on
+every pass. No linking,
 elaboration, kernel seed construction or per-header unfolding census is in
 these timings. `plain_us` measures the whole call, including teardown.
 
@@ -1520,11 +1521,12 @@ establish evidence on both builds.
 
 The same naktam-pkgs replay profile also counted application and substitution
 shape. Across each of three runs it checked 125,532 application arguments;
-119,595 followed a dependent `Pi`, while only 25 required normalizing a
-non-`Pi` type before continuing. It made 132,821 owned substitutions. Those
-substitutions visited 1,196,716 term nodes, replaced 45,002 locals and entered
-the conservative binder/spine fallback 93 times. This makes a repeated
-non-`Pi` normalization optimization a poor target. Substitution visits are a
+119,619 followed a named (`id != 0`) `Pi` after exposing the type, including
+24 of the 25 cases requiring normalization. This counts possible dependencies,
+not free occurrences; the old pre-normalization counter missed those 24.
+The 132,821 owned substitutions visited 1,196,716 term nodes, replaced
+45,002 locals and entered the conservative binder/spine fallback 93 times.
+Normalizing a non-`Pi` is too rare to target. Substitution visits are a
 more plausible target, but the earlier target-absence pre-scan experiment did
 not produce a reliable timing improvement and was removed. These counts alone
 do not justify changing substitution semantics or adding retained free-variable
@@ -1533,8 +1535,8 @@ profile; timings with these extra per-node counters are not comparable to the
 prior phase timing samples.
 
 A second census on RationalRing (478 headers) found 13,110 application
-arguments, of which 12,734 were dependent; 113 non-`Pi` argument types needed
-normalization. It made 30,299 owned substitutions traversing 580,823 term nodes,
+arguments, of which 12,847 followed a named `Pi`, including all 113 exposed
+by normalization. It made 30,299 owned substitutions traversing 580,823 term nodes,
 with 30,019 replacements and 94 capture/spine fallbacks. Compared with
 naktam-pkgs, substitutions are fewer but average more visited nodes per call.
 Both projects have a small count of fallback reconstructions, so reducing that
@@ -1575,10 +1577,9 @@ project produced:
 | RationalRing | 1, 159, 321 | 477/478 each | 475/478 | 478 |
 | naktam-pkgs | 1, 471, 943 | 1,414/1,415 each | 1,412/1,415 | 1,415 |
 
-The small loss on reversal is conservative: two edited declarations cannot
-rejoin as identical proposals, while the suffix still rejoins after translated
-allocation intervals compose. This specifically exercises more than one
-rebase interval in a retained snapshot; it is not a timing benchmark.
+Reversing all three edits at once rechecks exactly the three changed headers.
+On naktam-pkgs this composes two rebase intervals in one check; the forward
+edits each start from the preceding snapshot. This is not a timing benchmark.
 
 ### How much suffix matching is repeated?
 
@@ -1618,31 +1619,55 @@ After adding the matching-candidate invariant, the entire locked release
 workspace suite was run sequentially with one Cargo build job, one Rust test
 thread, a 6 GiB cgroup ceiling, and a 900-second timeout. All workspace unit,
 integration and doc tests completed successfully; the scope peak was
-509,177,856 bytes. The eight ignored verifier probes remain explicitly
-opt-in and are covered separately by the project runs above.
+509,177,856 bytes. Ignored probes are opt-in and are not included in this
+workspace result.
 
 ### Capture-check order for dependent substitution
 
-I tested the one plausible alternative suggested by the substitution census:
-check whether the replacement contains a binder ID before searching the
-remaining body for the substituted parameter. The production code currently
-does the reverse, short-circuiting `value.free(binder)` when the target is
-absent from that body. A test-only exact traversal counter measured both
-predicates independently on the same real-project replay; it retains no terms
-and does not alter the non-test build.
+Capture is possible only if the target occurs free in the body **and** the
+binder occurs free in the replacement. For compound replacements, check the
+body first. This is not a new prescan of every substitution: it short-circuits
+an existing check when crossing a binder. Both borrowed and owned substitution
+use the same predicate, including when instantiating dependent applications.
+
+**Correction:** `1c10417` inadvertently evaluated both predicates in production
+by assigning them to separate locals before computing `target && binder`. The
+counts below described possible short-circuit orders, not what that binary did.
+The fix restores `body.free(id) && value.free(i)`. The `phases` probe now
+collects both scans in a separate untimed `capture_census` replay and compares
+its executable with the initial check. Neither the production decision nor the
+plain or timed replay uses the counted traversal to decide capture.
 
 | Replay | Compound capture checks | Target occurs in body | Binder ID occurs in value | Current-order nodes: body + needed values | Reversed-order nodes: all values |
 |---|---:|---:|---:|---:|---:|
 | naktam-pkgs | 52,531 | 16,454 | 0 | 378,282 + 343,453 = 721,735 | 2,989,269 |
 | RationalRing | 105,789 | 10,899 | 0 | 377,095 + 275,104 = 652,199 | 11,927,400 |
 
-Thus the existing order avoids most value scans and is substantially cheaper
-by exact visited-node count on both projects. Reversing the predicates would
-not reduce work even though no capture actually occurs. This is why a
-replacement-ID pre-scan or local-set cache is not justified by the substitution
-call count alone. The current experiment is test-only and adds scans to measure
-this counterfactual; it is not a production optimization or wall-time
-comparison. Kernel and verifier differential replay checks remain the oracle.
+These totals cover replay and export. The eager version visited both the body
+and all replacement nodes. The fix avoids 2,645,816 replacement-node visits
+on naktam-pkgs and 11,652,296 on RationalRing. Neither sample had a binder
+collision; open terms can still require renaming. A kernel regression counts
+actual replacement scans for a 4,096-element argument with and without an
+occurrence. A separate application test checks both the census and rejection
+of an ill-typed unused argument.
+
+Fresh production `check --reduced` medians in milliseconds, seven alternating
+pairs per comparison via `tests/check-speed.py` with
+`--library Mathlib=../naktam-mathlib`. The baseline was `560c188`; the first
+comparison isolates short-circuiting, and the second includes the preflight
+correction below. The respective release binary SHA-256 prefixes were
+`298238a8da26`, `11f2de488221` and `40fdfa40c7f3`. Output hashes agreed
+throughout.
+
+| Source | Baseline → capture fix only | Baseline → both fixes |
+|---|---:|---:|
+| `tests/transport.nk` | 71 → 71 | 71 → 70 |
+| RationalRing | 940 → 799 | 942 → 794 |
+| naktam-pkgs | 996 → 974 | 983 → 966 |
+
+RationalRing improved in every pair. The smaller changes on the other inputs
+are not evidence of a general speedup. This recovers a profiling regression,
+not a comparison against the compiler before `1c10417`.
 
 ### Rebase cost on cumulative early, middle and late edits
 
@@ -1652,12 +1677,12 @@ actual binary-search probes, nodes copied/renamed, and elapsed time inside
 `Rebase::term`. These measurements include the clean-state/replay oracle only
 outside `check_with`. Three sequential naktam-pkgs runs repeated the same
 structural counts for every forward edit. Across edits at positions 1, 471 and
-943, each incremental call took 293–331 ms. The first and third edits had no
-fresh-ID interval; the middle edit had one. Translation copied 2,784 terms in
-each pass and spent 9.1–10.2 ms inside `term` (about 3–3.5% of the measured
-call); the actual ID-map lookups were 8,322–17,713 and binary search used
-8,285–17,682 probes. The reverse pass composed **two** intervals, copied the
-same 2,784 terms, and took 12.5 ms inside term translation in one run.
+943, each incremental call took 293–331 ms. The first edit had no fresh-ID
+interval; the second and third had one each. Translation copied 2,784 terms in
+each pass and spent 9.1–10.6 ms inside `term` (about 3–3.6% of the measured
+call). On passes with an interval there were 8,322–17,713 ID-map lookups and
+8,285–17,682 binary search probes. The reverse pass composed **two** intervals,
+copied the same 2,784 terms, and took 12.5 ms inside term translation in one run.
 
 Across three RationalRing runs, edits at positions 1, 159 and 321 took
 177–196 ms each. Only the middle edit and the one-shot reverse needed an
@@ -1705,13 +1730,14 @@ cumulative edits at early, middle and late headers and their reversal.
 To choose another target rather than guess, the `phases` probe now attributes
 outermost normalization time to its input constructor and, for application
 roots, counts/time-buckets by visible named head. This is test-only metadata;
-it stores names and counters, not terms, and does not change reduction. On
-naktam-pkgs, about 76 ms of the roughly 80 ms replay normalization sample
+it stores names and counters, not terms, and does not change reduction. These
+historical samples include the eager capture scans corrected above. The root
+totals combine replay **and export**. On naktam-pkgs, about 76 ms of 98 ms
 started at an application root; product roots accounted for about 15 ms and
 constants about 6.5 ms. Among application roots, `Std.Toolchain.Kit` accounted
 for about 15 ms across 38 calls, `Member` about 8.4 ms across 285, `#product.Row`
 about 7.8 ms across 708, and `Requires` about 7.7 ms across 34. On RationalRing,
-application roots accounted for about 148 ms of 150 ms; the largest groups
+application roots accounted for about 148 ms of 157 ms; the largest groups
 were `Mathlib.Algebra.Laws.CommMonoid` (27.4 ms/9 calls), equality (19.6 ms/330),
 `#product.Row` (16.5 ms/230), `Associative` (14.1 ms/4), and `CommRing`
 (13.6 ms/4). The high-cost groups are type/record applications, not ordinary

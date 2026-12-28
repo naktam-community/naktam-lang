@@ -152,6 +152,33 @@ fn application_domains_check_every_argument_and_return_an_instantiated_tail() {
     );
 }
 
+#[cfg(feature = "test-support")]
+#[test]
+fn dependent_application_census_observes_but_does_not_decide_capture() {
+    let mut k = Kernel::new(&State::default(), BTreeMap::new());
+    let xs = List(vec![Nat(0u8.into()); 64]);
+    let ty = |result| product(1, call("List", [c("Nat")]), product(2, c("Nat"), result));
+    for (result, expected_nodes) in [
+        (c("Nat"), 0),
+        (
+            call("=", [call("List", [c("Nat")]), local(1), local(1)]),
+            65,
+        ),
+    ] {
+        let ty = ty(result);
+        let args = std::slice::from_ref(&xs);
+        let plain = k.application(ty.clone(), args).unwrap();
+        let (observed, counts) = testing::capture_census(|| k.application(ty, args));
+        assert_eq!(observed.unwrap(), plain);
+        assert_eq!(counts.compound_checks, 1);
+        assert_eq!(counts.value_nodes, 65);
+        assert_eq!(counts.value_nodes_if_target, expected_nodes);
+    }
+    // Even a discarded operand must be checked in full.
+    let bad = List(vec![Nat(0u8.into()), Text("bad".into())]);
+    assert!(k.application(ty(c("Nat")), &[bad]).is_err());
+}
+
 #[test]
 fn application_domains_preserve_shadowing_and_open_argument_capture_order() {
     let mut k = Kernel::new(

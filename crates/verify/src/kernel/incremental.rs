@@ -894,6 +894,10 @@ fn phases() -> anyhow::Result<()> {
     assert!(first.result.is_ok());
     let old = session.0.as_ref().unwrap();
     let proposal = Checker::submission_from(&p, &old.state, old.globals.iter());
+    let kernel = PRELUDE.with(Checker::kernel);
+    let (result, captures) = naktam_kernel::testing::capture_census(|| kernel.recheck(&proposal));
+    assert_executable(first.result.as_ref().unwrap(), &result?);
+    eprintln!("capture={captures:?}");
     for _ in 0..3 {
         let kernel = PRELUDE.with(Checker::kernel);
         let start = Instant::now();
@@ -943,15 +947,6 @@ fn phases() -> anyhow::Result<()> {
         eprintln!(
             "nf app heads top by time={:?}",
             nf_app_heads.iter().take(16).collect::<Vec<_>>()
-        );
-        eprintln!(
-            "capture compound={} target_present={} binder_present={} body_nodes={} value_nodes={} value_nodes_if_target={}",
-            timing.work.capture_compound_checks,
-            timing.work.capture_target_present,
-            timing.work.capture_binder_present,
-            timing.work.capture_body_nodes,
-            timing.work.capture_value_nodes,
-            timing.work.capture_value_nodes_if_target
         );
         eprintln!(
             "application arguments={} dependent={} normalized={}",

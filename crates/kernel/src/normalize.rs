@@ -50,16 +50,12 @@ fn captures(i: Id, body: &Term, id: Id, value: &Term) -> bool {
         Local(j, _) => i == *j && body.free(id),
         _ => {
             #[cfg(feature = "test-support")]
-            let (target, body_nodes) = testing::free_nodes(body, id);
-            #[cfg(not(feature = "test-support"))]
-            let target = body.free(id);
-            #[cfg(feature = "test-support")]
-            let (binder, value_nodes) = testing::free_nodes(value, i);
-            #[cfg(not(feature = "test-support"))]
-            let binder = value.free(i);
-            #[cfg(feature = "test-support")]
-            testing::capture_check(target, binder, body_nodes, value_nodes);
-            target && binder
+            testing::capture_check(body, id, value, i);
+            body.free(id) && {
+                #[cfg(test)]
+                tests::VALUE_SCANS.set(tests::VALUE_SCANS.get() + 1);
+                value.free(i)
+            }
         }
     }
 }
@@ -72,30 +68,14 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
     let _clock = testing::Clock::work(testing::WorkKind::Substitution);
     fn visit(env: &impl Normalize, t: &mut Term, id: Id, value: &Term) {
         #[cfg(feature = "test-support")]
-        let captures_binder = match t {
-            Lam(i, _, body) | Pi(_, i, _, _, body) if *i != id && *i != 0 => {
-                captures(*i, body, id, value)
-            }
-            _ => false,
-        };
-        #[cfg(feature = "test-support")]
-        let capture_fallback = captures_binder
-            || matches!(t, App(head, args) if args.is_empty()
-                || matches!(**head, App(..))
-                || (matches!(**head, Local(i, _) if i == id) && matches!(value, App(..))));
-        #[cfg(feature = "test-support")]
-        let replaced = matches!(t, Local(i, _) if *i == id);
-        #[cfg(feature = "test-support")]
-        testing::substitution_node(replaced, capture_fallback);
+        testing::substitution_node(matches!(t, Local(i, _) if *i == id));
         match t {
             Local(i, _) if *i == id => *t = value.clone(),
             Lam(i, _, body) | Pi(_, i, _, _, body) => {
                 if *i != id {
-                    #[cfg(feature = "test-support")]
-                    let rename = captures_binder;
-                    #[cfg(not(feature = "test-support"))]
-                    let rename = *i != 0 && captures(*i, body, id, value);
-                    if rename {
+                    if *i != 0 && captures(*i, body, id, value) {
+                        #[cfg(feature = "test-support")]
+                        testing::substitution_fallback();
                         *t = env.subst(t, id, value);
                         return;
                     }
@@ -112,6 +92,8 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
                     || matches!(**head, App(..))
                     || (matches!(**head, Local(i, _) if i == id) && matches!(value, App(..)))
                 {
+                    #[cfg(feature = "test-support")]
+                    testing::substitution_fallback();
                     *t = env.subst(t, id, value);
                     return;
                 }
@@ -773,6 +755,38 @@ mod tests {
                     assert_eq!(env.fresh.get(), fresh);
                 }
             }
+        }
+    }
+
+    thread_local! {
+        pub(super) static VALUE_SCANS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn compound_capture_scans_the_argument_only_at_a_live_binder() {
+        // Count actual predicate evaluations, not the profiler's estimate.
+        // Testing only the resulting term/fresh ID would miss an eager scan.
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let value = List(vec![c("unused"); 4096]);
+        let under = |body| {
+            Pi(
+                Mode::Explicit,
+                2,
+                "y".into(),
+                Box::new(c("Nat")),
+                Box::new(body),
+            )
+        };
+        for (body, expected) in [(c("Nat"), 0), (Local(1, "x".into()), 1)] {
+            let term = under(body);
+            VALUE_SCANS.set(0);
+            let borrowed = env.subst(&term, 1, &value);
+            assert_eq!(VALUE_SCANS.replace(0), expected);
+            assert_eq!(subst_owned(&env, term, 1, &value), borrowed);
+            assert_eq!(VALUE_SCANS.replace(0), expected);
         }
     }
 

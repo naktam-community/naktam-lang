@@ -885,14 +885,14 @@ impl Kernel {
         for arg in args {
             #[cfg(feature = "test-support")]
             let normalized = !matches!(ty, Pi(..));
-            #[cfg(feature = "test-support")]
-            testing::application_argument(matches!(&ty, Pi(_, id, ..) if *id != 0), normalized);
             if !matches!(ty, Pi(..)) {
                 ty = self.env.nf(&ty);
             }
             let Pi(_, i, _, a, b) = ty else {
                 bail!("not a function: {ty}")
             };
+            #[cfg(feature = "test-support")]
+            testing::application_argument(i != 0, normalized);
             self.check(arg, &a)?;
             ty = if i == 0 {
                 *b

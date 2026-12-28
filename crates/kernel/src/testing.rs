@@ -232,12 +232,16 @@ pub struct Work {
     pub substitution_nodes: usize,
     pub substitution_replacements: usize,
     pub substitution_capture_fallbacks: usize,
-    pub capture_compound_checks: usize,
-    pub capture_target_present: usize,
-    pub capture_binder_present: usize,
-    pub capture_body_nodes: usize,
-    pub capture_value_nodes: usize,
-    pub capture_value_nodes_if_target: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct CaptureCounts {
+    pub compound_checks: usize,
+    pub target_present: usize,
+    pub binder_present: usize,
+    pub body_nodes: usize,
+    pub value_nodes: usize,
+    pub value_nodes_if_target: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -251,7 +255,7 @@ pub(super) enum WorkKind {
     Substitution,
 }
 
-pub(super) fn free_nodes(term: &Term, id: Id) -> (bool, usize) {
+fn free_nodes(term: &Term, id: Id) -> (bool, usize) {
     fn go(term: &Term, id: Id, nodes: &mut usize) -> bool {
         *nodes += 1;
         match term {
@@ -270,26 +274,57 @@ pub(super) fn free_nodes(term: &Term, id: Id) -> (bool, usize) {
     (found, nodes)
 }
 
-pub(super) fn capture_check(target: bool, binder: bool, body_nodes: usize, value_nodes: usize) {
-    PROFILE.with_borrow_mut(|p| {
+thread_local! {
+    static CAPTURES: RefCell<Option<CaptureCounts>> = const { RefCell::new(None) };
+}
+
+/// Counterfactual scans can dominate normalization. Use a separate, untimed
+/// replay so neither the plain control nor the phase clocks include them.
+pub fn capture_census<T>(run: impl FnOnce() -> T) -> (T, CaptureCounts) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CAPTURES.take();
+        }
+    }
+    CAPTURES.with_borrow_mut(|slot| {
+        assert!(slot.is_none());
+        *slot = Some(CaptureCounts::default());
+    });
+    let _reset = Reset;
+    (run(), CAPTURES.take().unwrap())
+}
+
+// Only the opt-in census evaluates both orders. Never use this shadow
+// traversal to make a capture decision or scan an argument on a plain run.
+pub(super) fn capture_check(body: &Term, id: Id, value: &Term, i: Id) {
+    CAPTURES.with_borrow_mut(|p| {
         let Some(p) = p.as_mut() else { return };
-        p.work.capture_compound_checks += 1;
-        p.work.capture_target_present += usize::from(target);
-        p.work.capture_binder_present += usize::from(binder);
-        p.work.capture_body_nodes += body_nodes;
-        p.work.capture_value_nodes += value_nodes;
+        let (target, body_nodes) = free_nodes(body, id);
+        let (binder, value_nodes) = free_nodes(value, i);
+        p.compound_checks += 1;
+        p.target_present += usize::from(target);
+        p.binder_present += usize::from(binder);
+        p.body_nodes += body_nodes;
+        p.value_nodes += value_nodes;
         if target {
-            p.work.capture_value_nodes_if_target += value_nodes;
+            p.value_nodes_if_target += value_nodes;
         }
     });
 }
 
-pub(super) fn substitution_node(replaced: bool, capture_fallback: bool) {
+pub(super) fn substitution_node(replaced: bool) {
     PROFILE.with_borrow_mut(|p| {
         let Some(p) = p.as_mut() else { return };
         p.work.substitution_nodes += 1;
         p.work.substitution_replacements += usize::from(replaced);
-        p.work.substitution_capture_fallbacks += usize::from(capture_fallback);
+    });
+}
+
+pub(super) fn substitution_fallback() {
+    PROFILE.with_borrow_mut(|p| {
+        let Some(p) = p.as_mut() else { return };
+        p.work.substitution_capture_fallbacks += 1;
     });
 }
 
