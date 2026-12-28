@@ -1373,6 +1373,13 @@ at this precision: 96,468–96,488 KiB before and after. The copy removal is
 therefore an allocation-structure improvement, not a measured peak-RSS
 reduction. No memory-speedup claim is warranted.
 
+As a more targeted control, a temporary 64-binding block gave every checked
+local a 256-element natural-number list RHS and returned `0`. The five-pair
+alternating medians were 161 ms before and 157 ms after. Stdout and stderr
+matched, but the difference is small and includes parse/elaboration, so this
+is supporting evidence only. The fixture stayed in `/tmp` rather than
+becoming a benchmark API or a language test.
+
 The same probe counted 132,821 owned substitutions, about 141,000 conversion
 calls, and about 151,000 `check` calls per replay. An experimental prescan
 found no target in 106,780 substitutions, but repeated real-project replay
