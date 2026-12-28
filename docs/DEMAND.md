@@ -1540,3 +1540,21 @@ naktam-pkgs, substitutions are fewer but average more visited nodes per call.
 Both projects have a small count of fallback reconstructions, so reducing that
 fallback is unlikely to help broadly. This is still only a shape census; it
 isn't evidence that a new traversal strategy will improve wall time.
+
+A fresh, single-run validation on the current profiling build repeated the
+position probe and the actual imported-source edits. These are correctness
+checks, not stable timing samples. The early and midpoint redundant-block
+edits on both projects rejoined at 477/478 and 1,414/1,415 headers under
+`Equal`; each direction was compared with clean checking and replayed all
+headers. Editing RationalRing's `IntegerRing.one` body from `1` to `0 + 1`
+invalidated six observed readers: `Reads` reused 471/478 versus 401/478 for
+`Equal`. Reordering the compiler list in naktam-pkgs invalidated its three
+observed readers: `Reads` reused 1,354/1,415 versus 140/1,415 for `Equal`.
+Both changed-body probes also reversed the edit and checked each result against
+a clean elaboration and independent full replay. Imported-source whitespace
+edits in `Algebra/Laws.nk` (position 361) and `src/Linux.nk` (position 876)
+reused all but the edited header; undo restored full reuse. Inserting an
+invalid unused proof in each dependency failed at the edited `Refl` before
+kernel replay, as clean checking did. This exercises both early/middle
+rejoining and true readers against current real workspaces, beyond linked-AST
+wrapper edits.
