@@ -448,6 +448,10 @@ impl Session {
                 }
             }
         }
+        assert!(
+            examined <= p.items.len(),
+            "incremental matching revisited a header candidate"
+        );
         let suffix = p.items.len() - cursor;
         if cursor < p.items.len() {
             reads.extend(body_reads(|| {
