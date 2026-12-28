@@ -57,7 +57,7 @@ impl Indices {
                 if f == g
                     && xs.len() == ys.len()
                     && (env.families.contains_key(f)
-                        || env.constructors.contains_key(f)
+                        || env.constructor_slots(f).is_some()
                         || f == "KnownMap") =>
             {
                 xs.iter().zip(ys).all(|(x, y)| self.invert(env, x, y))
@@ -98,7 +98,9 @@ impl Checker {
             _ => {
                 let (f, xs) = a.named();
                 let (g, ys) = b.named();
-                if self.constructors.contains_key(f) && self.constructors.contains_key(g) && f != g
+                if self.constructor_slots(f).is_some()
+                    && self.constructor_slots(g).is_some()
+                    && f != g
                 {
                     return true;
                 }
@@ -210,7 +212,7 @@ impl Checker {
         else {
             return false;
         };
-        let Some(cs) = self.families.get(types[col].named().0) else {
+        let Some(cs) = self.family_branches(types[col].named().0) else {
             return false;
         };
         for k in cs {

@@ -431,10 +431,13 @@ impl Checker {
             .get(family)
             .is_some_and(|n| *n < args.len())
         {
-            for name in &self.families[family] {
+            for name in self.family_branches(family).unwrap() {
                 if (namespace(name) == self.dictionaries.module
                     || self.dictionaries.imports.contains(name))
-                    && !self.constructors[name].contains(&naktam_kernel::Slot::Plain)
+                    && !self
+                        .constructor_slots(name)
+                        .unwrap()
+                        .contains(&naktam_kernel::Slot::Plain)
                 {
                     constructors.push(&self.globals[name]);
                 }
@@ -531,7 +534,8 @@ impl Checker {
                 let mut ty = &b.ty;
                 let mut params = vec![];
                 let mut vars = BTreeSet::new();
-                let constructor = matches!(&b.value, Const(n) if self.constructors.contains_key(n));
+                let constructor =
+                    matches!(&b.value, Const(n) if self.constructor_slots(n).is_some());
                 while let Pi(mode, i, _, a, rest) = ty {
                     if *mode != Mode::Implicit && !constructor {
                         break;

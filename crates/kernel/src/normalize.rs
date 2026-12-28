@@ -310,7 +310,7 @@ trait Reduce: Normalize {
         // fire. All the arguments still share the caller's budget.
         if let App(f, args) = t
             && let Const(n) = &**f
-            && let Some(rec) = self.recursors.get(n)
+            && let Some(rec) = self.lookup_recursor(n)
             && rec.kind != Elimination::Fold
             && let pos = rec.scrutinee()
             && let Some(scrutinee) = args.get(pos)
@@ -339,7 +339,7 @@ trait Reduce: Normalize {
             App(..) => {
                 let name = t.named().0;
                 self.families.contains_key(name)
-                    || self.constructors.contains_key(name)
+                    || self.lookup_constructor(name).is_some()
                         && !matches!(
                             name,
                             naktam_core::compact::CONS
@@ -495,7 +495,7 @@ trait Reduce: Normalize {
     fn logical_step(&self, op: &str, args: &[Term], depth: usize, fuel: &mut Fuel) -> Option<Term> {
         // Spines are flat. A fold, recursor or projection can return a
         // function; reduce its saturated prefix before applying the rest.
-        if let Some(rec) = self.recursors.get(op) {
+        if let Some(rec) = self.lookup_recursor(op) {
             let arity = rec.scrutinee() + 1;
             let (prefix, rest) = args.split_at_checked(arity)?;
             let (value, prefix) = prefix.split_last()?;

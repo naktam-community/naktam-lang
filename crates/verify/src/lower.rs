@@ -33,7 +33,7 @@ impl Handler {
         let mut built = c(ctor);
         let mut fields = vec![];
         let mut children = vec![];
-        for (j, slot) in env.constructors[ctor].iter().enumerate() {
+        for (j, slot) in env.constructor_slots(ctor).unwrap().iter().enumerate() {
             let Pi(_, i, _, a, b) = ty else { return None };
             let value = params.get(j).cloned().unwrap_or_else(|| env.var());
             ty = env.subst(&b, i, &value);
@@ -166,7 +166,7 @@ impl Matrix<'_> {
             self.kind
         }
         .name(family);
-        let layout = env.recursors.get(&rec)?;
+        let layout = env.recursor_layout(&rec)?;
         let (params, indices) = args.split_at_checked(layout.parameters())?;
         if indices.len() != layout.indices {
             return None;
@@ -560,7 +560,7 @@ impl Checker {
             self.nf(&domain)
         };
         let (family, args) = domain.named();
-        let layout = self.recursors.get(&kind.name(family))?;
+        let layout = self.recursor_layout(&kind.name(family))?;
         let (params, actual) = args.split_at_checked(layout.parameters())?;
         // Indices may occur anywhere in the prefix, in a different order
         // from the family telescope. The caller keeps the original order.

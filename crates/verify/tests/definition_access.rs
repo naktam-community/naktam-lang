@@ -163,8 +163,8 @@ fn direct_access_is_limited_to_reviewed_sites() {
 
 #[test]
 fn candidate_type_reads_go_through_global_type() {
-    // Only global_type and infer's domain-only contains_key are reachable
-    // during a candidate. Declaration installation and export are replay-only.
+    // Only global_type is reachable during a candidate, including when
+    // inference checks if an application head might be a primitive.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut sites = vec![];
     scan(&root.join("kernel/src"), root, "globals", &mut sites);
@@ -184,7 +184,6 @@ fn candidate_type_reads_go_through_global_type() {
         "kernel/src/lib.rs entry: self . env . globals . remove (& slot)",
         "kernel/src/lib.rs global_type: self . globals . get (name)",
         "kernel/src/lib.rs host: self . env . globals . insert (name . into () , ty . clone ())",
-        "kernel/src/lib.rs infer: self . env . globals . contains_key (n)",
         "kernel/src/lib.rs interface_sort: ensure ! (! self . env . globals . contains_key (name) , \"duplicate declaration\")",
         "kernel/src/lib.rs new: globals",
         "kernel/src/lib.rs new: globals",
@@ -194,6 +193,67 @@ fn candidate_type_reads_go_through_global_type() {
         "kernel/src/testing.rs : globals : BTreeMap :: new ()",
     ];
     assert_eq!(sites, expected, "review kernel global type accesses");
+}
+
+#[test]
+fn branch_and_constructor_lookups_are_observed() {
+    // A branch name can change independently of a family's type. Membership
+    // of families and recursors remains fixed, but not that of constructors.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut sites = vec![];
+    for map in ["constructors", "families", "recursors"] {
+        for dir in ["kernel/src", "verify/src"] {
+            scan(&root.join(dir), root, map, &mut sites);
+        }
+    }
+    sites.sort();
+    let expected = [
+        "kernel/src/data.rs data: constructors : vec ! []",
+        "kernel/src/data.rs data: ensure ! (core . recursors . get (& elim) == Some (& layout) , \"incorrect layout for `{elim}`\")",
+        "kernel/src/data.rs data: ensure ! (repeated && self . env . recursors . get (& elim) == Some (& layout) , \"duplicate or changed eliminator `{elim}`\")",
+        "kernel/src/data.rs data: family . constructors . iter ()",
+        "kernel/src/data.rs data: family . constructors . push (Constructor { name : ctor , fields , result , })",
+        "kernel/src/data.rs data: self . env . constructors . insert (ctor . clone () , slots)",
+        "kernel/src/data.rs data: self . env . families . get (name)",
+        "kernel/src/data.rs data: self . env . families . insert (name . into () , branches . iter () . map (| (k , _) | k . clone ()) . collect () ,)",
+        "kernel/src/data.rs data: self . env . recursors . insert (elim , layout)",
+        "kernel/src/data.rs interface: constructors",
+        "kernel/src/lib.rs lookup_constructor: self . constructors . get (name)",
+        "kernel/src/lib.rs lookup_recursor: self . recursors . get (name)",
+        "kernel/src/lib.rs recheck: constructors",
+        "kernel/src/lib.rs recheck: recursors : self . env . state . recursors",
+        "kernel/src/lib.rs snapshot: constructors : self . constructors . clone ()",
+        "kernel/src/lib.rs snapshot: families : self . families . clone ()",
+        "kernel/src/lib.rs snapshot: recursors : self . recursors . clone ()",
+        "kernel/src/normalize.rs reduce: self . families . contains_key (name)",
+        "kernel/src/testing.rs : env . families . contains_key (CONS)",
+        "kernel/src/testing.rs : env . families . contains_key (name)",
+        "kernel/src/testing.rs : env . recursors . contains_key (CONS)",
+        "kernel/src/testing.rs : env . recursors . contains_key (name)",
+        "kernel/src/testing.rs : state . families . get (name)",
+        "verify/src/dictionary.rs candidates: constructors",
+        "verify/src/dictionary.rs candidates: constructors",
+        "verify/src/dictionary.rs candidates: constructors",
+        "verify/src/indices.rs disjoint: self . families . contains_key (f)",
+        "verify/src/indices.rs invert: env . families . contains_key (f)",
+        "verify/src/inductive.rs constructor_slots: self . constructors . get (name)",
+        "verify/src/inductive.rs family_branches: self . families . get (name)",
+        "verify/src/inductive.rs inductive: constructors",
+        "verify/src/inductive.rs inductive: constructors",
+        "verify/src/inductive.rs inductive: constructors",
+        "verify/src/inductive.rs inductive: self . constructors . insert (ctor . clone () , slots)",
+        "verify/src/inductive.rs inductive: self . families . insert (n . into () , ctors . iter () . map (| x | x . 0 . clone ()) . collect ())",
+        "verify/src/inductive.rs inductive: self . recursors . insert (name , layout)",
+        "verify/src/inductive.rs recursor_layout: # [cfg (not (test))] self . recursors . get (name)",
+        "verify/src/infer.rs guide_result: matches ! (&** f , Const (n) if n == \"KnownMap\" || self . families . contains_key (n))",
+        "verify/src/infer.rs has_predicate_parameter: self . families . contains_key (family)",
+        "verify/src/lib.rs check_host_layouts: anyhow :: ensure ! (self . families . get (family) . is_some_and (| cs | cs == & ctors) , \"invalid {family} layout\")",
+        "verify/src/lib.rs recursors: recursors",
+        "verify/src/lib.rs recursors: recursors",
+        "verify/src/lower.rs compile_match: self . recursors . contains_key (& kind . name (domain . named () . 0))",
+        "verify/src/submit.rs submission_from: recursors : & state . recursors",
+    ];
+    assert_eq!(sites, expected, "review layout accesses");
 }
 
 #[test]
@@ -208,7 +268,7 @@ fn rejects_unobserved_lookups_aliases_and_macros() {
         "inspect!([&s.defs])",
     ] {
         let source = format!("fn bypass() {{ {expr}; }}");
-        for map in ["defs", "globals"] {
+        for map in ["defs", "globals", "constructors", "families", "recursors"] {
             let source = source.replace("defs", map);
             assert!(!inventory(&source, map).is_empty(), "missed {source}");
         }

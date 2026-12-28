@@ -3,7 +3,7 @@
 use super::*;
 use naktam_kernel::{
     Executable,
-    testing::{body_reads, observe},
+    testing::{HeaderReads, header_reads, observe},
 };
 use std::time::Instant;
 mod demand;
@@ -18,7 +18,7 @@ struct Snapshot {
     source: Program,
     displays: BTreeMap<String, String>,
     marks: Vec<(Id, usize)>,
-    reads: Vec<BTreeSet<String>>,
+    reads: Vec<HeaderReads>,
     registrations: BTreeMap<String, String>,
     list_origins: [BTreeMap<String, usize>; 2],
     globals: global_reads::Globals,
@@ -32,6 +32,7 @@ struct Snapshot {
 struct Changed {
     bodies: BTreeSet<String>,
     types: BTreeSet<String>,
+    layouts: BTreeSet<String>,
 }
 
 impl Snapshot {
@@ -55,7 +56,10 @@ impl Snapshot {
             .zip(&self.globals.reads[start..])
             .map_while(|(((a, b), reads), types)| {
                 examined += 1;
-                if !reads.is_disjoint(&changed.bodies) || types.intersects(&changed.types) {
+                if !reads.bodies.is_disjoint(&changed.bodies)
+                    || !reads.layouts.is_disjoint(&changed.layouts)
+                    || types.intersects(&changed.types)
+                {
                     return None;
                 }
                 // Scope::enter selects exactly one namespace. All imports
@@ -242,28 +246,46 @@ impl Snapshot {
                 terms.push((&self.globals[name].ty, &s.globals[name].ty));
                 body = Some(name);
             }
-            ItemKind::Data(name, _, ctors) => {
-                // Layouts are read directly, without global type lookups. A
-                // change to any of them must stop reuse. With the same slots
-                // and names, field types are read through the constructor or
-                // a generated eliminator (including dictionary candidates).
-                if self.state.families[name] != s.families[name] {
+            ItemKind::Data(name, _, _) => {
+                let before = self.state.families.get(name)?;
+                let after = s.families.get(name)?;
+                if before.len() != after.len() {
                     return None;
                 }
+                // Only one name can differ, at a fixed branch position.
+                // Never rewrite a reference in a cached term. Readers of the
+                // old key, misses at the new key and branch users all rerun.
+                let mut rename = None;
                 terms.push((&self.globals[name].ty, &s.globals[name].ty));
-                for (ctor, _) in ctors {
-                    if self.state.constructors[ctor] != s.constructors[ctor] {
+                for (j, (a, b)) in before.iter().zip(after).enumerate() {
+                    if self.state.constructors[a] != s.constructors[b] {
                         return None;
                     }
-                    tracked_types.insert(terms.len(), ctor.clone());
-                    terms.push((&self.globals[ctor].ty, &s.globals[ctor].ty));
+                    if a != b {
+                        if rename.replace((j, b)).is_some() {
+                            return None;
+                        }
+                        changed.types.extend([a.clone(), b.clone()]);
+                        changed.layouts.extend([name.clone(), a.clone(), b.clone()]);
+                    }
+                    tracked_types.insert(terms.len(), a.clone());
+                    terms.push((&self.globals[a].ty, &s.globals[b].ty));
                 }
                 for kind in Elimination::ALL {
                     let k = kind.name(name);
-                    if self.state.recursors.get(&k) != s.recursors.get(&k) {
+                    let prev = self.state.recursors.get(&k);
+                    let next = s.recursors.get(&k);
+                    if let (Some((j, b)), Some(layout)) = (rename, prev) {
+                        let mut expected = layout.clone();
+                        expected.branches.get_mut(j)?.0 = b.clone();
+                        if Some(&expected) != next {
+                            return None;
+                        }
+                        changed.layouts.insert(k.clone());
+                    } else if prev != next {
                         return None;
                     }
-                    if s.recursors.contains_key(&k) {
+                    if next.is_some() {
                         tracked_types.insert(terms.len(), k.clone());
                         terms.push((&self.globals[&k].ty, &s.globals[&k].ty));
                         if kind == Elimination::Fold {
@@ -425,13 +447,10 @@ impl Session {
                     break;
                 };
                 match (&before.kind, &after.kind) {
-                    // Re-elaborate the entire family, never individual fields.
-                    // Membership checks and constructor order aren't logged
-                    // reads, so keep the same declaration domain throughout.
+                    // Rebuild a family as a unit. Check the actual branch
+                    // names and generated layouts in bridge, not just syntax.
                     (ItemKind::Data(a, pa, ca), ItemKind::Data(b, pb, cb))
-                        if a == b
-                            && pa == pb
-                            && ca.iter().map(|x| &x.0).eq(cb.iter().map(|x| &x.0)) =>
+                        if a == b && pa == pb && ca.len() == cb.len() =>
                     {
                         ()
                     }
@@ -449,7 +468,7 @@ impl Session {
                     old.marks[cursor - 1].0
                 };
                 rechecked.push(cursor);
-                reads.extend(body_reads(|| {
+                reads.extend(header_reads(|| {
                     s.elaborate_range(&mut batch, cursor..cursor + 1)
                 }));
                 cursor += 1;
@@ -457,7 +476,9 @@ impl Session {
                     .bridge(&s, cursor - 1, id, &mut ids, &mut changed)
                     .is_none()
                     || (policy == Reuse::Equal
-                        && (!changed.bodies.is_empty() || !changed.types.is_empty()))
+                        && (!changed.bodies.is_empty()
+                            || !changed.types.is_empty()
+                            || !changed.layouts.is_empty()))
                 {
                     break;
                 }
@@ -471,7 +492,7 @@ impl Session {
         let suffix = p.items.len() - cursor;
         assert_eq!(reused + rechecked.len() + suffix, p.items.len());
         if cursor < p.items.len() {
-            reads.extend(body_reads(|| {
+            reads.extend(header_reads(|| {
                 s.elaborate_range(&mut batch, cursor..p.items.len())
             }));
         }
@@ -539,7 +560,7 @@ fn agrees(session: &Session, p: &Program, run: &Run) {
             cold.builtin = false;
             cold.verbose_diagnostics = true;
             cold.header_marks = Some(Vec::new());
-            let reads = body_reads(|| cold.elaborate(p));
+            let reads = header_reads(|| cold.elaborate(p));
             assert!(cold.report.errors.is_empty());
             assert_eq!(warm.reads, reads);
             assert_eq!(warm.globals.reads, cold.globals.reads);
@@ -894,7 +915,7 @@ fn bodies() -> anyhow::Result<()> {
     let body = old.state.defs[name].clone();
     let readers = old.reads[i + 1..]
         .iter()
-        .filter(|rs| rs.contains(name))
+        .filter(|rs| rs.bodies.contains(name))
         .count();
     eprintln!(
         "name={name} position={i} readers={readers} headers={}",
@@ -905,14 +926,14 @@ fn bodies() -> anyhow::Result<()> {
         .iter()
         .enumerate()
         .skip(i + 1)
-        .filter(|(_, rs)| rs.contains(name))
+        .filter(|(_, rs)| rs.bodies.contains(name))
         .take(12)
     {
         let (ItemKind::Def(n, _) | ItemKind::Signature(n, _) | ItemKind::Data(n, ..)) =
             &p.items[j].kind;
         eprintln!(
             "reader={j} {n} reads={} cache_delta={}",
-            rs.len(),
+            rs.bodies.len(),
             old.marks[j].1 - old.cache_count(j)
         );
     }

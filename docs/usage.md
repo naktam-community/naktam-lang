@@ -128,7 +128,13 @@ In `../greetings/naktam.toml`, replace `public = []` with
 root, without a dependency alias. Modules inside the package can import
 private siblings; consumers can only import the listed modules.
 
-Append this section to **`my-project`'s** `naktam.toml`:
+Give the dependency a local import name in `my-project`:
+
+```sh
+naktam package add Messages --path ../greetings
+```
+
+This writes the source lock and adds the following to `naktam.toml`:
 
 ```toml
 [dependencies]
@@ -142,10 +148,9 @@ Replace `src/Main.nk` with:
 main = G.greet "Ada"
 ```
 
-Resolve the dependency explicitly, then check and evaluate the new entry:
+Check and evaluate the new entry. No separate resolve step is needed:
 
 ```sh
-naktam package resolve
 naktam check my_project:default
 naktam eval my_project:default  # "Hello, Ada!"
 ```
@@ -157,14 +162,62 @@ selects `main.nk`.
 Explicit file paths still select that file. Artifact pins come from the
 entry file's sibling `naktam.lock` unless supplied explicitly.
 
-`naktam package resolve` writes `naktam.package.lock` in the consuming package.
-Commit it alongside `naktam.toml`. Checking, evaluation, graph inspection, and
-the LSP consume that lock offline. The digest covers relative paths and bytes
-of all dependency `.nk` files, including private and unlinked modules, not
-the root project's own sources, generated locks or `naktam.sources`. Keep
-symlinks outside dependency source directories. After changing a dependency's
-source, public list or the set of packages, resolve explicitly. Use
-`naktam package graph` to inspect the locked digests and local paths.
+Commit `naktam.package.lock` alongside `naktam.toml`. Checking, evaluation,
+graph inspection and the LSP consume that lock offline. The digest covers
+relative paths and bytes of all dependency `.nk` files, including private
+and unlinked modules, not the root project's own sources, generated locks
+or `naktam.sources`. Keep symlinks outside dependency source directories.
+After editing a dependency's source, public list or manifest by hand, run
+`naktam package resolve`. Use `naktam package graph` to inspect the locked
+digests and local paths.
+
+### Edit direct dependencies
+
+`package add` and `package remove` edit the nearest enclosing `naktam.toml`.
+`--path` starts at your working directory; the resolved directory is recorded
+relative to the manifest. `add` rejects an existing alias. To change a Git
+revision, use [`package pin`](#change-a-git-pin). To drop an unused alias, run
+`naktam package remove Messages`. The removed checkout need not exist unless
+another dependency still needs it.
+
+Both commands resolve the **whole** resulting graph, including other changed
+local sources, and may fetch missing Git pins. Review the lock diff. They do
+not edit imports, artifact pins or frozen snapshots; run `naktam package check`
+to catch stale imports. If resolution fails, neither file changes, though a
+checkout may stay cached. The two file replacements are individually atomic,
+not a single transaction. If writing the lock fails, Naktam attempts to
+restore the original manifest.
+
+### Check a package
+
+```sh
+naktam package check ../greetings       # no main.nk required
+naktam package check                    # public modules and application targets
+naktam package check --lib              # only the public modules and their imports
+naktam package check --inputs ci.lock   # use one artifact manifest for all checks
+```
+
+Unlike `naktam check`, which selects one entry, `package check [DIR]` starts
+from the nearest `naktam.toml`. It validates the locked dependencies offline,
+then imports every `package.public` module together from an in-memory client.
+This checks private helpers reached by the public API, even if no current
+application uses that API. Import rules apply: for example, a library may
+request a named provider but cannot supply its own flake URL. Unreferenced
+private files are not check entries.
+
+Each distinct `[targets]` file is checked separately. Without a `default`
+target, an existing `main.nk` at the package root is also checked. `--lib`
+skips all applications and requires at least one public module. A package
+with nothing to check is an error.
+
+As with `check`, inputs are symbolic. Public modules use the source root's
+`naktam.lock`, targets use their own sibling locks, and `--inputs FILE`
+replaces those bindings. A library intended to use a consumer's providers
+can supply a test manifest instead: for a `Tools` package with `Api.nk`
+requesting `cc : O.StoreRef = "input:tools#cc"`, the explicit local key
+is `Tools.Api.cc`. Checking never fetches, writes locks, runs a construction
+or invokes Nix. Failures identify the public modules or failing target and
+include the compiler diagnostic.
 
 ### Package-local imports
 
@@ -195,12 +248,33 @@ not new import syntax. A shared instance takes its shortest route from the
 app, breaking ties by alias order. Changing which instance a library uses
 requires explicit resolution even if no `.nk` file changed.
 
-To diagnose a type mismatch across packages, inspect the source graph
-without compiling a target or fetching anything:
+If the first difference between two types reduces to the same data declaration
+name in two instances of the same package, the CLI and editor explain the
+mismatch. For example, passing `Right`'s token to a function in `Left` can give:
+
+```text
+Package split: `Api.Token` comes from two instances of `Base`.
+  expected via `Left:Base` (local path)
+  found via `Right:Base` (local path)
+```
+
+The note names the declaration behind any type aliases. Point both dependencies
+at one checkout, or [upgrade the libraries together](#upgrade-dependencies-together)
+so they pin the same `Base` commit. A package bundled inside a Git dependency
+is identified by its enclosing pin; two separate copies are still distinct.
+
+To [trace one instance](#trace-a-source-dependency), use
+`naktam package why Left:Base`. Inspect the entire current graph without
+compiling a target or fetching anything:
 
 ```sh
 naktam package graph --json
 ```
+
+For an editor using workspace replacements, add `--workspace dev.toml` to see
+the same graph. For a rejected `package pin --dry-run --check --json`, the
+diagnostic on stderr describes the **proposed** graph. Read the diff on stdout;
+`package graph` still shows the unchanged pins.
 
 Start with the root `dependencies`. Each key is a local alias; follow its
 `id` into `packages` to see the declared `name`, source `digest`, `public`
@@ -226,11 +300,53 @@ upgrading. Review the new lock and recheck frozen snapshots; a transitive
 module may acquire a different logical name. This is independent of the
 version of the artifact manifest `naktam.lock`.
 
+### Trace a source dependency
+
+Use `naktam package why ROUTE [DIR]` for declared source dependencies.
+Use `naktam why` without `package` for dependencies of a construction's
+exports. A source trace works even if the program fails to type-check.
+
+```sh
+naktam package why Right:Base
+naktam package why Right:Base ./app --json
+```
+
+The selector is an instance ID or a chain of local aliases from the consumer,
+not a search by package name. If `Left` and `Right` share `Base`, either
+route gives the same report:
+
+```text
+Left:Base (Base)
+  Left (path)
+  Right (path)
+  Left:Base (path)
+  Right:Base → Left:Base (path)
+```
+
+The first line identifies the selected instance and its declared name. Each
+remaining dependency line is one manifest entry. An arrow points to the ID
+to follow for a shared dependency. If the two `Base` checkouts split, the
+trace for `Right:Base` omits the unrelated `Left` branch and lists `Left:Base`
+under `also named Base`. Trace that ID separately to compare the pins.
+
+`--json` returns `id`, `name`, `digest`, `other_instances` (IDs with the same
+declared name) and `edges`. Each edge gives the declaring `owner` ID (`null`
+for the consumer), local `alias` and destination `id`. A Git edge includes
+`rev`; `workspace: true` marks an effective replacement. Other edges are path
+dependencies, including subpackages bundled inside a parent's Git pin.
+Follow `id` to the next `owner`. Each edge appears once, in breadth-first alias
+order, so shared branches need not be repeated for each route.
+
+The command validates the full graph offline, omits checkout paths and URLs,
+and never writes the lock. Add `--workspace FILE` to trace that workspace
+instead of the locked graph. A rejected pin preview does not change either.
+
 ### Review a source upgrade
 
-Keep the approved and candidate packages in separate directories, each with
-its own resolved lock and cached checkouts. Compare the dependency graphs
-before checking the construction:
+For direct Git dependencies, [preview new pins](#change-a-git-pin) in place.
+For a comparison across two directories, give each its own resolved lock
+and cached checkouts. Compare the dependency graphs before checking the
+construction:
 
 ```sh
 naktam package diff ./approved ./candidate
@@ -264,18 +380,233 @@ Both commands return success for a completed comparison, even with changes.
 
 ### Pin a Git dependency
 
-Git dependencies use an HTTPS URL and a full lowercase commit ID:
+Set `commit` to the full lowercase Git commit ID, not a branch or tag.
+Use an HTTPS URL for a shared repository:
+
+```sh
+naktam package add Lib --git https://example.org/team/lib.git --rev "$commit"
+```
+
+The resulting entry looks like this:
 
 ```toml
 [dependencies]
 Lib = { git = "https://example.org/team/lib.git", rev = "<40 hex digits>" }
 ```
 
-`naktam package update` refreshes the resolved graph. Plain `naktam sync` remains an
-alias for package resolution. Use [`sync --locked`](#restore-locked-inputs)
-to restore missing checkouts without updating the graph. Fetching is never performed by checking or
-editor loading. The existing `naktam.lock` file remains the construction
-artifact manifest; it is separate from `naktam.package.lock`.
+For local testing you can also pin a `file:///` URL. Git dependencies of
+fetched packages must use HTTPS. They cannot refer to another checkout on
+the consumer's machine.
+
+### Bundle a subpackage with a Git checkout
+
+A package can carry a smaller source package in the same repository. For
+example, put the parent modules in `src/` and the child manifest and modules
+in `packages/ports/naktam.toml` and `packages/ports/src/`. Add this to the
+parent manifest:
+
+```toml
+[dependencies]
+Ports = { path = "packages/ports" }
+```
+
+When fetched, `path` must descend into a subdirectory of the declaring
+package, without `..` or a symlink to another checkout. These restrictions
+also apply to the child. Keep their source roots disjoint. The child has its
+own public modules and digest, but travels with the parent's commit. It is
+not a separate Git pin: replace or upgrade the parent to change it.
+
+If two independently fetched libraries need to exchange values of a type
+declared in `Ports`, pin the **same standalone Ports commit** in both
+manifests instead. Bundling separate copies gives them distinct declarations
+even when the bytes match. Inspect the instance IDs with `package graph --json`.
+
+### Change a Git pin
+
+To try another commit of an existing direct dependency, keep the same alias
+and URL. Set `next` to the full lowercase commit ID and run from the consumer:
+
+```sh
+naktam package pin Lib --rev "$next" --dry-run
+naktam package pin Lib --rev "$next" --dry-run --json
+```
+
+`pin` first verifies the current source lock offline. If you just cloned the
+project, run `naktam package restore` first. A stale lock is an error, even
+when `next` is the current revision. The preview can fetch the candidate and
+its dependencies into `.naktam/deps`; it does not edit the manifest, source
+lock, artifact bindings or frozen snapshot.
+
+The report uses the [same format as `package diff`](#review-a-source-upgrade).
+Look for `split` and `merge` lines as well as revision and digest changes.
+For example, if `Left:Data` and `Right:Data` stop sharing one instance, the
+two libraries may now export incompatible types even if the module bytes
+are identical. By default `pin` checks the source graph, not the program.
+
+Add `--check` to test that the consumer still compiles **before** changing
+either file:
+
+```sh
+naktam package pin Lib --rev "$next" --dry-run --check
+naktam package pin Lib --rev "$next" --check    # apply only if checks pass
+```
+
+This runs the same [public module and target checks](#check-a-package) as
+`package check`, using the candidate's import scopes in memory. It checks
+the consumer, not every dependency's test targets. Add `--inputs ci.lock`
+to supply symbolic artifact bindings. No construction runs. Even
+when the requested revision is already pinned, `--check` still runs.
+
+If the graph resolves but the program fails to check, the command exits
+nonzero, writes the diff to stdout and the diagnostic to stderr, and leaves
+the manifest and lock untouched. `--json` keeps stdout machine-readable in
+this case. A successful preview does not authorize a later command: repeat
+`--check` when applying to verify the graph that will actually be written.
+
+Applying writes the selected `rev` and the resulting source lock. Pinning
+the current revision leaves both files untouched. Pin the previous commit
+to go back. To change a transitive pin, update the package that declares it,
+then pin its new release in the consumer.
+
+### Upgrade dependencies together
+
+Suppose an app imports `Data` directly and passes a `Data.Member` to
+`Repack`. If `Repack` imports the same declaration through its own `Data`
+pin, upgrading either one first can break the call. Choose a `Repack`
+release that already pins the desired `Data` commit and change both direct
+dependencies in one command:
+
+```sh
+naktam package pin Data --rev "$data" Repack --rev "$repack" --dry-run --check
+naktam package pin Data --rev "$data" Repack --rev "$repack" --check
+```
+
+Repeat `NAME --rev REV` once per direct alias, in any order. Options such as
+`--check`, `--inputs`, `--dry-run` and `--json` apply to the whole command.
+The diff compares the locked graph with the final graph. Naktam never installs
+or checks an intermediate combination. The command rejects duplicate names,
+unknown aliases and local path dependencies. If any revision fails to resolve
+or a requested check fails, none of the pins change. Successful edits use the
+same [manifest and lock replacement](#edit-direct-dependencies) as `package add`.
+
+### Restore sources after cloning
+
+With a committed `naktam.toml` and `naktam.package.lock`, run:
+
+```sh
+naktam package restore          # fetch missing Git checkouts, validate the graph
+naktam package graph --json     # inspect it offline
+```
+
+`package restore [DIR]` works for a library without a target or `main.nk`.
+It follows the Git revisions in the manifests and checks the resulting source
+digests and public modules against the package lock. Version 2 also checks
+dependency edges, including which libraries share an instance. Local
+path dependencies must already exist. It does not rewrite locks, compile the
+package, read artifact pins or invoke Nix. A populated cache needs no Git.
+For an offline-only check, use `package graph` instead.
+
+If the lock is missing for a package with dependencies or no longer matches,
+restore fails. Use `package resolve` or `package update` only when you intend
+to generate a new lock and review it. Plain `naktam sync` is an alias for
+package resolution. Use [`sync --locked`](#restore-locked-inputs) when you
+also want to check an entry and restore its artifacts from `naktam.lock`.
+Checking and editor loading never fetch sources.
+
+### Develop against local checkouts
+
+Use `--workspace FILE` to try unpublished edits without repinning the
+consumer. First run `naktam package restore` and `naktam package graph --json`
+in the consumer. Suppose the app and `Repack` both use the same Git checkout
+of `Data`. Put this in `dev.toml` beside the consumer's `naktam.toml`:
+
+```toml
+[replace]
+"Repack:Data" = "../member"
+```
+
+The key follows **import aliases in the locked graph**. Here it means
+“follow `Repack`, then follow its `Data` import.” Every edge to that same
+checkout, including the app's direct `Data` import, now uses `../member`.
+Another `Data` at a different revision stays pinned. The route selects the
+current instance, not a permanent commit ID; review it after upgrades.
+
+```sh
+naktam package graph --workspace dev.toml --json
+naktam package why Repack:Data --workspace dev.toml
+naktam package check --workspace dev.toml
+naktam package diff . . --right-workspace dev.toml  # sharing and source changes
+naktam diff . . --right-workspace dev.toml          # effect on construction outputs
+```
+
+Paths in `[replace]` start at the workspace file's directory. Point to a
+**package directory**, not `src/`. The declared package name must match.
+Each local package supplies its own public modules and dependencies, including
+relative paths to other checkouts. For example, to develop both packages,
+use `Data = "../member"` and `Repack = "../repack"` in `[replace]`. If the
+local Repack imports `../member` by path, both imports still share one set
+of declarations. Do not also list `"Repack:Data"`: two selectors for one
+locked instance are ambiguous. An unused replacement is an error.
+
+The workspace is explicit and offline. It requires a verified version 2
+source lock and cached Git sources, including any introduced by local edits.
+Naktam never discovers `dev.toml` automatically. Without the flag the original
+lock applies. Workspace graph JSON reports `lock_version: null` and lists the
+effective IDs under `replacements`; replaced edges no longer claim a Git `rev`.
+
+`package check`, `package graph`, `package why`, `check`, `eval`, `types`,
+`graph`, `inspect` and `why` accept `--workspace`. Use `--left-workspace` or
+`--right-workspace` with `package diff` and `diff`. The source comparison works even if the local
+program fails to check. `--frozen` still verifies the linked sources where
+supported. Workspaces cannot be combined with `--library` or used for writing
+locks, freezing, registration or builds.
+
+### Use a package workspace in the editor
+
+Use the same `dev.toml` as the CLI. Restore the consumer's locked sources first.
+List the consumer first, then the replacement and any other local packages it
+depends on. For `/work/consumer` and `/work/member`:
+
+- **VS Code:** Open both folders in a trusted multi-root workspace and set
+  `"naktam.server.workspace": "dev.toml"` in the workspace settings. Leave
+  `naktam.server.libraries` empty.
+- **Neovim:** With `nvim-naktam` on `runtimepath`, configure the shared server
+  before opening either package:
+
+  ```lua
+  require('naktam').workspace('dev.toml', { '/work/consumer', '/work/member' })
+  ```
+
+Both extensions can use their bundled WebAssembly server or a native
+`naktam-lsp` with workspace support. In workspace mode WebAssembly mounts only
+the listed folders. Put the workspace file inside one of them; there is no
+need to expose `/work` itself.
+
+For other clients, start `naktam-lsp` with the consumer as the editor root.
+Pass the same file as `--workspace` in the client's `initialize` request:
+
+```json
+{
+  "rootUri": "file:///work/consumer",
+  "initializationOptions": { "workspace": "dev.toml" }
+}
+```
+
+The workspace path can be absolute or relative to `rootUri`. In this example
+`../member` in `/work/consumer/dev.toml` selects `/work/member`. The server
+uses the CLI's offline resolver. Restore the locked sources first and do not
+combine a workspace with `initializationOptions.libraries`. No workspace file
+is loaded unless requested.
+
+Send the consumer and sibling buffers to **the same server** for live
+diagnostics, definitions and references. Unsaved `.nk` buffers take priority
+over disk until closed. Send `workspace/didChangeWatchedFiles` when the
+workspace file, package manifests, locks or external sources change on disk.
+The server reloads the graph without discarding open edits. If resolution
+fails, open files show the error and navigation pauses until the next
+successful reload. It never falls back to the previous checkout or fetches
+the missing dependency. A sandboxed server also needs filesystem access to
+the workspace file and all selected checkouts.
 
 ## Use a local source library
 

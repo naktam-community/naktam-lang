@@ -46,7 +46,7 @@ compiler-equivalence:
 # Offline: the CLI fixtures use an empty PATH, symbolic pins and no realization.
 .PHONY: test-staging test-composition test-review test-frozen test-projects
 test-projects:
-	cargo test --locked -p naktam-cli --test projects --test packages
+	cargo test --locked -p naktam-cli --test projects --test packages --test package_check --test package_workspace --test package_system --test package_diff
 
 test-frozen:
 	cargo test --locked -p naktam-cli --test frozen

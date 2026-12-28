@@ -8,6 +8,7 @@ use std::path::Path;
 struct Project {
     libraries: Libraries,
     manifest: Option<String>,
+    workspace: Option<String>,
     snapshot: snapshot::Mode,
 }
 impl Project {
@@ -27,6 +28,7 @@ impl Project {
             inputs,
             super::LoadOptions {
                 snapshot: self.snapshot,
+                workspace: self.workspace,
                 verbose: false,
                 mode: lock::external::Bindings::Symbolic,
                 fetch: None,
@@ -75,10 +77,14 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
                 json = true;
                 continue;
             }
-            "--inputs" | "--library" if cmd == "why" => &mut projects[..1],
+            "--inputs" | "--library" | "--workspace" if cmd == "why" => &mut projects[..1],
             "--inputs" | "--library" => &mut projects[..],
-            "--left-inputs" | "--left-library" if cmd == "diff" => &mut projects[..1],
-            "--right-inputs" | "--right-library" if cmd == "diff" => &mut projects[1..],
+            "--left-inputs" | "--left-library" | "--left-workspace" if cmd == "diff" => {
+                &mut projects[..1]
+            }
+            "--right-inputs" | "--right-library" | "--right-workspace" if cmd == "diff" => {
+                &mut projects[1..]
+            }
             _ if arg.starts_with('-') => bail!("unknown {cmd} option `{arg}`"),
             _ => {
                 paths.push(arg);
@@ -89,7 +95,9 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
             .next()
             .with_context(|| format!("expected value for {arg}"))?;
         for project in sides {
-            if arg.ends_with("-inputs") {
+            if arg.ends_with("-workspace") {
+                super::workspace_arg(&mut project.workspace, Some(value.clone()))?;
+            } else if arg.ends_with("-inputs") {
                 ensure!(
                     project.manifest.is_none(),
                     "duplicate input manifest: {arg}"

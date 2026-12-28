@@ -12,6 +12,16 @@ pub struct Libraries {
     // IDs label linked modules and frozen sources. They are not import aliases.
     roots: BTreeMap<String, Root>,
     entry: Imports,
+    pub(crate) origins: crate::packages::Origins,
+    // Only the in-memory consumer used to check a package's public modules
+    // sees this alias. Real modules retain their usual dependency scope.
+    consumer: Option<Consumer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Consumer {
+    path: String,
+    alias: String,
 }
 
 pub(crate) type Imports = BTreeMap<String, String>;
@@ -108,6 +118,47 @@ impl Libraries {
         self.entry.extend(imports);
     }
 
+    /// Import the advertised modules together, as a downstream client would.
+    /// Do not install the source directory as another dependency root: a flat
+    /// package can contain its own .naktam/deps checkouts.
+    pub(crate) fn public_consumer(
+        &mut self,
+        source: &Path,
+        package: &crate::packages::Package,
+    ) -> Result<(String, String)> {
+        Self::validate_name(&package.name)?;
+        let mut alias = package.name.clone();
+        while self.roots.contains_key(&alias) {
+            alias.push('_');
+        }
+        let mut imports = Vec::new();
+        for (i, module) in package.public.iter().enumerate() {
+            let file = format!("{}.nk", normalize_module(module)?.replace('.', "/"));
+            let path = source.join(&file);
+            ensure!(path.is_file(), "missing public module `{file}`");
+            ensure!(
+                path.canonicalize()? == path,
+                "symbolic link in public module `{file}`"
+            );
+            ensure!(
+                !self.roots.values().any(|r| path.starts_with(&r.path)),
+                "public module `{file}` belongs to a dependency"
+            );
+            imports.push(format!(r#"Public{i} = "{alias}/{file}""#));
+        }
+        ensure!(!imports.is_empty(), "no public modules declared");
+        let path = source
+            .join("<public>")
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("package source path must be UTF-8"))?;
+        self.consumer = Some(Consumer {
+            path: path.clone(),
+            alias,
+        });
+        Ok((path, format!("!{{ {} }}\n{{}}\n", imports.join(", "))))
+    }
+
     fn imports(&self, importer: &str) -> &Imports {
         self.roots
             .values()
@@ -169,6 +220,13 @@ impl Libraries {
     }
 
     pub(crate) fn resolve(&self, importer: &str, name: &str) -> String {
+        if let Some(consumer) = &self.consumer
+            && importer == consumer.path
+            && let Some((prefix, rest)) = name.split_once('.')
+            && prefix == consumer.alias
+        {
+            return format!("{}{}.nk", directory(importer), rest.replace('.', "/"));
+        }
         if let Some((prefix, rest)) = name.split_once('.')
             && let Some(id) = self.imports(importer).get(prefix)
             && let Some(root) = self.roots.get(id)
@@ -193,7 +251,13 @@ impl Libraries {
                     .then(|| format!("{name}.{}", relative.replace('/', ".")));
             }
         }
-        Some(stem.strip_prefix(directory(entry))?.replace('/', "."))
+        let local = stem.strip_prefix(directory(entry))?.replace('/', ".");
+        if let Some(consumer) = &self.consumer
+            && entry == consumer.path
+        {
+            return Some(format!("{}.{local}", consumer.alias));
+        }
+        Some(local)
     }
 }
 
@@ -220,7 +284,7 @@ fn directory(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..=i])
 }
 
-fn file_uri(path: &Path) -> String {
+pub fn file_uri(path: &Path) -> String {
     use std::fmt::Write;
     let mut uri = String::from("file://");
     for b in path.to_string_lossy().bytes() {

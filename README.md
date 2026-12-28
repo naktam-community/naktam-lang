@@ -148,13 +148,34 @@ To check a project against approved sources and object bindings, use
 through one public module.
 
 To share `.nk` files across repositories, create a package with `naktam package
-init` and declare local paths or pinned Git dependencies in [`naktam.toml`](docs/usage.md#share-source-packages).
-`naktam package resolve` fetches missing sources and writes a content-digest
-lock; checking remains offline. [Dependency names are package-local](docs/usage.md#package-local-imports):
+init`. From the consumer, run [`naktam package add Utils --path ../utils`](docs/usage.md#share-source-packages)
+or [pin a Git commit](docs/usage.md#pin-a-git-dependency). Both `package add`
+and `package remove Utils` update `naktam.toml` and the source lock.
+[Preview a Git upgrade](docs/usage.md#change-a-git-pin) with
+`naktam package pin Utils --rev "$commit" --dry-run --check` to see which
+packages would start or stop sharing declarations and verify the consumer
+against the proposed sources. Omit `--dry-run` to apply only if checks pass.
+When libraries must agree on a shared type, [upgrade them together](docs/usage.md#upgrade-dependencies-together)
+by repeating `NAME --rev REV` in one command.
+Use `naktam package resolve` after manual edits.
+After cloning, [run `naktam package restore`](docs/usage.md#restore-sources-after-cloning)
+to fetch missing dependencies without changing the lock or needing a build
+target. [Run `naktam package check`](docs/usage.md#check-a-package) to verify
+the public modules and targets offline, or `naktam package check --lib` for
+just the library. [Dependency names are package-local](docs/usage.md#package-local-imports):
 two libraries can use different revisions of the same dependency without
-renaming imports. A shared checkout links once.
+renaming imports. A shared checkout links once. Use
+[`naktam package why Left:Base`](docs/usage.md#trace-a-source-dependency) to
+see which other imports reach that checkout and which manifests pin it.
+For unpublished changes, [use a local workspace](docs/usage.md#develop-against-local-checkouts).
+`naktam package check --workspace dev.toml` substitutes complete packages for
+selected Git instances without rewriting the consumer's manifest or locks.
+Pass `dev.toml` as [`initializationOptions.workspace`](docs/usage.md#use-a-package-workspace-in-the-editor)
+to navigate and check the same local sources in `naktam-lsp`.
 The separate [naktam-pkgs](../naktam-pkgs/README.md) collection is a source
-package. The compiler's `pkgs/` stays self-contained for compatibility tests.
+package. It [bundles a subpackage](docs/usage.md#bundle-a-subpackage-with-a-git-checkout)
+for typed artifact interfaces. The compiler's `pkgs/` stays self-contained
+for compatibility tests.
 
 ## Documentation
 

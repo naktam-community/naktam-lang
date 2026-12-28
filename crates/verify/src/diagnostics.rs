@@ -114,29 +114,41 @@ impl Checker {
         if limited {
             message.push_str("\nReduction limit: the types did not finish unfolding in one pass.");
         }
+        let mut error = self.error(e, message);
         let diff = if limited {
             None
         } else {
-            self.difference(&want, &got, String::new(), 0)
+            self.difference(&want, &got, String::new(), 0, &mut error)
         };
+        let message = &mut error.message;
         if let Some(diff) = &diff {
-            message += &format!("\nFirst difference at {diff}");
+            let _ = write!(message, "\nFirst difference at {diff}");
         }
         if want != left || got != right {
             let (expanded, found) = (show(&want), show(&got));
             // Short expansions can carry important context, e.g. which
             // executable or header a package interface actually requires.
             if self.verbose_diagnostics || diff.is_none() || expanded.len() + found.len() <= 512 {
-                message += &format!("\nAfter reduction: expected {expanded}, found {found}");
+                let _ = write!(
+                    message,
+                    "\nAfter reduction: expected {expanded}, found {found}"
+                );
             }
         }
-        message += &self.implicit_details(&[&left, &right]);
-        self.error(e, message)
+        message.push_str(&self.implicit_details(&[&left, &right]));
+        error
     }
 
     // Walk converted structure only for reporting. Never feed these
     // comparisons back to unification, or expose internal row layout paths.
-    fn difference(&self, a: &Term, b: &Term, path: String, depth: usize) -> Option<String> {
+    fn difference(
+        &self,
+        a: &Term,
+        b: &Term,
+        path: String,
+        depth: usize,
+        error: &mut Diagnostic,
+    ) -> Option<String> {
         if depth < 12 {
             match (a, b) {
                 _ if a.named().0 == records::GADT_ROW && b.named().0 == records::GADT_ROW => {
@@ -148,7 +160,13 @@ impl Checker {
                                 return Some(format!("{path}.{k}: missing field"));
                             };
                             if x != y && !self.defeq(x, y) {
-                                return self.difference(x, y, format!("{path}.{k}"), depth + 1);
+                                return self.difference(
+                                    x,
+                                    y,
+                                    format!("{path}.{k}"),
+                                    depth + 1,
+                                    error,
+                                );
                             }
                         }
                         for key in ys {
@@ -171,7 +189,13 @@ impl Checker {
                     {
                         for ((key, x), (_, y)) in left.into_iter().zip(right) {
                             if x != y && !self.defeq(x, y) {
-                                return self.difference(x, y, format!("{path}.{key}"), depth + 1);
+                                return self.difference(
+                                    x,
+                                    y,
+                                    format!("{path}.{key}"),
+                                    depth + 1,
+                                    error,
+                                );
                             }
                         }
                     }
@@ -183,7 +207,13 @@ impl Checker {
                                 ("=", 2) => "right endpoint".into(),
                                 _ => format!("argument {}", i + 1),
                             };
-                            return self.difference(x, y, format!("{path}.{part}"), depth + 1);
+                            return self.difference(
+                                x,
+                                y,
+                                format!("{path}.{part}"),
+                                depth + 1,
+                                error,
+                            );
                         }
                     }
                 }
@@ -193,22 +223,28 @@ impl Checker {
                     let rigid = Local(self.id(), if n.is_empty() { "x".into() } else { n.clone() });
                     let (x, y) = (self.subst(x, *i, &rigid), self.subst(y, *j, &rigid));
                     if !self.defeq(&x, &y) {
-                        return self.difference(&x, &y, format!("{path}.body"), depth + 1);
+                        return self.difference(&x, &y, format!("{path}.body"), depth + 1, error);
                     }
                 }
                 (Pi(m, i, n, x, u), Pi(k, j, _, y, v)) if m == k => {
                     if !self.defeq(x, y) {
-                        return self.difference(x, y, format!("{path}.domain"), depth + 1);
+                        return self.difference(x, y, format!("{path}.domain"), depth + 1, error);
                     }
                     let rigid = Local(self.id(), if n.is_empty() { "x".into() } else { n.clone() });
                     let (u, v) = (self.subst(u, *i, &rigid), self.subst(v, *j, &rigid));
-                    return self.difference(&u, &v, format!("{path}.result"), depth + 1);
+                    return self.difference(&u, &v, format!("{path}.result"), depth + 1, error);
                 }
                 (Local(i, x), Local(j, y)) if x == y && i != j => {
                     return Some(format!("{path} `{x}`: distinct binders with the same name"));
                 }
                 _ => (),
             }
+        }
+        // A difference at the root has no field path but still has two
+        // heads. Capture the actual constants, never names in printed terms.
+        let (expected, found) = (a.named().0, b.named().0);
+        if expected != found && expected.contains('.') && found.contains('.') {
+            error.conflicting_globals = Some(Box::new([expected.to_owned(), found.to_owned()]));
         }
         (!path.is_empty()).then(|| {
             format!(

@@ -6,7 +6,10 @@ use naktam_db::{Bundle, Database, Source, Workspace, check_project, link};
 use naktam_syntax::operator::{by_identifier, by_symbol};
 use naktam_verify::{Analysis, Info};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 
 mod inputs;
 
@@ -489,11 +492,36 @@ fn diagnostic(text: &str, d: &Diagnostic) -> Value {
     json!({"range":{"start":position(text,span.start),"end":position(text,span.end)},
         "severity":1,"source":"naktam","message":d.brief_message()})
 }
+// Match the resolver's URI spelling even if a client escapes UTF-8 using
+// lowercase hex. Do not canonicalize the filesystem: buffers may be unsaved.
+fn document_key(uri: &str) -> String {
+    if uri.starts_with("file://")
+        && let Some(path) = naktam_db::local_path(uri)
+    {
+        return naktam_db::file_uri(Path::new(&path));
+    }
+    uri.to_owned()
+}
+
 struct Document {
+    uri: String,
     src: Source,
     version: Value,
     last: Option<Program>,
     published: Option<Value>,
+}
+impl Document {
+    fn publish(&mut self, conn: &Connection, diagnostics: Vec<Value>) -> Result<()> {
+        let params = json!({"uri":self.uri,"version":self.version,"diagnostics":diagnostics});
+        if self.published.as_ref() != Some(&params) {
+            conn.sender.send(Message::Notification(Notification::new(
+                "textDocument/publishDiagnostics".into(),
+                params.clone(),
+            )))?;
+            self.published = Some(params);
+        }
+        Ok(())
+    }
 }
 fn info_at(analysis: &Analysis, at: usize) -> Option<&Info> {
     analysis
@@ -501,10 +529,6 @@ fn info_at(analysis: &Analysis, at: usize) -> Option<&Info> {
         .iter()
         .filter(|i| i.span.contains(&at))
         .min_by_key(|i| i.span.len())
-}
-fn location(bundle: &Bundle, span: &Span) -> Value {
-    let (unit, s) = bundle.locate(span);
-    json!({"uri":unit.path,"range":{"start":position(&unit.text,s.start),"end":position(&unit.text,s.end)}})
 }
 fn diagnostic_for(bundle: &Bundle, d: &Diagnostic) -> Value {
     if let Some(span) = &d.span {
@@ -639,6 +663,7 @@ struct Server {
     ws: Workspace,
     docs: BTreeMap<String, Document>,
     keys: Option<Vec<String>>,
+    local: Option<LocalWorkspace>,
 }
 
 // Return the innermost opening brace only in a field-name position. Never
@@ -698,6 +723,10 @@ impl Server {
     fn refresh(&mut self, conn: &Connection) -> Result<()> {
         let open = self.docs.keys().cloned().collect::<BTreeSet<_>>();
         for (uri, doc) in &mut self.docs {
+            if let Some(error) = self.local.as_ref().and_then(|local| local.error.as_ref()) {
+                doc.publish(conn, vec![diagnostic(doc.src.text(&self.db), error)])?;
+                continue;
+            }
             let requirements = self.ws.load(&mut self.db, uri, &open);
             let mut lock_error = None;
             if self.keys.is_none()
@@ -731,26 +760,25 @@ impl Server {
                 .chain(&checked.errors)
                 .map(|d| diagnostic_for(bundle, d))
                 .collect();
-            let params = json!({"uri":uri,"version":doc.version,"diagnostics":diagnostics});
-            if doc.published.as_ref() != Some(&params) {
-                conn.sender.send(Message::Notification(Notification::new(
-                    "textDocument/publishDiagnostics".into(),
-                    params.clone(),
-                )))?;
-                doc.published = Some(params);
-            }
+            doc.publish(conn, diagnostics)?;
         }
         Ok(())
     }
+    fn location(&self, bundle: &Bundle, span: &Span) -> Value {
+        let (unit, s) = bundle.locate(span);
+        let uri = self.docs.get(&unit.path).map_or(&unit.path, |doc| &doc.uri);
+        json!({"uri":uri,"range":{"start":position(&unit.text,s.start),"end":position(&unit.text,s.end)}})
+    }
+
     fn references(&self, target: &Value, include: bool, opened: Option<&str>) -> Value {
         let mut locations = vec![];
         for doc in self.docs.values() {
             let bundle = link(&self.db, self.ws, doc.src);
             for info in &check_project(&self.db, self.ws, doc.src).info {
                 if let Some(def) = &info.definition
-                    && location(bundle, def) == *target
+                    && self.location(bundle, def) == *target
                 {
-                    let loc = location(bundle, &info.span);
+                    let loc = self.location(bundle, &info.span);
                     // All fields introduced by one `...` share a definition site.
                     if let Some(name) = opened
                         && loc != *target
@@ -778,6 +806,16 @@ impl Server {
                 .find(|m| m.uri == uri)
                 .map_or(Value::Null, |m| json!(m.source));
         }
+        // Never offer definitions or completions from a rejected graph.
+        if self
+            .local
+            .as_ref()
+            .is_some_and(|local| local.error.is_some())
+        {
+            return Value::Null;
+        }
+        let key = document_key(uri);
+        let uri = key.as_str();
         let Some(doc) = self.docs.get(uri) else {
             return Value::Null;
         };
@@ -801,7 +839,7 @@ impl Server {
                 let Some(def) = info.and_then(|i| i.definition.as_ref()) else {
                     return Value::Null;
                 };
-                let loc = location(bundle, def);
+                let loc = self.location(bundle, def);
                 if method.ends_with("references") {
                     let (file, span) = bundle.locate(def);
                     let opened = (file.text.get(span) == Some("..."))
@@ -831,9 +869,9 @@ impl Server {
                         continue;
                     }
                     for replacement in &i.suggestions {
-                        let range = &location(bundle, &i.span)["range"];
+                        let range = &self.location(bundle, &i.span)["range"];
                         actions.push(json!({"title":format!("Fill hole with {replacement}"),"kind":"quickfix",
-                            "edit":{"changes":{(uri):[{"range":range,"newText":replacement}]}}}));
+                            "edit":{"changes":{(doc.uri.clone()):[{"range":range,"newText":replacement}]}}}));
                     }
                 }
                 json!(actions)
@@ -878,7 +916,7 @@ impl Server {
                         value.push('\n');
                         value.push_str(&selected.ty);
                     }
-                    return json!({"contents":{"kind":"plaintext","value":value},"range":location(bundle,&i.span)["range"]});
+                    return json!({"contents":{"kind":"plaintext","value":value},"range":self.location(bundle,&i.span)["range"]});
                 }
                 fallback()
             }
@@ -1040,6 +1078,61 @@ fn workspace_libraries(init: &Value) -> Result<naktam_db::Libraries> {
     Ok(roots)
 }
 
+struct LocalWorkspace {
+    root: PathBuf,
+    file: PathBuf,
+    error: Option<Diagnostic>,
+}
+
+impl LocalWorkspace {
+    fn from_init(init: &Value) -> Result<Option<Self>> {
+        let options = &init["initializationOptions"];
+        let Some(value) = options.get("workspace") else {
+            return Ok(None);
+        };
+        let path = value
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("workspace must be a nonempty file path")?;
+        ensure!(
+            options
+                .get("libraries")
+                .is_none_or(|v| v.as_object().is_some_and(|m| m.is_empty())),
+            "cannot combine workspace and libraries"
+        );
+        let dir = init["rootUri"]
+            .as_str()
+            .and_then(naktam_db::local_path)
+            .filter(|s| Path::new(s).is_absolute())
+            .context("workspace requires a local rootUri")?;
+        let root = naktam_db::packages::discover(Path::new(&dir))?
+            .context("workspace requires a package at rootUri")?;
+        Ok(Some(Self {
+            root,
+            file: Path::new(&dir).join(path),
+            error: None,
+        }))
+    }
+
+    // A partially saved TOML file or a stale lock is recoverable. Stay alive
+    // and surface the resolver diagnostic instead of falling back to pins.
+    fn resolve(&mut self) -> naktam_db::Libraries {
+        match naktam_db::packages::workspace(&self.root, &self.file) {
+            Ok(local) => {
+                self.error = None;
+                local.libraries
+            }
+            Err(error) => {
+                self.error = Some(Diagnostic::new(
+                    None,
+                    format!("workspace {}: {error:#}", self.file.display()),
+                ));
+                Default::default()
+            }
+        }
+    }
+}
+
 fn capabilities() -> Value {
     json!({
         "textDocumentSync": 1, "hoverProvider": true,
@@ -1054,12 +1147,18 @@ impl Server {
         let keys = serde_json::from_value(init["initializationOptions"]["inputs"].clone())
             .unwrap_or_default();
         let mut db = Database::default();
-        let ws = Workspace::with_libraries(&mut db, workspace_libraries(&init)?);
+        let mut local = LocalWorkspace::from_init(&init)?;
+        let libraries = match &mut local {
+            Some(local) => local.resolve(),
+            None => workspace_libraries(&init)?,
+        };
+        let ws = Workspace::with_libraries(&mut db, libraries);
         Ok(Self {
             db,
             ws,
             docs: BTreeMap::new(),
             keys,
+            local,
         })
     }
 
@@ -1084,6 +1183,13 @@ impl Server {
             }
             Message::Notification(n) => {
                 if n.method == "workspace/didChangeWatchedFiles" {
+                    if let Some(local) = &mut self.local
+                        && self.ws.update_libraries(&mut self.db, local.resolve())
+                    {
+                        for doc in self.docs.values_mut() {
+                            doc.last = None;
+                        }
+                    }
                     self.refresh(conn)?;
                     return Ok(());
                 }
@@ -1091,6 +1197,7 @@ impl Server {
                 let Some(uri) = d["uri"].as_str() else {
                     return Ok(());
                 };
+                let key = document_key(uri);
                 let text = match n.method.as_str() {
                     "textDocument/didOpen" => d["text"].as_str(),
                     "textDocument/didChange" => n.params["contentChanges"]
@@ -1098,11 +1205,11 @@ impl Server {
                         .and_then(|c| c.last())
                         .and_then(|x| x["text"].as_str()),
                     "textDocument/didClose" => {
-                        if self.docs.remove(uri).is_some() {
-                            self.ws.remove(&mut self.db, uri);
+                        if let Some(doc) = self.docs.remove(&key) {
+                            self.ws.remove(&mut self.db, &key);
                             conn.sender.send(Message::Notification(Notification::new(
                                 "textDocument/publishDiagnostics".into(),
-                                json!({"uri":uri,"diagnostics":[]}),
+                                json!({"uri":doc.uri,"diagnostics":[]}),
                             )))?;
                             self.refresh(conn)?;
                         }
@@ -1111,18 +1218,19 @@ impl Server {
                     _ => return Ok(()),
                 };
                 let Some(text) = text else { return Ok(()) };
-                let src = if let Some(doc) = self.docs.get(uri) {
+                let src = if let Some(doc) = self.docs.get(&key) {
                     doc.src.edit(&mut self.db, text.into());
                     doc.src
                 } else {
                     self.ws.put(
                         &mut self.db,
-                        uri.into(),
+                        key.clone(),
                         text.into(),
                         self.keys.clone().unwrap_or_default(),
                     )
                 };
-                let doc = self.docs.entry(uri.into()).or_insert_with(|| Document {
+                let doc = self.docs.entry(key).or_insert_with(|| Document {
+                    uri: uri.into(),
                     src,
                     version: Value::Null,
                     last: None,
@@ -1190,6 +1298,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_workspace_requires_an_explicit_file_and_consumer() {
+        assert!(LocalWorkspace::from_init(&json!({})).unwrap().is_none());
+        for (options, expected) in [
+            (json!({"workspace":""}), "nonempty file path"),
+            (json!({"workspace":42}), "nonempty file path"),
+            (json!({"workspace":"dev.toml"}), "local rootUri"),
+            (
+                json!({"workspace":"dev.toml", "libraries":{"Math":"/math"}}),
+                "cannot combine",
+            ),
+        ] {
+            let err = LocalWorkspace::from_init(&json!({"initializationOptions":options}))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+    }
+
+    #[test]
     fn diagnostics_bound_messages_without_moving_utf16_ranges() {
         let prefix = "🍵".repeat(2000);
         let src = format!("{prefix}bad");
@@ -1213,6 +1340,7 @@ mod tests {
         server.docs.insert(
             uri.into(),
             Document {
+                uri: uri.into(),
                 src,
                 version: json!(1),
                 last: None,
@@ -1310,7 +1438,8 @@ main = D.complete { flags = ["x"], parallel = True } "#;
         let ws = Workspace::with_libraries(&mut db, roots);
         let text = "!{ B = \"Math/Group/Basic.nk\" }\nmain = B.n + 1";
         let src = ws.put(&mut db, uri.clone(), text.into(), vec![]);
-        let doc = |src| Document {
+        let doc = |src, uri: &str| Document {
+            uri: uri.into(),
             src,
             version: json!(1),
             last: None,
@@ -1319,8 +1448,9 @@ main = D.complete { flags = ["x"], parallel = True } "#;
         let mut server = Server {
             db,
             ws,
-            docs: BTreeMap::from([(uri.clone(), doc(src))]),
+            docs: BTreeMap::from([(uri.clone(), doc(src, &uri))]),
             keys: None,
+            local: None,
         };
         let (conn, _client) = Connection::memory();
         server.refresh(&conn).unwrap();
@@ -1342,7 +1472,7 @@ main = D.complete { flags = ["x"], parallel = True } "#;
             "n = True\n{ n }".into(),
             vec![],
         );
-        server.docs.insert(dep.clone(), doc(open));
+        server.docs.insert(dep.clone(), doc(open, &dep));
         server.refresh(&conn).unwrap();
         assert!(!check_project(&server.db, ws, src).errors.is_empty());
         open.edit(
@@ -1400,6 +1530,7 @@ main = D.complete { flags = ["x"], parallel = True } "#;
         let text = "!{ F = \"Std/Function.nk\" }\nmain = 3 F.& (F._&_ 1 _+_)";
         let src = ws.put(&mut db, uri.into(), text.into(), vec![]);
         let doc = Document {
+            uri: uri.into(),
             src,
             version: Value::Null,
             last: None,
@@ -1410,6 +1541,7 @@ main = D.complete { flags = ["x"], parallel = True } "#;
             ws,
             docs: BTreeMap::from([(uri.into(), doc)]),
             keys: None,
+            local: None,
         };
         let request = |method, at| {
             server.request(

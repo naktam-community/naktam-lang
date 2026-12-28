@@ -8,9 +8,9 @@ use std::{
     time::Duration,
 };
 
-#[test]
-fn versioned_diagnostics_and_goal_hover() {
+fn session(init: Value, test: impl FnOnce(&mut dyn FnMut(Value), &dyn Fn() -> Value)) {
     let mut server = Command::new(env!("CARGO_BIN_EXE_naktam-lsp"))
+        .env("PATH", "")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -30,10 +30,23 @@ fn versioned_diagnostics_and_goal_hover() {
             .unwrap()
     };
     let recv = || rx.recv_timeout(Duration::from_secs(30)).unwrap();
-    send(json!({"id":1,"method":"initialize","params":{}}));
+    send(json!({"id":1,"method":"initialize","params":init}));
     assert_eq!(recv()["id"], 1);
     send(json!({"method":"initialized","params":{}}));
+    test(&mut send, &recv);
+    send(json!({"id":3,"method":"shutdown","params":null}));
+    assert_eq!(recv()["id"], 3);
+    send(json!({"method":"exit","params":null}));
+    drop(input);
+    assert!(server.wait().unwrap().success());
+}
 
+#[test]
+fn versioned_diagnostics_and_goal_hover() {
+    session(json!({}), check_editor);
+}
+
+fn check_editor(send: &mut dyn FnMut(Value), recv: &dyn Fn() -> Value) {
     // The checked-in lock supplies package names without editor configuration.
     let example = format!(
         "file://{}/../../examples/main.nk",
@@ -210,25 +223,22 @@ fn versioned_diagnostics_and_goal_hover() {
         assert_eq!(recv()["params"]["diagnostics"], json!([]));
         items
     };
-    let items = complete(&mut send, 1, "p.");
+    let items = complete(send, 1, "p.");
     assert_eq!(items.as_array().unwrap().len(), 2, "{items}");
     assert_eq!(items[0]["label"], "search-plugin");
     assert_eq!(items[1]["label"], "syntax");
-    let items = complete(&mut send, 2, "p.se");
+    let items = complete(send, 2, "p.se");
     assert_eq!(items.as_array().unwrap().len(), 1);
     assert_eq!(
         items[0]["textEdit"],
         json!({"newText":"[\"search-plugin\"]", "range":{"start":{"line":1,"character":8},"end":{"line":1,"character":11}}})
     );
+    assert_eq!(complete(send, 3, "p.syntax."), json!([{"label":"rust"}]));
     assert_eq!(
-        complete(&mut send, 3, "p.syntax."),
-        json!([{"label":"rust"}])
-    );
-    assert_eq!(
-        complete(&mut send, 4, "p[\"search-plugin\"]."),
+        complete(send, 4, "p[\"search-plugin\"]."),
         json!([{"label":"nvim"}])
     );
-    let shadow = complete(&mut send, 5, "{ p = { local = 1 }; p.");
+    let shadow = complete(send, 5, "{ p = { local = 1 }; p.");
     assert!(
         !shadow
             .as_array()
@@ -419,9 +429,210 @@ fn versioned_diagnostics_and_goal_hover() {
             .unwrap()
             .contains("Type mismatch")
     );
-    send(json!({"id":3,"method":"shutdown","params":null}));
-    assert_eq!(recv()["id"], 3);
-    send(json!({"method":"exit","params":null}));
-    drop(input);
-    assert!(server.wait().unwrap().success());
+}
+
+#[test]
+fn package_workspace_follows_shared_checkouts_and_preserves_open_buffers_on_reload() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("consumer app");
+    let rev = "a".repeat(40);
+    let cached = app.join(".naktam/deps").join(&rev);
+    let local = root.join("local lib 仮");
+    let other = root.join("other");
+    let adapter = root.join("adapter");
+    let pin = format!("{{ git='https://example.invalid/lib', rev='{rev}' }}");
+    for (dir, n) in [(&cached, "0"), (&local, "1"), (&other, "2")] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("naktam.toml"),
+            "[package]\nname='Numbers'\npublic=['N.nk']\n",
+        )
+        .unwrap();
+        fs::write(dir.join("src/N.nk"), format!("n = {n}\n{{ n }}")).unwrap();
+    }
+    fs::create_dir(&adapter).unwrap();
+    fs::write(
+        adapter.join("naktam.toml"),
+        format!(
+            "[package]\nname='Adapter'\nsource='.'\npublic=['Api.nk']\n[dependencies]\nBase={pin}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        adapter.join("Api.nk"),
+        "!{ B = \"Base/N.nk\" }\n{ n = B.n }",
+    )
+    .unwrap();
+    let manifest = format!(
+        "[package]\nname='App'\nsource='.'\n[dependencies]\nDirect={pin}\nAdapter={{path='../adapter'}}\n"
+    );
+    fs::write(app.join("naktam.toml"), &manifest).unwrap();
+    naktam_db::packages::resolve(
+        &app,
+        &mut Default::default(),
+        Some(|_, _, _| panic!("unexpected fetch")),
+    )
+    .unwrap();
+    let lock = app.join("naktam.package.lock");
+    let approved = fs::read(&lock).unwrap();
+    let workspace = app.join("dev.toml");
+    let spec = "[replace]\n'Adapter:Base'='../local lib 仮'\n";
+    fs::write(&workspace, spec).unwrap();
+    let uri = |path: &std::path::Path| format!("file://{}", path.display()).replace(' ', "%20");
+    let main = uri(&app.join("main.nk"));
+    let canonical = naktam_db::file_uri(&local.join("src/N.nk"));
+    let dep = canonical.replace("%E4%BB%AE", "%e4%bb%ae");
+    let alternate = uri(&other.join("src/N.nk"));
+    let init = json!({"rootUri":uri(&app),"initializationOptions":{"workspace":"dev.toml","libraries":{}}});
+    session(init, |send, recv| {
+        let open = |file: &str, version, text: &str| json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":file,"version":version,"text":text}}});
+        let watch = |path: &std::path::Path| json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":uri(path),"type":2}]}});
+        let definition = |id| json!({"id":id,"method":"textDocument/definition","params":{"textDocument":{"uri":main},"position":{"line":1,"character":9}}});
+        let diagnostics = |file: &str, version, expected: &str| {
+            let msg = recv();
+            assert_eq!(msg["method"], "textDocument/publishDiagnostics", "{msg}");
+            let p = &msg["params"];
+            assert_eq!(p["uri"], file, "{p}");
+            assert_eq!(p["version"], version, "{p}");
+            if expected.is_empty() {
+                assert_eq!(p["diagnostics"], json!([]), "{p}");
+            } else {
+                assert!(
+                    p["diagnostics"][0]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(expected),
+                    "{p}"
+                );
+            }
+        };
+        // The entry exists only in the editor. Both routes use the same file.
+        send(open(
+            &main,
+            7,
+            "!{ D = \"Direct/N.nk\", A = \"Adapter/Api.nk\" }\nmain = D.n + A.n",
+        ));
+        diagnostics(&main, 7, "");
+        send(definition(10));
+        assert_eq!(recv()["result"]["uri"], canonical);
+        send(open(&dep, 1, "n = 1\n{ n }"));
+        diagnostics(&dep, 1, "");
+        send(definition(15));
+        assert_eq!(recv()["result"]["uri"], dep);
+        send(json!({"id":14,"method":"textDocument/references","params":{
+            "textDocument":{"uri":main},"position":{"line":1,"character":9},
+            "context":{"includeDeclaration":false}
+        }}));
+        let refs = recv();
+        let refs = refs["result"].as_array().unwrap();
+        assert!(
+            refs.iter()
+                .any(|loc| loc["uri"] == uri(&adapter.join("Api.nk"))),
+            "{refs:?}"
+        );
+        assert!(refs.iter().any(|loc| loc["uri"] == main), "{refs:?}");
+        send(
+            json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":dep,"version":2},"contentChanges":[{"text":"-- unsaved\nn = True\n{ n }"}]}}),
+        );
+        diagnostics(&main, 7, "Type mismatch");
+        diagnostics(&dep, 2, "");
+        fs::write(&workspace, "[replace]\nDirect='../other'\n").unwrap();
+        send(watch(&workspace));
+        diagnostics(&main, 7, "");
+        send(definition(11));
+        assert_eq!(recv()["result"]["uri"], alternate);
+        // Reject a broken graph, never serve stale navigation, then recover
+        // without restarting or losing the unsaved Boolean definition.
+        fs::write(&workspace, "[replace]\nMissing='../other'\n").unwrap();
+        send(watch(&workspace));
+        diagnostics(&main, 7, "unknown workspace route");
+        diagnostics(&dep, 2, "unknown workspace route");
+        send(definition(12));
+        assert_eq!(recv()["result"], Value::Null);
+        fs::write(&workspace, spec).unwrap();
+        send(watch(&workspace));
+        diagnostics(&main, 7, "Type mismatch");
+        diagnostics(&dep, 2, "");
+        send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":dep}}}));
+        assert_eq!(recv()["params"]["uri"], dep);
+        diagnostics(&main, 7, "");
+        fs::write(local.join("src/N.nk"), "-- saved\nn = 9\n{ n }").unwrap();
+        send(watch(&local.join("src/N.nk")));
+        send(definition(13));
+        let result = recv();
+        assert_eq!(result["result"]["uri"], canonical);
+        assert_eq!(result["result"]["range"]["start"]["line"], 1);
+        // The original pin must still be verifiable even while replaced.
+        let offline = root.join("offline");
+        fs::rename(&cached, &offline).unwrap();
+        send(watch(&lock));
+        diagnostics(&main, 7, "naktam package restore");
+        assert!(!cached.exists());
+        fs::rename(&offline, &cached).unwrap();
+        send(watch(&lock));
+        diagnostics(&main, 7, "");
+    });
+    assert_eq!(fs::read(lock).unwrap(), approved);
+    assert_eq!(
+        fs::read_to_string(app.join("naktam.toml")).unwrap(),
+        manifest
+    );
+    assert!(!app.join("main.nk").exists());
+}
+
+#[test]
+fn split_diagnostic_uses_the_current_workspace_even_for_identical_sources() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let app = root.join("app");
+    let rev = "a".repeat(40);
+    for dir in [
+        app.join(".naktam/deps").join(&rev),
+        root.join("one"),
+        root.join("two"),
+    ] {
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join("naktam.toml"),
+            "[package]\nname='Types'\npublic=['Api.nk']\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("src/Api.nk"),
+            "Token ::= { Mk : Token; }\ntake : Token -> Nat\ntake = x => 1\n{ Mk, take }",
+        )
+        .unwrap();
+    }
+    fs::write(app.join("naktam.toml"), format!("[package]\nname='Client'\nsource='.'\n[dependencies]\nA={{git='https://example.invalid/types',rev='{rev}'}}\nB={{path='../two'}}\n")).unwrap();
+    naktam_db::packages::resolve(
+        &app,
+        &mut Default::default(),
+        Some(|_, _, _| unreachable!()),
+    )
+    .unwrap();
+    let spec = app.join("dev.toml");
+    fs::write(&spec, "[replace]\nA='../one'\n").unwrap();
+    let uri = naktam_db::file_uri(&app.join("main.nk"));
+    let init = json!({"rootUri":naktam_db::file_uri(&app),"initializationOptions":{"workspace":"dev.toml"}});
+    session(init, |send, recv| {
+        send(
+            json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"version":1,
+            "text":"!{ X = \"A/Api.nk\", Y = \"B/Api.nk\" }\nmain = X.take Y.Mk"}}}),
+        );
+        let msg = recv();
+        let diagnostic = &msg["params"]["diagnostics"][0];
+        let text = diagnostic["message"].as_str().unwrap();
+        assert!(
+            text.contains("expected via `A` (workspace replacement)"),
+            "{msg}"
+        );
+        assert!(text.contains("found via `B` (local path)") && !text.contains(&rev));
+        assert_eq!(diagnostic["range"]["start"]["line"], 1);
+        fs::write(&spec, "[replace]\nA='../two'\n").unwrap();
+        send(json!({"method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}));
+        assert_eq!(recv()["params"]["diagnostics"], json!([]));
+    });
 }

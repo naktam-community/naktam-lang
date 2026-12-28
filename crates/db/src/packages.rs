@@ -11,12 +11,33 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
 mod diff;
 pub use diff::Diff;
+mod trace;
+pub use trace::Trace;
+mod origins;
+pub(crate) use origins::Origins;
+mod edit;
+pub use edit::{Change, Pin, edit, prepare_pin};
 mod inputs;
+mod workspace;
+pub use workspace::{Workspace, workspace};
+#[cfg(target_os = "wasi")]
+mod mounts;
+
+// Only filesystem references in package/workspace TOML use host-relative
+// paths. Compiler source identities and open document URIs stay guest-local.
+fn checkout_path(base: &Path, path: &Path) -> Result<PathBuf> {
+    #[cfg(target_os = "wasi")]
+    if let Ok(mapping) = std::env::var("NAKTAM_WASI_MOUNTS") {
+        return mounts::translate(&serde_json::from_str(&mapping)?, base, path);
+    }
+    Ok(base.join(path))
+}
 
 pub const MANIFEST_FILE: &str = "naktam.toml";
 pub const LOCK_FILE: &str = "naktam.package.lock";
@@ -95,9 +116,15 @@ fn default_source() -> PathBuf {
 pub fn read_manifest(dir: &Path) -> Result<Manifest> {
     let path = dir.join(MANIFEST_FILE);
     let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    parse_manifest(
+        &path,
+        std::str::from_utf8(&bytes).context("manifest is not UTF-8")?,
+    )
+}
+
+fn parse_manifest(path: &Path, text: &str) -> Result<Manifest> {
     let manifest: Manifest =
-        toml::from_str(std::str::from_utf8(&bytes).context("manifest is not UTF-8")?)
-            .with_context(|| format!("invalid {}", path.display()))?;
+        toml::from_str(text).with_context(|| format!("invalid {}", path.display()))?;
     for (name, provider) in &manifest.inputs {
         provider
             .validate(name)
@@ -150,6 +177,8 @@ pub fn restore(dir: &Path, libraries: &mut Libraries, fetch: Fetch) -> Result<()
 #[derive(Default, Serialize)]
 pub struct Graph {
     lock_version: Option<u32>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    replacements: BTreeSet<String>,
     name: String,
     dependencies: BTreeMap<String, Edge>,
     packages: BTreeMap<String, Instance>,
@@ -170,17 +199,27 @@ struct Edge {
     rev: Option<String>,
 }
 
+impl Graph {
+    // Follow declared aliases, not the shortest route used as an instance ID.
+    fn follow(&self, route: &str) -> Option<&Edge> {
+        let mut aliases = route.split(':');
+        let mut edge = self.dependencies.get(aliases.next()?)?;
+        for alias in aliases {
+            edge = self.packages[&edge.id].dependencies.get(alias)?;
+        }
+        Some(edge)
+    }
+}
+
 /// Report the same offline resolution used by the compiler, without reading
 /// manifests again or exposing local checkout paths and acquisition URLs.
 pub fn graph(dir: &Path) -> Result<Graph> {
+    locked_graph(dir, &mut Libraries::default())
+}
+
+fn locked_graph(dir: &Path, libraries: &mut Libraries) -> Result<Graph> {
     let mut report = Graph::default();
-    resolve_graph(
-        dir,
-        &mut Libraries::default(),
-        None,
-        false,
-        Some(&mut report),
-    )?;
+    resolve_graph(dir, libraries, None, false, Some(&mut report))?;
     Ok(report)
 }
 
@@ -192,6 +231,8 @@ fn resolve_graph(
     report: Option<&mut Graph>,
 ) -> Result<BTreeMap<String, PathBuf>> {
     let root = dir.canonicalize()?;
+    #[cfg(unix)]
+    let _writer = update.then(|| edit::writer(&root)).transpose()?;
     let package = read_manifest(&root)?;
     let lock_path = root.join(LOCK_FILE);
     let locked = if !update && lock_path.try_exists()? {
@@ -224,86 +265,78 @@ fn resolve_graph(
             lock_path.display()
         );
     }
-    let mut resolver = Resolver {
-        cache: root.join(".naktam/deps"),
-        overrides: libraries.names().map(str::to_owned).collect(),
-        fetch,
-        nodes: BTreeMap::new(),
-        visiting: BTreeSet::new(),
-    };
-    resolver.visit(&root, package, false)?;
+    let resolver = Resolver::discover(&root, package, libraries, fetch)?;
     // Publish the entire mapping at once, never partially installed roots
     // from a failed lock check.
     let mut resolved = libraries.clone();
-    let ids = resolver.routes(&root, locked.as_ref())?;
+    let ids = resolver.routes(&root, locked.as_ref(), &mut resolved.origins)?;
     let (graph, roots) = resolver.install(&ids, &mut resolved, locked.as_ref())?;
     if let Some(report) = report {
-        report.lock_version = locked.as_ref().map(|lock| lock.version);
-        for (&dir, id) in &ids {
-            let node = &resolver.nodes[dir];
-            if id.is_empty() {
-                report.name = node.name.clone();
-                report.dependencies = node.edges(&graph.dependencies);
-            } else {
-                let package = &graph.packages[id];
-                report.packages.insert(
-                    id.clone(),
-                    Instance {
-                        name: node.name.clone(),
-                        digest: package.digest.clone(),
-                        public: package.public.clone(),
-                        dependencies: node.edges(&package.dependencies),
-                    },
-                );
-            }
-        }
+        *report = resolver.report(&ids, &graph, locked.as_ref().map(|lock| lock.version));
     }
     if update {
-        write_lock(&lock_path, &graph)?;
+        stage_lock(&lock_path, &graph)?
+            .persist(&lock_path)
+            .with_context(|| format!("cannot replace {}", lock_path.display()))?;
     }
     *libraries = resolved;
     Ok(roots)
 }
 
+fn source_root(root: &Path, package: &Package) -> Result<PathBuf> {
+    ensure!(
+        !package.source.is_absolute(),
+        "package source must be relative"
+    );
+    let source = root.join(&package.source).canonicalize()?;
+    ensure!(
+        source.starts_with(root) && source.is_dir(),
+        "package source must be a directory inside the package"
+    );
+    Ok(source)
+}
+
 /// Resolve a named target from a package manifest.
 pub fn target(dir: &Path, name: &str) -> Result<PathBuf> {
     let root = dir.canonicalize()?;
-    let manifest = read_manifest(&root)?;
-    let file = manifest
-        .targets
-        .get(name)
-        .with_context(|| format!("unknown package target `{name}`"))?;
-    ensure!(
-        !manifest.package.source.is_absolute(),
-        "package source must be relative"
-    );
-    let source = root.join(&manifest.package.source).canonicalize()?;
-    ensure!(
-        source.starts_with(&root) && source.is_dir(),
-        "package source must be a directory inside the package"
-    );
-    let path = source.join(file);
-    ensure!(
-        file.ends_with(".nk"),
-        "target `{name}` must name a .nk file"
-    );
-    let path = path
-        .canonicalize()
-        .with_context(|| format!("cannot resolve target `{name}`"))?;
-    ensure!(
-        path.starts_with(&source) && path.is_file(),
-        "target `{name}` is outside the package source"
-    );
-    Ok(path)
+    read_manifest(&root)?.target(&root, name)
 }
 
-fn write_lock(path: &Path, lock: &LockFile) -> Result<()> {
+impl Manifest {
+    /// Check the public surface against an already resolved graph, without
+    /// installing a consumer on disk or changing the package's own imports.
+    pub fn public_entry(&self, root: &Path, libraries: &mut Libraries) -> Result<(String, String)> {
+        libraries.public_consumer(&source_root(root, &self.package)?, &self.package)
+    }
+
+    /// `root` is the canonical package directory returned by `discover`.
+    pub fn target(&self, root: &Path, name: &str) -> Result<PathBuf> {
+        let file = self
+            .targets
+            .get(name)
+            .with_context(|| format!("unknown package target `{name}`"))?;
+        let source = source_root(root, &self.package)?;
+        let path = source.join(file);
+        ensure!(
+            file.ends_with(".nk"),
+            "target `{name}` must name a .nk file"
+        );
+        let path = path
+            .canonicalize()
+            .with_context(|| format!("cannot resolve target `{name}`"))?;
+        ensure!(
+            path.starts_with(&source) && path.is_file(),
+            "target `{name}` is outside the package source"
+        );
+        Ok(path)
+    }
+}
+
+fn stage_lock(path: &Path, lock: &LockFile) -> Result<tempfile::NamedTempFile> {
     let text = toml::to_string_pretty(lock)?;
-    let tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-    fs::write(tmp.path(), text.as_bytes())?;
-    tmp.persist(path)
-        .with_context(|| format!("cannot replace {}", path.display()))?;
-    Ok(())
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(text.as_bytes())?;
+    Ok(tmp)
 }
 
 struct Node {
@@ -341,12 +374,68 @@ impl Node {
 struct Resolver {
     cache: PathBuf,
     overrides: BTreeSet<String>,
+    replacements: workspace::Replacements,
     fetch: Option<Fetch>,
     nodes: BTreeMap<PathBuf, Node>,
     visiting: BTreeSet<PathBuf>,
 }
 
 impl Resolver {
+    // Describe installed instances with pins from the same traversal. This
+    // also works for a candidate whose manifest has never been on disk.
+    fn report(
+        &self,
+        ids: &BTreeMap<&Path, String>,
+        graph: &LockFile,
+        lock_version: Option<u32>,
+    ) -> Graph {
+        let mut report = Graph {
+            lock_version,
+            ..Graph::default()
+        };
+        for (&dir, id) in ids {
+            let node = &self.nodes[dir];
+            if id.is_empty() {
+                report.name = node.name.clone();
+                report.dependencies = node.edges(&graph.dependencies);
+            } else {
+                let package = &graph.packages[id];
+                report.packages.insert(
+                    id.clone(),
+                    Instance {
+                        name: node.name.clone(),
+                        digest: package.digest.clone(),
+                        public: package.public.clone(),
+                        dependencies: node.edges(&package.dependencies),
+                    },
+                );
+            }
+        }
+        report
+    }
+
+    fn discover(
+        root: &Path,
+        package: Manifest,
+        libraries: &Libraries,
+        fetch: Option<Fetch>,
+    ) -> Result<Self> {
+        let mut resolver = Self::new(root, libraries, fetch);
+        resolver.visit(root, package, false)?;
+        Ok(resolver)
+    }
+
+    fn new(root: &Path, libraries: &Libraries, fetch: Option<Fetch>) -> Self {
+        Self {
+            cache: root.join(".naktam/deps"),
+            overrides: libraries.names().map(str::to_owned).collect(),
+            replacements: Default::default(),
+            fetch,
+            nodes: BTreeMap::new(),
+            visiting: BTreeSet::new(),
+        }
+    }
+
     // Canonical package directories identify instances during discovery. Git
     // pins already use a per-commit checkout under the consuming project.
     fn visit(&mut self, dir: &Path, package: Manifest, fetched: bool) -> Result<()> {
@@ -380,22 +469,32 @@ impl Resolver {
             if self.overrides.contains(&name) {
                 continue;
             }
-            let (child, child_fetched) = self.child(dir, &name, &dependency, fetched)?;
-            let child = child
+            let (child, mut child_fetched) = self.child(dir, &name, &dependency, fetched)?;
+            let mut child = child
                 .canonicalize()
                 .with_context(|| format!("cannot resolve `{name}`"))?;
+            if fetched && let Some(path) = &dependency.path {
+                // Check before reading a nested manifest, including for an
+                // already populated cache. Git checkouts never need symlinks.
+                ensure!(
+                    child != dir
+                        && child == dir.join(path)
+                        && !child.join(MANIFEST_FILE).is_symlink(),
+                    "Git package cannot depend on local path `{name}` outside a bundled subdirectory"
+                );
+            }
+            let mut rev = dependency.rev;
+            if let Some(local) = self.replacements.redirect(&child) {
+                child = local;
+                child_fetched = false;
+                rev = None;
+            }
             if !self.nodes.contains_key(&child) {
                 read_manifest(&child)
                     .and_then(|package| self.visit(&child, package, child_fetched))
                     .with_context(|| format!("package `{name}` required by {}", dir.display()))?;
             }
-            dependencies.insert(
-                name,
-                Child {
-                    dir: child,
-                    rev: dependency.rev,
-                },
-            );
+            dependencies.insert(name, Child { dir: child, rev });
         }
         self.visiting.remove(dir);
         self.nodes.insert(
@@ -417,13 +516,14 @@ impl Resolver {
         &'a self,
         root: &'a Path,
         locked: Option<&LockFile>,
+        origins: &mut Origins,
     ) -> Result<BTreeMap<&'a Path, String>> {
         let mut ids = BTreeMap::from([(root, String::new())]);
         let mut seen = BTreeSet::new();
         let mut queue = VecDeque::from([root]);
         while let Some(dir) = queue.pop_front() {
             let owner = ids[dir].clone();
-            for (alias, Child { dir: child, .. }) in &self.nodes[dir].dependencies {
+            for (alias, Child { dir: child, rev }) in &self.nodes[dir].dependencies {
                 if ids.contains_key(child.as_path()) {
                     continue;
                 }
@@ -449,6 +549,7 @@ impl Resolver {
                     !id.is_empty() && seen.insert(id.clone()),
                     "conflicting package `{id}`; run `naktam package resolve`"
                 );
+                origins.record(&id, &self.nodes[child].name, &owner, alias, rev.as_deref());
                 ids.insert(child, id);
                 queue.push_back(child);
             }
@@ -549,12 +650,22 @@ impl Resolver {
     ) -> Result<(PathBuf, bool)> {
         match (&dependency.path, &dependency.git, &dependency.rev) {
             (Some(path), None, None) => {
-                ensure!(!fetched, "Git package cannot depend on local path `{name}`");
                 ensure!(
                     path.is_relative() && !path.as_os_str().is_empty(),
                     "expected a relative path for `{name}`"
                 );
-                Ok((dir.join(path), false))
+                if fetched {
+                    // A subpackage travels with the pinned checkout. Never
+                    // resolve a parent path or grant local privileges to it.
+                    ensure!(
+                        !path
+                            .components()
+                            .any(|part| part == std::path::Component::ParentDir),
+                        "Git package cannot depend on local path `{name}` outside a bundled subdirectory"
+                    );
+                    return Ok((dir.join(path), true));
+                }
+                Ok((checkout_path(dir, path)?, false))
             }
             (None, Some(url), Some(rev)) => {
                 ensure!(
@@ -568,7 +679,7 @@ impl Resolver {
                 let dest = self.cache.join(rev);
                 if !dest.try_exists()? {
                     let fetch = self.fetch.with_context(|| {
-                        format!("missing `{name}` at {rev}; run `naktam sync --locked`")
+                        format!("missing `{name}` at {rev}; run `naktam package restore`")
                     })?;
                     fetch(url, rev, &dest)?;
                 }

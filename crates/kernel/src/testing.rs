@@ -53,10 +53,16 @@ pub struct Sample {
     pub candidates: BTreeSet<String>,
 }
 
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct HeaderReads {
+    pub bodies: BTreeSet<String>,
+    pub layouts: BTreeSet<String>,
+}
+
 #[derive(Default)]
 struct Trace {
-    headers: Vec<BTreeSet<String>>,
-    current: Option<BTreeSet<String>>,
+    headers: Vec<HeaderReads>,
+    current: Option<HeaderReads>,
 }
 
 thread_local! {
@@ -97,6 +103,10 @@ pub(super) fn read_type(name: &str) {
 // to force an argument is a dependency even when no unfolding step follows.
 // Trace only the elaboration requested by the caller, never its later replay.
 pub fn body_reads(run: impl FnOnce()) -> Vec<BTreeSet<String>> {
+    header_reads(run).into_iter().map(|r| r.bodies).collect()
+}
+
+pub fn header_reads(run: impl FnOnce()) -> Vec<HeaderReads> {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -120,10 +130,42 @@ pub fn lookup_body<'a>(state: &'a State, name: &str) -> Option<&'a Term> {
     state.lookup_body(name)
 }
 
+pub fn lookup_constructor<'a>(state: &'a State, name: &str) -> Option<&'a [Slot]> {
+    state.lookup_constructor(name)
+}
+
+pub fn lookup_recursor<'a>(state: &'a State, name: &str) -> Option<&'a Recursor> {
+    state.lookup_recursor(name)
+}
+
+pub fn lookup_family<'a>(state: &'a State, name: &str) -> Option<&'a [String]> {
+    read_layout(name);
+    state.families.get(name).map(Vec::as_slice)
+}
+
+pub(super) fn read_layout(name: &str) {
+    READS.with_borrow_mut(|slot| {
+        if let Some(trace) = slot {
+            let reads = &mut trace
+                .current
+                .as_mut()
+                .expect("layout read outside a header")
+                .layouts;
+            if !reads.contains(name) {
+                reads.insert(name.into());
+            }
+        }
+    });
+}
+
 pub(super) fn read_body(name: &str) {
     READS.with_borrow_mut(|slot| {
         if let Some(trace) = slot {
-            let reads = trace.current.as_mut().expect("body read outside a header");
+            let reads = &mut trace
+                .current
+                .as_mut()
+                .expect("body read outside a header")
+                .bodies;
             if !reads.contains(name) {
                 reads.insert(name.into());
             }
@@ -152,7 +194,7 @@ pub fn header() -> Option<Timer> {
     let tracing = READS.with_borrow_mut(|slot| {
         if let Some(trace) = slot {
             assert!(trace.current.is_none(), "nested header");
-            trace.current = Some(BTreeSet::new());
+            trace.current = Some(HeaderReads::default());
         }
         slot.is_some()
     });
@@ -647,7 +689,7 @@ pub(super) fn batch_list(
     };
     if env.families.contains_key(name)
         || env.recursors.contains_key(name)
-        || (name != CONS && env.constructors.contains_key(name))
+        || (name != CONS && env.lookup_constructor(name).is_some())
         || env.families.contains_key(CONS)
         || env.recursors.contains_key(CONS)
         || env.host_layouts.contains_key(CONS)

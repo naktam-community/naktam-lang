@@ -945,6 +945,18 @@ does not change the requirement to check every declaration in linked files.
 
 ## Reusing elaboration without skipping replay
 
+**Status: paused, test-only.** The [package revision experiment](#reuse-across-independently-resolved-package-revisions)
+is the stopping point. A private payload edit or single constructor rename
+rechecks 3 of 1,599 headers in that fixture. Adding a branch still rechecks
+the 1,473-header suffix. Keep that conservative fallback; neither a persistent
+cache nor a production session is part of this work.
+
+If package workloads justify revisiting branch additions or removals, start
+with the `branch` revision in `naktam-pkgs/tests/package_scale.py`. Before
+narrowing the fallback, add rejection cases for a newly non-exhaustive match,
+a stale fold handler and a newly ambiguous dictionary. Compare both edit
+directions against clean elaboration and diagnostics, and retain full replay.
+
 The [incremental experiment](../crates/verify/src/kernel/incremental.rs)
 keeps one successful proposal in memory, not one checker per declaration.
 The first check still elaborates everything. On an edit it restores the
@@ -1177,16 +1189,18 @@ unreferenced proof. This does not make verification lazy on the first run.
   lookup, including misses and literal-cache hits. During tracing, a read
   outside a header is an error, not a dependency of the previous header.
   The unfolding census is separate; the trace ends before kernel replay.
-- Membership and installation don't expose terms. They rely on the unchanged
-  sequence of declared names; adding or removing one stops reuse. Expanding
-  a newly installed definition does read its own body and records its name.
+- Membership and installation in the **definition** map don't expose terms.
+  They rely on an unchanged sequence of definition names. Constructors have
+  no definition bodies. Expanding a newly installed definition does read its
+  own body and records its name.
 - When a same-name definition changes but its type and candidate registration
   agree, mark the name as changed. A later matching header may be reused
   only if its recorded body reads are disjoint from the changed names. After
   rechecking a reader, compare its effects and **replace** its read set even
   when the result is identical. A branch switch can leave the same proof
   while making it depend on a different value. The clean oracle compares
-  both read sets, candidate registrations and the proposals themselves.
+  body, type and layout reads, candidate registrations and the proposals
+  themselves.
 - An edit may introduce or remove private binders. When the full allocation
   intervals cannot be paired, translate only the interface and mark the
   body changed. A non-reader cannot have copied those private binders. A
@@ -1197,29 +1211,41 @@ unreferenced proof. This does not make verification lazy on the first run.
   verifies that the later false proof fails before replay.
 - A family may change directly, or because its declaration depends on an
   edited body. Re-elaborate it as a unit. Rejoining requires the same family
-  name, parameters, ordered constructor names, family type, slot layouts,
-  recursor layouts and fold adapter body. This keeps membership, coverage
-  order and the directly inspected layout tables unchanged. A constructor
+  name, parameters, family type, branch count, slot layouts and fold adapter
+  body. At most one constructor name may change in place. The generated
+  recursor layouts must agree exactly after replacing just that branch tag
+  in the comparison. Never substitute a name in a cached term. A constructor
   or generated handler **type** may differ: invalidate its readers through
   the [test-only global map](../crates/verify/src/global_reads.rs).
   Indexed constructor search reads the types of eligible candidates, even
   rejected ones. Changing the index of a previously rejected candidate can
   make a formerly unique choice ambiguous, without changing the old term's
   explicit references. The regression checks rejection before replay.
+- On a rename, invalidate reads of **both** global keys, including a missing
+  key in a duplicate-name check or primitive application. Record layout reads
+  separately: a function using `Boxed` as a type need not see its branches.
+  Coverage and dictionary search read the family's ordered branch list;
+  lowering and reduction can inspect recursor tags or constructor slots.
+  A failed constructor lookup matters even in normalization: it affects
+  whether an application consumes fuel. A regression makes a formerly hidden
+  constructor visible to search without changing the import set. The old
+  search skipped its type entirely, yet the new call must reject ambiguity.
 - Iterating or cloning the map counts as reading every type. The one
   exception is the disposable lowering check: it receives a complete copy,
   but consumes it and returns only a verdict and the names looked up via
   `Environment::global_type`. Merge those reads even on failure, including
-  misses. Membership tests alone still rely on the unchanged domain.
-  Replay neither produces nor uses these dependencies.
+  misses. Only the domains of the family and recursor tables, not the
+  constructor table, are fixed. Replay neither produces nor uses these
+  dependencies.
 - The same global map tracks users of **inferred** definition types, which
   cannot be registered candidates either. Changing `value = 4` to
   `value = True` changes the inferred type of `alias = value` even though
   the alias body is identical. Recheck users of the alias's type in turn.
 
 This is deliberately a restricted case of dependency tracking. Changes to
-signed types, registrations, header identities, family layouts, cache key sets
-or symbolic input shapes still trigger conservative fallback. The frozen
+signed types, registrations, header identities, branch counts or order,
+slot layouts, cache key sets or symbolic input shapes still trigger
+conservative fallback. The frozen
 kernel boundary still exposes raw maps. A [source guard](../crates/verify/tests/definition_access.rs)
 checks the inventory of direct accesses in both implementations, including
 borrows, destructuring and macro arguments. It does not expand macros or
@@ -1789,7 +1815,7 @@ A diagnostic is a valid sample if both checkers agree. Missing files, stale
 locks and link errors stop the probe before checking. Nothing here enables
 cross-process caching or changes production replay.
 
-The `naktam-pkgs/tests/package_scale.py --incremental` client constructs seven
+The `naktam-pkgs/tests/package_scale.py --incremental` client constructs eight
 revisions with temporary Git repositories and disconnects the remotes. With
 16 groups of 64 sites the base had 1,599 headers. A private policy body edit
 reused all but `Group0.Site0.select` even though the new commit changed the
@@ -1797,7 +1823,7 @@ checkout paths for the whole group. Splitting off another commit with the
 same `Member` declarations failed elaboration exactly as on a clean check;
 repairing the pin was an exact hit on the last successful program.
 
-The last two revisions coordinate all pins. First, `Gzip` takes an artifact
+The last three revisions coordinate all pins. First, `Gzip` takes an artifact
 handle rather than a typed file path. The reader and path projection change
 with it. The previous session implementation (`dabada9`) reused just 126
 headers. Tracking constructor types initially raised reuse to 1,572. The
@@ -1808,9 +1834,11 @@ the whole type map. Recording the actual lookups instead raised reuse to
 **1,596**. The client now requires exactly three rechecks:
 `Data.Member.Member`, `Data.Member.reader` and `Data.Member.path`.
 
-Next, renaming `Gzip` to `Packed` still stops reuse at the family: 126
-headers reused and the entire remaining suffix of 1,473 checked again.
-Each successful step replayed all 1,599 headers.
+Next, renaming `Gzip` to `Packed` used to stop reuse at the family. With
+layout and membership tracking this now rechecks exactly the same three
+headers as the payload edit. Adding a second constructor (`branch`) still
+stops reuse: 126 headers reused and the entire remaining suffix of 1,473
+checked again. Each successful step replayed all 1,599 headers.
 
 Five alternating pairs of release probes used the same three disconnected
 entries in `CENSUS_SERIES`: `repaired` as a cold seed, `payload`, then
@@ -1831,9 +1859,20 @@ the same edit sequence and constructor tracking on both sides:
 | Same constructor, different payload | 204.3 | 118.0 |
 | Renamed constructor | 278.9 | 279.2 |
 
-The payload edit improved in every pair in both experiments. These are
-in-process test timings in milliseconds, not CLI timings or a claim of
-faster checks for arbitrary family edits.
+The payload edit improved in every pair in both experiments. A third set
+of five alternating pairs compared the single-rename rule with `86ac87b`,
+including the new branch-count control:
+
+| Step | `86ac87b` | Track layout and membership reads |
+| --- | ---: | ---: |
+| Cold seed | 316.4 | 320.1 |
+| Same constructor, different payload | 118.6 | 118.7 |
+| Renamed constructor | 279.9 | 107.7 |
+| Added constructor | 279.5 | 281.7 |
+
+The rename improved in every pair. These are in-process test timings in
+milliseconds, not CLI timings or a claim of faster checks for arbitrary
+family edits.
 
 ### Discovering many small modules
 

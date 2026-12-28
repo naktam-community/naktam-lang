@@ -143,7 +143,7 @@ impl State {
     pub(super) fn is_constructor(&self, v: &Term) -> bool {
         matches!(v, Nat(_) | List(_))
             || self.successor(v).is_some()
-            || self.constructors.contains_key(v.named().0)
+            || self.lookup_constructor(v.named().0).is_some()
     }
     // Expose just one constructor. Literal lists carry no type argument;
     // eliminators know it, and patterns skip the uniform parameter.
@@ -169,8 +169,8 @@ impl State {
             }
             _ => {
                 let (name, args) = v.named();
-                self.constructors
-                    .contains_key(name)
+                self.lookup_constructor(name)
+                    .is_some()
                     .then_some((name, Cow::Borrowed(args)))
             }
         }

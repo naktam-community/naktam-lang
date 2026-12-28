@@ -78,8 +78,8 @@ impl Globals {
         reads.names.extend(names);
         accepted
     }
-    // These operations observe the domain only. Insertion/deletion already
-    // invalidates the suffix; neither returns the overwritten binding.
+    // Writes don't expose the overwritten binding. Membership queries do
+    // observe absences: a renamed constructor can occupy a previously free key.
     pub fn insert(&mut self, name: String, binding: Binding) {
         self.bindings.insert(name, binding);
     }
@@ -87,12 +87,15 @@ impl Globals {
         self.bindings.remove(name);
     }
     pub fn keys(&self) -> btree_map::Keys<'_, String, Binding> {
+        self.record_all();
         self.bindings.keys()
     }
     pub fn contains_key(&self, name: &str) -> bool {
+        self.record(name);
         self.bindings.contains_key(name)
     }
     pub fn len(&self) -> usize {
+        self.record_all();
         self.bindings.len()
     }
 }

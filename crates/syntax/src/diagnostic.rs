@@ -24,6 +24,9 @@ pub struct Diagnostic {
     pub message: String,
     /// Local context and expected type, only for an editor hole.
     pub goal: Option<String>,
+    /// Expected and actual global heads at the first differing type position.
+    /// Retained separately from the bounded display text for the linker.
+    pub conflicting_globals: Option<Box<[String; 2]>>,
 }
 impl Diagnostic {
     pub fn new(span: impl Into<Option<Span>>, message: impl Into<String>) -> Self {
@@ -31,6 +34,7 @@ impl Diagnostic {
             span: span.into(),
             message: message.into(),
             goal: None,
+            conflicting_globals: None,
         }
     }
     pub fn brief_message(&self) -> Cow<'_, str> {

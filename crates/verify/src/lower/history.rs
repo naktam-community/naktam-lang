@@ -133,7 +133,11 @@ impl Checker {
             return Ok(());
         }
         let mut ordinal = 0;
-        for (child, slot) in pat.args.iter().zip(&self.constructors[&pat.name]) {
+        for (child, slot) in pat
+            .args
+            .iter()
+            .zip(self.constructor_slots(&pat.name).unwrap())
+        {
             if *slot == Slot::Child
                 && let Some(p) = path.as_deref_mut()
             {
@@ -203,7 +207,7 @@ impl History {
         };
         let (family, args) = root.ty.named();
         let rec = Elimination::Rec.name(family);
-        let layout = env.recursors.get(&rec)?;
+        let layout = env.recursor_layout(&rec)?;
         let (params, indices) = args.split_at_checked(layout.implicit - 1)?;
         let dependent = ty.free(id)
             || indices

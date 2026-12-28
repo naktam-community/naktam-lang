@@ -30,6 +30,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         None,
         super::LoadOptions {
             snapshot: super::snapshot::Mode::Off,
+            workspace: None,
             verbose: false,
             mode: super::Bindings::Locked,
             fetch: (!offline).then_some(fetch),
@@ -40,38 +41,68 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
 
 pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
     let action = args.next().unwrap_or_else(|| "resolve".into());
-    let (mut dirs, mut json) = (Vec::new(), false);
-    for arg in args {
+    if action == "check" {
+        return check(args);
+    }
+    if action == "pin" {
+        return pin(args);
+    }
+    if matches!(action.as_str(), "add" | "remove") {
+        return edit(&action, args);
+    }
+    const WHY: &str = "usage: naktam package why ROUTE [DIR] [--json] [--workspace FILE]";
+    let (mut positional, mut json) = (Vec::new(), false);
+    let (mut workspace, mut right_workspace) = (None, None);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--json" if matches!(action.as_str(), "graph" | "diff") && !json => json = true,
-            _ if !arg.starts_with('-') => dirs.push(arg),
+            "--workspace" if matches!(action.as_str(), "graph" | "why") => {
+                super::workspace_arg(&mut workspace, args.next())?
+            }
+            "--left-workspace" if action == "diff" => {
+                super::workspace_arg(&mut workspace, args.next())?
+            }
+            "--right-workspace" if action == "diff" => {
+                super::workspace_arg(&mut right_workspace, args.next())?
+            }
+            "--json" if matches!(action.as_str(), "graph" | "why" | "diff") && !json => json = true,
+            _ if !arg.starts_with('-') => positional.push(arg),
+            _ if action == "why" => anyhow::bail!(WHY),
             _ => anyhow::bail!(
-                "usage: naktam package init|resolve|update [DIR], package graph [DIR] [--json] or package diff LEFT RIGHT [--json]"
+                "usage: naktam package init|resolve|update|restore [DIR], package graph [DIR] [--json] [--workspace FILE] or package diff LEFT RIGHT [--json]"
             ),
         }
     }
+    let read = |dir: &str, workspace: Option<String>| {
+        let root = packages::discover(Path::new(dir))?.context("no naktam.toml found")?;
+        package_graph(&root, workspace)
+    };
+    if action == "why" {
+        let (route, dir) = match positional.as_slice() {
+            [route] => (route, "."),
+            [route, dir] => (route, dir.as_str()),
+            _ => anyhow::bail!(WHY),
+        };
+        return print_report(&read(dir, workspace)?.why(route)?, json);
+    }
     if action == "diff" {
-        let [left, right] = dirs.as_slice() else {
+        let [left, right] = positional.as_slice() else {
             anyhow::bail!("usage: naktam package diff LEFT RIGHT [--json]");
         };
-        let read = |dir: &str| {
-            let root = packages::discover(Path::new(dir))?.context("no naktam.toml found")?;
-            packages::graph(&root)
-        };
-        let a = read(left).with_context(|| format!("left package: {left}"))?;
-        let b = read(right).with_context(|| format!("right package: {right}"))?;
-        let report = a.diff(&b);
-        if json {
-            println!("{}", serde_json::to_string_pretty(&report)?);
-        } else {
-            print!("{report}");
-        }
-        return Ok(());
+        let a = read(left, workspace).with_context(|| format!("left package: {left}"))?;
+        let b = read(right, right_workspace).with_context(|| format!("right package: {right}"))?;
+        return print_report(&a.diff(&b), json);
     }
-    ensure!(dirs.len() <= 1, "usage: naktam package {action} [DIR]");
-    let dir = Path::new(dirs.first().map_or(".", String::as_str));
+    ensure!(
+        positional.len() <= 1,
+        "usage: naktam package {action} [DIR]"
+    );
+    let dir = Path::new(positional.first().map_or(".", String::as_str));
     match action.as_str() {
         "init" => init(dir),
+        "restore" => {
+            let root = packages::discover(dir)?.context("no naktam.toml found")?;
+            packages::restore(&root, &mut Libraries::default(), fetch)
+        }
         "resolve" | "update" => {
             let root = packages::discover(dir)?.context("no naktam.toml found")?;
             let roots = packages::resolve(&root, &mut Libraries::default(), Some(fetch))?;
@@ -83,14 +114,18 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         "graph" => {
             let root = packages::discover(dir)?.context("no naktam.toml found")?;
             if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&packages::graph(&root)?)?
-                );
+                let graph = package_graph(&root, workspace)?;
+                println!("{}", serde_json::to_string_pretty(&graph)?);
                 return Ok(());
             }
-            let mut libraries = Libraries::default();
-            let roots = packages::resolve(&root, &mut libraries, None)?;
+            let (libraries, roots) = if let Some(file) = workspace {
+                let local = packages::workspace(&root, Path::new(&file))?;
+                (local.libraries, local.roots)
+            } else {
+                let mut libraries = Libraries::default();
+                let roots = packages::resolve(&root, &mut libraries, None)?;
+                (libraries, roots)
+            };
             for (name, path) in roots {
                 let digest = libraries
                     .package_digest(&name)
@@ -101,10 +136,184 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         _ => {
             anyhow::bail!(
-                "unknown package command `{action}`; use init, resolve, update, graph or diff"
+                "unknown package command `{action}`; use init, add, pin, remove, resolve, update, restore, check, graph, why or diff"
             )
         }
     }
+}
+
+fn package_graph(root: &Path, workspace: Option<String>) -> Result<packages::Graph> {
+    match workspace {
+        Some(file) => Ok(packages::workspace(root, Path::new(&file))?.graph),
+        None => packages::graph(root),
+    }
+}
+
+fn print_report(report: &(impl serde::Serialize + std::fmt::Display), json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else {
+        print!("{report}");
+    }
+    Ok(())
+}
+
+fn pin(mut args: impl Iterator<Item = String>) -> Result<()> {
+    const USAGE: &str = "usage: naktam package pin NAME --rev REV [NAME --rev REV ...] [--dry-run] [--check [--inputs FILE]] [--json]";
+    let mut pins = std::collections::BTreeMap::new();
+    let (mut alias, mut dry_run, mut json) = (None, false, false);
+    let (mut check, mut inputs) = (false, None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--dry-run" if !dry_run => dry_run = true,
+            "--check" if !check => check = true,
+            "--inputs" if inputs.is_none() => {
+                inputs = Some(args.next().filter(|s| !s.starts_with('-')).context(USAGE)?);
+            }
+            "--json" if !json => json = true,
+            "--rev" => {
+                let name = alias.take().context(USAGE)?;
+                let rev = args.next().filter(|s| !s.starts_with('-')).context(USAGE)?;
+                pins.insert(name, rev);
+            }
+            _ if !arg.starts_with('-') && alias.is_none() => {
+                ensure!(!pins.contains_key(&arg), "duplicate pin `{arg}`");
+                alias = Some(arg);
+            }
+            _ => anyhow::bail!(USAGE),
+        }
+    }
+    ensure!(alias.is_none() && !pins.is_empty(), USAGE);
+    ensure!(check || inputs.is_none(), USAGE);
+    let root = packages::discover(Path::new("."))?.context("no naktam.toml found")?;
+    let pin = packages::prepare_pin(&root, &pins, fetch)?;
+    if check && let Err(error) = check_resolved(&root, &pin.libraries, false, inputs) {
+        // A complete graph diff is useful even when the consumer rejects it.
+        print_report(&pin.diff, json)?;
+        let candidate = pins
+            .iter()
+            .map(|(name, rev)| format!("`{name}` at {rev}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(error).context(format!("checking candidate {candidate}; pin not applied"));
+    }
+    let diff = if dry_run { pin.diff } else { pin.apply()? };
+    print_report(&diff, json)
+}
+
+fn edit(action: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
+    use packages::Change;
+    let usage = if action == "add" {
+        "usage: naktam package add NAME (--path DIR | --git URL --rev REV)"
+    } else {
+        "usage: naktam package remove NAME"
+    };
+    let alias = args
+        .next()
+        .filter(|name| !name.starts_with('-'))
+        .context(usage)?;
+    let args = args.collect::<Vec<_>>();
+    let change = match (action, args.as_slice()) {
+        ("remove", []) => Change::Remove,
+        ("add", [flag, path]) if flag == "--path" => Change::AddPath(Path::new(path)),
+        ("add", [git, url, rev_flag, rev] | [rev_flag, rev, git, url])
+            if git == "--git" && rev_flag == "--rev" =>
+        {
+            Change::AddGit { url, rev }
+        }
+        _ => anyhow::bail!(usage),
+    };
+    let root = packages::discover(Path::new("."))?.context("no naktam.toml found")?;
+    packages::edit(&root, &alias, change, fetch)
+}
+
+fn check(mut args: impl Iterator<Item = String>) -> Result<()> {
+    let (mut dir, mut lib, mut inputs) = (None, false, None);
+    let mut workspace = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--lib" if !lib => lib = true,
+            "--workspace" => super::workspace_arg(&mut workspace, args.next())?,
+            "--inputs" if inputs.is_none() => {
+                inputs = Some(args.next().context("expected --inputs FILE")?)
+            }
+            _ if !arg.starts_with('-') && dir.is_none() => dir = Some(arg),
+            _ => anyhow::bail!(
+                "usage: naktam package check [DIR] [--lib] [--inputs FILE] [--workspace FILE]"
+            ),
+        }
+    }
+    let dir = Path::new(dir.as_deref().unwrap_or("."));
+    let root = packages::discover(dir)?.context("no naktam.toml found")?;
+    let mut libraries = Libraries::default();
+    if let Some(file) = workspace {
+        libraries = packages::workspace(&root, Path::new(&file))?.libraries;
+    } else {
+        packages::resolve(&root, &mut libraries, None)?;
+    }
+    check_resolved(&root, &libraries, lib, inputs)
+}
+
+// Read the consumer's public list and targets as usual. For workspaces and
+// candidate pins, re-resolving imports here would discard the proposed graph.
+fn check_resolved(
+    root: &Path,
+    libraries: &Libraries,
+    lib: bool,
+    inputs: Option<String>,
+) -> Result<()> {
+    let manifest = packages::read_manifest(root)?;
+    let inputs = inputs
+        .map(|file| super::lock::manifest(Path::new(&file)))
+        .transpose()?;
+    let verify = |file, text, libraries| -> Result<()> {
+        super::verify_source(
+            &mut naktam_db::Database::default(),
+            file,
+            text,
+            libraries,
+            inputs.clone(),
+            super::LoadOptions {
+                snapshot: super::snapshot::Mode::Off,
+                workspace: None,
+                verbose: false,
+                mode: super::Bindings::Symbolic,
+                fetch: None,
+            },
+        )?;
+        Ok(())
+    };
+    if lib || !manifest.package.public.is_empty() {
+        let mut consumer = libraries.clone();
+        let (file, text) = manifest.public_entry(root, &mut consumer)?;
+        verify(file, text, consumer).context("checking public modules")?;
+    }
+    if lib {
+        return Ok(());
+    }
+    // Each target owns its own main, import scope and sibling artifact lock.
+    let check_file = |path: &Path| -> Result<()> {
+        let file = path.to_str().context("target path must be UTF-8")?;
+        let text = fs::read_to_string(path).with_context(|| format!("cannot read {file}"))?;
+        verify(file.to_owned(), text, libraries.clone())
+    };
+    let mut checked = std::collections::BTreeSet::new();
+    for name in manifest.targets.keys() {
+        let path = manifest.target(root, name)?;
+        if !checked.contains(&path) {
+            check_file(&path).with_context(|| format!("checking target `{name}`"))?;
+            checked.insert(path);
+        }
+    }
+    if !manifest.targets.contains_key("default") {
+        let default = root.join("main.nk");
+        if default.try_exists()? && !checked.contains(&default) {
+            check_file(&default).context("checking main.nk")?;
+        } else if checked.is_empty() && manifest.package.public.is_empty() {
+            anyhow::bail!("no public modules, targets or main.nk to check");
+        }
+    }
+    Ok(())
 }
 
 fn init(dir: &Path) -> Result<()> {
@@ -159,7 +368,7 @@ pub(super) fn fetch(url: &str, rev: &str, dest: &Path) -> Result<()> {
             ])
             .args(args)
             .output()
-            .context("cannot run git for naktam sync")?;
+            .context("cannot run git to fetch a pinned source")?;
         ensure!(
             output.status.success(),
             "git {} failed: {}",

@@ -22,8 +22,20 @@ const HELP: &str = "Usage: naktam COMMAND ...
                                         List providers or known members offline
   inputs NAME[.PATH] --refresh          Discover flake names and refresh the local cache
   package init|resolve|update [DIR]      Initialize or resolve a naktam.toml package
-  package graph [DIR] [--json]          Inspect locked packages or their dependency edges offline
-  package diff LEFT RIGHT [--json]      Compare source dependencies and sharing offline
+  package add NAME --path DIR           Add a local source dependency and resolve
+  package add NAME --git URL --rev REV  Add a pinned Git source dependency and resolve
+  package pin NAME --rev REV [NAME --rev REV ...] [--dry-run] [--check [--inputs FILE]] [--json]
+                                        Preview or apply Git pins together; optionally check the consumer first
+  package remove NAME                   Remove a direct dependency and resolve
+  package restore [DIR]                 Fetch missing locked sources without loading a target
+  package check [DIR] [--lib] [--inputs FILE] [--workspace FILE]
+                                        Check public modules and, unless --lib, targets offline
+  package graph [DIR] [--json] [--workspace FILE]
+                                        Inspect packages or their dependency edges offline
+  package why ROUTE [DIR] [--json] [--workspace FILE]
+                                        Trace all declared routes to one source package instance
+  package diff LEFT RIGHT [--json] [--left-workspace FILE] [--right-workspace FILE]
+                                        Compare source dependencies and sharing offline
   sync [DIR]                            Resolve a package (alias for package resolve)
   sync --locked [FILE]                  Restore missing inputs without changing locks
   sync --offline [FILE]                 Check locked inputs locally without fetching
@@ -53,6 +65,8 @@ FILE can be a path, a directory, or Package:target in the current package.
 The default entry is the package's default target or main.nk.
 Explicit inputs replace the file's sibling naktam.lock.
 --library NAME=DIR maps NAME/ imports to a local source directory as a development override.
+--workspace FILE substitutes local packages for Git instances in check, eval, types, graph,
+inspect and why. Use --left-workspace or --right-workspace with diff.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
 --inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
@@ -80,6 +94,15 @@ fn library(libraries: &mut naktam_db::Libraries, arg: Option<String>) -> Result<
         .filter(|(_, dir)| !dir.is_empty())
         .context("expected --library NAME=DIR")?;
     libraries.add(name, Path::new(dir))
+}
+
+fn workspace_arg(workspace: &mut Option<String>, arg: Option<String>) -> Result<()> {
+    ensure!(workspace.is_none(), "duplicate --workspace");
+    *workspace = Some(
+        arg.filter(|s| !s.starts_with('-') && !s.is_empty())
+            .context("expected --workspace FILE")?,
+    );
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -124,8 +147,10 @@ fn main() -> Result<()> {
     let mut reduced = false;
     let mut update = false;
     let mut timings = false;
+    let mut workspace = None;
     while let Some(flag) = args.next_if(|a| {
         a == "--library"
+            || a == "--workspace"
             || (cmd == "lock" && matches!(a.as_str(), "--update" | "--timings"))
             || a == "--frozen"
             || a.starts_with("--frozen=")
@@ -139,6 +164,8 @@ fn main() -> Result<()> {
             update = true;
         } else if flag == "--library" {
             library(&mut libraries, args.next())?;
+        } else if flag == "--workspace" {
+            workspace_arg(&mut workspace, args.next())?;
         } else if flag == "--frozen" || flag.starts_with("--frozen=") {
             snapshot.set_frozen(flag.strip_prefix("--frozen="))?;
         } else {
@@ -179,6 +206,10 @@ fn main() -> Result<()> {
             library(&mut libraries, args.next())?;
             continue;
         }
+        if input == "--workspace" {
+            workspace_arg(&mut workspace, args.next())?;
+            continue;
+        }
         if matches!(cmd.as_str(), "build" | "native" | "add" | "freeze") && input == "--output" {
             ensure!(output.is_none(), "duplicate --output");
             output = Some(args.next().context("expected --output NAME")?);
@@ -215,6 +246,14 @@ fn main() -> Result<()> {
             "duplicate input {k}"
         )
     }
+    ensure!(
+        workspace.is_none()
+            || matches!(
+                cmd.as_str(),
+                "check" | "eval" | "types" | "graph" | "inspect"
+            ),
+        "{cmd} cannot use --workspace"
+    );
     if matches!(cmd.as_str(), "freeze" | "lock") {
         ensure!(
             matches!(snapshot, snapshot::Mode::Off),
@@ -254,6 +293,7 @@ fn main() -> Result<()> {
         LoadOptions {
             snapshot,
             verbose,
+            workspace,
             fetch: None,
             mode: match cmd.as_str() {
                 "lock" => Bindings::Discover,
@@ -333,6 +373,7 @@ fn main() -> Result<()> {
 struct LoadOptions {
     snapshot: snapshot::Mode,
     verbose: bool,
+    workspace: Option<String>,
     mode: Bindings,
     fetch: Option<naktam_db::packages::Fetch>,
 }
@@ -351,40 +392,25 @@ fn load(
     inputs: Option<Objects>,
     options: LoadOptions,
 ) -> Result<Loaded<'_>> {
-    let LoadOptions {
-        snapshot,
-        verbose,
-        mode,
-        fetch,
-    } = options;
     let file = resolve_entry(file)?;
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
     let path = std::path::absolute(&file)?;
     let parent = path.parent().context("missing entry directory")?;
-    if let Some(root) = naktam_db::packages::discover(parent)? {
-        if let Some(fetch) = fetch {
+    let root = naktam_db::packages::discover(parent)?;
+    if let Some(workspace) = &options.workspace {
+        ensure!(
+            libraries.is_empty(),
+            "cannot combine --workspace and --library"
+        );
+        let root = root.context("--workspace requires a package entry")?;
+        libraries = naktam_db::packages::workspace(&root, Path::new(workspace))?.libraries;
+    } else if let Some(root) = root {
+        if let Some(fetch) = options.fetch {
             naktam_db::packages::restore(&root, &mut libraries, fetch)?;
         } else {
             naktam_db::packages::resolve(&root, &mut libraries, None)?;
         }
     }
-    let (project, mode) = match inputs {
-        Some(objects) => (
-            lock::ProjectLock {
-                objects,
-                ..Default::default()
-            },
-            Bindings::Explicit,
-        ),
-        None => (
-            lock::read_project(Path::new(&file))?,
-            if !matches!(snapshot, snapshot::Mode::Off) {
-                Bindings::Locked
-            } else {
-                mode
-            },
-        ),
-    };
     // A library source may also be reachable relative to the entry. Use
     // the same absolute directory key without following a symlinked leaf.
     let file = if libraries.is_empty() {
@@ -397,10 +423,47 @@ fn load(
             .context("entry path must be UTF-8")?
             .to_owned()
     };
+    verify_source(db, file, text, libraries, inputs, options)
+}
+
+// The package's in-memory consumer and ordinary files go through the same
+// symbolic binding, linking, diagnostics and independent kernel replay.
+fn verify_source(
+    db: &mut naktam_db::Database,
+    file: String,
+    text: String,
+    libraries: naktam_db::Libraries,
+    inputs: Option<Objects>,
+    options: LoadOptions,
+) -> Result<Loaded<'_>> {
+    let LoadOptions {
+        snapshot,
+        verbose,
+        mode,
+        ..
+    } = options;
+    let path = Path::new(&file);
+    let (project, mode) = match inputs {
+        Some(objects) => (
+            lock::ProjectLock {
+                objects,
+                ..Default::default()
+            },
+            Bindings::Explicit,
+        ),
+        None => (
+            lock::read_project(path)?,
+            if !matches!(snapshot, snapshot::Mode::Off) {
+                Bindings::Locked
+            } else {
+                mode
+            },
+        ),
+    };
     let ws = naktam_db::Workspace::with_libraries(db, libraries);
     let root = ws.put(db, file.clone(), text, vec![]);
     let requirements = ws.load(db, &file, &Default::default());
-    let (inputs, catalog) = external::bind(&path, &requirements, project, mode)?;
+    let (inputs, catalog) = external::bind(path, &requirements, project, mode)?;
     root.update_inputs(db, &inputs);
     let bundle = naktam_db::link(db, ws, root);
     let verified = bundle.verify_with_diagnostics(verbose)?;

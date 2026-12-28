@@ -225,6 +225,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         libraries,
         inputs,
         LoadOptions {
+            workspace: None,
             snapshot: snapshot::Mode::Off,
             verbose: false,
             fetch: None,

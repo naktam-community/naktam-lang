@@ -133,6 +133,21 @@ pub struct State {
     pub let_values: BTreeMap<Id, Term>,
 }
 impl State {
+    fn lookup_constructor(&self, name: &str) -> Option<&[Slot]> {
+        // A miss matters too: a new constructor can make a head inert.
+        #[cfg(feature = "test-support")]
+        testing::read_layout(name);
+        self.constructors.get(name).map(Vec::as_slice)
+    }
+
+    fn lookup_recursor(&self, name: &str) -> Option<&Recursor> {
+        // The probe still requires an identical set of eliminator names.
+        let layout = self.recursors.get(name)?;
+        #[cfg(feature = "test-support")]
+        testing::read_layout(name);
+        Some(layout)
+    }
+
     pub fn snapshot(&self) -> Self {
         Self {
             steps: self.steps.clone(),
@@ -869,7 +884,7 @@ impl Kernel {
                     (Lam(i, name, body), [v, rest @ ..]) => {
                         (self.let_body(*i, name, body, v, None)?, rest)
                     }
-                    (Const(n), args) if !self.env.globals.contains_key(n) => {
+                    (Const(n), args) if self.env.global_type(n).is_none() => {
                         return self.primitive(n, args);
                     }
                     _ => (self.infer(f)?, xs.as_slice()),

@@ -1,4 +1,5 @@
 use super::*;
+use naktam_kernel::testing::body_reads;
 
 #[test]
 fn edits_preserve_the_unchanged_prefix() {
@@ -254,7 +255,7 @@ fn proof_statements_alone_do_not_allow_rejoining() {
     assert!(run.result.is_ok());
     assert_eq!((run.prefix, run.reused), (1, 1));
     // The body did change, but q only uses p as a witness, not by reduction.
-    assert!(!session.0.as_ref().unwrap().reads[3].contains("p"));
+    assert!(!session.0.as_ref().unwrap().reads[3].bodies.contains("p"));
     let run = session.check(&p);
     agrees(&session, &p, &run);
     assert_eq!((run.prefix, run.reused), (1, 4));
@@ -467,8 +468,8 @@ fn a_reference_is_not_a_body_read_but_conversion_is() {
     assert!(session.check(&p).result.is_ok());
     let old = session.0.as_ref().unwrap();
     assert!(old.state.defs["alias"].references_global("n"));
-    assert!(!old.reads[2].contains("n"));
-    assert!(old.reads[4].contains("n"));
+    assert!(!old.reads[2].bodies.contains("n"));
+    assert!(old.reads[4].bodies.contains("n"));
     let bad = bundled(&source.replace("n = 4", "n = 5")).unwrap();
     let run = session.check(&bad);
     agrees(&session, &bad, &run);
@@ -563,7 +564,7 @@ fn candidate_registration_is_an_effect_even_if_the_type_stays_the_same() {
     assert!(session.check(&p).result.is_ok());
     let old = session.0.as_ref().unwrap();
     assert_eq!(old.registrations["d"], "D");
-    assert!(old.reads[5].contains("D"));
+    assert!(old.reads[5].bodies.contains("D"));
     let ty = old.globals["d"].ty.clone();
     // Record classification follows nominal aliases, not arbitrary beta steps.
     let edit = bundled(&src.replace("D = R", "D = { t = R; t }")).unwrap();
@@ -596,7 +597,7 @@ main = 7";
         let run = session.check(&p);
         agrees(&session, &p, &run);
         assert!(run.result.is_ok());
-        let reads = &session.0.as_ref().unwrap().reads[6];
+        let reads = &session.0.as_ref().unwrap().reads[6].bodies;
         assert!(
             reads.contains("flag") && reads.contains(active),
             "{reads:?}"
@@ -625,8 +626,8 @@ main = 5"#;
     let mut session = Session::default();
     assert!(session.check(&p).result.is_ok());
     let old = session.0.as_ref().unwrap();
-    assert!(old.reads[3].contains("leaf"));
-    assert!(old.reads[6].contains("tools") && !old.reads[6].contains("leaf"));
+    assert!(old.reads[3].bodies.contains("leaf"));
+    assert!(old.reads[6].bodies.contains("tools") && !old.reads[6].bodies.contains("leaf"));
     let bad = bundled(&src.replacen("\"a\"", "\"z\"", 1)).unwrap();
     let run = session.check(&bad);
     agrees(&session, &bad, &run);
@@ -641,7 +642,11 @@ fn unchanged_family_syntax_can_generate_different_eliminators() {
     let mut session = Session::default();
     let p = bundled(src).unwrap();
     assert!(session.check(&p).result.is_ok());
-    assert!(session.0.as_ref().unwrap().reads[1].contains("Alias"));
+    assert!(
+        session.0.as_ref().unwrap().reads[1]
+            .bodies
+            .contains("Alias")
+    );
     let same = bundled(&src.replace("Nat", "{ t = Nat; t }")).unwrap();
     let run = session.check(&same);
     agrees(&session, &same, &run);
@@ -754,11 +759,136 @@ main = f "a""#;
 }
 
 #[test]
-fn constructor_domain_and_untracked_layout_changes_stop_reuse() {
+fn renaming_one_branch_rechecks_coverage_but_not_abstract_clients() {
+    let src = r"Boxed ::= { Empty : Boxed; Pack : Nat -> Boxed; }
+keep : Boxed -> Boxed
+keep = x => x
+read : Boxed -> Nat
+read = \{ Empty => 0; _ => 1; }
+main = 4";
+    let a = bundled(src).unwrap();
+    let b = bundled(&src.replace("Pack", "Wrap")).unwrap();
+    let mut session = Session::default();
+    assert!(session.check(&a).result.is_ok());
+    for p in [&b, &a] {
+        let reads = &session.0.as_ref().unwrap().reads;
+        assert!(reads[4].layouts.contains("Boxed"));
+        assert!(reads[4].layouts.contains("recBoxed"));
+        assert!(!reads[2].layouts.contains("Boxed"));
+        let run = session.check(p);
+        agrees(&session, p, &run);
+        assert!(run.result.is_ok());
+        assert_eq!(run.rechecked, [0, 4]);
+        assert_eq!(run.suffix, 0);
+    }
+}
+
+#[test]
+fn renamed_constructor_cannot_capture_a_later_declaration_or_leave_a_stale_use() {
+    for tail in [
+        "Taken = 3",
+        "made = Pack 3",
+        "read : Boxed -> Nat\nread = \\{ Pack x => x; }",
+    ] {
+        let p = bundled(&format!(
+            "Boxed ::= {{ Pack : Nat -> Boxed; }}\nspare = 1\n{tail}\nmain = spare"
+        ))
+        .unwrap();
+        let mut session = Session::default();
+        assert!(session.check(&p).result.is_ok());
+        // Edit the linked header only: neither a resolver error nor a
+        // syntactic edit at the use site should mask a missed dependency.
+        let mut bad = p.clone();
+        let ItemKind::Data(_, _, ctors) = &mut bad.items[0].kind else {
+            unreachable!()
+        };
+        ctors[0].0 = "Taken".into();
+        let run = session.check(&bad);
+        agrees(&session, &bad, &run);
+        assert!(run.result.is_err() && run.replayed == 0, "{tail}");
+        assert_eq!(run.rechecked, [0, bad.items.len() - 2]);
+        let back = session.check(&p);
+        assert_eq!(back.reused, p.items.len());
+        agrees(&session, &p, &back);
+    }
+}
+
+#[test]
+fn renamed_implicit_constructor_replaces_the_choice_in_unchanged_source() {
+    let src = r#"At : Text -> Type
+At ::= { Here : At "a"; }
+f : (k : Text) -> ?{d : At k} -> Nat
+f = k => 3
+main = f "a""#;
+    let a = bundled(src).unwrap();
+    let b = bundled(&src.replace("Here", "There")).unwrap();
+    let mut session = Session::default();
+    assert!(session.check(&a).result.is_ok());
+    for (p, expected) in [(&b, "There"), (&a, "Here")] {
+        let run = session.check(p);
+        agrees(&session, p, &run);
+        assert!(run.result.is_ok());
+        assert_eq!(run.rechecked, [1, 4]);
+        assert!(session.0.as_ref().unwrap().state.defs["main"].references_global(expected));
+    }
+}
+
+#[test]
+fn a_newly_visible_branch_can_compete_without_an_old_type_read() {
+    let ambiguous = bundled(
+        r#"At : Text -> Type
+At ::= { Here : At "a"; There : At "a"; }
+f : (k : Text) -> ?{d : At k} -> Nat
+f = k => 3
+main = f "a""#,
+    )
+    .unwrap();
+    // Hold the linked import scope fixed. Search skips the other namespace
+    // *before* looking up the candidate's type or its argument slots.
+    let mut unique = ambiguous.clone();
+    let ItemKind::Data(_, _, ctors) = &mut unique.items[1].kind else {
+        unreachable!()
+    };
+    ctors[1].0 = "Other.There".into();
+    let mut session = Session::default();
+    assert!(session.check(&unique).result.is_ok());
+    let old = session.0.as_ref().unwrap();
+    assert!(old.reads[4].layouts.contains("At"));
+    let mut names = BTreeSet::from(["Other.There".into(), "There".into()]);
+    names.extend(Elimination::ALL.map(|k| k.name("At")));
+    assert!(!old.globals.reads[4].intersects(&names));
+    let run = session.check(&ambiguous);
+    agrees(&session, &ambiguous, &run);
+    assert_eq!(run.rechecked, [1, 4]);
+    assert_eq!(run.replayed, 0);
+    assert!(
+        run.result.unwrap_err()[0]
+            .message
+            .contains("ambiguous implementation")
+    );
+}
+
+#[test]
+fn constructor_and_primitive_head_misses_are_dependencies() {
+    let mut s = PRELUDE.with(Checker::prelude_context);
+    let term = c("Future").app(c("True"));
+    let reads = header_reads(|| {
+        let _header = naktam_kernel::testing::header();
+        s.globals.begin();
+        assert_eq!(s.nf(&term), term);
+        assert!(!s.lowering_candidate(&term, &c("Nat")));
+        s.globals.end();
+    });
+    assert!(reads[0].layouts.contains("Future"));
+    assert!(s.globals.reads[0].intersects(&BTreeSet::from(["Future".into()])));
+}
+
+#[test]
+fn constructor_count_order_and_untracked_layout_changes_stop_reuse() {
     let src = "Boxed ::= { Empty : Boxed; Pack : Nat -> Boxed; }\nspare = 4\nmain = spare";
     let base = bundled(src).unwrap();
     for edit in [
-        src.replace("Pack", "Wrap"),
+        src.replace("Pack", "Wrap").replace("Empty", "NoneHere"),
         src.replace(
             "Empty : Boxed; Pack : Nat -> Boxed;",
             "Pack : Nat -> Boxed; Empty : Boxed;",
@@ -792,7 +922,7 @@ main = 7";
     agrees(&session, &p, &first);
     assert!(first.result.is_ok(), "{:?}", first.result.err());
     let old = session.0.as_ref().unwrap();
-    assert!(!old.reads[3].contains("Alias"));
+    assert!(!old.reads[3].bodies.contains("Alias"));
     assert!(old.globals.reads[3].intersects(&BTreeSet::from(["foldBoxed".into()])));
     let bad = bundled(&src.replace("Alias = Nat", "Alias = Bool")).unwrap();
     let run = session.check(&bad);

@@ -33,6 +33,15 @@ impl Workspace {
         ws.set_libraries(db).to(libraries);
         ws
     }
+    /// Change import scopes without replacing open source inputs. The editor
+    /// reloads reachable files after this, preserving unsaved buffers.
+    pub fn update_libraries(self, db: &mut Database, libraries: Libraries) -> bool {
+        if self.libraries(db) == &libraries {
+            return false;
+        }
+        self.set_libraries(db).to(libraries);
+        true
+    }
     pub fn put(self, db: &mut Database, path: String, text: String, keys: Vec<String>) -> Source {
         if let Some(&src) = self.sources(db).get(&path) {
             src.refresh(db, text, keys);
@@ -141,6 +150,7 @@ pub struct Unit {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
+    origins: packages::Origins,
     pub files: Vec<Unit>,
     pub program: Result<Program, Diagnostic>,
     /// Local input name -> manifest key. The source database never sees paths.
@@ -214,8 +224,13 @@ impl Bundle {
             .map_err(|e| {
                 anyhow::Error::msg(
                     naktam_verify::diagnostics(e)
-                        .iter()
-                        .map(|d| self.render_with_detail(d, verbose))
+                        .into_iter()
+                        .map(|mut d| {
+                            if let Ok(program) = &self.program {
+                                self.origins.explain(program, &mut d);
+                            }
+                            self.render_with_detail(&d, verbose)
+                        })
                         .collect::<Vec<_>>()
                         .join("\n"),
                 )
@@ -227,8 +242,15 @@ impl Bundle {
 }
 #[salsa::tracked(returns(ref))]
 pub fn check_project(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Analysis {
-    match &link(db, ws, src).program {
-        Ok(p) => naktam_verify::analyze(p),
+    let bundle = link(db, ws, src);
+    match &bundle.program {
+        Ok(p) => {
+            let mut report = naktam_verify::analyze(p);
+            for error in &mut report.errors {
+                bundle.origins.explain(p, error);
+            }
+            report
+        }
         Err(e) => Analysis {
             errors: vec![e.clone()],
             ..Analysis::default()
@@ -289,6 +311,7 @@ pub(super) fn bundle(
             Ok(program)
         });
     Bundle {
+        origins: libraries.origins.clone(),
         files: linker.files,
         artifact_keys: linker.artifacts.keys,
         program,

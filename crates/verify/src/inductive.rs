@@ -21,6 +21,29 @@ fn vars(xs: &Telescope) -> Vec<Term> {
     xs.iter().map(|(_, i, n, _)| Local(*i, n.clone())).collect()
 }
 impl Checker {
+    // A family type can stay unchanged while its branches are renamed. Keep
+    // reads of branch names and slots distinct from reads of global types.
+    pub(super) fn family_branches(&self, name: &str) -> Option<&[String]> {
+        #[cfg(test)]
+        return naktam_kernel::testing::lookup_family(self, name);
+        #[cfg(not(test))]
+        self.families.get(name).map(Vec::as_slice)
+    }
+
+    pub(super) fn constructor_slots(&self, name: &str) -> Option<&[Slot]> {
+        #[cfg(test)]
+        return naktam_kernel::testing::lookup_constructor(self, name);
+        #[cfg(not(test))]
+        self.constructors.get(name).map(Vec::as_slice)
+    }
+
+    pub(super) fn recursor_layout(&self, name: &str) -> Option<&Recursor> {
+        #[cfg(test)]
+        return naktam_kernel::testing::lookup_recursor(self, name);
+        #[cfg(not(test))]
+        self.recursors.get(name)
+    }
+
     pub(super) fn inductive(
         &mut self,
         n: &str,
@@ -31,7 +54,7 @@ impl Checker {
         let err = |msg: String| Diagnostic::new(span.clone(), msg);
         // A file can repeat a prelude declaration (tests/maybe.nk), but
         // cannot change its constructors or the order of their handlers.
-        let previous = self.recursors.get(&Elimination::Fold.name(n));
+        let previous = self.recursor_layout(&Elimination::Fold.name(n));
         let existing = previous.is_some();
         if (self.globals.contains_key(n) && !existing) || special(n) {
             return Err(err(format!("reserved type name `{n}`")));
@@ -50,7 +73,11 @@ impl Checker {
         }
         if let Some(fold) = previous
             && (!self.defeq(&sig, &self.globals[n].ty)
-                || self.families[n].iter().ne(ctors.iter().map(|(k, _)| k))
+                || self
+                    .family_branches(n)
+                    .unwrap()
+                    .iter()
+                    .ne(ctors.iter().map(|(k, _)| k))
                 || fold.implicit != params.len() + 1)
         {
             return Err(err(format!("incompatible {n} declaration")));
@@ -221,7 +248,7 @@ impl Checker {
             }
             let mut branches = vec![];
             for (ctor, fields, result) in &constructors {
-                let slots = &self.constructors[ctor];
+                let slots = self.constructor_slots(ctor).unwrap();
                 let built = call(ctor, param_values.clone().into_iter().chain(vars(fields)));
                 let mut handler = vec![];
                 let mut ih = vec![];
@@ -350,8 +377,7 @@ impl Checker {
         }
         let domain = self.nf(expected);
         if !self
-            .families
-            .get(domain.named().0)
+            .family_branches(domain.named().0)
             .is_some_and(|cs| cs.contains(&p.name))
         {
             return Err(error(format!(

@@ -153,6 +153,16 @@ fn shared_suffixes_have_one_witness_not_one_per_import_path() {
     assert_eq!(change["route"], ["A"; 30].join(":"));
     assert_eq!(change["field"], "digest");
     assert_ne!(change["before"], change["after"]);
+    // All 2^30 routes to the leaf are represented by 60 declared edges.
+    let route = ["B"; 30].join(":");
+    let trace = read(d, &["package", "why", &route, "left/0", "--json"]);
+    assert_eq!(trace["id"], change["route"]);
+    assert_eq!(trace["digest"], change["before"]);
+    assert_eq!(trace["edges"].as_array().unwrap().len(), 60);
+    assert_eq!(
+        trace["edges"][59],
+        json!({"owner":(["A"; 29].join(":")), "alias":"B", "id":trace["id"]})
+    );
     assert_eq!(fs::read(&lock).unwrap(), original);
     let same = run(d, &["package", "diff", "left/0", "left/0"]);
     assert_eq!(same.stdout, b"no source dependency changes\n");

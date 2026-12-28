@@ -100,7 +100,7 @@ pub trait Eliminate: Normalize {
         let motive = lambdas(vars(values.len()).into_iter(), result.clone());
         let mut body = call(&Elimination::Rec.name(family), params.clone()).app(motive);
         for ((ctor, _), handler) in layout.branches.iter().zip(&handlers) {
-            let slots = &self.constructors[ctor][params.len()..];
+            let slots = &self.lookup_constructor(ctor).unwrap()[params.len()..];
             let fields = vars(slots.len());
             let mut ih = vec![];
             let mut branch = handler.clone();
@@ -143,7 +143,7 @@ pub trait Eliminate: Normalize {
         }
         let (k, xs) = self.constructor(value, args.first())?;
         let index = rec.branches.iter().position(|b| b.0 == k)?;
-        let slots = self.constructors.get(k)?;
+        let slots = self.lookup_constructor(k)?;
         if xs.len() != slots.len() {
             return None;
         }
