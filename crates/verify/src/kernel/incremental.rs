@@ -918,6 +918,15 @@ fn phases() -> anyhow::Result<()> {
         );
         eprintln!("calls={:?}", timing.calls);
         eprintln!(
+            "capture compound={} target_present={} binder_present={} body_nodes={} value_nodes={} value_nodes_if_target={}",
+            timing.work.capture_compound_checks,
+            timing.work.capture_target_present,
+            timing.work.capture_binder_present,
+            timing.work.capture_body_nodes,
+            timing.work.capture_value_nodes,
+            timing.work.capture_value_nodes_if_target
+        );
+        eprintln!(
             "application arguments={} dependent={} normalized={}",
             timing.work.application_arguments,
             timing.work.application_dependent,

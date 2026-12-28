@@ -1620,3 +1620,26 @@ thread, a 6 GiB cgroup ceiling, and a 900-second timeout. All workspace unit,
 integration and doc tests completed successfully; the scope peak was
 509,177,856 bytes. The eight ignored verifier probes remain explicitly
 opt-in and are covered separately by the project runs above.
+
+### Capture-check order for dependent substitution
+
+I tested the one plausible alternative suggested by the substitution census:
+check whether the replacement contains a binder ID before searching the
+remaining body for the substituted parameter. The production code currently
+does the reverse, short-circuiting `value.free(binder)` when the target is
+absent from that body. A test-only exact traversal counter measured both
+predicates independently on the same real-project replay; it retains no terms
+and does not alter the non-test build.
+
+| Replay | Compound capture checks | Target occurs in body | Binder ID occurs in value | Current-order nodes: body + needed values | Reversed-order nodes: all values |
+|---|---:|---:|---:|---:|---:|
+| naktam-pkgs | 52,531 | 16,454 | 0 | 378,282 + 343,453 = 721,735 | 2,989,269 |
+| RationalRing | 105,789 | 10,899 | 0 | 377,095 + 275,104 = 652,199 | 11,927,400 |
+
+Thus the existing order avoids most value scans and is substantially cheaper
+by exact visited-node count on both projects. Reversing the predicates would
+not reduce work even though no capture actually occurs. This is why a
+replacement-ID pre-scan or local-set cache is not justified by the substitution
+call count alone. The current experiment is test-only and adds scans to measure
+this counterfactual; it is not a production optimization or wall-time
+comparison. Kernel and verifier differential replay checks remain the oracle.

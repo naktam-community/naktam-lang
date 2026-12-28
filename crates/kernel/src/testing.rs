@@ -227,6 +227,12 @@ pub struct Work {
     pub substitution_nodes: usize,
     pub substitution_replacements: usize,
     pub substitution_capture_fallbacks: usize,
+    pub capture_compound_checks: usize,
+    pub capture_target_present: usize,
+    pub capture_binder_present: usize,
+    pub capture_body_nodes: usize,
+    pub capture_value_nodes: usize,
+    pub capture_value_nodes_if_target: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -238,6 +244,39 @@ pub(super) enum WorkKind {
     Data,
     Serialization,
     Substitution,
+}
+
+pub(super) fn free_nodes(term: &Term, id: Id) -> (bool, usize) {
+    fn go(term: &Term, id: Id, nodes: &mut usize) -> bool {
+        *nodes += 1;
+        match term {
+            Local(i, _) => *i == id,
+            Lam(i, _, body) => *i != id && go(body, id, nodes),
+            Pi(_, i, _, domain, body) => go(domain, id, nodes) || (*i != id && go(body, id, nodes)),
+            _ => {
+                let mut found = false;
+                term.children(|child| found = found || go(child, id, nodes));
+                found
+            }
+        }
+    }
+    let mut nodes = 0;
+    let found = go(term, id, &mut nodes);
+    (found, nodes)
+}
+
+pub(super) fn capture_check(target: bool, binder: bool, body_nodes: usize, value_nodes: usize) {
+    PROFILE.with_borrow_mut(|p| {
+        let Some(p) = p.as_mut() else { return };
+        p.work.capture_compound_checks += 1;
+        p.work.capture_target_present += usize::from(target);
+        p.work.capture_binder_present += usize::from(binder);
+        p.work.capture_body_nodes += body_nodes;
+        p.work.capture_value_nodes += value_nodes;
+        if target {
+            p.work.capture_value_nodes_if_target += value_nodes;
+        }
+    });
 }
 
 pub(super) fn substitution_node(replaced: bool, capture_fallback: bool) {
@@ -922,5 +961,46 @@ pub mod demand {
                 t.phases[t.phase].sites[s as usize].betas += 1;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn counted_free_scans_match_term_free_and_short_circuit() {
+        let local = Local(7, "x".into());
+        let terms = [
+            c("global"),
+            local.clone(),
+            Lam(7, "x".into(), Box::new(local.clone())),
+            Pi(
+                Mode::Explicit,
+                7,
+                "x".into(),
+                Box::new(local.clone()),
+                Box::new(Local(8, "y".into())),
+            ),
+            c("f").app(local.clone()).app(Local(8, "y".into())),
+            Ann(Box::new(local.clone()), Box::new(c("Type"))),
+            List(vec![c("head"), local.clone()]),
+            Meta(7),
+            Certificate(7),
+            Nat(0u8.into()),
+            Text("plain".into()),
+        ];
+        for term in terms {
+            for id in [7, 8, 9] {
+                let (found, _) = free_nodes(&term, id);
+                assert_eq!(found, term.free(id), "term={term:?}, id={id}");
+            }
+        }
+        let absent_after_head = c("f").app(Local(7, "x".into())).app(Local(8, "y".into()));
+        let (_, visited) = free_nodes(&absent_after_head, 7);
+        assert_eq!(
+            visited, 3,
+            "the free scan should stop at the first matching child"
+        );
     }
 }

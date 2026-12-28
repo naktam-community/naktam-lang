@@ -48,7 +48,19 @@ fn captures(i: Id, body: &Term, id: Id, value: &Term) -> bool {
         // in every remaining product would rescan the entire telescope.
         Const(_) | Nat(_) | Text(_) | Meta(_) | Certificate(_) => false,
         Local(j, _) => i == *j && body.free(id),
-        _ => body.free(id) && value.free(i),
+        _ => {
+            #[cfg(feature = "test-support")]
+            let (target, body_nodes) = testing::free_nodes(body, id);
+            #[cfg(not(feature = "test-support"))]
+            let target = body.free(id);
+            #[cfg(feature = "test-support")]
+            let (binder, value_nodes) = testing::free_nodes(value, i);
+            #[cfg(not(feature = "test-support"))]
+            let binder = value.free(i);
+            #[cfg(feature = "test-support")]
+            testing::capture_check(target, binder, body_nodes, value_nodes);
+            target && binder
+        }
     }
 }
 
@@ -60,7 +72,14 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
     let _clock = testing::Clock::work(testing::WorkKind::Substitution);
     fn visit(env: &impl Normalize, t: &mut Term, id: Id, value: &Term) {
         #[cfg(feature = "test-support")]
-        let capture_fallback = matches!(t, Lam(i, _, body) | Pi(_, i, _, _, body) if *i != id && *i != 0 && captures(*i, body, id, value))
+        let captures_binder = match t {
+            Lam(i, _, body) | Pi(_, i, _, _, body) if *i != id && *i != 0 => {
+                captures(*i, body, id, value)
+            }
+            _ => false,
+        };
+        #[cfg(feature = "test-support")]
+        let capture_fallback = captures_binder
             || matches!(t, App(head, args) if args.is_empty()
                 || matches!(**head, App(..))
                 || (matches!(**head, Local(i, _) if i == id) && matches!(value, App(..))));
@@ -72,7 +91,11 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
             Local(i, _) if *i == id => *t = value.clone(),
             Lam(i, _, body) | Pi(_, i, _, _, body) => {
                 if *i != id {
-                    if *i != 0 && captures(*i, body, id, value) {
+                    #[cfg(feature = "test-support")]
+                    let rename = captures_binder;
+                    #[cfg(not(feature = "test-support"))]
+                    let rename = *i != 0 && captures(*i, body, id, value);
+                    if rename {
                         *t = env.subst(t, id, value);
                         return;
                     }
