@@ -528,12 +528,14 @@ impl Kernel {
                 let ty = *core.types.get(n.as_str()).context("missing type")?;
                 let body = core.defs.get(n).context("missing definition")?;
                 ensure!(ty.closed(), "open type `{n}`");
-                let recursive = body.closed_references_global(n);
+                let recursive = body
+                    .closed_references_global(n)
+                    .with_context(|| format!("open definition `{n}`"))?;
                 self.classifier(ty)?;
                 if let Some(sig) = self.env.signatures.get(n) {
                     self.convert(ty, sig)?;
                 }
-                if recursive.context(format!("open definition `{n}`"))? {
+                if recursive {
                     bail!("residual recursion in `{n}`");
                 }
                 #[cfg(feature = "test-support")]

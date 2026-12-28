@@ -439,6 +439,23 @@ fn replay_checks_scope_before_opening_binders() {
 }
 
 #[test]
+fn definition_preflight_reports_scope_before_type_and_recursion_after_type() {
+    for (body, error) in [
+        (c("f").app(Local(7, "open".into())), "open definition `f`"),
+        (c("f"), "unknown constant `MissingType`"),
+    ] {
+        reject(
+            "f : Nat\nf = 0",
+            |core| {
+                core.globals.get_mut("f").unwrap().ty = c("MissingType");
+                core.defs.insert("f".into(), body);
+            },
+            error,
+        );
+    }
+}
+
+#[test]
 fn no_forward_definitions_or_elaborator_solutions() {
     replace("main = 1\nlater = 1", c("later"), "unknown constant");
     replace("main = 1", Local(1, "x".into()), "open definition");

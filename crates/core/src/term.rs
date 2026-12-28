@@ -359,9 +359,14 @@ impl Term {
     pub fn closed_references_global(&self, name: &str) -> Option<bool> {
         let mut found = false;
         self.walk(&mut vec![], &[], None, &mut |op| {
-            if matches!(op, Op::Global(global) if global == name) {
-                found = true;
-            }
+            // Saturated primitives emit a logical opcode instead of their
+            // head constant. The structural query still sees that constant.
+            found |= match op {
+                Op::Global(global) => global == name,
+                Op::Equality => name == "=",
+                Op::Transport => name == "#subst",
+                _ => false,
+            };
         })?;
         Some(found)
     }
@@ -614,15 +619,21 @@ mod canonical_tests {
             Local(0, String::new()),
             App(Box::new(c("f").app(c("x"))), vec![c("target")]),
             c("outer").annotated(c("target")),
+            call("=", [c("target"), c("x"), c("y")]),
+            call("#subst", vec![c("x"); 7]),
+            call("#subst", vec![c("target"); 6]),
+            List(vec![c("target"), Local(3, "unbound".into())]),
             Case(
                 (),
                 vec![(Pattern::variable("target".into(), 0..0), c("safe"))],
             ),
         ];
         for term in terms {
-            let together = term.closed_references_global("target");
-            let separate = term.closed().then(|| term.references_global("target"));
-            assert_eq!(together, separate, "term={term:?}");
+            for name in ["target", "=", "#subst", "absent"] {
+                let together = term.closed_references_global(name);
+                let separate = term.closed().then(|| term.references_global(name));
+                assert_eq!(together, separate, "term={term:?}, name={name}");
+            }
         }
     }
 

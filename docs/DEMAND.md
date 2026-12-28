@@ -1674,19 +1674,19 @@ These are instrumented test-process times, not CLI speedup claims.
 Kernel declaration preflight used to traverse every definition body once for
 `closed()` and again for `references_global(name)`. The new
 `closed_references_global(name)` uses the existing logical walk to return both
-facts in one pass. It keeps the prior diagnostic order: compute the body's
-result early, but report an open body or residual recursion only after type
-formation and signature conversion, just as before. Signatures and type terms
-are unchanged. A core differential test checks the combined query against the
-two independent queries on closed, open, shadowed, malformed-spine, and match
-terms.
+facts in one pass. `bdc048f` delayed the open-body diagnostic; the corrected
+version rejects an open body **before** type formation and reports recursion
+**after** type formation and signature conversion. A mutation test checks both
+orders on multiply invalid submissions. The core differential test covers
+open and malformed terms, including an invalid child after a hit, and the
+saturated `=` and `#subst` heads encoded as logical opcodes.
 
-The naktam-pkgs three-run median for the test-support replay's `preflight`
-clock fell from 10.985 ms to 10.390 ms (5.4%); RationalRing fell from 3.242 ms
-to 3.121 ms (3.7%). These are small inclusive phase samples, not a wall-time
-claim. Five alternating fresh CLI `check --reduced` pairs, rebuilt from the
-same `HEAD` source except for this exact change, had unchanged stdout/stderr
-hashes and gave these medians:
+In the original fusion experiment, the naktam-pkgs three-run median for the
+test-support replay's `preflight` clock fell from 10.985 ms to 10.390 ms
+(5.4%); RationalRing fell from 3.242 ms to 3.121 ms (3.7%). These are small
+inclusive phase samples, not a wall-time claim. Five alternating fresh CLI
+`check --reduced` pairs, rebuilt from the same source except for the initial
+fusion, had unchanged stdout/stderr hashes and gave these medians:
 
 | Source | Before | After | Ratio |
 |---|---:|---:|---:|
