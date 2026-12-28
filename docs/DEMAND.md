@@ -1368,6 +1368,11 @@ this small copy-elision for reducing work and live values, not on a claim of
 a dependable whole-check speedup. The before and after executable SHA-256
 prefixes were `62e5454fee64` and `42dddee9b68f`, respectively.
 
+Three fresh-process resident-set samples per binary were also indistinguishable
+at this precision: 96,468–96,488 KiB before and after. The copy removal is
+therefore an allocation-structure improvement, not a measured peak-RSS
+reduction. No memory-speedup claim is warranted.
+
 The same probe counted 132,821 owned substitutions, about 141,000 conversion
 calls, and about 151,000 `check` calls per replay. An experimental prescan
 found no target in 106,780 substitutions, but repeated real-project replay
