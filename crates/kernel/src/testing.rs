@@ -221,6 +221,12 @@ pub struct Work {
     pub substitution: std::time::Duration,
     pub comparison_calls: usize,
     pub substitution_calls: usize,
+    pub application_arguments: usize,
+    pub application_dependent: usize,
+    pub application_normalized: usize,
+    pub substitution_nodes: usize,
+    pub substitution_replacements: usize,
+    pub substitution_capture_fallbacks: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -232,6 +238,24 @@ pub(super) enum WorkKind {
     Data,
     Serialization,
     Substitution,
+}
+
+pub(super) fn substitution_node(replaced: bool, capture_fallback: bool) {
+    PROFILE.with_borrow_mut(|p| {
+        let Some(p) = p.as_mut() else { return };
+        p.work.substitution_nodes += 1;
+        p.work.substitution_replacements += usize::from(replaced);
+        p.work.substitution_capture_fallbacks += usize::from(capture_fallback);
+    });
+}
+
+pub(super) fn application_argument(dependent: bool, normalized: bool) {
+    PROFILE.with_borrow_mut(|p| {
+        let Some(p) = p.as_mut() else { return };
+        p.work.application_arguments += 1;
+        p.work.application_dependent += usize::from(dependent);
+        p.work.application_normalized += usize::from(normalized);
+    });
 }
 
 thread_local! {

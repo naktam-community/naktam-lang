@@ -851,6 +851,18 @@ fn phases() -> anyhow::Result<()> {
             timing.work.substitution_calls
         );
         eprintln!("calls={:?}", timing.calls);
+        eprintln!(
+            "application arguments={} dependent={} normalized={}",
+            timing.work.application_arguments,
+            timing.work.application_dependent,
+            timing.work.application_normalized
+        );
+        eprintln!(
+            "substitution nodes={} replacements={} capture_fallbacks={}",
+            timing.work.substitution_nodes,
+            timing.work.substitution_replacements,
+            timing.work.substitution_capture_fallbacks
+        );
     }
     Ok(())
 }

@@ -59,6 +59,15 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
     #[cfg(feature = "test-support")]
     let _clock = testing::Clock::work(testing::WorkKind::Substitution);
     fn visit(env: &impl Normalize, t: &mut Term, id: Id, value: &Term) {
+        #[cfg(feature = "test-support")]
+        let capture_fallback = matches!(t, Lam(i, _, body) | Pi(_, i, _, _, body) if *i != id && *i != 0 && captures(*i, body, id, value))
+            || matches!(t, App(head, args) if args.is_empty()
+                || matches!(**head, App(..))
+                || (matches!(**head, Local(i, _) if i == id) && matches!(value, App(..))));
+        #[cfg(feature = "test-support")]
+        let replaced = matches!(t, Local(i, _) if *i == id);
+        #[cfg(feature = "test-support")]
+        testing::substitution_node(replaced, capture_fallback);
         match t {
             Local(i, _) if *i == id => *t = value.clone(),
             Lam(i, _, body) | Pi(_, i, _, _, body) => {

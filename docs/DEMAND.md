@@ -1517,3 +1517,17 @@ naktam-pkgs gave 70 → 70 ms, 803 → 801 ms and 980 → 969 ms. These
 last differences are small; don't extrapolate the synthetic speedup to
 ordinary projects. The separate depth-14 demanded fold still failed to
 establish evidence on both builds.
+
+The same naktam-pkgs replay profile also counted application and substitution
+shape. Across each of three runs it checked 125,532 application arguments;
+119,595 followed a dependent `Pi`, while only 25 required normalizing a
+non-`Pi` type before continuing. It made 132,821 owned substitutions. Those
+substitutions visited 1,196,716 term nodes, replaced 45,002 locals and entered
+the conservative binder/spine fallback 93 times. This makes a repeated
+non-`Pi` normalization optimization a poor target. Substitution visits are a
+more plausible target, but the earlier target-absence pre-scan experiment did
+not produce a reliable timing improvement and was removed. These counts alone
+do not justify changing substitution semantics or adding retained free-variable
+metadata. The counters are test-only and were collected on the same replay
+profile; timings with these extra per-node counters are not comparable to the
+prior phase timing samples.

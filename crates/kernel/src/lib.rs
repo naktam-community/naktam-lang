@@ -881,6 +881,10 @@ impl Kernel {
         #[cfg(feature = "test-support")]
         let _clock = testing::Clock::call(testing::CallKind::Application);
         for arg in args {
+            #[cfg(feature = "test-support")]
+            let normalized = !matches!(ty, Pi(..));
+            #[cfg(feature = "test-support")]
+            testing::application_argument(matches!(&ty, Pi(_, id, ..) if *id != 0), normalized);
             if !matches!(ty, Pi(..)) {
                 ty = self.env.nf(&ty);
             }
