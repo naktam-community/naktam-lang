@@ -939,7 +939,7 @@ fn phases() -> anyhow::Result<()> {
             nf_constants.iter().take(12).collect::<Vec<_>>()
         );
         let mut nf_app_heads: Vec<_> = timing.nf_app_heads.iter().collect();
-        nf_app_heads.sort_by_key(|(_, (_, elapsed))| std::cmp::Reverse(*elapsed));
+        nf_app_heads.sort_by_key(|(_, (_, elapsed, _))| std::cmp::Reverse(*elapsed));
         eprintln!(
             "nf app heads top by time={:?}",
             nf_app_heads.iter().take(16).collect::<Vec<_>>()

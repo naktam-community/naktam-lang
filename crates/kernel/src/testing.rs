@@ -192,7 +192,8 @@ pub struct Profile {
     pub nf_roots: [[usize; 8]; 6],
     pub nf_constants: BTreeMap<String, usize>,
     pub nf_by_root: [std::time::Duration; 8],
-    pub nf_app_heads: BTreeMap<String, (usize, std::time::Duration)>,
+    pub nf_app_heads: BTreeMap<String, (usize, std::time::Duration, usize)>,
+    nf_active_visits: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -360,6 +361,7 @@ impl Clock {
                 let name = term.named().0.to_owned();
                 let entry = p.nf_app_heads.entry(name.clone()).or_default();
                 entry.0 += 1;
+                p.nf_active_visits = Some(0);
                 Some(name)
             } else {
                 None
@@ -472,9 +474,10 @@ impl Drop for Clock {
                     p.nf_by_root[root] += elapsed;
                 }
                 if let Some(name) = &self.3
-                    && let Some((_, total)) = p.nf_app_heads.get_mut(name)
+                    && let Some((_, total, visits)) = p.nf_app_heads.get_mut(name)
                 {
                     *total += elapsed;
+                    *visits += p.nf_active_visits.take().unwrap_or_default();
                 }
                 phase.normalization += elapsed;
             } else {
@@ -823,6 +826,13 @@ pub mod demand {
     // Attribute every reduction entry exactly once, to the nearest enclosing
     // visible lambda operand. Hidden heads don't start another such scope.
     pub(crate) fn visit() {
+        PROFILE.with_borrow_mut(|p| {
+            if let Some(p) = p.as_mut()
+                && let Some(visits) = &mut p.nf_active_visits
+            {
+                *visits += 1;
+            }
+        });
         TRACE.with_borrow_mut(|slot| {
             if let Some(t) = slot {
                 let c = &mut t.phases[t.phase];

@@ -1718,3 +1718,16 @@ were `Mathlib.Algebra.Laws.CommMonoid` (27.4 ms/9 calls), equality (19.6 ms/330)
 constant or atom normalization. No rule can safely skip their full checking or
 replay; a subsequent experiment should characterize repeated subterm/alias
 work inside those groups while preserving fuel and conversion results.
+
+The head census also counts all reduction visits nested under each normalization
+root. `Std.Toolchain.Kit` in naktam-pkgs accounts for 27,258 visits across 38
+roots (about 717 visits each); `Requires` accounts for 25,469 across 34.
+`Member` is lower per call (22,866 / 285), while `#product.Row` has the largest
+aggregate (39,327 / 708). In RationalRing, the nine `CommMonoid` roots account
+for 55,842 visits, equality for 82,329 across 330 roots, and `#product.Row`
+for 39,944 across 230. The high per-call library aliases point to recursive
+normalization of large dependent type interfaces; rows and equality contribute
+many smaller normalizations. This is still attribution, not proof of repeated
+identical subterms. Caching or changing reduction fuel based on these counts
+would be unsound without preserving reads and exact consumed budget, so no
+such optimization was added.
