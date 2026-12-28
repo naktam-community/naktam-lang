@@ -189,6 +189,10 @@ pub struct Profile {
     comparing: bool,
     call_stack: Vec<(CallKind, std::time::Instant, std::time::Duration)>,
     pub calls: [CallStats; 5],
+    pub nf_roots: [[usize; 8]; 6],
+    pub nf_constants: BTreeMap<String, usize>,
+    pub nf_by_root: [std::time::Duration; 8],
+    pub nf_app_heads: BTreeMap<String, (usize, std::time::Duration)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -317,7 +321,7 @@ pub fn profile(kernel: Kernel, proposal: &Submission<'_>) -> (Result<Executable>
     (result, PROFILE.take().unwrap())
 }
 
-pub(super) struct Clock(std::time::Instant, bool);
+pub(super) struct Clock(std::time::Instant, bool, Option<usize>, Option<String>);
 
 impl Clock {
     pub(super) fn call(kind: CallKind) -> Option<CallClock> {
@@ -336,16 +340,40 @@ impl Clock {
     }
     pub(super) fn phase() -> Option<Self> {
         demand::next_phase();
-        PROFILE.with_borrow(|p| p.as_ref().map(|_| Self(std::time::Instant::now(), false)))
+        PROFILE.with_borrow(|p| {
+            p.as_ref()
+                .map(|_| Self(std::time::Instant::now(), false, None, None))
+        })
     }
-    pub(super) fn nf() -> Option<Self> {
+    pub(super) fn nf(term: &Term) -> Option<Self> {
         PROFILE.with_borrow_mut(|p| {
             let p = p.as_mut()?;
             if p.timing_nf {
                 return None;
             }
             p.timing_nf = true;
-            Some(Self(std::time::Instant::now(), true))
+            let parent = p.call_stack.last().map_or(5, |(kind, _, _)| *kind as usize);
+            if let Const(name) = term {
+                *p.nf_constants.entry(name.clone()).or_default() += 1;
+            }
+            let app_head = if matches!(term, App(..)) {
+                let name = term.named().0.to_owned();
+                let entry = p.nf_app_heads.entry(name.clone()).or_default();
+                entry.0 += 1;
+                Some(name)
+            } else {
+                None
+            };
+            let root = match term {
+                Const(_) => 0,
+                Local(..) => 1,
+                Pi(..) => 2,
+                Lam(..) => 3,
+                App(..) => 4,
+                _ => 7,
+            };
+            p.nf_roots[parent][root] += 1;
+            Some(Self(std::time::Instant::now(), true, Some(root), app_head))
         })
     }
 }
@@ -440,6 +468,14 @@ impl Drop for Clock {
             if self.1 {
                 p.timing_nf = false;
                 phase.calls += 1;
+                if let Some(root) = self.2 {
+                    p.nf_by_root[root] += elapsed;
+                }
+                if let Some(name) = &self.3
+                    && let Some((_, total)) = p.nf_app_heads.get_mut(name)
+                {
+                    *total += elapsed;
+                }
                 phase.normalization += elapsed;
             } else {
                 phase.elapsed = elapsed;

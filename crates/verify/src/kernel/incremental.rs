@@ -928,6 +928,22 @@ fn phases() -> anyhow::Result<()> {
             timing.work.substitution_calls
         );
         eprintln!("calls={:?}", timing.calls);
+        eprintln!("nf_roots={:?}", timing.nf_roots);
+        eprintln!("nf_by_root={:?}", timing.nf_by_root);
+        let mut nf_constants: Vec<_> = timing.nf_constants.iter().collect();
+        nf_constants.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
+        eprintln!(
+            "nf constants={} repeated={} top={:?}",
+            nf_constants.len(),
+            nf_constants.iter().map(|(_, count)| **count).sum::<usize>() - nf_constants.len(),
+            nf_constants.iter().take(12).collect::<Vec<_>>()
+        );
+        let mut nf_app_heads: Vec<_> = timing.nf_app_heads.iter().collect();
+        nf_app_heads.sort_by_key(|(_, (_, elapsed))| std::cmp::Reverse(*elapsed));
+        eprintln!(
+            "nf app heads top by time={:?}",
+            nf_app_heads.iter().take(16).collect::<Vec<_>>()
+        );
         eprintln!(
             "capture compound={} target_present={} binder_present={} body_nodes={} value_nodes={} value_nodes_if_target={}",
             timing.work.capture_compound_checks,

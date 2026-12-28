@@ -353,6 +353,19 @@ impl Term {
     pub fn closed(&self) -> bool {
         self.walk(&mut vec![], &[], None, &mut |_| ()).is_some()
     }
+    /// Validate closure and detect a global occurrence in one structural pass.
+    /// This is equivalent to `closed().then(|| references_global(name))`, but
+    /// avoids walking a well-formed term twice when both facts are needed.
+    pub fn closed_references_global(&self, name: &str) -> Option<bool> {
+        let mut found = false;
+        self.walk(&mut vec![], &[], None, &mut |op| {
+            if matches!(op, Op::Global(global) if global == name) {
+                found = true;
+            }
+        })?;
+        Some(found)
+    }
+
     /// Project onto the logical fragment, with external slots oldest first.
     /// An external ID may be shadowed (e.g. during substitution); two actual
     /// binders on one path must still have distinct nonzero identities.
@@ -585,6 +598,33 @@ impl<P: Phase> fmt::Display for Term<P> {
 #[cfg(test)]
 mod canonical_tests {
     use super::*;
+
+    #[test]
+    fn closed_global_scan_matches_the_two_independent_queries() {
+        let terms = [
+            c("Nat"),
+            c("f").app(c("target")).app(Local(3, "x".into())),
+            arrow(c("Type"), c("target")),
+            Lam(
+                4,
+                "x".into(),
+                Box::new(c("target").app(Local(4, "x".into()))),
+            ),
+            Lam(0, String::new(), Box::new(c("target"))),
+            Local(0, String::new()),
+            App(Box::new(c("f").app(c("x"))), vec![c("target")]),
+            c("outer").annotated(c("target")),
+            Case(
+                (),
+                vec![(Pattern::variable("target".into(), 0..0), c("safe"))],
+            ),
+        ];
+        for term in terms {
+            let together = term.closed_references_global("target");
+            let separate = term.closed().then(|| term.references_global("target"));
+            assert_eq!(together, separate, "term={term:?}");
+        }
+    }
 
     #[test]
     fn row_display_requires_matching_literal_labels_and_a_closed_spine() {

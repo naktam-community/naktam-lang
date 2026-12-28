@@ -1668,3 +1668,53 @@ elaboration and independent full replay. The translation share is too small
 to justify a new ID-map or term-storage representation; the next performance
 work should target the remaining elaboration/replay cost, not rebase lookup.
 These are instrumented test-process times, not CLI speedup claims.
+
+### Fuse definition closure and residual-recursion scans
+
+Kernel declaration preflight used to traverse every definition body once for
+`closed()` and again for `references_global(name)`. The new
+`closed_references_global(name)` uses the existing logical walk to return both
+facts in one pass. It keeps the prior diagnostic order: compute the body's
+result early, but report an open body or residual recursion only after type
+formation and signature conversion, just as before. Signatures and type terms
+are unchanged. A core differential test checks the combined query against the
+two independent queries on closed, open, shadowed, malformed-spine, and match
+terms.
+
+The naktam-pkgs three-run median for the test-support replay's `preflight`
+clock fell from 10.985 ms to 10.390 ms (5.4%); RationalRing fell from 3.242 ms
+to 3.121 ms (3.7%). These are small inclusive phase samples, not a wall-time
+claim. Five alternating fresh CLI `check --reduced` pairs, rebuilt from the
+same `HEAD` source except for this exact change, had unchanged stdout/stderr
+hashes and gave these medians:
+
+| Source | Before | After | Ratio |
+|---|---:|---:|---:|
+| `tests/transport.nk` | 71 ms | 71 ms | 1.00x |
+| RationalRing | 936 ms | 938 ms | 1.00x |
+| naktam-pkgs | 977 ms | 984 ms | 0.99x |
+
+There is no measurable end-to-end speedup in this sample; the small structural
+pass reduction is retained as a bounded traversal improvement, not as a
+compiler-speedup claim. Both pre- and post-change proposals passed all current
+real-project clean-elaboration and independent-replay comparisons, including
+cumulative edits at early, middle and late headers and their reversal.
+
+### Shape of remaining normalization work
+
+To choose another target rather than guess, the `phases` probe now attributes
+outermost normalization time to its input constructor and, for application
+roots, counts/time-buckets by visible named head. This is test-only metadata;
+it stores names and counters, not terms, and does not change reduction. On
+naktam-pkgs, about 76 ms of the roughly 80 ms replay normalization sample
+started at an application root; product roots accounted for about 15 ms and
+constants about 6.5 ms. Among application roots, `Std.Toolchain.Kit` accounted
+for about 15 ms across 38 calls, `Member` about 8.4 ms across 285, `#product.Row`
+about 7.8 ms across 708, and `Requires` about 7.7 ms across 34. On RationalRing,
+application roots accounted for about 148 ms of 150 ms; the largest groups
+were `Mathlib.Algebra.Laws.CommMonoid` (27.4 ms/9 calls), equality (19.6 ms/330),
+`#product.Row` (16.5 ms/230), `Associative` (14.1 ms/4), and `CommRing`
+(13.6 ms/4). The high-cost groups are type/record applications, not ordinary
+constant or atom normalization. No rule can safely skip their full checking or
+replay; a subsequent experiment should characterize repeated subterm/alias
+work inside those groups while preserving fuel and conversion results.

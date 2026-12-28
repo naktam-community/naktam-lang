@@ -220,7 +220,7 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
     }
     fn nf(&self, t: &Term) -> Term {
         #[cfg(feature = "test-support")]
-        let _clock = testing::Clock::nf();
+        let _clock = testing::Clock::nf(t);
         self.reduce(t, 0, &mut Fuel::new(Reduction::Compute))
     }
 
