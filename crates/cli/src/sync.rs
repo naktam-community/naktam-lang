@@ -40,17 +40,36 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
 
 pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
     let action = args.next().unwrap_or_else(|| "resolve".into());
-    let (mut dir, mut json) = (None, false);
+    let (mut dirs, mut json) = (Vec::new(), false);
     for arg in args {
         match arg.as_str() {
-            "--json" if action == "graph" && !json => json = true,
-            _ if !arg.starts_with('-') && dir.is_none() => dir = Some(arg),
+            "--json" if matches!(action.as_str(), "graph" | "diff") && !json => json = true,
+            _ if !arg.starts_with('-') => dirs.push(arg),
             _ => anyhow::bail!(
-                "usage: naktam package init|resolve|update [DIR] or naktam package graph [DIR] [--json]"
+                "usage: naktam package init|resolve|update [DIR], package graph [DIR] [--json] or package diff LEFT RIGHT [--json]"
             ),
         }
     }
-    let dir = Path::new(dir.as_deref().unwrap_or("."));
+    if action == "diff" {
+        let [left, right] = dirs.as_slice() else {
+            anyhow::bail!("usage: naktam package diff LEFT RIGHT [--json]");
+        };
+        let read = |dir: &str| {
+            let root = packages::discover(Path::new(dir))?.context("no naktam.toml found")?;
+            packages::graph(&root)
+        };
+        let a = read(left).with_context(|| format!("left package: {left}"))?;
+        let b = read(right).with_context(|| format!("right package: {right}"))?;
+        let report = a.diff(&b);
+        if json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            print!("{report}");
+        }
+        return Ok(());
+    }
+    ensure!(dirs.len() <= 1, "usage: naktam package {action} [DIR]");
+    let dir = Path::new(dirs.first().map_or(".", String::as_str));
     match action.as_str() {
         "init" => init(dir),
         "resolve" | "update" => {
@@ -81,7 +100,9 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
             Ok(())
         }
         _ => {
-            anyhow::bail!("unknown package command `{action}`; use init, resolve, update or graph")
+            anyhow::bail!(
+                "unknown package command `{action}`; use init, resolve, update, graph or diff"
+            )
         }
     }
 }

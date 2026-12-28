@@ -10,6 +10,15 @@ mod artifacts;
 
 const MAX_IMPORT_DEPTH: usize = 128;
 
+impl Source {
+    fn refresh(self, db: &mut Database, text: String, keys: Vec<String>) {
+        if self.text(db) != &text {
+            self.edit(db, text);
+        }
+        self.update_keys(db, keys);
+    }
+}
+
 #[salsa::input]
 pub struct Workspace {
     #[returns(ref)]
@@ -26,10 +35,7 @@ impl Workspace {
     }
     pub fn put(self, db: &mut Database, path: String, text: String, keys: Vec<String>) -> Source {
         if let Some(&src) = self.sources(db).get(&path) {
-            if src.text(db) != &text {
-                src.edit(db, text)
-            }
-            src.update_keys(db, keys);
+            src.refresh(db, text, keys);
             return src;
         }
         let mut files = self.sources(db).clone();
@@ -53,12 +59,17 @@ impl Workspace {
         open: &BTreeSet<String>,
     ) -> Vec<naktam_syntax::Import> {
         let mut requirements = Vec::new();
+        // Parsing depends on the individual Source, not the workspace map.
+        // Publish membership once after discovery instead of cloning all
+        // earlier paths for each new import. A text-only refresh needs no copy.
+        let mut files = None;
         // Visit the shortest route first and bound discovery as well as
         // linking: directory aliases can otherwise generate unbounded paths.
         let mut seen = BTreeSet::from([root.to_string()]);
         let mut queue = VecDeque::from([(root.to_string(), 1)]);
         while let Some((path, depth)) = queue.pop_front() {
-            let Some(&src) = self.sources(db).get(&path) else {
+            let sources = files.as_ref().unwrap_or_else(|| self.sources(db));
+            let Some(&src) = sources.get(&path) else {
                 continue;
             };
             let Ok(parsed) = parse(db, src) else { continue };
@@ -90,18 +101,31 @@ impl Workspace {
                     let Some(disk) = local_path(&dep) else {
                         continue;
                     };
-                    match std::fs::read_to_string(disk) {
-                        Ok(text) => {
-                            self.put(db, dep.clone(), text, vec![]);
+                    // `seen` ensures this is the first update for this path.
+                    let known = self.sources(db).get(&dep).copied();
+                    match (known, std::fs::read_to_string(disk)) {
+                        (Some(src), Ok(text)) => src.refresh(db, text, vec![]),
+                        (None, Ok(text)) => {
+                            let src = Source::new(db, text, vec![]);
+                            files
+                                .get_or_insert_with(|| self.sources(db).clone())
+                                .insert(dep.clone(), src);
                         }
-                        Err(_) => {
-                            self.remove(db, &dep);
+                        (_, Err(_)) => {
+                            if known.is_some() {
+                                files
+                                    .get_or_insert_with(|| self.sources(db).clone())
+                                    .remove(&dep);
+                            }
                             continue;
                         }
                     }
                 }
                 queue.push_back((dep, depth + 1));
             }
+        }
+        if let Some(files) = files {
+            self.set_sources(db).to(files);
         }
         requirements
     }
@@ -571,6 +595,53 @@ impl Linker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_refreshes_a_diamond_without_replacing_open_or_existing_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = |name: &str| tmp.path().join(name).to_str().unwrap().to_owned();
+        let write = |name: &str, text: &str| std::fs::write(file(name), text).unwrap();
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        let entry = file("Main.nk");
+        let root = ws.put(
+            &mut db,
+            entry.clone(),
+            "!{ A = \"A.nk\", B = \"B.nk\" }\nmain = A.n + B.n".into(),
+            vec![],
+        );
+        let branch = "!{ L = \"Leaf.nk\" }\n{ n = L.n }";
+        write("A.nk", branch);
+        write("B.nk", branch);
+        write("Leaf.nk", "{ n = 1 }");
+        ws.load(&mut db, &entry, &BTreeSet::new());
+        assert_eq!(link(&db, ws, root).files.len(), 4);
+        let leaf = ws.sources(&db)[&file("Leaf.nk")];
+        let a = ws.sources(&db)[&file("A.nk")];
+        leaf.edit(&mut db, "{ n = 2 }".into());
+        let open = BTreeSet::from([file("Leaf.nk")]);
+        write("A.nk", &branch.replace("Leaf", "New"));
+        write("New.nk", "{ n = 4 }");
+        std::fs::remove_file(file("Leaf.nk")).unwrap();
+        ws.load(&mut db, &entry, &open);
+        assert!(ws.sources(&db)[&file("A.nk")] == a);
+        assert!(ws.sources(&db)[&file("Leaf.nk")] == leaf);
+        assert_eq!(leaf.text(&db), "{ n = 2 }");
+        assert_eq!(link(&db, ws, root).files.len(), 5);
+        link(&db, ws, root).verify().unwrap();
+        // Closing the buffer must remove the missing file, even while the
+        // same refresh adds another previously unseen dependency.
+        write("A.nk", &branch.replace("Leaf", "More"));
+        write("More.nk", "{ n = 5 }");
+        ws.load(&mut db, &entry, &BTreeSet::new());
+        assert!(!ws.sources(&db).contains_key(&file("Leaf.nk")));
+        assert!(ws.sources(&db).contains_key(&file("More.nk")));
+        assert!(link(&db, ws, root).program.is_err());
+        write("Leaf.nk", "{ n = 3 }");
+        ws.load(&mut db, &entry, &BTreeSet::new());
+        link(&db, ws, root).verify().unwrap();
+    }
+
     #[test]
     fn editor_tracks_aliased_artifacts_by_symbolic_shape() {
         use naktam_core::StoreInput;

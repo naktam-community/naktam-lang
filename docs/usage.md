@@ -226,6 +226,42 @@ upgrading. Review the new lock and recheck frozen snapshots; a transitive
 module may acquire a different logical name. This is independent of the
 version of the artifact manifest `naktam.lock`.
 
+### Review a source upgrade
+
+Keep the approved and candidate packages in separate directories, each with
+its own resolved lock and cached checkouts. Compare the dependency graphs
+before checking the construction:
+
+```sh
+naktam package diff ./approved ./candidate
+naktam package diff ./approved ./candidate --json
+naktam diff ./approved ./candidate --json
+```
+
+`package diff` validates both source locks offline. It needs no target or
+artifact inputs, so it also works if the candidate no longer type-checks.
+It follows matching aliases from the two roots rather than matching by
+package name, digest or checkout path. The JSON report contains:
+
+- `changes`: a `route`, `field`, `before` and `after` for each difference.
+  `dependency` with a `null` side marks the first added or removed edge;
+  `rev` compares Git pins. Each paired instance reports its `name`, `public`,
+  `digest` or diagnostic `id` changes once. `<root>` covers the package name
+  and lock version, **not** edits to the root's own modules.
+- `splits`: for each old ID now reached as multiple new IDs, a map from
+  each new ID to one route witnessing the change. For example,
+  `{"Data":{"Data":"Data","Right:Data":"Right:Data"}}` means the app
+  and `Right` used to share `Data` but now use distinct instances.
+- `merges`: the reverse, keyed by new ID. A shorter route can change an
+  `id` without changing sharing. Only aliases present on both sides are
+  evidence for a split or merge.
+
+The comparison uses the same portable metadata as `package graph --json`.
+It does not compare repository URLs or local paths. A dependency edit need
+not affect any export. Use [construction comparison](#compare-two-constructions)
+to check the actual impact; pass `--frozen` if both projects have snapshots.
+Both commands return success for a completed comparison, even with changes.
+
 ### Pin a Git dependency
 
 Git dependencies use an HTTPS URL and a full lowercase commit ID:

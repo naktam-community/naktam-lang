@@ -23,6 +23,7 @@ const HELP: &str = "Usage: naktam COMMAND ...
   inputs NAME[.PATH] --refresh          Discover flake names and refresh the local cache
   package init|resolve|update [DIR]      Initialize or resolve a naktam.toml package
   package graph [DIR] [--json]          Inspect locked packages or their dependency edges offline
+  package diff LEFT RIGHT [--json]      Compare source dependencies and sharing offline
   sync [DIR]                            Resolve a package (alias for package resolve)
   sync --locked [FILE]                  Restore missing inputs without changing locks
   sync --offline [FILE]                 Check locked inputs locally without fetching

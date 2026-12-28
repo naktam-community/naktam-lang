@@ -181,6 +181,13 @@ fn report(graph: &Graph, target: &str) -> anyhow::Result<()> {
 pub(super) fn loaded_project(
     edit: impl FnOnce(&mut String),
 ) -> anyhow::Result<(naktam_db::Database, naktam_db::Workspace, naktam_db::Source)> {
+    load_entry(std::path::Path::new(&std::env::var("CENSUS_FILE")?), edit)
+}
+
+pub(super) fn load_entry(
+    entry: &std::path::Path,
+    edit: impl FnOnce(&mut String),
+) -> anyhow::Result<(naktam_db::Database, naktam_db::Workspace, naktam_db::Source)> {
     use naktam_db::{
         Database, Libraries, Workspace,
         lock::{
@@ -189,8 +196,8 @@ pub(super) fn loaded_project(
         },
         packages,
     };
-    use std::{env::var, path::Path};
-    let path = Path::new(&var("CENSUS_FILE")?).canonicalize()?;
+    use std::path::Path;
+    let path = entry.canonicalize()?;
     let file = path
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("entry path must be UTF-8"))?;

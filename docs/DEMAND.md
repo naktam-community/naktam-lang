@@ -1757,3 +1757,64 @@ many smaller normalizations. This is still attribution, not proof of repeated
 identical subterms. Caching or changing reduction fuel based on these counts
 would be unsound without preserving reads and exact consumed budget, so no
 such optimization was added.
+
+### Reuse across independently resolved package revisions
+
+`kernel::incremental::series` accepts `CENSUS_SERIES`, an ordered path list
+of entry files (colon-separated on Linux). For example, from `naktam-lang`
+with two prepared checkouts:
+
+```sh
+nix develop --offline -c env CENSUS_SERIES="$PWD/old/main.nk:$PWD/new/main.nk" \
+  cargo test --locked --release -j1 -p naktam-verify --lib \
+  kernel::incremental::series -- --ignored --exact --nocapture --test-threads=1
+```
+
+For each entry, `load_us` includes offline package resolution, reading the
+entry and imports, parsing for discovery and binding symbolic inputs in a
+**new** database. `link_us` covers linking. `check_us` covers the instrumented
+`Session::check`, including independent replay for successful proposals,
+not the subsequent `agrees` comparisons with clean elaboration and replay.
+A diagnostic is a valid sample if both checkers agree. Missing files, stale
+locks and link errors stop the probe before checking. Nothing here enables
+cross-process caching or changes production replay.
+
+The `naktam-pkgs/tests/package_scale.py --incremental` client constructs six
+revisions with temporary Git repositories and disconnects the remotes. With
+16 groups of 64 sites the base had 1,599 headers. A private policy body edit
+reused all but `Group0.Site0.select` even though the new commit changed the
+checkout paths for the whole group. Splitting off another commit with the
+same `Member` declarations failed elaboration exactly as on a clean check;
+repairing the pin was an exact hit on the last successful program. Updating
+all pins to a changed data declaration reused just the first 126 headers.
+The probe conservatively re-elaborated the remaining 1,473, including every
+site. This does not establish that every header in that suffix depends on
+the change. Each successful step replayed all 1,599 headers.
+
+### Discovering many small modules
+
+The cost of building a fresh source map is separate from session reuse.
+[Workspace::load](../crates/db/src/project.rs) previously cloned the growing
+map of paths and Salsa inputs for each newly discovered module. Discovery
+now clones it on the first membership change only, looks up queued imports
+in the pending map and publishes the map once. Parsing reads the individual
+source, so newly discovered imports can themselves import further modules
+before publication. Previously known files keep their handles; open editor
+buffers still win over disk. The diamond regression covers a changed branch,
+a missing open leaf, adding and dropping paths in one refresh, and recovery.
+
+Five alternating pairs of fresh release `check --reduced` processes via
+`tests/check-speed.py` gave these median wall times (ms). The two builds
+used the same package review changes on `06bc15c`, before and after batching
+(SHA-256 prefixes `3aeb89949215` and `d68c4695cd19`). For each catalog the
+same two executables checked the same resolved base entry, using 16 mirror
+repositories, widths 16, 64 and 128, and symbolic feed and tools manifests.
+Output hashes matched. These are whole CLI times, not estimates of checking
+work saved by incremental elaboration.
+
+| Input | Before | Batched |
+| --- | ---: | ---: |
+| `tests/transport.nk` | 70 | 70 |
+| 256 sites | 293 | 292 |
+| 1,024 sites | 440 | 417 |
+| 2,048 sites | 676 | 590 |

@@ -602,6 +602,53 @@ fn project() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Unlike the single-workspace probes, each entry has its own manifest,
+// package routes and source lock. Only the proposal session survives a step.
+#[test]
+#[ignore = "set CENSUS_SERIES to a path list of offline entries; see docs/DEMAND.md"]
+fn series() -> anyhow::Result<()> {
+    let paths = std::env::var_os("CENSUS_SERIES")
+        .ok_or_else(|| anyhow::anyhow!("missing CENSUS_SERIES"))?;
+    let mut session = Session::default();
+    PRELUDE.with(|_| ());
+    for (index, path) in std::env::split_paths(&paths).enumerate() {
+        let start = Instant::now();
+        let (db, ws, root) = census::load_entry(&path, |_| {})?;
+        let load = start.elapsed();
+        let start = Instant::now();
+        let bundle = naktam_db::link(&db, ws, root);
+        let p = bundle
+            .program
+            .as_ref()
+            .map_err(|d| anyhow::anyhow!("{}", bundle.render(d)))?;
+        let link = start.elapsed();
+        let start = Instant::now();
+        let run = session.check(p);
+        let elapsed = start.elapsed();
+        agrees(&session, p, &run);
+        let first = p
+            .items
+            .get(run.prefix)
+            .map_or("-", |item| match &item.kind {
+                ItemKind::Def(n, _) | ItemKind::Signature(n, _) | ItemKind::Data(n, ..) => n,
+            });
+        eprintln!(
+            "series index={index} headers={} prefix={} reused={} examined={} suffix={} replayed={} errors={} load_us={} link_us={} check_us={} first={first}",
+            p.items.len(),
+            run.prefix,
+            run.reused,
+            run.examined,
+            run.suffix,
+            run.replayed,
+            run.result.as_ref().err().map_or(0, Vec::len),
+            load.as_micros(),
+            link.as_micros(),
+            elapsed.as_micros()
+        );
+    }
+    Ok(())
+}
+
 // Exercise early and middle definitions even when they come from embedded Std.
 // A redundant block is a linked-AST edit, not a rewrite of any checkout.
 #[test]

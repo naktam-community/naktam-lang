@@ -14,6 +14,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod diff;
+pub use diff::Diff;
 mod inputs;
 
 pub const MANIFEST_FILE: &str = "naktam.toml";
