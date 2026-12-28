@@ -1596,3 +1596,20 @@ matching calls, and both `Reads` samples visited exactly the full linked
 header range, despite rechecking six or three readers. There is no suffix-rescan
 amplification to optimize here. I am not adding a reader index: it would add
 snapshot state without addressing a measured cost. The counter is test-only diagnostic data, not part of reuse eligibility.
+
+Three fresh sequential repetitions of each dependency-body probe on the current
+build gave stable paired warm timings (milliseconds; each invocation runs
+`Equal` then `Reads`, and both paths retain the clean-check and replay oracles):
+
+| Edit | Policy | Reuse | Matching candidates examined | Median elapsed |
+|---|---|---:|---:|---:|
+| naktam-pkgs tool order | `Equal` | 140/1,415 | 141 | 966 |
+| naktam-pkgs tool order | `Reads` | 1,354/1,415 | 1,415 | 561 |
+| RationalRing `one` body | `Equal` | 401/478 | 402 | 632 |
+| RationalRing `one` body | `Reads` | 471/478 | 478 | 314 |
+
+The same reuse and candidate counts occurred in all three repetitions. The
+large warm-check reductions persist on both projects, but these test-process
+timings still include instrumentation and are not CLI speedup claims. They do
+confirm that dependency-aware rejoining—not shortening the matching scan—is
+the useful optimization on these representative edits.
