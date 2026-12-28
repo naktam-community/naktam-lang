@@ -1643,3 +1643,28 @@ replacement-ID pre-scan or local-set cache is not justified by the substitution
 call count alone. The current experiment is test-only and adds scans to measure
 this counterfactual; it is not a production optimization or wall-time
 comparison. Kernel and verifier differential replay checks remain the oracle.
+
+### Rebase cost on cumulative early, middle and late edits
+
+The composed-edit probe now reports test-only `Rebase` work during each
+`Session::check_with`: count of interval extensions, binder/local-ID lookups,
+actual binary-search probes, nodes copied/renamed, and elapsed time inside
+`Rebase::term`. These measurements include the clean-state/replay oracle only
+outside `check_with`. Three sequential naktam-pkgs runs repeated the same
+structural counts for every forward edit. Across edits at positions 1, 471 and
+943, each incremental call took 293–331 ms. The first and third edits had no
+fresh-ID interval; the middle edit had one. Translation copied 2,784 terms in
+each pass and spent 9.1–10.2 ms inside `term` (about 3–3.5% of the measured
+call); the actual ID-map lookups were 8,322–17,713 and binary search used
+8,285–17,682 probes. The reverse pass composed **two** intervals, copied the
+same 2,784 terms, and took 12.5 ms inside term translation in one run.
+
+Across three RationalRing runs, edits at positions 1, 159 and 321 took
+177–196 ms each. Only the middle edit and the one-shot reverse needed an
+interval: 736 terms were translated, 8,129 IDs looked up and 8,125 probes
+made. Term translation took 1.1–1.9 ms. Each cumulative edit still rejoined
+at 477/478 headers; reverse reused 475/478. All boundaries passed clean
+elaboration and independent full replay. The translation share is too small
+to justify a new ID-map or term-storage representation; the next performance
+work should target the remaining elaboration/replay cost, not rebase lookup.
+These are instrumented test-process times, not CLI speedup claims.

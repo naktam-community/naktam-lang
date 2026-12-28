@@ -337,6 +337,7 @@ struct Run {
     prefix: usize,
     reused: usize,
     examined: usize,
+    rebase: rebase::Stats,
     suffix: usize,
     replayed: usize,
     types: BTreeMap<String, String>,
@@ -372,6 +373,7 @@ impl Session {
                 prefix: p.items.len(),
                 reused: p.items.len(),
                 examined: 0,
+                rebase: rebase::Stats::default(),
                 suffix: 0,
                 replayed,
                 types: old.displays.clone(),
@@ -452,6 +454,7 @@ impl Session {
             examined <= p.items.len(),
             "incremental matching revisited a header candidate"
         );
+        let rebase = ids.stats();
         let suffix = p.items.len() - cursor;
         if cursor < p.items.len() {
             reads.extend(body_reads(|| {
@@ -464,6 +467,7 @@ impl Session {
                 prefix,
                 reused,
                 examined,
+                rebase,
                 suffix,
                 replayed: 0,
                 types: s.report.types,
@@ -494,6 +498,7 @@ impl Session {
             prefix,
             reused,
             examined,
+            rebase,
             suffix,
             replayed,
             types: s.report.types,
@@ -638,6 +643,7 @@ fn positions() -> anyhow::Result<()> {
             assert!(run.result.is_ok());
             let new_id = session.0.as_ref().unwrap().marks[i].0;
             eprintln!("cursor={old_id}->{new_id}");
+            eprintln!("rebase={:?}", run.rebase);
             let restored = session.check(&original);
             agrees(&session, &original, &restored);
             assert!(restored.result.is_ok());
@@ -673,17 +679,21 @@ fn composed_positions() -> anyhow::Result<()> {
             .unwrap();
         *body = E::Block(Vec::new(), Box::new(body.clone())).into();
         let old_cursor = session.0.as_ref().unwrap().marks[i].0;
+        let check_started = Instant::now();
         let run = session.check_with(&edited, Reuse::Equal);
+        let check_elapsed = check_started.elapsed();
         eprintln!(
-            "edit position={i} name={name} reused={} examined={} replayed={} cursor={}->{}",
+            "edit position={i} name={name} reused={} examined={} replayed={} elapsed_ms={} cursor={}->{}",
             run.reused,
             run.examined,
             run.replayed,
+            check_elapsed.as_millis(),
             old_cursor,
             session.0.as_ref().unwrap().marks[i].0
         );
         agrees(&session, &edited, &run);
         assert!(run.result.is_ok());
+        eprintln!("rebase={:?}", run.rebase);
         assert!(run.reused > i, "failed to rejoin after {name}");
     }
     let restored = session.check(&original);
@@ -693,6 +703,7 @@ fn composed_positions() -> anyhow::Result<()> {
         "reverse reused={} replayed={}",
         restored.reused, restored.replayed
     );
+    eprintln!("reverse rebase={:?}", restored.rebase);
     Ok(())
 }
 
