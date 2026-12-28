@@ -46,13 +46,15 @@ impl Snapshot {
         start: usize,
         same_imports: bool,
         changed: &Changed,
-    ) -> Vec<isize> {
-        self.source.items[start..]
+    ) -> (Vec<isize>, usize) {
+        let mut examined = 0;
+        let shifts = self.source.items[start..]
             .iter()
             .zip(&next.items[start..])
             .zip(&self.reads[start..])
             .zip(&self.globals.reads[start..])
             .map_while(|(((a, b), reads), types)| {
+                examined += 1;
                 if !reads.is_disjoint(&changed.bodies) || types.intersects(&changed.types) {
                     return None;
                 }
@@ -68,7 +70,8 @@ impl Snapshot {
                 }
                 relocate::offset(a, b)
             })
-            .collect()
+            .collect();
+        (shifts, examined)
     }
 
     fn restore(
@@ -333,6 +336,7 @@ struct Session(Option<Snapshot>);
 struct Run {
     prefix: usize,
     reused: usize,
+    examined: usize,
     suffix: usize,
     replayed: usize,
     types: BTreeMap<String, String>,
@@ -367,6 +371,7 @@ impl Session {
             return Run {
                 prefix: p.items.len(),
                 reused: p.items.len(),
+                examined: 0,
                 suffix: 0,
                 replayed,
                 types: old.displays.clone(),
@@ -381,13 +386,15 @@ impl Session {
         let mut cursor = 0;
         let mut prefix = 0;
         let mut reused = 0;
+        let mut examined = 0;
         let mut ids = Rebase::default();
         let mut reads = Vec::with_capacity(p.items.len());
         let mut changed = Changed::default();
         if let Some(old) = self.0.as_ref().filter(|old| old.compatible(p)) {
             let same_imports = old.source.dictionary_imports == p.dictionary_imports;
             while cursor < p.items.len() && cursor < old.source.items.len() {
-                let shifts = old.matching(p, cursor, same_imports, &changed);
+                let (shifts, visited) = old.matching(p, cursor, same_imports, &changed);
+                examined += visited;
                 if cursor == 0 {
                     prefix = shifts.len();
                 }
@@ -452,6 +459,7 @@ impl Session {
             return Run {
                 prefix,
                 reused,
+                examined,
                 suffix,
                 replayed: 0,
                 types: s.report.types,
@@ -481,6 +489,7 @@ impl Session {
         Run {
             prefix,
             reused,
+            examined,
             suffix,
             replayed,
             types: s.report.types,
@@ -569,8 +578,9 @@ fn project() -> anyhow::Result<()> {
         let start = Instant::now();
         let run = session.check_with(&p, policy);
         eprintln!(
-            "{pass} reused={} replayed={} elapsed_ms={}",
+            "{pass} reused={} examined={} replayed={} elapsed_ms={}",
             run.reused,
+            run.examined,
             run.replayed,
             start.elapsed().as_millis()
         );
@@ -613,9 +623,10 @@ fn positions() -> anyhow::Result<()> {
             let start = Instant::now();
             let run = session.check_with(&p, policy);
             eprintln!(
-                "policy={policy:?} prefix={} reused={} replayed={} elapsed_ms={}",
+                "policy={policy:?} prefix={} reused={} examined={} replayed={} elapsed_ms={}",
                 run.prefix,
                 run.reused,
+                run.examined,
                 run.replayed,
                 start.elapsed().as_millis()
             );
@@ -660,8 +671,9 @@ fn composed_positions() -> anyhow::Result<()> {
         let old_cursor = session.0.as_ref().unwrap().marks[i].0;
         let run = session.check_with(&edited, Reuse::Equal);
         eprintln!(
-            "edit position={i} name={name} reused={} replayed={} cursor={}->{}",
+            "edit position={i} name={name} reused={} examined={} replayed={} cursor={}->{}",
             run.reused,
+            run.examined,
             run.replayed,
             old_cursor,
             session.0.as_ref().unwrap().marks[i].0
@@ -794,7 +806,7 @@ fn bodies() -> anyhow::Result<()> {
     let mut session = Session::default();
     assert!(session.check(&original).result.is_ok());
     let old = session.0.as_ref().unwrap();
-    let i = old.matching(p, 0, false, &Changed::default()).len();
+    let i = old.matching(p, 0, false, &Changed::default()).0.len();
     let ItemKind::Def(name, _) = &p.items[i].kind else {
         panic!("expected definition edit")
     };
@@ -827,9 +839,10 @@ fn bodies() -> anyhow::Result<()> {
         let start = Instant::now();
         let run = session.check_with(p, policy);
         eprintln!(
-            "policy={policy:?} prefix={} reused={} replayed={} elapsed_ms={}",
+            "policy={policy:?} prefix={} reused={} examined={} replayed={} elapsed_ms={}",
             run.prefix,
             run.reused,
+            run.examined,
             run.replayed,
             start.elapsed().as_millis()
         );

@@ -1579,3 +1579,20 @@ The small loss on reversal is conservative: two edited declarations cannot
 rejoin as identical proposals, while the suffix still rejoins after translated
 allocation intervals compose. This specifically exercises more than one
 rebase interval in a retained snapshot; it is not a timing benchmark.
+
+### How much suffix matching is repeated?
+
+The edit probe now counts headers visited by `Snapshot::matching`, including the
+first header that fails the read/type test. This checks a possible quadratic
+cost when `Reads` re-elaborates several dependent readers. On the tool-order
+edit in naktam-pkgs, three readers are invalidated: `Reads` reused 1,354 of
+1,415 headers and examined 1,415 candidate headers across all matching calls.
+On RationalRing's changed `one`, six readers are invalidated: it reused 471
+of 478 and examined 478. The `Equal` controls examined 141 and 402 headers, respectively, because they
+stop at the changed declaration. The cursor only moves forward: when a
+candidate fails a read/type or source match, that header is elaborated and the
+next scan begins after it. Thus a header is examined at most once across
+matching calls, and both `Reads` samples visited exactly the full linked
+header range, despite rechecking six or three readers. There is no suffix-rescan
+amplification to optimize here. I am not adding a reader index: it would add
+snapshot state without addressing a measured cost. The counter is test-only diagnostic data, not part of reuse eligibility.
