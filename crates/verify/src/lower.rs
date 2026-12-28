@@ -517,7 +517,7 @@ impl Checker {
         if term == *value || term.references_global(name) || !term.closed() {
             return None;
         }
-        if plan.probe && !self.kernel().candidate(&term, ty) {
+        if plan.probe && !self.lowering_candidate(&term, ty) {
             return None;
         }
         Some(term)

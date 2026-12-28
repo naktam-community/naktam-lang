@@ -1195,20 +1195,30 @@ unreferenced proof. This does not make verification lazy on the first run.
   of **that key** too: a later cache hit can see the alias without ever
   seeing its source. A regression changes a list behind a warmed alias and
   verifies that the later false proof fails before replay.
-- An unchanged data declaration may itself depend on a changed body. Recheck
-  the family and compare constructor slots, family and constructor types,
-  recursor layouts and the generated fold adapter. A change to any of these
-  stops reuse. For changed generated handler types, track the users separately
-  through the [test-only global map](../crates/verify/src/global_reads.rs).
-  Copying all types into a disposable lowering probe counts as reading all
-  of them. Generated eliminators are never registered as dictionary candidates.
+- A family may change directly, or because its declaration depends on an
+  edited body. Re-elaborate it as a unit. Rejoining requires the same family
+  name, parameters, ordered constructor names, family type, slot layouts,
+  recursor layouts and fold adapter body. This keeps membership, coverage
+  order and the directly inspected layout tables unchanged. A constructor
+  or generated handler **type** may differ: invalidate its readers through
+  the [test-only global map](../crates/verify/src/global_reads.rs).
+  Indexed constructor search reads the types of eligible candidates, even
+  rejected ones. Changing the index of a previously rejected candidate can
+  make a formerly unique choice ambiguous, without changing the old term's
+  explicit references. The regression checks rejection before replay.
+- Iterating or cloning the map counts as reading every type. The one
+  exception is the disposable lowering check: it receives a complete copy,
+  but consumes it and returns only a verdict and the names looked up via
+  `Environment::global_type`. Merge those reads even on failure, including
+  misses. Membership tests alone still rely on the unchanged domain.
+  Replay neither produces nor uses these dependencies.
 - The same global map tracks users of **inferred** definition types, which
   cannot be registered candidates either. Changing `value = 4` to
   `value = True` changes the inferred type of `alias = value` even though
   the alias body is identical. Recheck users of the alias's type in turn.
 
 This is deliberately a restricted case of dependency tracking. Changes to
-declared types, registrations, header identities, data syntax, cache key sets
+signed types, registrations, header identities, family layouts, cache key sets
 or symbolic input shapes still trigger conservative fallback. The frozen
 kernel boundary still exposes raw maps. A [source guard](../crates/verify/tests/definition_access.rs)
 checks the inventory of direct accesses in both implementations, including
@@ -1779,17 +1789,51 @@ A diagnostic is a valid sample if both checkers agree. Missing files, stale
 locks and link errors stop the probe before checking. Nothing here enables
 cross-process caching or changes production replay.
 
-The `naktam-pkgs/tests/package_scale.py --incremental` client constructs six
+The `naktam-pkgs/tests/package_scale.py --incremental` client constructs seven
 revisions with temporary Git repositories and disconnects the remotes. With
 16 groups of 64 sites the base had 1,599 headers. A private policy body edit
 reused all but `Group0.Site0.select` even though the new commit changed the
 checkout paths for the whole group. Splitting off another commit with the
 same `Member` declarations failed elaboration exactly as on a clean check;
-repairing the pin was an exact hit on the last successful program. Updating
-all pins to a changed data declaration reused just the first 126 headers.
-The probe conservatively re-elaborated the remaining 1,473, including every
-site. This does not establish that every header in that suffix depends on
-the change. Each successful step replayed all 1,599 headers.
+repairing the pin was an exact hit on the last successful program.
+
+The last two revisions coordinate all pins. First, `Gzip` takes an artifact
+handle rather than a typed file path. The reader and path projection change
+with it. The previous session implementation (`dabada9`) reused just 126
+headers. Tracking constructor types initially raised reuse to 1,572. The
+probe prints `rechecked STEP POSITION NAME` for each individually
+re-elaborated header; `suffix` counts the remaining fallback. Of those 27 rechecked
+headers, 24 were unrelated `Std` definitions whose lowering checks copied
+the whole type map. Recording the actual lookups instead raised reuse to
+**1,596**. The client now requires exactly three rechecks:
+`Data.Member.Member`, `Data.Member.reader` and `Data.Member.path`.
+
+Next, renaming `Gzip` to `Packed` still stops reuse at the family: 126
+headers reused and the entire remaining suffix of 1,473 checked again.
+Each successful step replayed all 1,599 headers.
+
+Five alternating pairs of release probes used the same three disconnected
+entries in `CENSUS_SERIES`: `repaired` as a cold seed, `payload`, then
+`contract`. Median `check_us` converted to milliseconds:
+
+| Step | `dabada9` | Track constructor types |
+| --- | ---: | ---: |
+| Cold seed | 316.7 | 319.4 |
+| Same constructor, different payload | 296.1 | 202.1 |
+| Renamed constructor | 278.4 | 276.1 |
+
+A second set of five alternating pairs isolated the lowering check, using
+the same edit sequence and constructor tracking on both sides:
+
+| Step | Count the whole copy | Count lookups only |
+| --- | ---: | ---: |
+| Cold seed | 318.7 | 316.0 |
+| Same constructor, different payload | 204.3 | 118.0 |
+| Renamed constructor | 278.9 | 279.2 |
+
+The payload edit improved in every pair in both experiments. These are
+in-process test timings in milliseconds, not CLI timings or a claim of
+faster checks for arbitrary family edits.
 
 ### Discovering many small modules
 

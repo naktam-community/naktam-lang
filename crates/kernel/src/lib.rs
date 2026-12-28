@@ -257,6 +257,8 @@ impl std::ops::DerefMut for Environment {
 }
 impl Normalize for Environment {
     fn global_type(&self, name: &str) -> Option<&Term> {
+        #[cfg(feature = "test-support")]
+        testing::read_type(name);
         self.globals.get(name)
     }
 }
@@ -825,8 +827,7 @@ impl Kernel {
                 .clone(),
             Const(n) => self
                 .env
-                .globals
-                .get(n)
+                .global_type(n)
                 .with_context(|| format!("unknown constant `{n}`"))?
                 .clone(),
             Ann(x, ty) => {

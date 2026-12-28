@@ -63,6 +63,34 @@ thread_local! {
     static SAMPLES: RefCell<Option<Vec<Sample>>> = const { RefCell::new(None) };
     static ACTIVE: RefCell<Option<Sample>> = const { RefCell::new(None) };
     static READS: RefCell<Option<Trace>> = const { RefCell::new(None) };
+    static CANDIDATE_TYPES: RefCell<Option<BTreeSet<String>>> = const { RefCell::new(None) };
+}
+
+// Observe only this disposable check, including misses and failed candidates.
+// The caller cannot retrieve the copied environment or use it for replay.
+pub fn candidate_reads(kernel: Kernel, body: &Term, ty: &Term) -> (bool, BTreeSet<String>) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CANDIDATE_TYPES.take();
+        }
+    }
+    CANDIDATE_TYPES.with_borrow_mut(|slot| {
+        assert!(slot.is_none());
+        *slot = Some(BTreeSet::new());
+    });
+    let _reset = Reset;
+    (kernel.candidate(body, ty), CANDIDATE_TYPES.take().unwrap())
+}
+
+pub(super) fn read_type(name: &str) {
+    CANDIDATE_TYPES.with_borrow_mut(|slot| {
+        if let Some(reads) = slot
+            && !reads.contains(name)
+        {
+            reads.insert(name.into());
+        }
+    });
 }
 
 // Separate from the unfolding census: looking at a lambda to decide whether

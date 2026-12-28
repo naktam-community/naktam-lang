@@ -243,8 +243,10 @@ impl Snapshot {
                 body = Some(name);
             }
             ItemKind::Data(name, _, ctors) => {
-                // Same linked syntax, but reduction may change the generated
-                // handlers even if the constructor's own type keeps an alias.
+                // Layouts are read directly, without global type lookups. A
+                // change to any of them must stop reuse. With the same slots
+                // and names, field types are read through the constructor or
+                // a generated eliminator (including dictionary candidates).
                 if self.state.families[name] != s.families[name] {
                     return None;
                 }
@@ -253,6 +255,7 @@ impl Snapshot {
                     if self.state.constructors[ctor] != s.constructors[ctor] {
                         return None;
                     }
+                    tracked_types.insert(terms.len(), ctor.clone());
                     terms.push((&self.globals[ctor].ty, &s.globals[ctor].ty));
                 }
                 for kind in Elimination::ALL {
@@ -285,8 +288,8 @@ impl Snapshot {
         }
         for (index, &(a, b)) in terms[..interface_len].iter().enumerate() {
             if ids.term(a)? != *b {
-                // Inferred globals and generated eliminators have no other
-                // index. Signed types, constructors and adapters must agree.
+                // Only tracked global types may differ. Signed types, family
+                // signatures and fold adapter bodies must still agree.
                 changed.types.insert(tracked_types.remove(&index)?);
             }
         }
@@ -336,6 +339,8 @@ struct Session(Option<Snapshot>);
 struct Run {
     prefix: usize,
     reused: usize,
+    // Individually re-elaborated headers, excluding any fallback suffix.
+    rechecked: Vec<usize>,
     examined: usize,
     rebase: rebase::Stats,
     suffix: usize,
@@ -372,6 +377,7 @@ impl Session {
             return Run {
                 prefix: p.items.len(),
                 reused: p.items.len(),
+                rechecked: Vec::new(),
                 examined: 0,
                 rebase: rebase::Stats::default(),
                 suffix: 0,
@@ -388,6 +394,7 @@ impl Session {
         let mut cursor = 0;
         let mut prefix = 0;
         let mut reused = 0;
+        let mut rechecked = Vec::new();
         let mut examined = 0;
         let mut ids = Rebase::default();
         let mut reads = Vec::with_capacity(p.items.len());
@@ -418,8 +425,13 @@ impl Session {
                     break;
                 };
                 match (&before.kind, &after.kind) {
-                    (ItemKind::Data(..), ItemKind::Data(..))
-                        if relocate::offset(before, after).is_some() =>
+                    // Re-elaborate the entire family, never individual fields.
+                    // Membership checks and constructor order aren't logged
+                    // reads, so keep the same declaration domain throughout.
+                    (ItemKind::Data(a, pa, ca), ItemKind::Data(b, pb, cb))
+                        if a == b
+                            && pa == pb
+                            && ca.iter().map(|x| &x.0).eq(cb.iter().map(|x| &x.0)) =>
                     {
                         ()
                     }
@@ -436,6 +448,7 @@ impl Session {
                 } else {
                     old.marks[cursor - 1].0
                 };
+                rechecked.push(cursor);
                 reads.extend(body_reads(|| {
                     s.elaborate_range(&mut batch, cursor..cursor + 1)
                 }));
@@ -456,6 +469,7 @@ impl Session {
         );
         let rebase = ids.stats();
         let suffix = p.items.len() - cursor;
+        assert_eq!(reused + rechecked.len() + suffix, p.items.len());
         if cursor < p.items.len() {
             reads.extend(body_reads(|| {
                 s.elaborate_range(&mut batch, cursor..p.items.len())
@@ -466,6 +480,7 @@ impl Session {
             return Run {
                 prefix,
                 reused,
+                rechecked,
                 examined,
                 rebase,
                 suffix,
@@ -497,6 +512,7 @@ impl Session {
         Run {
             prefix,
             reused,
+            rechecked,
             examined,
             rebase,
             suffix,
@@ -626,12 +642,15 @@ fn series() -> anyhow::Result<()> {
         let run = session.check(p);
         let elapsed = start.elapsed();
         agrees(&session, p, &run);
-        let first = p
-            .items
-            .get(run.prefix)
-            .map_or("-", |item| match &item.kind {
+        let header = |i: usize| {
+            p.items.get(i).map_or("-", |item| match &item.kind {
                 ItemKind::Def(n, _) | ItemKind::Signature(n, _) | ItemKind::Data(n, ..) => n,
-            });
+            })
+        };
+        for &i in &run.rechecked {
+            eprintln!("rechecked {index} {i} {}", header(i));
+        }
+        let first = header(run.prefix);
         eprintln!(
             "series index={index} headers={} prefix={} reused={} examined={} suffix={} replayed={} errors={} load_us={} link_us={} check_us={} first={first}",
             p.items.len(),

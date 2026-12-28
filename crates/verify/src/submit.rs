@@ -39,12 +39,23 @@ impl Checker {
         }
     }
     pub(super) fn kernel(&self) -> Kernel {
+        Self::kernel_from(&self.state, self.globals.iter())
+    }
+    pub(super) fn kernel_from<'a>(
+        state: &State,
+        globals: impl Iterator<Item = (&'a String, &'a Binding)>,
+    ) -> Kernel {
         Kernel::new(
-            &self.state,
-            self.globals
-                .iter()
+            state,
+            globals
                 .map(|(name, b)| (name.clone(), b.ty.clone()))
                 .collect(),
         )
+    }
+    pub(super) fn lowering_candidate(&self, body: &Term, ty: &Term) -> bool {
+        #[cfg(test)]
+        return self.globals.candidate(&self.state, body, ty);
+        #[cfg(not(test))]
+        self.kernel().candidate(body, ty)
     }
 }

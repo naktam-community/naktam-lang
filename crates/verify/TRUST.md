@@ -984,8 +984,9 @@ development dependency; it is not part of the production call graph.
   literals. It is a change alarm, not a semantic diff: changes inside methods,
   computed names and macros still need review against the [audit](../kernel/AUDIT.md).
 - The [definition access test](tests/definition_access.rs) separately flags
-  changes to direct uses of raw definition maps. This guards the experimental
-  elaboration trace, not kernel acceptance. Replay never consumes the trace.
+  changes to direct uses of raw definition maps and the kernel's global type
+  map. This guards the experimental elaboration trace, including disposable
+  lowering checks, not kernel acceptance. Replay never consumes the trace.
 - The [bootstrap test](src/audit.rs) independently locks [assumptions.txt](../kernel/assumptions.txt)
   against the actual admitted types, primitive classes, four integer tags,
   two list plans and five erased prefixes. `$0` denotes the nearest binder,

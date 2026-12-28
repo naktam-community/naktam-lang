@@ -656,6 +656,130 @@ fn unchanged_family_syntax_can_generate_different_eliminators() {
 }
 
 #[test]
+fn payload_changes_recheck_constructor_and_alias_types_in_both_directions() {
+    let src = "Boxed ::= { Pack : Nat -> Boxed; }
+make = Pack
+keep : Boxed -> Boxed
+keep = x => x
+alias = make
+main = 7";
+    let nat = bundled(src).unwrap();
+    let boolean = bundled(&src.replace("Nat", "Bool")).unwrap();
+    let mut session = Session::default();
+    assert!(session.check(&nat).result.is_ok());
+    for p in [&boolean, &nat] {
+        let run = session.check(p);
+        agrees(&session, p, &run);
+        assert!(run.result.is_ok());
+        // Both constructor aliases need fresh inferred types. Neither the
+        // abstract identity function nor main inspects the representation.
+        assert_eq!((run.prefix, run.reused, run.suffix), (0, 3, 0));
+    }
+}
+
+#[test]
+fn unrelated_payload_does_not_invalidate_a_probed_match() {
+    // The alias forces lowering to normalize the domain and validate the
+    // resulting recursor application in a disposable kernel.
+    let src = r"Boxed ::= { Pack : Nat -> Boxed; }
+Flag : Type
+Flag = Bool
+pick : Flag -> Nat
+pick = \{ True => 1; False => 2; }
+main = pick True";
+    let nat = bundled(src).unwrap();
+    let boolean = bundled(&src.replace("Nat -> Boxed", "Bool -> Boxed")).unwrap();
+    let mut session = Session::default();
+    assert!(session.check(&nat).result.is_ok());
+    let reads = &session.0.as_ref().unwrap().globals.reads[4];
+    assert!(
+        reads.intersects(&BTreeSet::from(["recBool".into()])),
+        "{reads:?}"
+    );
+    assert!(!reads.intersects(&BTreeSet::from(["Pack".into()])));
+    for p in [&boolean, &nat] {
+        let run = session.check(p);
+        agrees(&session, p, &run);
+        assert!(run.result.is_ok());
+        assert_eq!(run.rechecked, [0]);
+        assert_eq!(run.reused, p.items.len() - 1);
+    }
+}
+
+#[test]
+fn edited_payload_rejects_stale_introductions_patterns_and_handlers() {
+    for use_site in [
+        "made = Pack 4",
+        "read : Boxed -> Nat\nread = \\{ Pack x => x + 1; }",
+        "read : Boxed -> Nat\nread = b => foldBoxed (x => x + 1) b",
+    ] {
+        let src =
+            format!("Boxed ::= {{ Pack : Nat -> Boxed; }}\nspare = 3\n{use_site}\nmain = spare");
+        let mut session = Session::default();
+        let p = bundled(&src).unwrap();
+        assert!(session.check(&p).result.is_ok(), "{use_site}");
+        let bad = bundled(&src.replace("Nat -> Boxed", "Bool -> Boxed")).unwrap();
+        let run = session.check(&bad);
+        agrees(&session, &bad, &run);
+        assert!(run.result.is_err() && run.replayed == 0, "{use_site}");
+        assert!(run.reused >= 1 && run.suffix < bad.items.len() - 1);
+        let back = session.check(&p);
+        assert_eq!(back.reused, p.items.len());
+        agrees(&session, &p, &back);
+    }
+}
+
+#[test]
+fn edited_index_rechecks_a_previously_rejected_dictionary_candidate() {
+    let src = r#"At : Text -> Type
+At ::= { Left : At "a"; Right : At "b"; }
+f : (k : Text) -> ?{d : At k} -> Nat
+f = k => 3
+main = f "a""#;
+    let mut session = Session::default();
+    let p = bundled(src).unwrap();
+    assert!(session.check(&p).result.is_ok());
+    // The proposal didn't use Right. Merely checking references in it
+    // would miss the second matching candidate introduced by this edit.
+    let bad = bundled(&src.replace("\"b\"", "\"a\"")).unwrap();
+    let run = session.check(&bad);
+    agrees(&session, &bad, &run);
+    assert_eq!(run.rechecked, [1, 4]);
+    assert_eq!(run.replayed, 0);
+    assert!(
+        run.result.unwrap_err()[0]
+            .message
+            .contains("ambiguous implementation")
+    );
+}
+
+#[test]
+fn constructor_domain_and_untracked_layout_changes_stop_reuse() {
+    let src = "Boxed ::= { Empty : Boxed; Pack : Nat -> Boxed; }\nspare = 4\nmain = spare";
+    let base = bundled(src).unwrap();
+    for edit in [
+        src.replace("Pack", "Wrap"),
+        src.replace(
+            "Empty : Boxed; Pack : Nat -> Boxed;",
+            "Pack : Nat -> Boxed; Empty : Boxed;",
+        ),
+        src.replace("Empty : Boxed; ", ""),
+        src.replace("Nat", "Nat -> Nat"), // arity
+        src.replace("Nat", "Boxed"),      // recursive slot
+        src.replace("Nat", "Type"),       // type elimination eligibility
+    ] {
+        let mut session = Session::default();
+        assert!(session.check(&base).result.is_ok());
+        let p = bundled(&edit).unwrap();
+        let run = session.check(&p);
+        agrees(&session, &p, &run);
+        assert!(run.result.is_ok(), "{edit}: {:?}", run.result.err());
+        assert_eq!(run.reused, 0, "{edit}");
+        assert!(run.suffix >= 2, "{edit}");
+    }
+}
+
+#[test]
 fn a_consumer_of_a_changed_generated_type_is_checked_again() {
     let src = "Alias = Nat
 Boxed ::= { Pack : Alias -> Boxed; }

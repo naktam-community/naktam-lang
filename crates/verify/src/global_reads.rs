@@ -63,10 +63,20 @@ impl Globals {
         }
     }
     pub fn iter(&self) -> btree_map::Iter<'_, String, Binding> {
-        // The disposable lowering probe copies the global types into a
-        // different environment. Do not infer which of them it inspected.
         self.record_all();
         self.bindings.iter()
+    }
+    // The only copy that cannot escape: give the probe the complete map,
+    // then merge the actual lookups even if lowering rejected the proposal.
+    pub fn candidate(&self, state: &State, body: &Term, ty: &Term) -> bool {
+        let kernel = Checker::kernel_from(state, self.bindings.iter());
+        let mut current = self.current.borrow_mut();
+        let Some(reads) = current.as_mut() else {
+            return kernel.candidate(body, ty);
+        };
+        let (accepted, names) = naktam_kernel::testing::candidate_reads(kernel, body, ty);
+        reads.names.extend(names);
+        accepted
     }
     // These operations observe the domain only. Insertion/deletion already
     // invalidates the suffix; neither returns the overwritten binding.
@@ -114,4 +124,26 @@ fn a_copy_cannot_escape_the_active_header_unobserved() {
     copy.begin();
     copy.end();
     assert_eq!(copy.reads, [Reads::default()]);
+}
+
+#[test]
+fn lowering_records_success_failure_and_misses_without_escaping_the_header() {
+    let mut s = PRELUDE.with(Checker::prelude_context);
+    for (name, ty, ok) in [
+        ("True", "Bool", true),
+        ("False", "Nat", false),
+        ("missing", "Nat", false),
+    ] {
+        s.globals.begin();
+        s.globals.get("Nat").unwrap();
+        assert_eq!(s.lowering_candidate(&c(name), &c(ty)), ok);
+        s.globals.end();
+        assert_eq!(
+            s.globals.reads.last().unwrap(),
+            &Reads {
+                names: BTreeSet::from(["Nat".into(), name.into()]),
+                all: false,
+            }
+        );
+    }
 }
