@@ -631,8 +631,56 @@ fn positions() -> anyhow::Result<()> {
     Ok(())
 }
 
-// Edit a real imported source through Salsa, not the linked syntax. Unlike
-// embedded Std, these modules can be edited by the caller's workspace.
+// Accumulate edits at early, middle and late linked positions before reversing them.
+// This exercises several rebase intervals in one snapshot, not just independent
+// forward/reverse edits. Every boundary is checked against clean elaboration and
+// independent kernel replay by `agrees`.
+#[test]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB"]
+fn composed_positions() -> anyhow::Result<()> {
+    let original = census::linked_project(|_| {})?;
+    let mut session = Session::default();
+    assert!(session.check(&original).result.is_ok());
+    let mut edited = original.clone();
+    for start in [0, original.items.len() / 3, original.items.len() * 2 / 3] {
+        let (i, name, body) = edited
+            .items
+            .iter_mut()
+            .enumerate()
+            .skip(start)
+            .find_map(|(i, item)| {
+                if let ItemKind::Def(name, body) = &mut item.kind {
+                    Some((i, name.clone(), body))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        *body = E::Block(Vec::new(), Box::new(body.clone())).into();
+        let old_cursor = session.0.as_ref().unwrap().marks[i].0;
+        let run = session.check_with(&edited, Reuse::Equal);
+        eprintln!(
+            "edit position={i} name={name} reused={} replayed={} cursor={}->{}",
+            run.reused,
+            run.replayed,
+            old_cursor,
+            session.0.as_ref().unwrap().marks[i].0
+        );
+        agrees(&session, &edited, &run);
+        assert!(run.result.is_ok());
+        assert!(run.reused > i, "failed to rejoin after {name}");
+    }
+    let restored = session.check(&original);
+    agrees(&session, &original, &restored);
+    assert!(restored.result.is_ok());
+    eprintln!(
+        "reverse reused={} replayed={}",
+        restored.reused, restored.replayed
+    );
+    Ok(())
+}
+
+// Edit a real imported source through Salsa, not the linked syntax. Unlike embedded Std, these modules can be edited by the caller workspace.
 #[test]
 #[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB; requires a workspace import"]
 fn imports() -> anyhow::Result<()> {

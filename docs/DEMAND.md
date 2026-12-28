@@ -1558,3 +1558,24 @@ invalid unused proof in each dependency failed at the edited `Refl` before
 kernel replay, as clean checking did. This exercises both early/middle
 rejoining and true readers against current real workspaces, beyond linked-AST
 wrapper edits.
+
+### Composed early, middle and late edits
+
+The earlier position probe checked early and midpoint edits independently,
+restoring the baseline after each one. A new `composed_positions` probe instead
+keeps three redundant-block edits active at once, at the first definition and
+roughly one-third and two-thirds through the linked program. After every
+cumulative edit it runs clean elaboration, compares the complete pre-replay
+state and read sets, and checks against independent full kernel replay; then it
+reverses all edits and repeats those oracles. One sequential run on each real
+project produced:
+
+| Project | Edited headers | Reused after each cumulative edit | Reverse reuse | Replayed each pass |
+|---|---|---|---:|---:|
+| RationalRing | 1, 159, 321 | 477/478 each | 475/478 | 478 |
+| naktam-pkgs | 1, 471, 943 | 1,414/1,415 each | 1,412/1,415 | 1,415 |
+
+The small loss on reversal is conservative: two edited declarations cannot
+rejoin as identical proposals, while the suffix still rejoins after translated
+allocation intervals compose. This specifically exercises more than one
+rebase interval in a retained snapshot; it is not a timing benchmark.
