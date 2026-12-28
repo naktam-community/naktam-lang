@@ -631,7 +631,7 @@ fn positions() -> anyhow::Result<()> {
     Ok(())
 }
 
-// Accumulate edits at early, middle and late linked positions before reversing them.
+// Accumulate early, middle and late linked edits before reversing them.
 // This exercises several rebase intervals in one snapshot, not just independent
 // forward/reverse edits. Every boundary is checked against clean elaboration and
 // independent kernel replay by `agrees`.
@@ -680,7 +680,8 @@ fn composed_positions() -> anyhow::Result<()> {
     Ok(())
 }
 
-// Edit a real imported source through Salsa, not the linked syntax. Unlike embedded Std, these modules can be edited by the caller workspace.
+// Edit a real imported source through Salsa, not the linked syntax. Unlike
+// embedded Std, these modules can be edited by the caller workspace.
 #[test]
 #[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB; requires a workspace import"]
 fn imports() -> anyhow::Result<()> {
