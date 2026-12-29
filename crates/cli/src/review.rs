@@ -1,26 +1,40 @@
-use super::{library, load, snapshot};
+use super::{explain, library, load, snapshot};
 use anyhow::{Context, Result, bail, ensure};
 use naktam_db::{Libraries, lock};
 use naktam_nix::review::{Construction, analyze, diff, diff_all};
-use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Resolutions {
+    Off,
+    Entry,
+    All,
+}
+
+#[derive(serde::Serialize)]
+struct Report<'a> {
+    #[serde(flatten)]
+    construction: naktam_nix::review::Report,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolutions: Option<explain::Changes<'a>>,
+}
 
 #[derive(Default)]
 struct Project {
     libraries: Libraries,
-    manifest: Option<String>,
+    manifests: Vec<String>,
     workspace: Option<String>,
     snapshot: snapshot::Mode,
 }
 impl Project {
-    fn read(self, path: &str) -> Result<Construction> {
-        let inputs = self
-            .manifest
-            .as_ref()
-            .map(|p| lock::manifest(Path::new(p)))
-            .transpose()?;
+    fn read(self, path: &str, mode: Resolutions) -> Result<(Construction, explain::Report)> {
+        let inputs = super::read_manifests(&self.manifests)?;
         let mut db = naktam_db::Database::default();
         let super::Loaded {
-            inputs, verified, ..
+            inputs,
+            verified,
+            bundle,
+            libraries,
+            ..
         } = load(
             &mut db,
             path.to_owned(),
@@ -29,12 +43,25 @@ impl Project {
             super::LoadOptions {
                 snapshot: self.snapshot,
                 workspace: self.workspace,
-                verbose: false,
+                verification: naktam_verify::VerifyOptions {
+                    explain: mode != Resolutions::Off,
+                    verbose: false,
+                },
                 mode: lock::external::Bindings::Symbolic,
                 fetch: None,
             },
         )?;
-        analyze(&verified, &inputs)
+        let graph = analyze(&verified, &inputs)?;
+        let choices = match mode {
+            Resolutions::Off => explain::Report::default(),
+            _ => explain::Report::collect(
+                bundle,
+                libraries,
+                verified.resolutions,
+                mode == Resolutions::All,
+            )?,
+        };
+        Ok((graph, choices))
     }
 }
 
@@ -43,6 +70,7 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
     let mut paths = vec![];
     let mut json = false;
     let mut all = false;
+    let mut resolutions = false;
     let mut dependents = None;
     while let Some(arg) = args.next() {
         let (flag, path) = arg
@@ -62,6 +90,11 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
             continue;
         }
         let sides = match arg.as_str() {
+            "--resolutions" if cmd == "diff" => {
+                ensure!(!resolutions, "duplicate --resolutions");
+                resolutions = true;
+                continue;
+            }
             "--dependents" if cmd == "why" => {
                 ensure!(dependents.is_none(), "duplicate --dependents");
                 dependents = Some(args.next().context("expected --dependents DEP")?);
@@ -98,11 +131,7 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
             if arg.ends_with("-workspace") {
                 super::workspace_arg(&mut project.workspace, Some(value.clone()))?;
             } else if arg.ends_with("-inputs") {
-                ensure!(
-                    project.manifest.is_none(),
-                    "duplicate input manifest: {arg}"
-                );
-                project.manifest = Some(value.clone());
+                project.manifests.push(value.clone());
             } else {
                 library(&mut project.libraries, Some(value.clone()))?;
             }
@@ -114,7 +143,7 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
             bail!("usage: naktam why FILE --dependents DEP [--json]")
         };
         ensure!(!all, "--all is only for paths, not --dependents");
-        let graph = a.read(file)?;
+        let (graph, _) = a.read(file, Resolutions::Off)?;
         let report = graph.dependents(&dependency)?;
         if json {
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -127,7 +156,7 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
         let [file, export, dependency] = paths.as_slice() else {
             bail!("usage: naktam why FILE EXPORT DEP [--all] [--json]");
         };
-        let graph = a.read(file)?;
+        let (graph, _) = a.read(file, Resolutions::Off)?;
         let report = graph.why(export, dependency, all)?;
         if json {
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -137,19 +166,32 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
         return Ok(());
     }
     let [left, right] = paths.as_slice() else {
-        bail!("usage: naktam diff LEFT RIGHT [--all] [--json]");
+        bail!("usage: naktam diff LEFT RIGHT [--resolutions] [--all] [--json]");
     };
-    let a = a
-        .read(left)
+    let mode = if !resolutions {
+        Resolutions::Off
+    } else if all {
+        Resolutions::All
+    } else {
+        Resolutions::Entry
+    };
+    let (a, left_choices) = a
+        .read(left, mode)
         .with_context(|| format!("left project: {left}"))?;
-    let b = b
-        .read(right)
+    let (b, right_choices) = b
+        .read(right, mode)
         .with_context(|| format!("right project: {right}"))?;
-    let report = if all { diff_all(&a, &b) } else { diff(&a, &b) };
+    let report = Report {
+        construction: if all { diff_all(&a, &b) } else { diff(&a, &b) },
+        resolutions: resolutions.then(|| left_choices.compare(&right_choices)),
+    };
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        print!("{report}");
+        if let Some(changes) = report.resolutions {
+            print!("{changes}");
+        }
+        print!("{}", report.construction);
     }
     Ok(())
 }

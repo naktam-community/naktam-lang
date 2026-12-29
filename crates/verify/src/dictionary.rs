@@ -37,6 +37,13 @@ pub(super) fn key(ty: &Term) -> Option<Term> {
     Some(call(name, args.iter().cloned()))
 }
 
+fn candidate_key(mut ty: &Term) -> Option<(&str, &[Term])> {
+    while let Pi(Mode::Implicit, _, _, _, rest) = ty {
+        ty = rest;
+    }
+    key_parts(ty)
+}
+
 pub(super) fn record_family(definitions: Bodies<'_>, name: &str) -> bool {
     // Follow aliases only for classification; the search key always keeps
     // the declared head, not the structurally identical underlying record.
@@ -90,6 +97,7 @@ pub(super) struct Scope {
     module: String,
     imports: BTreeSet<String>,
     main: bool,
+    pub(super) traced_declaration: Option<String>,
 }
 struct Request {
     goal: Term,
@@ -203,6 +211,9 @@ impl Scope {
     }
     pub fn enter(&mut self, item: &Item, p: &Program) {
         let (ItemKind::Def(n, _) | ItemKind::Signature(n, _) | ItemKind::Data(n, ..)) = &item.kind;
+        if let Some(owner) = &mut self.traced_declaration {
+            owner.clone_from(n);
+        }
         self.main = n == "main";
         let module = namespace(n);
         if self.module != module || self.imports.is_empty() {
@@ -223,12 +234,33 @@ impl Scope {
     // Local annotations and signed definitions have the same possible
     // nominal heads. Retain all such heads, not just the current goal:
     // selecting a candidate may introduce prerequisites of another family.
-    pub fn candidate_head<'a>(&self, mut ty: &'a Term, definitions: Bodies<'_>) -> Option<&'a str> {
-        while let Pi(Mode::Implicit, _, _, _, rest) = ty {
-            ty = rest;
-        }
-        let (head, _) = key_parts(ty)?;
+    pub fn candidate_head<'a>(&self, ty: &'a Term, definitions: Bodies<'_>) -> Option<&'a str> {
+        let (head, _) = candidate_key(ty)?;
         (record_family(definitions, head) || self.inductives.contains_key(head)).then_some(head)
+    }
+
+    // On failure only, report a directly imported implementation keyed by
+    // another copy of the interface. Never search its prerequisites or try
+    // to unify its indices. Only the linker knows if the packages match.
+    fn missing(&self, goal: &Term) -> Option<naktam_syntax::MissingDictionary> {
+        let (expected, args) = goal.named();
+        let (_, name) = expected.split_once('.')?;
+        let mut alternatives = Vec::new();
+        for (head, candidates) in &self.candidates {
+            if head == expected || head.split_once('.').is_none_or(|(_, n)| n != name) {
+                continue;
+            }
+            if let Some(b) = candidates.iter().find(|b| {
+                self.imports.contains(&b.name)
+                    && candidate_key(&b.ty).is_some_and(|(_, fields)| fields == args)
+            }) {
+                alternatives.push((head.clone(), b.name.clone()));
+            }
+        }
+        (!alternatives.is_empty()).then(|| naktam_syntax::MissingDictionary {
+            expected: expected.into(),
+            candidates: alternatives,
+        })
     }
     pub fn register(&mut self, b: &Binding, ty: &Term, definitions: Bodies<'_>, prelude: bool) {
         if let Some(head) = self.candidate_head(ty, definitions) {
@@ -246,7 +278,9 @@ impl Scope {
 // Missing candidates allow backtracking. Ambiguity and exhausted resources
 // must not make another candidate win by accident.
 enum Failure {
-    Missing(String),
+    // Keep failed child goals on this branch only. A later successful
+    // candidate discards them without scanning unrelated interfaces.
+    Missing(String, Vec<Term>),
     Fatal(String),
 }
 
@@ -260,8 +294,54 @@ struct Selection {
     term: Term,
     // Inferred from known indices and fully resolved prerequisites.
     output: Option<Term>,
-    trace: String,
-    span: Option<Span>,
+    provider: Dictionary,
+}
+
+/// Search priority, lowest first. A deeper local wins over an outer one.
+/// Keep the actual winning tier rather than guessing it from a source path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DictionaryScope {
+    Constructor,
+    Prelude,
+    Import,
+    Module,
+    Local(usize),
+}
+
+/// The winning application, with its prerequisite searches in binder order.
+/// Spans refer to the linked program; a prelude binding has no source span.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dictionary {
+    pub name: String,
+    pub scope: DictionaryScope,
+    pub definition: Option<Span>,
+    pub prerequisites: Vec<Resolution>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    pub goal: String,
+    pub provider: Dictionary,
+}
+
+/// A source request, distinct from the nested goals a provider introduces.
+/// The declaration is the linked name, not a line number or checkout path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolutionSite {
+    pub declaration: String,
+    pub span: Span,
+    pub resolution: Resolution,
+}
+
+// Preserve the compact explanation used by hovers and ambiguity errors.
+impl std::fmt::Display for Dictionary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)?;
+        for child in &self.prerequisites {
+            write!(f, " ({}: {})", child.goal, child.provider)?;
+        }
+        Ok(())
+    }
 }
 
 // Both a prerequisite and a synthesized result can double at each level
@@ -394,12 +474,16 @@ impl Checker {
         output
     }
 
-    fn candidates<'a>(&'a self, goal: &Term, locals: &[Id]) -> Vec<Vec<&'a Binding>> {
+    fn candidates<'a>(
+        &'a self,
+        goal: &Term,
+        locals: &[Id],
+    ) -> Vec<(DictionaryScope, Vec<&'a Binding>)> {
         // Equal rank is an ambiguity, never a source-order tie break.
-        let mut levels = BTreeMap::<usize, Vec<&Binding>>::new();
+        let mut levels = BTreeMap::<DictionaryScope, Vec<&Binding>>::new();
         for id in locals {
             levels
-                .entry(3 + self.dictionaries.locals[id])
+                .entry(DictionaryScope::Local(self.dictionaries.locals[id]))
                 .or_default()
                 .push(&self.dictionaries.bindings[id]);
         }
@@ -411,11 +495,11 @@ impl Checker {
             .flatten()
         {
             let rank = if b.span.is_none() {
-                0
+                DictionaryScope::Prelude
             } else if namespace(&b.name) == self.dictionaries.module {
-                2
+                DictionaryScope::Module
             } else if self.dictionaries.imports.contains(&b.name) {
-                1
+                DictionaryScope::Import
             } else {
                 continue;
             };
@@ -424,7 +508,6 @@ impl Checker {
         let (family, args) = goal.named();
         // Fall back to visible indexed constructors only. A payload (even a
         // proof) must be provided by a definition, never invented by search.
-        let mut constructors = vec![];
         if self
             .dictionaries
             .inductives
@@ -439,11 +522,14 @@ impl Checker {
                         .unwrap()
                         .contains(&naktam_kernel::Slot::Plain)
                 {
-                    constructors.push(&self.globals[name]);
+                    levels
+                        .entry(DictionaryScope::Constructor)
+                        .or_default()
+                        .push(&self.globals[name]);
                 }
             }
         }
-        levels.into_values().rev().chain([constructors]).collect()
+        levels.into_iter().rev().collect()
     }
 
     // Match known arguments only. A parameter still missing from a compound
@@ -484,7 +570,7 @@ impl Checker {
         mut goal: Term,
         vars: &BTreeSet<Id>,
         subst: &BTreeMap<Id, Term>,
-    ) -> Option<(Term, Option<Id>)> {
+    ) -> Option<(Term, Option<(usize, Id)>)> {
         for i in vars {
             if goal.free(*i) {
                 goal = self.subst(&goal, *i, subst.get(i).unwrap_or(&Meta(*i)));
@@ -493,7 +579,7 @@ impl Checker {
         // Do not invert compound patterns or guess indices. Only a single
         // bare uniform output can be filled by the child search.
         let output = match self.indexed_output(&goal) {
-            Some((_, Meta(i))) => Some(*i),
+            Some((pos, Meta(i))) => Some((pos, *i)),
             _ if goal.metas() => return None,
             _ => None,
         };
@@ -508,9 +594,10 @@ impl Checker {
         budget: &mut usize,
     ) -> std::result::Result<Selection, Failure> {
         if stack.contains(goal) {
-            return Err(Failure::Missing(format!(
-                "recursive dictionary resolution for {goal}"
-            )));
+            return Err(Failure::Missing(
+                format!("recursive dictionary resolution for {goal}"),
+                vec![],
+            ));
         }
         if stack.len() >= 32 || oversized(goal) {
             return Err(Failure::Fatal(
@@ -519,11 +606,12 @@ impl Checker {
         }
         let output = self.indexed_output(goal);
         let mut failures = vec![];
+        let mut missing_goals = vec![];
         // Keep near misses separate from failed prerequisites. Only format
         // them if all priority levels fail to find a viable implementation.
         let mut rejected = Vec::new();
         let mut omitted = 0;
-        for mut candidates in self.candidates(goal, locals) {
+        for (scope, mut candidates) in self.candidates(goal, locals) {
             candidates.sort_by_key(|b| &b.name);
             let mut matches = vec![];
             'candidate: for b in candidates {
@@ -571,11 +659,7 @@ impl Checker {
                 // An earlier type argument may depend on a later dictionary.
                 // Assemble the application only after all its arguments are known.
                 let mut arguments = Vec::with_capacity(params.len());
-                let mut trace = if b.name.is_empty() {
-                    format!("parameter {goal}")
-                } else {
-                    b.name.clone()
-                };
+                let mut prerequisites = Vec::new();
                 for (id, a) in params {
                     if vars.contains(&id) {
                         if !subst.contains_key(&id) && **a != c("Type") {
@@ -586,7 +670,8 @@ impl Checker {
                     }
                     let goal_key =
                         key(a).ok_or_else(|| Failure::Fatal("invalid prerequisite".into()))?;
-                    let Some((requirement, missing)) = self.prerequisite(goal_key, &vars, &subst)
+                    let Some((mut requirement, missing)) =
+                        self.prerequisite(goal_key, &vars, &subst)
                     else {
                         continue 'candidate;
                     };
@@ -595,15 +680,25 @@ impl Checker {
                     stack.pop();
                     match found {
                         Ok(s) => {
-                            if let (Some(i), Some(t)) = (missing, s.output) {
+                            if let (Some((pos, i)), Some(t)) = (missing, s.output) {
+                                // Show the unique child's output, not its private
+                                // search placeholder. Do not solve a caller meta.
+                                if let App(_, args) = &mut requirement {
+                                    args[pos] = t.clone();
+                                }
                                 subst.insert(i, t);
                             }
-                            trace += &format!(" ({requirement}: {})", s.trace);
+                            prerequisites.push(Resolution {
+                                goal: requirement.to_string(),
+                                provider: s.provider,
+                            });
                             arguments.push((id, Some(s.term)));
                         }
                         Err(reason @ Failure::Fatal(_)) => return Err(reason),
-                        Err(Failure::Missing(reason)) => {
+                        Err(Failure::Missing(reason, children)) => {
                             failures.push(format!("{} requires {requirement}: {reason}", b.name));
+                            missing_goals.push(requirement);
+                            missing_goals.extend(children);
                             continue 'candidate;
                         }
                     }
@@ -628,15 +723,26 @@ impl Checker {
                 matches.push(Selection {
                     term,
                     output: inferred,
-                    trace,
-                    span: b.span.clone(),
+                    provider: Dictionary {
+                        scope,
+                        name: if b.name.is_empty() {
+                            format!("parameter {goal}")
+                        } else {
+                            b.name.clone()
+                        },
+                        definition: b.span.clone(),
+                        prerequisites,
+                    },
                 });
             }
             if matches.len() == 1 {
                 return Ok(matches.pop().unwrap());
             }
             if !matches.is_empty() {
-                let mut names: Vec<_> = matches.into_iter().map(|m| m.trace).collect();
+                let mut names: Vec<_> = matches
+                    .into_iter()
+                    .map(|m| m.provider.to_string())
+                    .collect();
                 names.sort();
                 return Err(Failure::Fatal(format!(
                     "ambiguous implementation of {goal}: {}; supply an explicit dictionary with ?{{...}}",
@@ -667,9 +773,10 @@ impl Checker {
         } else {
             format!(". {}", failures.join("; "))
         };
-        Err(Failure::Missing(format!(
-            "no implementation of {goal} is available{details}"
-        )))
+        Err(Failure::Missing(
+            format!("no implementation of {goal} is available{details}"),
+            missing_goals,
+        ))
     }
     // A result may itself be needed as a function or a record before
     // end-of-item search. Only force the request determining that result.
@@ -738,7 +845,15 @@ impl Checker {
         let s = self
             .find_dictionary(&goal, &r.locals, &mut vec![], &mut 512)
             .map_err(|failure| match failure {
-                Failure::Missing(msg) | Failure::Fatal(msg) => Diagnostic::new(r.span.clone(), msg),
+                Failure::Missing(msg, children) => {
+                    let mut error = Diagnostic::new(r.span.clone(), msg);
+                    error.missing_dictionaries = std::iter::once(&goal)
+                        .chain(&children)
+                        .filter_map(|g| self.dictionaries.missing(g))
+                        .collect();
+                    error
+                }
+                Failure::Fatal(msg) => Diagnostic::new(r.span.clone(), msg),
             })?;
         if let Some((_, expected)) = output {
             let Some(t) = s.output else {
@@ -755,7 +870,7 @@ impl Checker {
         if self.collect_info
             && let Some(span) = r.span
         {
-            let mut ty = format!("{goal} via {}", s.trace);
+            let mut ty = format!("{goal} via {}", s.provider);
             if r.origin == Origin::Arrow
                 && let ("Monad", [m]) = goal.named()
             {
@@ -764,10 +879,21 @@ impl Checker {
             self.report.info.push(Info {
                 span,
                 ty,
-                definition: s.span,
+                definition: s.provider.definition,
                 resolution: true,
                 fields: vec![],
                 suggestions: vec![],
+            });
+        } else if let Some(owner) = &self.dictionaries.traced_declaration
+            && let Some(span) = r.span
+        {
+            self.report.resolutions.push(ResolutionSite {
+                declaration: owner.clone(),
+                span,
+                resolution: Resolution {
+                    goal: goal.to_string(),
+                    provider: s.provider,
+                },
             });
         }
         self.solutions.insert(id, s.term);

@@ -309,6 +309,8 @@ calls in the body without naming it. A definition with type
 `@{a : Type} -> ?{Equal a} -> Equal (List a)` supplies list equality by
 recursively requesting element equality. Search is bounded and rejects
 cycles and unsolved requirements. See [nested lists and a local alternative](../examples/monads/Equal.nk).
+Run [`naktam explain examples/monads/Equal.nk`](usage.md#explain-dictionary-choices)
+to see the selected implementations and their prerequisites at each call.
 Dictionary resolution does not change the meaning of `==`.
 
 For an indexed dictionary, known indices can determine one unknown uniform
@@ -1175,6 +1177,23 @@ For concrete records this behaves like `override`. Its advantage is that
 you can pass `?{D.Complete base input base}` through a generic function
 without knowing which fields `input` will contain.
 
+When two callers supply independent patches, merge them **before** filling
+defaults. This makes conflicting choices a type-checking error rather than
+giving the last caller precedence:
+
+```haskell
+!{ D = "Std/Defaults.nk", C = "Std/C.nk" }
+optimization = { flags = ["-O2"] }
+dialect = { standard = C.GNU11 }
+main = D.apply C.defaults (merge optimization dialect)
+```
+
+`merge` checks for overlapping labels, even when their values are identical.
+`D.apply` then checks the combined patch against the base. The example keeps
+the default `definitions` and replaces `flags` as a whole. If multiple
+policies contribute switches, [merge typed choices first](../BUILD.md#compiling-and-linking)
+and render the flag list only after checking them.
+
 Use `D.complete` when some fields **must** come from the caller. Give the
 result a type (here `Options`); it is the schema, not an inferred union.
 
@@ -1371,7 +1390,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Permission](../Std/Permission.nk) | `Effects`, `none`, `build`, `join` |
 | [Std.Scope](../Std/Scope.nk) | `Environment`, `Workspace`, `Unit` (workspace implementation) |
 | [Std.Operation](../Std/Operation.nk) | Inspectable software operations and their `build` interpretation |
-| [Std.C](../Std/C.nk) | `gcc`, `ccAt`, `source`, `sourceFile`, `generated`, `compileLocal`, `compileStored`, `compileStoredPIC`, `linkShared`, `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
+| [Std.C](../Std/C.nk) | `gcc`, `ccAt`, `Optimization`, `StackProtection`, `codegenFlags`, `includeFlags`, `Dependency`, `dependencies`, `source`, `sourceFile`, `generated`, `compileLocal`, `compileStored`, `compileStoredPIC`, `localLinkCommand`, `linkStored`, `linkStoredObjects`, `linkShared`, `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Config](../Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `header`, `checks` |
 | [Std.ELF](../Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |
 | [Std.Library](../Std/Library.nk) | `Objects`, `Inputs`, `sources`, `Stored`, `compileStored`, `archiveStored`, `sharedStored`, `archiver`, `Archive`, `Dynamic`, `Dependent`, `Dual`, `Separate`, `useArchive`, `useShared`, `layout`, `schedule`, `commands` |

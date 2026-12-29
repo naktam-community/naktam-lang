@@ -547,7 +547,14 @@ impl Session {
 // Compare raw executable terms (including IDs and usage masks), not just
 // success or an example output. Diagnostics must point at the current edit.
 fn agrees(session: &Session, p: &Program, run: &Run) {
-    let (report, clean) = Checker::run(p, false, true);
+    let (report, clean) = Checker::run(
+        p,
+        false,
+        VerifyOptions {
+            verbose: true,
+            explain: false,
+        },
+    );
     assert_eq!(report.types, run.types);
     match (&run.result, clean) {
         (Ok(a), Some(b)) => {

@@ -227,7 +227,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         LoadOptions {
             workspace: None,
             snapshot: snapshot::Mode::Off,
-            verbose: false,
+            verification: Default::default(),
             fetch: None,
             mode: Bindings::Symbolic,
         },

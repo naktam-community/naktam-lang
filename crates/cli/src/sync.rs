@@ -31,7 +31,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         super::LoadOptions {
             snapshot: super::snapshot::Mode::Off,
             workspace: None,
-            verbose: false,
+            verification: Default::default(),
             mode: super::Bindings::Locked,
             fetch: (!offline).then_some(fetch),
         },
@@ -276,7 +276,7 @@ fn check_resolved(
             super::LoadOptions {
                 snapshot: super::snapshot::Mode::Off,
                 workspace: None,
-                verbose: false,
+                verification: Default::default(),
                 mode: super::Bindings::Symbolic,
                 fetch: None,
             },

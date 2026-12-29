@@ -142,6 +142,12 @@ naktam why pkgs/local.nk libpng zlib-custom
 naktam why pkgs/local.nk --dependents zlib-custom
 ```
 
+To see which dictionaries the checker selected and why, run
+[`naktam explain examples/monads/Equal.nk`](docs/usage.md#explain-dictionary-choices).
+It shows the chosen implementations and their prerequisites without
+evaluating the program. Use [`naktam diff LEFT RIGHT --resolutions`](docs/usage.md#compare-dictionary-choices)
+to compare those choices alongside changes to the build graph.
+
 To check a project against approved sources and object bindings, use
 [`naktam freeze` and `--frozen`](docs/usage.md#freeze-a-project). The
 [downstream example](examples/downstream/public.nk) customizes the catalog

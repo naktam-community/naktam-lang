@@ -81,33 +81,48 @@ impl Origins {
         format!("`{route}` ({source})")
     }
 
-    pub(crate) fn explain(&self, program: &Program, error: &mut Diagnostic) {
-        let Some([expected, found]) = error.conflicting_globals.as_deref() else {
-            return;
-        };
-        let (Some((left, name)), Some((right, other))) =
-            (expected.split_once('.'), found.split_once('.'))
-        else {
-            return;
-        };
+    fn split<'a>(&self, expected: &'a str, found: &str) -> Option<(&'a str, &Origin, &Origin)> {
+        let (left, name) = expected.split_once('.')?;
+        let (right, other) = found.split_once('.')?;
         if left == right || name != other {
-            return;
+            return None;
         }
-        let (Some(a), Some(b)) = (self.0.get(left), self.0.get(right)) else {
-            return;
-        };
-        // Same-named modules in unrelated packages and differing values of
-        // an index are not evidence of a split type declaration.
-        if a.package != b.package
-            || ![expected, found].iter().all(|head| {
+        let (a, b) = (self.0.get(left)?, self.0.get(right)?);
+        (a.package == b.package).then_some((name, a, b))
+    }
+
+    pub(crate) fn explain(&self, program: &Program, error: &mut Diagnostic) {
+        // Dictionary search distinguishes declared record interfaces too,
+        // even when their underlying fields are structurally identical.
+        let dictionary = error.missing_dictionaries.iter().find_map(|missing| {
+            missing.candidates.iter().find_map(|(head, candidate)| {
+                Some((self.split(&missing.expected, head)?, candidate))
+            })
+        });
+        let (name, a, b) = if let Some(((name, a, b), candidate)) = dictionary {
+            let _ = write!(
+                error.message,
+                "\n`{candidate}` provides a different instance of `{name}`."
+            );
+            (name, a, b)
+        } else {
+            let Some([expected, found]) = error.conflicting_globals.as_deref() else {
+                return;
+            };
+            let Some(split) = self.split(expected, found) else {
+                return;
+            };
+            // Differing values of an index aren't split type declarations.
+            if ![expected, found].iter().all(|head| {
                 program
                     .items
                     .iter()
                     .any(|item| matches!(&item.kind, ItemKind::Data(n, ..) if n == *head))
-            })
-        {
-            return;
-        }
+            }) {
+                return;
+            }
+            split
+        };
         let _ = write!(
             error.message,
             "\nPackage split: `{name}` comes from two instances of `{}`.\n  expected via {}\n  found via {}\nUse the same Git pin or local checkout on both routes. Inspect `naktam package graph --json`.",

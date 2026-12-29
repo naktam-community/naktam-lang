@@ -217,10 +217,19 @@ impl Bundle {
         self.verify_with_diagnostics(false)
     }
     pub fn verify_with_diagnostics(&self, verbose: bool) -> anyhow::Result<Verified> {
+        self.verify_with_options(naktam_verify::VerifyOptions {
+            verbose,
+            explain: false,
+        })
+    }
+    pub fn verify_with_options(
+        &self,
+        options: naktam_verify::VerifyOptions,
+    ) -> anyhow::Result<Verified> {
         self.program
             .clone()
             .map_err(anyhow::Error::new)
-            .and_then(|p| naktam_verify::verify_with_diagnostics(p, verbose))
+            .and_then(|p| naktam_verify::verify_with_options(p, options))
             .map_err(|e| {
                 anyhow::Error::msg(
                     naktam_verify::diagnostics(e)
@@ -229,7 +238,7 @@ impl Bundle {
                             if let Ok(program) = &self.program {
                                 self.origins.explain(program, &mut d);
                             }
-                            self.render_with_detail(&d, verbose)
+                            self.render_with_detail(&d, options.verbose)
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),

@@ -601,6 +601,102 @@ main = {
 }
 
 #[test]
+fn missing_dictionary_explains_a_visible_split_interface() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    write(
+        d,
+        "app/naktam.toml",
+        "[package]\nname='App'\nsource='.'\n[dependencies]\nClient={path='../client'}\nAdapter={path='../adapter'}\n",
+    );
+    for (dir, contract) in [("client", "old"), ("adapter", "new")] {
+        write(
+            d,
+            &format!("{dir}/naktam.toml"),
+            &format!(
+                "[package]\nname='{dir}'\npublic=['Main.nk']\n[dependencies]\nBase={{path='../{contract}'}}\n"
+            ),
+        );
+        write(
+            d,
+            &format!("{contract}/naktam.toml"),
+            "[package]\nname='Base'\npublic=['Api.nk']\n",
+        );
+        write(
+            d,
+            &format!("{contract}/src/Api.nk"),
+            "Provider : Nat -> Type\nProvider = abi => { answer : Nat }\n{ Provider }",
+        );
+    }
+    write(
+        d,
+        "client/src/Main.nk",
+        "!{ B = \"Base/Api.nk\" }\nask : ?{p : B.Provider 1} -> Nat\nask = p.answer\n{ ask }",
+    );
+    write(
+        d,
+        "app/main.nk",
+        "!{ C = \"Client/Main.nk\", _ = \"Adapter/Main.nk\" }\nmain = C.ask",
+    );
+    let check = |abi, exports| {
+        write(
+            d,
+            "adapter/src/Main.nk",
+            &format!(
+                "!{{ B = \"Base/Api.nk\" }}\ninstance : B.Provider {abi}\ninstance = {{ answer = 42 }}\n{{ {exports} }}"
+            ),
+        );
+        assert!(run(d, &["package", "resolve", "app"]).status.success());
+        let result = run(d, &["check", "app/main.nk"]);
+        let err = String::from_utf8(result.stderr).unwrap();
+        assert!(
+            !result.status.success() && err.contains("no implementation"),
+            "{err}"
+        );
+        err
+    };
+    let err = check(1, "instance");
+    assert!(err.contains("Package split: `Api.Provider`"), "{err}");
+    assert!(err.contains("expected via `Client:Base`"));
+    assert!(err.contains("found via `Adapter:Base`"));
+    assert!(err.contains("Adapter.Main.instance"));
+    // The split is now two prerequisites below the request in main. Only
+    // the failing leaf has an implementation under another package key.
+    write(
+        d,
+        "client/src/Main.nk",
+        r#"!{ B = "Base/Api.nk" }
+Encoder = { encode : Nat }
+Writer = { write : Nat }
+encoder : ?{p : B.Provider 1} -> Encoder
+encoder = { encode = p.answer }
+writer : ?{e : Encoder} -> Writer
+writer = { write = e.encode }
+ask : ?{w : Writer} -> Nat
+ask = w.write
+{ encoder, writer, ask }"#,
+    );
+    let nested = check(1, "instance");
+    for part in [
+        "Client.Main.Writer",
+        "Client.Main.writer requires Client.Main.Encoder",
+        "Client.Main.encoder requires Client:Base.Api.Provider 1",
+        "Package split: `Api.Provider`",
+        "Adapter.Main.instance",
+    ] {
+        assert!(nested.contains(part), "{nested}");
+    }
+    assert!(!check(2, "instance").contains("Package split"));
+    assert!(!check(1, "other = 0").contains("Package split"));
+    write(
+        d,
+        "new/naktam.toml",
+        "[package]\nname='Unrelated'\npublic=['Api.nk']\n",
+    );
+    assert!(!check(1, "instance").contains("Package split"));
+}
+
+#[test]
 fn independent_dependencies_share_only_the_same_package_instance() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();

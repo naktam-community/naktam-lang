@@ -98,6 +98,57 @@ naktam check --reduced --verbose FILE
 
 Both commands run the same reduced replay and remain silent on success.
 
+## Explain dictionary choices
+
+`naktam explain` shows which implementation the checker selected for each
+[automatic dictionary request](language.md#scoped-computational-dictionaries)
+and which prerequisites made it applicable. Try the same example in text and
+JSON:
+
+```sh
+naktam explain examples/monads/Equal.nk
+naktam explain examples/monads/Equal.nk --json
+```
+
+For example, the nested list comparison needs two instances of `listEqual`
+and one `natEqual`:
+
+```text
+project/Equal.nk:28:4
+  Equal (List (List Nat)) via listEqual [module] (project/Equal.nk:13:1)
+    Equal (List Nat) via listEqual [module] (project/Equal.nk:13:1)
+      Equal Nat via natEqual [module] (project/Equal.nk:7:1)
+```
+
+The location above the tree is the request. Each line names the goal,
+selected binding, search scope and definition location when available.
+The scope is `local` (including parameters), `module`, `import`, `prelude`
+or `constructor` (the indexed fallback). Two calls with the same goal can
+select different implementations when one has a local binding in scope.
+
+By default, roots are requests in the entry file, including its helper
+definitions. A tree always includes its selected prerequisites, even across
+packages. `--all` also shows separate requests made inside imported files,
+including `Std`. The report covers checking, not execution: it can include
+code that never runs. Explicitly passed dictionaries, proofs and synthesized
+record adapters are not searches. `?{evidence}` does request a search when
+the expected type is a dictionary. Failed alternatives are not part of a
+successful tree.
+
+`--json` returns a `resolutions` array in source order. Each root has an
+`at` location. Each node contains `goal`, `provider`, `scope`, `definition`
+(`null` if unavailable) and `prerequisites` in parameter order. Locations use
+logical source names and one-based lines and character columns. With no
+searches the array is empty.
+
+Like `check`, `explain` accepts symbolic bindings, `--inputs`, `--library`,
+`--workspace` and `--frozen`. It prints a report only after successful
+checking, reduced replay and any requested snapshot verification. It does
+not evaluate the entry point or touch the store. Use [`package why`](#trace-a-source-dependency)
+for source package routes, [`why`](#explain-a-dependency) for build graph
+dependencies and [`diff --resolutions`](#compare-dictionary-choices) to
+compare selections across two constructions.
+
 ## Share source packages
 
 From an empty directory, create two sibling packages. The first provides a
@@ -262,6 +313,15 @@ The note names the declaration behind any type aliases. Point both dependencies
 at one checkout, or [upgrade the libraries together](#upgrade-dependencies-together)
 so they pin the same `Base` commit. A package bundled inside a Git dependency
 is identified by its enclosing pin; two separate copies are still distinct.
+
+A missing dictionary can also reveal a package split. If a directly imported
+implementation uses another copy of the requested interface with the same
+arguments, the note names the implementation and both routes. This also
+works when a provider's prerequisite, rather than the requested dictionary
+itself, comes from the wrong package instance. The check includes
+record interfaces: dictionary search distinguishes their declarations even
+when their fields are identical. The note does not imply that the other
+implementation's prerequisites are satisfied.
 
 To [trace one instance](#trace-a-source-dependency), use
 `naktam package why Left:Base`. Inspect the entire current graph without
@@ -554,7 +614,7 @@ Naktam never discovers `dev.toml` automatically. Without the flag the original
 lock applies. Workspace graph JSON reports `lock_version: null` and lists the
 effective IDs under `replacements`; replaced edges no longer claim a Git `rev`.
 
-`package check`, `package graph`, `package why`, `check`, `eval`, `types`,
+`package check`, `package graph`, `package why`, `check`, `explain`, `eval`, `types`,
 `graph`, `inspect` and `why` accept `--workspace`. Use `--left-workspace` or
 `--right-workspace` with `package diff` and `diff`. The source comparison works even if the local
 program fails to check. `--frozen` still verifies the linked sources where
@@ -769,6 +829,51 @@ an edge from a string that looks like a store path. `unchanged` means the
 known construction matches, not a proof of program equivalence, identical
 Nix paths, store availability or runtime closure. For example, a dependency
 used only by tests can still affect a build.
+
+### Compare dictionary choices
+
+Use `naktam diff LEFT RIGHT --resolutions` to see which automatic dictionary
+choices changed alongside the construction report. Text shows changed
+requests in the entry files, or `resolutions: unchanged`. Like
+[`explain`](#explain-dictionary-choices), each request includes its selected
+prerequisites. `--all` adds requests from imported files as well as the
+detailed construction comparison.
+
+For example, a policy can stay the same while one of its inputs changes:
+
+```text
+resolutions:
+  main project/left.nk:6:11 → project/right.nk:5:11
+    Lib.Policy via Lib.policy [import] (prerequisites changed)
+      Lib.Input via here [local] → Lib.fallback [import]
+exports:
+  default: unchanged
+```
+
+The checker selected a different binding, but both supplied the same value.
+Conversely, changing the value of `here` or an artifact pin can affect the
+graph without changing any selections. Passing a dictionary explicitly
+removes that search, even if the resulting graph is identical. These are
+two independent comparisons, not a claim that a search caused an export
+to change.
+
+`--resolutions --json` adds a `resolutions` array including unchanged
+requests. Roots have a `declaration`; each node has `before` and `after`
+selections (`null` on an absent side), `prerequisites` and a `status`:
+
+- `added` or `removed`: only one side has the request or prerequisite.
+- `changed`: the goal, provider name or scope changed. Renaming a local
+  binding counts; editing its definition in place does not.
+- `prerequisites_changed`: the selection itself matches but a descendant differs.
+- `unchanged`: the selection and its prerequisites match.
+
+Roots are paired by linked declaration name and displayed goal, in source
+order for repeated requests. Moving lines or changing the entry filename
+doesn't count as a change. Inserting another request for the same goal in
+the same declaration can shift later pairs. Prerequisites are compared by
+parameter position. Locations are for navigation, not identity; matching
+names and scopes don't establish that two definitions have the same body
+or package revision.
 
 ### Review every known edit
 
@@ -1243,7 +1348,7 @@ works from the repository root; pass a file, directory or package target.
   `nix store add-path --name NAME`. As with source packages, Git symlinks
   become plain files containing their targets and submodules aren't fetched.
   The key records the recipe; its binding records the exact store path.
-- `check`, `inspect`, `graph` and the editor infer the input shape without
+- `check`, `explain`, `inspect`, `graph` and the editor infer the input shape without
   running Nix. `build`, `add`, `freeze` and `--frozen` require concrete
   bindings. Changing a source string cannot reuse the old key. Explicit
   `KEY=OBJECT` or `--inputs` overrides replace **all** bindings; they may
@@ -1339,8 +1444,19 @@ valid derivation inputs. Pure commands use names and kinds, not store contents.
   symbolic input shapes even without a lock.
 - Explicit inputs replace the entire sibling lock for one invocation. For
   example, `naktam check examples/main.nk bash hello` only needs names for
-  the two producers. `--inputs FILE` instead loads a required manifest; it
-  does not merge bindings.
+  the two producers. `--inputs FILE` instead loads a required manifest. It
+  cannot be combined with positional bindings or the implicit sibling lock.
+- To keep a toolchain and a generated selection independent, repeat
+  `--inputs` on entry commands such as `check`, `graph`, `freeze`, `add`
+  and `build`. For example, `naktam graph main.nk --inputs tools.lock
+  --inputs plan.lock` uses the union of their object bindings. The files
+  can use different manifest versions. All keys must be disjoint, even
+  when the values agree. Nothing is written back to either file.
+  `why` accepts the same inputs. With `diff`, shared `--inputs` apply to
+  both sides and `--left-inputs` or `--right-inputs` add bindings to just
+  one side. For example, compare two selections with `naktam diff main.nk
+  main.nk --inputs tools.lock --left-inputs a.lock --right-inputs b.lock`.
+  `lock`, `package` and `export` still take at most one manifest.
 - **Manifests identify objects, not their availability.** They are not GC roots. Another machine needs the store objects, derivation closures or appropriate substitutes.
 
 ## From a program to a build

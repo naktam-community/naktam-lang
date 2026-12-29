@@ -18,6 +18,15 @@ fn bounded(s: &str) -> Cow<'_, str> {
     Cow::Owned(format!("{}{NOTE}{}", &s[..end], &s[tail..]))
 }
 
+/// Nominal search keys, not reduced types. Only the linker can tell
+/// whether two qualified names are instances of the same package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingDictionary {
+    pub expected: String,
+    /// One visible implementation per otherwise matching interface head.
+    pub candidates: Vec<(String, String)>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub span: Option<Span>,
@@ -27,6 +36,9 @@ pub struct Diagnostic {
     /// Expected and actual global heads at the first differing type position.
     /// Retained separately from the bounded display text for the linker.
     pub conflicting_globals: Option<Box<[String; 2]>>,
+    /// The unsatisfied request and its failed prerequisites, restricted to
+    /// those with a visible candidate under a different package key.
+    pub missing_dictionaries: Box<[MissingDictionary]>,
 }
 impl Diagnostic {
     pub fn new(span: impl Into<Option<Span>>, message: impl Into<String>) -> Self {
@@ -35,6 +47,7 @@ impl Diagnostic {
             message: message.into(),
             goal: None,
             conflicting_globals: None,
+            missing_dictionaries: Box::default(),
         }
     }
     pub fn brief_message(&self) -> Cow<'_, str> {

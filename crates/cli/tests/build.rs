@@ -823,6 +823,99 @@ transform = input => {
 }
 
 #[test]
+fn compiler_search_and_link_inputs_keep_order_repetition_and_named_outputs() {
+    let src = r#"!{ O = "Std/Object.nk", tool : O.ProducerRef = "tool",
+    C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk", L = "Std/List.nk" }
+main = {
+  host = T.Linux T.X86_64;
+  inc = name => P.dir (P.artifact (output tool name)) "include dir";
+  lib = name => C.library host (P.artifact (output tool name));
+  a : C.Dependency host = {
+    includes = [inc "devA"], definitions = [C.Define "A"], libraries = [lib "libA"],
+  };
+  b : C.Dependency host = {
+    includes = [inc "devB"], definitions = [C.Define "B"], libraries = [lib "libB"],
+  };
+  base = override C.defaults { flags = C.codegenFlags C.O2 C.StackStrong, definitions = [C.Define "BASE"] };
+  config = C.dependencies base (L.append [a] [b, a]);
+  driver = C.ccAt host host (P.bin (P.store tool) "gcc") config.options;
+  input <- C.sourceFile C.C "main" (O.select tool "source");
+  obj <- C.compileStored driver input;
+  C.linkStored driver "app" obj config.libraries
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert_eq!(graph.nodes.len(), 2);
+    let compile = &graph.nodes[0].args;
+    let link = &graph.nodes[1].args;
+    let named = |name: &str| Part::Named {
+        drv: Ref::Input("tool".into()),
+        name: name.into(),
+    };
+    for (arg, name) in compile[3..6].iter().zip(["devA", "devB", "devA"]) {
+        assert!(arg.contains(&named(name)));
+        assert!(arg.contains(&Part::Literal("-I".into())));
+        assert!(arg.contains(&Part::Literal("include dir".into())));
+    }
+    for (arg, name) in compile[6..10].iter().zip(["BASE", "A", "B", "A"]) {
+        assert!(arg.contains(&Part::Literal("-D".into())));
+        assert!(arg.contains(&Part::Literal(name.into())));
+    }
+    assert_eq!(link.len(), 6);
+    assert_eq!(link[0], [Part::Output(Ref::Node(0))]);
+    for (arg, name) in link[3..].iter().zip(["libA", "libB", "libA"]) {
+        assert_eq!(*arg, [named(name)]);
+    }
+}
+
+#[test]
+fn stored_executable_preserves_object_selection_and_omits_compile_flags() {
+    let src = r#"!{ O = "Std/Object.nk", tool : O.ProducerRef = "tool", B = "Std/Build.nk",
+   C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk" }
+main = {
+  host = T.Linux T.X86_64;
+  target = T.Linux T.AArch64;
+  cc = C.ccAt host target (P.bin (P.store tool) "cross-gcc") (override C.defaults { flags = ["-O2"] });
+  obj = B.selectRef (C.objectSpec target C.C C.Ordinary) tool "object";
+  C.linkStored cc "app" obj [C.math target]
+}"#;
+    let graph = naktam_nix::lower(&checked(src)).unwrap();
+    assert_eq!(graph.nodes.len(), 1);
+    let link = &graph.nodes[0];
+    assert_eq!(link.system, "x86_64-linux");
+    assert_eq!(link.args.len(), 4);
+    assert_eq!(
+        link.args[0],
+        [Part::Named {
+            drv: Ref::Input("tool".into()),
+            name: "object".into()
+        }]
+    );
+    assert_eq!(link.args[1], [Part::Literal("-o".into())]);
+    assert_eq!(link.args[3], [Part::Literal("-lm".into())]);
+
+    let many = |rest: &str| {
+        let source = src.replace(
+            r#"C.linkStored cc "app" obj"#,
+            &format!(r#"C.linkStoredObjects cc "app" obj {rest}"#),
+        );
+        naktam_nix::lower(&checked(&source)).unwrap()
+    };
+    assert_eq!(many("[]").nodes[0].args, link.args);
+    let group = many(r#"[B.selectRef (C.objectSpec target C.C C.Ordinary) tool "codec", obj]"#);
+    assert_eq!(group.nodes.len(), 1);
+    let argv = &group.nodes[0].args;
+    assert_eq!(argv[0], link.args[0]);
+    assert_eq!(
+        argv[1],
+        [Part::Named {
+            drv: Ref::Input("tool".into()),
+            name: "codec".into()
+        }]
+    );
+    assert_eq!(&argv[2..], link.args.as_slice());
+}
+
+#[test]
 fn products_forward_names_and_keep_generated_sources_opaque() {
     let src = r#"!{ Object = "Std/Object.nk", tool : Object.ProducerRef = "tool", B = "Std/Build.nk", C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk" }
 main = {

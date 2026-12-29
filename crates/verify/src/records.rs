@@ -281,18 +281,32 @@ impl Checker {
         } else {
             let (v, t) = self.judge(patch, None)?;
             let Some((id, fields)) = self.product_fields(&self.freshen_layout(self.nf(&t))) else {
-                return Err(self.error(patch, "expected a concrete override record"));
+                return Err(self.error(patch, format!("expected a concrete `{op}` record")));
             };
             right = Some((id, v));
             fields
         };
+        // Report all overlaps between the two original layouts, even if the
+        // values agree. Neither side has precedence in a disjoint union.
+        let disjoint = matches!(op, "merge" | "insert");
+        if disjoint {
+            let overlaps: Vec<_> = changes
+                .keys()
+                .filter(|k| entries.contains_key(*k))
+                .map(|k| format!("`{k}`"))
+                .collect();
+            if !overlaps.is_empty() {
+                let suffix = if overlaps.len() == 1 { "" } else { "s" };
+                return Err(self.error(patch, format!(
+                    "duplicate field{suffix} {} in `{op}`; each field must come from one source",
+                    overlaps.join(", ")
+                )));
+            }
+        }
         let labels = List(changes.keys().cloned().map(Text).collect());
         for (k, (v, t)) in changes {
             if self.large(&t) {
                 return Err(self.error(patch, "record fields must have small types"));
-            }
-            if matches!(op, "merge" | "insert") && entries.contains_key(&k) {
-                return Err(self.error(patch, format!("duplicate field `{k}`")));
             }
             if op == "override" && !entries.get(&k).is_some_and(|(_, a)| self.defeq(a, &t)) {
                 return Err(self.error(
@@ -317,7 +331,7 @@ impl Checker {
         if let Some((id, input)) = right {
             v = Lam(id, String::new(), Box::new(v)).app(input);
         }
-        let input = if matches!(op, "merge" | "insert") {
+        let input = if disjoint {
             self.operation(
                 site,
                 "#product.disjoint",

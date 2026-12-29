@@ -6,6 +6,7 @@ use naktam_db::lock::{
 use std::{collections::BTreeMap, io::Write, path::Path};
 
 mod acquire;
+mod explain;
 mod export;
 mod inputs;
 mod review;
@@ -43,11 +44,14 @@ const HELP: &str = "Usage: naktam COMMAND ...
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
   check --verbose [FILE] [KEY ...]      Show full diagnostics and expanded types
+  explain [FILE] [KEY ...] [--json] [--all]
+                                        Show dictionary choices and prerequisites (--all includes imports)
   graph|inspect [FILE] [KEY ...]       Print JSON graph or readable dependencies
   why FILE EXPORT DEP [--all] [--json] Explain a dependency on an export, input:KEY or node:N
   why FILE --dependents DEP [--json]   List direct and transitive dependent exports
   diff LEFT RIGHT [--all] [--json]     Compare checked constructions (FILE or DIR)
     --all                              Show all known edits, not just one cause per export
+    --resolutions                      Compare dictionary choices too (--all includes imports)
     --left-inputs/--right-inputs FILE   Override one side's naktam.lock
     --left-frozen[=FILE]/--right-frozen[=FILE]   Verify one side's source snapshot
     --left-library/--right-library NAME=DIR
@@ -65,10 +69,11 @@ FILE can be a path, a directory, or Package:target in the current package.
 The default entry is the package's default target or main.nk.
 Explicit inputs replace the file's sibling naktam.lock.
 --library NAME=DIR maps NAME/ imports to a local source directory as a development override.
---workspace FILE substitutes local packages for Git instances in check, eval, types, graph,
+--workspace FILE substitutes local packages for Git instances in check, explain, eval, types, graph,
 inspect and why. Use --left-workspace or --right-workspace with diff.
 --frozen[=FILE] checks a project against its sibling naktam.sources or an explicit file.
---inputs FILE reads an explicit manifest instead. add --manifest FILE writes one.
+--inputs FILE reads an explicit manifest instead. Repeat for disjoint bindings on
+entry commands (including diff and why). add --manifest FILE writes one.
 OBJECT: drv:/nix/store/….drv, drv:/nix/store/….drv^NAME or store:/nix/store/…
 Typed imports also accept input:NAME[#MEMBER[^OUTPUT]] from naktam.toml,
 nix:FLAKE#ATTR[^OUTPUT] and git:URL#COMMIT/NAME.
@@ -78,6 +83,25 @@ Only lock, sync --locked and inputs --refresh evaluate flakes.
 Recursive selectors use drv:/nix/store/….drv^out^NAME (manifest v3).
 For deferred exports, add registers a manifest target unless --output is given.
 Bare .drv paths are also accepted. Names alone denote symbolic Drv inputs.";
+
+// An explicit empty manifest differs from no override. Compose object bindings,
+// never provider discovery or the implicit sibling lock. No last-writer wins.
+fn read_manifests(paths: &[String]) -> Result<Option<Objects>> {
+    let Some((first, rest)) = paths.split_first() else {
+        return Ok(None);
+    };
+    let mut objects = lock::manifest(Path::new(first))?;
+    for path in rest {
+        for (key, object) in lock::manifest(Path::new(path))? {
+            ensure!(
+                !objects.contains_key(&key),
+                "duplicate input `{key}` in {path} and an earlier manifest"
+            );
+            objects.insert(key, object);
+        }
+    }
+    Ok(Some(objects))
+}
 
 fn write_manifest(path: &Path, text: &str) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
@@ -142,9 +166,23 @@ fn main() -> Result<()> {
     }
     let mut args = args.peekable();
     let mut verbose = false;
+    let mut reduced = false;
+    let mut json = false;
+    let mut all = false;
+    let mut set_flag = |flag: &str| -> Result<()> {
+        let seen = match flag {
+            "--verbose" => &mut verbose,
+            "--reduced" => &mut reduced,
+            "--json" => &mut json,
+            "--all" => &mut all,
+            _ => bail!("unknown flag {flag}"),
+        };
+        ensure!(!*seen, "duplicate {flag}");
+        *seen = true;
+        Ok(())
+    };
     let mut libraries = naktam_db::Libraries::default();
     let mut snapshot = snapshot::Mode::Off;
-    let mut reduced = false;
     let mut update = false;
     let mut timings = false;
     let mut workspace = None;
@@ -155,6 +193,7 @@ fn main() -> Result<()> {
             || a == "--frozen"
             || a.starts_with("--frozen=")
             || (cmd == "check" && matches!(a.as_str(), "--reduced" | "--verbose"))
+            || (cmd == "explain" && matches!(a.as_str(), "--json" | "--all"))
     }) {
         if flag == "--timings" {
             ensure!(!timings, "duplicate --timings");
@@ -169,25 +208,25 @@ fn main() -> Result<()> {
         } else if flag == "--frozen" || flag.starts_with("--frozen=") {
             snapshot.set_frozen(flag.strip_prefix("--frozen="))?;
         } else {
-            let seen = if flag == "--verbose" {
-                &mut verbose
-            } else {
-                &mut reduced
-            };
-            ensure!(!*seen, "duplicate {flag}");
-            *seen = true;
+            set_flag(&flag)?;
         }
     }
     let file = match cmd.as_str() {
         "lock" | "native" | "build" | "check" | "eval" | "types" | "graph" | "inspect" | "emit"
-        | "add" | "freeze" => args.next_if(|a| !a.starts_with("--") && !a.contains('=')),
+        | "add" | "freeze" | "explain" => {
+            args.next_if(|a| !a.starts_with("--") && !a.contains('='))
+        }
         _ => bail!("unknown command `{cmd}`\n{HELP}"),
     };
     let mut inputs = Objects::new();
     let mut output = None;
     let mut manifest = None;
-    let mut source = None;
+    let mut sources = Vec::new();
     while let Some(input) = args.next() {
+        if cmd == "explain" && matches!(input.as_str(), "--json" | "--all") {
+            set_flag(&input)?;
+            continue;
+        }
         if cmd == "lock" && input == "--timings" {
             ensure!(!timings, "duplicate --timings");
             timings = true;
@@ -216,8 +255,8 @@ fn main() -> Result<()> {
             continue;
         }
         if input == "--inputs" {
-            ensure!(source.is_none(), "duplicate --inputs");
-            source = Some(args.next().context("expected --inputs FILE")?);
+            ensure!(cmd != "lock" || sources.is_empty(), "duplicate --inputs");
+            sources.push(args.next().context("expected --inputs FILE")?);
             continue;
         }
         if cmd == "add" && input == "--manifest" {
@@ -250,7 +289,7 @@ fn main() -> Result<()> {
         workspace.is_none()
             || matches!(
                 cmd.as_str(),
-                "check" | "eval" | "types" | "graph" | "inspect"
+                "check" | "eval" | "types" | "graph" | "inspect" | "explain"
             ),
         "{cmd} cannot use --workspace"
     );
@@ -263,25 +302,32 @@ fn main() -> Result<()> {
     if cmd == "freeze" {
         snapshot = snapshot::Mode::Write(output.take().map(Into::into));
     }
-    if let Some(path) = &source {
-        ensure!(inputs.is_empty(), "--inputs replaces all explicit bindings");
-        inputs = lock::manifest(Path::new(path))?;
-    }
-    if cmd == "lock" && (!inputs.is_empty() || source.is_some()) {
+    let explicit = if inputs.is_empty() {
+        read_manifests(&sources)?
+    } else {
+        ensure!(
+            sources.is_empty(),
+            "--inputs replaces all explicit bindings"
+        );
+        Some(inputs)
+    };
+    if cmd == "lock"
+        && let Some(inputs) = &explicit
+    {
         ensure!(
             file.is_none() && !update && !timings && libraries.is_empty(),
             "cannot mix lock discovery and explicit bindings"
         );
         ensure!(!inputs.is_empty(), "usage: naktam lock KEY=OBJECT ...");
-        let text = lock::encode(&inputs)?;
-        naktam_nix::validate_inputs(&inputs).context("cannot pin inputs")?;
+        let text = lock::encode(inputs)?;
+        naktam_nix::validate_inputs(inputs).context("cannot pin inputs")?;
         return write_manifest(Path::new(lock::FILE), &text);
     }
     let file = file.unwrap_or_else(|| ".".into());
     let mut db = naktam_db::Database::default();
-    let explicit = (source.is_some() || !inputs.is_empty()).then_some(inputs);
     let Loaded {
         bundle,
+        libraries,
         inputs,
         verified,
         catalog,
@@ -292,7 +338,10 @@ fn main() -> Result<()> {
         explicit,
         LoadOptions {
             snapshot,
-            verbose,
+            verification: naktam_verify::VerifyOptions {
+                verbose,
+                explain: cmd == "explain",
+            },
             workspace,
             fetch: None,
             mode: match cmd.as_str() {
@@ -305,6 +354,9 @@ fn main() -> Result<()> {
     match &*cmd {
         "lock" => return acquire::lock(bundle, &catalog, update, timings),
         "check" | "freeze" => {}
+        "explain" => {
+            explain::Report::collect(bundle, libraries, verified.resolutions, all)?.show(json)?
+        }
         "types" => {
             for (name, ty) in &verified.types {
                 println!("{name} : {ty}")
@@ -372,7 +424,7 @@ fn main() -> Result<()> {
 
 struct LoadOptions {
     snapshot: snapshot::Mode,
-    verbose: bool,
+    verification: naktam_verify::VerifyOptions,
     workspace: Option<String>,
     mode: Bindings,
     fetch: Option<naktam_db::packages::Fetch>,
@@ -380,6 +432,7 @@ struct LoadOptions {
 
 struct Loaded<'a> {
     bundle: &'a naktam_db::Bundle,
+    libraries: &'a naktam_db::Libraries,
     inputs: Objects,
     verified: naktam_verify::Verified,
     catalog: lock::named::Catalog,
@@ -438,7 +491,7 @@ fn verify_source(
 ) -> Result<Loaded<'_>> {
     let LoadOptions {
         snapshot,
-        verbose,
+        verification,
         mode,
         ..
     } = options;
@@ -466,7 +519,7 @@ fn verify_source(
     let (inputs, catalog) = external::bind(path, &requirements, project, mode)?;
     root.update_inputs(db, &inputs);
     let bundle = naktam_db::link(db, ws, root);
-    let verified = bundle.verify_with_diagnostics(verbose)?;
+    let verified = bundle.verify_with_options(verification)?;
     let inputs = bundle
         .artifact_keys
         .iter()
@@ -475,6 +528,7 @@ fn verify_source(
     snapshot.apply(bundle, ws.libraries(db), &inputs)?;
     Ok(Loaded {
         bundle,
+        libraries: ws.libraries(db),
         inputs,
         verified,
         catalog,

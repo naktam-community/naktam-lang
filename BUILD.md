@@ -478,6 +478,57 @@ same keys as direct store inputs or named selections without an adapter build.
 
 ### Compiling and linking
 
+When several packages choose compiler settings, keep independent choices
+in distinct fields until the recipe prepares the command. For example:
+
+```haskell
+!{ C = "Std/C.nk", D = "Std/Defaults.nk", L = "Std/List.nk", P = "Std/Path.nk" }
+defaults = { optimization = C.O3, stackProtection = C.DriverStack }
+optimize = { optimization = C.O2 }
+protect = { stackProtection = C.StackAll }
+settings = D.apply defaults (merge optimize protect)
+flags = C.codegenFlags settings.optimization settings.stackProtection
+options = (dirs : List (P.Path P.Store P.Directory)) =>
+  override C.defaults { flags = L.append flags (C.includeFlags dirs) }
+main = (options []).flags
+-- ["-O2", "-fstack-protector-all"]
+```
+
+`DriverStack` adds no switch, leaving the driver or wrapper policy in effect.
+`StackStrong` and `StackAll` request explicit protection. `merge` rejects two
+owners of `optimization`. It does not interpret raw strings in `C.Options.flags`.
+
+Include directories and link libraries, in contrast, are ordered lists. Use
+`L.append` to give one group precedence, not `merge`. `C.includeFlags` emits
+one `-I` argument per store directory. It preserves repeated directories,
+spaces and named output selections. Pass libraries separately to the link;
+they are not compilation inputs.
+
+#### Contributions from dependencies
+
+A provider can return one `C.Dependency target` with three fields: `includes`
+(store directories), `definitions` (`C.Definition` values) and `libraries`
+(`C.Library target` values). The caller chooses which contributions to use:
+
+```haskell
+!{ C = "Std/C.nk", T = "Std/Platform.nk" }
+host = T.Linux T.X86_64
+math : C.Dependency host
+math = { includes = [], definitions = [C.Define "USE_MATH"], libraries = [C.math host] }
+config = C.dependencies C.defaults [math]
+main = config.options.flags
+-- []: the macro is in config.options.definitions and -lm is a link argument.
+```
+
+Pass `config.options` to the C or C++ driver and `config.libraries` to the
+link. `C.dependencies` appends include flags and definitions after the
+caller's own flags and definitions, respectively. All three lists preserve
+order and repetitions. It does not resolve conflicting macro definitions or
+verify a library's ABI. A provider can restrict which combinations are
+available by exposing constructors that require the appropriate typed inputs.
+
+#### Compiling and linking objects
+
 [Std.C](Std/C.nk) checks the target, language and relocation mode separately.
 `C.gcc` describes a native x86-64 Linux toolchain. `C.ccAt` and `C.cxxAt`
 accept distinct execution and target platforms, an immutable executable
@@ -487,8 +538,27 @@ a typed local object. Use `C.localPath` in the same workspace.
 `C.publishLocal env name job` can publish that object with its
 original indices, as in the [mixed local and generated source test](tests/build/local.nk).
 `C.compileStored` and `C.compileStoredPIC` use the same command
-construction with an independent destination. `C.linkShared` accepts only
-matching persistent PIC objects, never reading the object bytes.
+construction with an independent destination.
+
+For a single-object executable, run the command returned by
+`C.localLinkCommand driver obj libs` with `Process.execute` in the same
+workspace as `C.compileLocal`, using the same driver. This writes the executable
+to the output without publishing the object. Alternatively,
+`C.linkStored driver name obj libs` links a stored object with an immutable
+driver and returns a new executable reference. Both
+check that the object matches the driver's target and language, and that each
+library matches the target. The link reuses the driver executable, not its
+compile flags. Pass libraries in link order.
+
+For a program with separately compiled implementations, use
+`C.linkStoredObjects driver name first rest libs`. The required `first`
+object rules out an empty link. Each object in `rest` must match its target,
+language and relocation mode. The linker sees `first`, then `rest` in order,
+then the output arguments and libraries. No object is copied or read by the
+evaluator. `C.linkStored driver name first libs` is the case with `rest = []`.
+
+`C.linkShared` accepts only matching persistent PIC objects, never reading
+the object bytes.
 `C.sharedCommand` checks the same nonempty list and returns the command
 without publishing it, so a workspace can link directly into its `out`.
 

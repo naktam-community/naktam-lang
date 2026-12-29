@@ -16,6 +16,31 @@ standardFlag = \{ C99 => "-std=c99"; C11 => "-std=c11"; C17 => "-std=c17"; GNU11
 defineFlag : Definition -> Text
 defineFlag = \{ Define key => "-D${key}"; DefineAs key value => "-D${key}=${value}"; }
 
+-- Keep independent choices typed until the driver boundary. DriverStack
+-- leaves the toolchain's hardening policy intact; it does not disable it.
+Optimization ::= {
+  O0 : Optimization; O1 : Optimization; O2 : Optimization;
+  O3 : Optimization; Os : Optimization; Og : Optimization;
+}
+StackProtection ::= { DriverStack : StackProtection; StackStrong : StackProtection; StackAll : StackProtection; }
+
+codegenFlags : Optimization -> StackProtection -> List Text
+codegenFlags = opt => stack => {
+  optimization : Optimization -> Text = \{
+    O0 => "-O0"; O1 => "-O1"; O2 => "-O2";
+    O3 => "-O3"; Os => "-Os"; Og => "-Og";
+  };
+  protection : StackProtection -> List Text = \{
+    DriverStack => [];
+    StackStrong => ["-fstack-protector-strong"];
+    StackAll => ["-fstack-protector-all"];
+  };
+  listCons (optimization opt) (protection stack)
+}
+
+includeFlags : List (P.Path P.Store P.Directory) -> List Text
+includeFlags = dirs => L.map (dir => "-I${P.render dir}") dirs
+
 Settings : Type -> Type
 Settings = s => { standard : s, definitions : List Definition, flags : List Text }
 Options = Settings Standard
@@ -117,6 +142,29 @@ outputLibrary = target => file => Installed file
 -- A companion executable must find its sibling shared object after installation.
 outputShared : (target : T.Platform) -> P.Path P.Output P.Directory -> Text -> Library target
 outputShared = target => dir => name => Runtime dir name
+
+-- A provider describes its contribution once. Keep library selections out
+-- of the compiler command so changing a link need not rebuild the object.
+Dependency : T.Platform -> Type
+Dependency = target => {
+  includes : List (P.Path P.Store P.Directory),
+  definitions : List Definition,
+  libraries : List (Library target),
+}
+
+dependencies : @{target : T.Platform} -> @{s : Type} -> Settings s -> List (Dependency target)
+             -> { options : Settings s, libraries : List (Library target) }
+dependencies = base => deps => {
+  includes = L.concat (L.map (dep => dep.includes) deps);
+  definitions = L.concat (L.map (dep => dep.definitions) deps);
+  {
+    options = override base {
+      flags = L.append base.flags (includeFlags includes),
+      definitions = L.append base.definitions definitions,
+    },
+    libraries = L.concat (L.map (dep => dep.libraries) deps),
+  }
+}
 
 Binary : T.Platform -> Language -> Type
 Binary ::= target => lang => {
@@ -316,6 +364,36 @@ compileStoredPIC : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store 
                  -> Input P.Store lang -> Build (Ref (ObjectFile target lang PIC))
 compileStoredPIC = cc => persistObject cc PIC
 
+-- Keep objects in caller order, ahead of the libraries that resolve them.
+linkObjectCommand : @{root : P.Root} -> @{target : T.Platform} -> @{lang : Language}
+                  -> Tool root target lang -> List Text -> List (Library target) -> Process.Command root
+linkObjectCommand = \{ ToolAt _ (Driver driver) => files => libs => {
+  Process.command driver.executable
+    (L.concat [files, ["-o", B.destination P.outputExecutable], L.concat (L.map libraryArgs libs)])
+}; }
+
+-- Compile and execute this command in the same workspace. compileLocal
+-- already checked the driver host; constructing a command adds no action.
+localLinkCommand : @{root : P.Root} -> @{target : T.Platform} -> @{lang : Language} -> @{mode : Relocation}
+                 -> Tool root target lang -> LocalObject target lang mode
+                 -> List (Library target) -> Process.Command root
+localLinkCommand = cc => obj => linkObjectCommand cc [P.render (localPath obj)]
+
+linkStoredObjects : @{target : T.Platform} -> @{lang : Language} -> @{mode : Relocation}
+                  -> Tool P.Store target lang -> Text -> Ref (ObjectFile target lang mode)
+                  -> List (Ref (ObjectFile target lang mode)) -> List (Library target)
+                  -> Build (Ref (P.Path P.Store P.Executable))
+linkStoredObjects = cc => name => first => rest => libs => {
+  files = L.map (obj => (refStore obj).path) (listCons first rest);
+  cmd = linkObjectCommand cc files libs;
+  B.derive B.executable (B.process (toolSystem cc) name cmd)
+}
+
+linkStored : @{target : T.Platform} -> @{lang : Language} -> @{mode : Relocation}
+           -> Tool P.Store target lang -> Text -> Ref (ObjectFile target lang mode)
+           -> List (Library target) -> Build (Ref (P.Path P.Store P.Executable))
+linkStored = cc => name => obj => linkStoredObjects cc name obj []
+
 -- The same typed link can run directly or inside a multi-output workspace.
 sharedCommand : @{target : T.Platform} -> @{lang : Language} -> Tool P.Store target lang
               -> List (Ref (ObjectFile target lang PIC)) -> Build (Process.Command P.Store)
@@ -338,13 +416,18 @@ linkShared = cc => name => refs => {
   ObjectFile = ObjectFile, objectSpec = objectSpec,
   SharedLibrary = SharedLibrary, sharedSpec = sharedSpec, asLibrary = asLibrary,
   publishLocal = publishLocal, LocalObject = LocalObject, compileLocal = compileLocal, localPath = localPath,
-  compileStored = compileStored, compileStoredPIC = compileStoredPIC, sharedCommand = sharedCommand, linkShared = linkShared,
+  compileStored = compileStored, compileStoredPIC = compileStoredPIC, localLinkCommand = localLinkCommand, linkStored = linkStored,
+  linkStoredObjects, sharedCommand = sharedCommand, linkShared = linkShared,
   Language = Language, C = C, Cxx = Cxx, Frontend = Frontend, Translation = Translation, Binary = Binary,
   CxxStandard = CxxStandard, Cxx17 = Cxx17, GnuCxx17 = GnuCxx17, GnuCxx20 = GnuCxx20,
   CxxOptions = CxxOptions, cxxDefaults = cxxDefaults, CxxCompiler = CxxCompiler,
   cxxCompiler = cxxCompiler, CxxObject = CxxObject,
   Standard = Standard, C99 = C99, C11 = C11, C17 = C17, GNU11 = GNU11, GNU17 = GNU17, GNU23 = GNU23,
   Definition = Definition, Define = Define, DefineAs = DefineAs,
+  Optimization = Optimization, O0 = O0, O1 = O1, O2 = O2, O3 = O3, Os = Os, Og = Og,
+  StackProtection = StackProtection, DriverStack = DriverStack, StackStrong = StackStrong, StackAll = StackAll,
+  codegenFlags = codegenFlags, includeFlags = includeFlags,
+  Dependency = Dependency, dependencies = dependencies,
   Options = Options, defaults = defaults, Compiler = Compiler, compiler = compiler,
   Relocation = Relocation, Ordinary = Ordinary, PIC = PIC, Code = Code,
   invocation = invocation, math = math, libraryArgs = libraryArgs,

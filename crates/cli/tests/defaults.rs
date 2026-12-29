@@ -15,6 +15,30 @@ fn reject(source: &str, part: &str) {
 }
 
 #[test]
+fn independent_patches_merge_before_filling_defaults() {
+    let source = r#"
+base = { flags = ["-O3"], standard = 17, debug = False }
+opt = { flags = ["-O2"] }
+dialect = { standard = 11 }
+main = D.apply base (merge opt dialect)"#;
+    let expected = r#"{ debug = False, flags = ["-O2"], standard = 11 }"#;
+    assert_eq!(run(source).unwrap(), expected);
+    assert_eq!(
+        run(&source.replace("opt dialect", "dialect opt")).unwrap(),
+        expected
+    );
+    reject(
+        &source.replace("opt dialect", "opt opt"),
+        "duplicate field `flags` in `merge`",
+    );
+    reject(
+        &source.replace("opt dialect", "base (merge dialect opt)"),
+        "duplicate fields `flags`, `standard` in `merge`",
+    );
+    reject("main = merge {} 42", "expected a concrete `merge` record");
+}
+
+#[test]
 fn checked_partial_overrides_accept_computed_and_empty_rows() {
     let source = r#"
 patch : @{d : Type} -> @{i : Type} -> ?{D.Complete d i d} -> d -> i -> d

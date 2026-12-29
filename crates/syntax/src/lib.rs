@@ -1,7 +1,7 @@
 mod diagnostic;
 pub mod operator;
 use anyhow::{Result, bail, ensure};
-pub use diagnostic::{Diagnostic, Span};
+pub use diagnostic::{Diagnostic, MissingDictionary, Span};
 use operator::{Associativity, Operator};
 use rowan::{GreenNode, GreenNodeBuilder, SyntaxKind};
 

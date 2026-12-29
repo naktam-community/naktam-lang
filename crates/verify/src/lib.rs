@@ -28,6 +28,7 @@ mod submit;
 
 use Term::*;
 pub use diagnostics::diagnostics;
+pub use dictionary::{Dictionary, DictionaryScope, Resolution, ResolutionSite};
 use naktam_core::{
     Diagnostic, Expr, ExprKind as E, Item, ItemKind, Mode, Pattern, Program, Span, Stores,
     compact::ListOp,
@@ -216,12 +217,20 @@ pub struct Analysis {
     /// Absent configuration fields at a partial literal, even before the
     /// user has supplied all required fields. Kept separate from hole fixes.
     pub configurations: Vec<(Span, BTreeMap<String, String>)>,
+    pub resolutions: Vec<ResolutionSite>,
+}
+#[derive(Default, Clone, Copy)]
+pub struct VerifyOptions {
+    pub verbose: bool,
+    /// Retain successful dictionary searches for inspection, not execution.
+    pub explain: bool,
 }
 #[derive(Debug)]
 pub struct Verified {
     program: Program,
     core: naktam_kernel::Executable,
     pub types: BTreeMap<String, String>,
+    pub resolutions: Vec<ResolutionSite>,
 }
 impl Verified {
     /// Source for inspection only; not consulted by execution or lowering.
@@ -775,12 +784,13 @@ impl Checker {
     fn run(
         p: &Program,
         collect_info: bool,
-        verbose: bool,
+        options: VerifyOptions,
     ) -> (Analysis, Option<naktam_kernel::Executable>) {
         let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
         s.builtin = false;
         s.collect_info = collect_info;
-        s.verbose_diagnostics = verbose;
+        s.verbose_diagnostics = options.verbose;
+        s.dictionaries.traced_declaration = options.explain.then(String::new);
         s.elaborate(p);
         if s.report.errors.is_empty() {
             match kernel.recheck(&s.submission(p)) {
@@ -788,7 +798,7 @@ impl Checker {
                 Err(d) => s.report.errors.push(d),
             }
         }
-        if !verbose {
+        if !options.verbose {
             for error in &mut s.report.errors {
                 error.limit();
             }
@@ -1060,7 +1070,7 @@ pub fn prelude_names() -> Vec<String> {
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p, true, false).0
+    Checker::run(p, true, VerifyOptions::default()).0
 }
 /// Replay user declarations without recursive applications, pattern
 /// judgments, certificates or theorem-directed conversion. No retry.
@@ -1069,11 +1079,21 @@ pub fn verify(program: Program) -> anyhow::Result<Verified> {
 }
 /// The detail level affects error rendering only, never replay.
 pub fn verify_with_diagnostics(program: Program, verbose: bool) -> anyhow::Result<Verified> {
-    let (report, core) = Checker::run(&program, false, verbose);
+    verify_with_options(
+        program,
+        VerifyOptions {
+            verbose,
+            explain: false,
+        },
+    )
+}
+pub fn verify_with_options(program: Program, options: VerifyOptions) -> anyhow::Result<Verified> {
+    let (report, core) = Checker::run(&program, false, options);
     Ok(Verified {
         program,
         core: core.ok_or(diagnostics::Errors(report.errors))?,
         types: report.types,
+        resolutions: report.resolutions,
     })
 }
 

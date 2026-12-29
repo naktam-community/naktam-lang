@@ -14,6 +14,67 @@ fn compare(a: &str, b: &str, pins: &str) -> Value {
 }
 
 #[test]
+fn explicit_manifests_compose_without_shadowing_or_implicit_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("main.nk"),
+        r#"!{ O = "Std/Object.nk", cc : O.ProducerRef = "cc",
+        plan : O.StoreRef = "plan" }
+        main = pure { cc, plan }"#,
+    )
+    .unwrap();
+    let compiler = "cc=drv:/nix/store/compiler.drv\n";
+    let plan = "plan=drv:/nix/store/select.drv.drv^out^dev\n";
+    let write = |file: &str, pins: &str| {
+        fs::write(dir.join(file), format!("# naktam.lock v3\n{pins}")).unwrap();
+    };
+    write("naktam.lock", &format!("{compiler}{plan}"));
+    write("tools", compiler);
+    write("selection", plan);
+    write("other", "plan=store:/nix/store/other\n");
+    write("empty", "");
+    let graph = read(dir, &["graph"]);
+    for (a, b) in [("tools", "selection"), ("selection", "tools")] {
+        assert_eq!(read(dir, &["graph", "--inputs", a, "--inputs", b]), graph);
+    }
+    let diff = "diff . . --json --inputs tools --left-inputs selection --right-inputs other";
+    let report = read(dir, &diff.split_whitespace().collect::<Vec<_>>());
+    assert_eq!(report["exports"]["cc"]["status"], "unchanged");
+    assert_eq!(report["inputs"]["plan"]["status"], "directly_changed");
+
+    for (args, error) in [
+        (
+            "graph --inputs empty --inputs tools",
+            "missing artifact input `plan`",
+        ),
+        (
+            "check --inputs tools --inputs selection extra",
+            "--inputs replaces",
+        ),
+        (
+            "diff . . --inputs naktam.lock --right-inputs other",
+            "duplicate input `plan`",
+        ),
+        (
+            "add --inputs tools --inputs tools --manifest result.lock",
+            "duplicate input `cc`",
+        ),
+    ] {
+        let result = run(dir, &args.split_whitespace().collect::<Vec<_>>());
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{result:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(error),
+            "{result:?}"
+        );
+    }
+    assert!(!dir.join("result.lock").exists());
+}
+
+#[test]
 fn staged_field_capture_is_independent_of_aliases_and_unused_inputs() {
     let src = r#"!{ Object = "Std/Object.nk", src : Object.StoreRef = "src", cc : Object.StoreRef = "cc", other : Object.StoreRef = "other" }
 main = {

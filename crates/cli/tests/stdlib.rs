@@ -1311,6 +1311,53 @@ main = {
 }
 
 #[test]
+fn c_dependencies_preserve_base_settings_and_check_all_contributions() {
+    let src = r#"!{ C = "Std/C.nk", P = "Std/Path.nk", T = "Std/Platform.nk" }
+host = T.Linux T.X86_64
+dep : C.Dependency host
+dep = { includes = [], definitions = [C.Define "FEATURE"], libraries = [C.math host] }
+base = override C.cxxDefaults { flags = ["-Wall"] }
+unchanged : (C.dependencies @{host} base []).options === base
+unchanged = Refl
+main = (C.dependencies base [dep]).options.flags"#;
+    assert_eq!(eval(src), r#"["-Wall"]"#);
+    for (field, invalid) in [
+        ("C.math host", "C.math (T.Linux T.AArch64)"),
+        ("includes = []", "includes = [P.work]"),
+        (r#"C.Define "FEATURE""#, r#""-DFEATURE""#),
+    ] {
+        reject(&src.replace(field, invalid), "Type mismatch");
+    }
+}
+
+#[test]
+fn c_codegen_choices_are_exclusive_and_do_not_disable_wrapper_defaults() {
+    let src = |body: &str| {
+        format!(
+            r#"!{{ C = "Std/C.nk", P = "Std/Path.nk" }}
+main = {body}"#
+        )
+    };
+    assert_eq!(
+        eval(&src(
+            r#"[C.codegenFlags C.O0 C.DriverStack, C.codegenFlags C.O1 C.StackStrong,
+            C.codegenFlags C.O2 C.StackAll, C.codegenFlags C.O3 C.DriverStack,
+            C.codegenFlags C.Os C.DriverStack, C.codegenFlags C.Og C.DriverStack]"#
+        )),
+        r#"[["-O0"], ["-O1", "-fstack-protector-strong"], ["-O2", "-fstack-protector-all"], ["-O3"], ["-Os"], ["-Og"]]"#,
+    );
+    for body in [
+        "C.codegenFlags C.O2 C.O3",
+        "C.codegenFlags C.StackAll C.DriverStack",
+        r#"C.codegenFlags "-Os" C.StackStrong"#,
+        "C.includeFlags [P.work]",
+        "C.includeFlags [P.outputFile]",
+    ] {
+        reject(&src(body), "Type mismatch");
+    }
+}
+
+#[test]
 fn c_plans_preserve_target_object_order_and_argument_boundaries() {
     let program = r#"!{ Object = "Std/Object.nk", C = "Std/C.nk", T = "Std/Platform.nk", P = "Std/Path.nk",
     Cmd = "Std/Process.nk", L = "Std/List.nk" }
@@ -1801,6 +1848,37 @@ attempt = (d : Object.ProducerRef) => (w : B.Workspace Perm.build) => (none : B.
 }
 
 #[test]
+fn executable_links_keep_the_object_and_library_indices() {
+    let src = |link: &str| {
+        format!(
+            r#"!{{ P = "Std/Path.nk", C = "Std/C.nk", T = "Std/Platform.nk" }}
+host = T.Linux T.X86_64
+arm = T.Linux T.AArch64
+example = (exe : P.Path P.Store P.Executable)
+       => (local : C.LocalObject arm C.C C.Ordinary) => (stored : Ref (C.ObjectFile arm C.C C.PIC)) => {{
+  cc = C.ccAt host arm exe C.defaults;
+  native = C.ccAt host host exe C.defaults;
+  cxx = C.cxxAt host arm exe C.cxxDefaults;
+  {link}
+}}
+main = 0"#
+        )
+    };
+    for (function, args) in [
+        ("C.localLinkCommand", "local"),
+        ("C.linkStored", r#""app" stored"#),
+        ("C.linkStoredObjects", r#""app" stored [stored]"#),
+    ] {
+        let link = |driver, libs| src(&format!("{function} {driver} {args} {libs}"));
+        check(&link("cc", "[C.math arm]")).unwrap();
+        for wrong in ["native", "cxx"] {
+            reject(&link(wrong, "[]"), "Type mismatch");
+        }
+        reject(&link("cc", "[C.math host]"), "Type mismatch");
+    }
+}
+
+#[test]
 fn persistent_link_checks_target_language_and_relocation() {
     let src = |body: &str| {
         format!(
@@ -1823,6 +1901,14 @@ main = 0"#
                 "Type mismatch",
             );
         }
+    }
+    for wrong in ["host C.C C.PIC", "arm C.Cxx C.PIC", "arm C.C C.Ordinary"] {
+        reject(
+            &src(&format!(
+                r#"C.linkStoredObjects cc "app" obj [B.provided (C.objectSpec {wrong}) s] []"#
+            )),
+            "Type mismatch",
+        );
     }
     reject(
         &src("bind (C.source C.Cxx s \"A\") (C.compileStoredPIC cc)"),
