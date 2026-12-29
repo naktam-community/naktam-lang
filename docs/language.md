@@ -1389,7 +1389,7 @@ The import map binds `L` to the bundled `Std.List` module, so `L.map` is availab
 | [Std.Codec](../Std/Codec.nk) | `Codec`, `binary`, `text`, `natural`, `list`, `encode`, `decode` |
 | [Std.Permission](../Std/Permission.nk) | `Effects`, `none`, `build`, `join` |
 | [Std.Scope](../Std/Scope.nk) | `Environment`, `Workspace`, `Unit` (workspace implementation) |
-| [Std.Operation](../Std/Operation.nk) | Inspectable software operations and their `build` interpretation |
+| [Std.Operation](../Std/Operation.nk) | Inspectable software operations, `build` for a step and `buildPlan` for a `Task.Plan` |
 | [Std.C](../Std/C.nk) | `gcc`, `ccAt`, `Optimization`, `StackProtection`, `codegenFlags`, `includeFlags`, `Dependency`, `dependencies`, `source`, `sourceFile`, `generated`, `compileLocal`, `compileStored`, `compileStoredPIC`, `localLinkCommand`, `linkStored`, `linkStoredObjects`, `linkShared`, `compiler`, `cxxCompiler`, `Language`, `Translation`, `Binary`, `Unit`, `compile`, `compilePIC`, `library`, `link`, `objects`, `schedule`, `commands` |
 | [Std.Config](../Std/Config.nk) | `Feature`, `Requirement`, `Header`, `Function`, `SSE2`, `Neon`, `definitions`, `header`, `checks` |
 | [Std.ELF](../Std/ELF.nk) | `Product`, `Executable`, `Library`, `Static`, `install`, `strip`, `shrink`, `wrapperRpath` |

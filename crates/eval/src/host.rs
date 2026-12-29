@@ -5,15 +5,27 @@ use super::*;
 impl<'p> Machine<'p> {
     pub(super) fn install_hosts(&mut self, verified: &'p Verified) {
         for (name, op, slots) in verified.host_bindings() {
-            self.globals
-                .insert(name.into(), Rc::new(Host(op, slots, vec![])));
+            Arc::make_mut(&mut self.globals).insert(name.into(), Arc::new(Host(op, slots, vec![])));
         }
     }
 
     pub(super) fn host(&mut self, op: HostOp, args: &[Value<'p>]) -> Result<Value<'p>> {
+        if self.branch_base.is_some() {
+            ensure!(
+                !matches!(
+                    op,
+                    HostOp::PersistBytes
+                        | HostOp::PersistText
+                        | HostOp::Workspace
+                        | HostOp::PublishImage
+                        | HostOp::Compile
+                ),
+                "requires the original evaluator"
+            );
+        }
         match (op, args) {
             (HostOp::Workspace, _) => self.workspace(args),
-            (HostOp::Pure, [x]) => Ok(Build(Rc::new(Computation::Pure(x.clone())))),
+            (HostOp::Pure, [x]) => Ok(Build(Arc::new(Computation::Pure(x.clone())))),
             (HostOp::Bind, [Build(first), k]) => self.chain(first, k),
             (HostOp::Independent, [Build(a), Build(b)]) => Ok(Self::both(a, b)),
             (HostOp::PersistText, [Build(m)]) => self.persist(m, false),
@@ -28,11 +40,11 @@ impl<'p> Machine<'p> {
                     && let Ok(Seq(xs)) = self.force(&value)
                     && xs.iter().all(|x| matches!(x, Nat(n) if n.bits() <= 8))
                 {
-                    return Ok(Build(Rc::new(Computation::Pure(Seq(xs)))));
+                    return Ok(Build(Arc::new(Computation::Pure(Seq(xs)))));
                 }
-                Ok(Build(Rc::new(Computation::ReadBytes(r.clone()))))
+                Ok(Build(Arc::new(Computation::ReadBytes(r.clone()))))
             }
-            (HostOp::Utf8Bytes, [s]) => Ok(Seq(Rc::new(
+            (HostOp::Utf8Bytes, [s]) => Ok(Seq(Arc::new(
                 s.plain_str()?.bytes().map(|b| Nat(b.into())).collect(),
             ))),
             (HostOp::DecodeUtf8, [Seq(xs)]) => {
@@ -47,21 +59,23 @@ impl<'p> Machine<'p> {
                     Some(s) => Ctor(
                         "Just".into(),
                         0,
-                        Rc::new(vec![
+                        Arc::new(vec![
                             Implicit(Box::new(Erased)),
-                            Str(Rc::new(vec![Part::Literal(s)])),
+                            Str(Arc::new(vec![Part::Literal(s)])),
                         ]),
                     ),
                     None => Ctor(
                         "Nothing".into(),
                         0,
-                        Rc::new(vec![Implicit(Box::new(Erased))]),
+                        Arc::new(vec![Implicit(Box::new(Erased))]),
                     ),
                 })
             }
-            (HostOp::ReadText, [Object(r)]) => Ok(Build(Rc::new(Computation::ReadText(r.clone())))),
+            (HostOp::ReadText, [Object(r)]) => {
+                Ok(Build(Arc::new(Computation::ReadText(r.clone()))))
+            }
             (HostOp::FailBuild, [message]) => {
-                Ok(Build(Rc::new(Computation::Failed(message.plain()?))))
+                Ok(Build(Arc::new(Computation::Failed(message.plain()?))))
             }
             (HostOp::PublishImage, [name, image, argv]) => native::publish(self, name, image, argv),
             (HostOp::Compile, [arity, functions]) => native::compile(self, arity, functions),
@@ -83,7 +97,7 @@ impl<'p> Machine<'p> {
                     },
                     Export::Drv(_) => bail!("select an output before rendering a Drv"),
                 };
-                Ok(Str(Rc::new(vec![part])))
+                Ok(Str(Arc::new(vec![part])))
             }
             (HostOp::Node, [name, system, builder, args, vars, hash, outputs]) => {
                 ensure!(!self.specializing, "recipe requires general lowering");
@@ -121,7 +135,15 @@ impl<'p> Machine<'p> {
                         .map(|v| v.text().cloned())
                         .collect::<Result<_>>()?,
                 };
-                let index = self.nodes.len();
+                let index = if let Some(base) = self.branch_base {
+                    ensure!(
+                        self.nodes.is_empty(),
+                        "multi-node branch requires serial evaluation"
+                    );
+                    base
+                } else {
+                    self.nodes.len()
+                };
                 self.nodes.push(d);
                 Ok(Object(Export::Drv(Ref::Node(index))))
             }
@@ -133,14 +155,14 @@ impl<'p> Machine<'p> {
                 for x in xs.iter() {
                     persist::extend(&mut parts, x)?;
                 }
-                Ok(RuntimeText(Rc::new(parts)))
+                Ok(RuntimeText(Arc::new(parts)))
             }
             (HostOp::Concat, [Seq(xs)]) => {
                 let mut parts = vec![];
                 for x in xs.iter() {
                     parts.extend(x.text()?.iter().cloned());
                 }
-                Ok(Str(Rc::new(parts)))
+                Ok(Str(Arc::new(parts)))
             }
             (HostOp::Probe, [KnownMap(r), k, _, hit, miss]) => {
                 match r.get(&k.plain()?) {
@@ -158,7 +180,7 @@ impl<'p> Machine<'p> {
                 let fields = patch.row_fields().context("expected a map patch product")?;
                 let mut result = base.clone();
                 for (key, value) in fields {
-                    *Rc::make_mut(&mut result)
+                    *Arc::make_mut(&mut result)
                         .get_mut(&key)
                         .context("missing map binding")? = value;
                 }

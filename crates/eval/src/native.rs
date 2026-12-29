@@ -2,7 +2,7 @@ use super::{Computation, Derivation, Export, Machine, Part, Ref, Value, build, p
 use anyhow::{Context, Result, bail, ensure};
 use naktam_native::{Function, Op};
 use naktam_verify::Verified;
-use std::{collections::VecDeque, fmt::Write, rc::Rc, sync::Arc};
+use std::{collections::VecDeque, fmt::Write, sync::Arc};
 
 impl<'p> Value<'p> {
     fn seq(&self) -> Result<&VecDeque<Value<'p>>> {
@@ -74,7 +74,7 @@ pub(super) fn compile<'p>(
 // Nix argv is NUL-free. Keep each string well below Linux's per-argument
 // limit and use only fixed-width byte escapes, never evaluated shell code.
 pub(super) fn chunks<'p>(image: &[u8]) -> Value<'p> {
-    Value::Seq(Rc::new(
+    Value::Seq(Arc::new(
         image
             .chunks(16384)
             .map(|chunk| {
@@ -82,7 +82,7 @@ pub(super) fn chunks<'p>(image: &[u8]) -> Value<'p> {
                 for b in chunk {
                     write!(&mut text, "\\x{b:02x}").unwrap();
                 }
-                Value::Str(Rc::new(vec![super::Part::Literal(text)]))
+                Value::Str(Arc::new(vec![super::Part::Literal(text)]))
             })
             .collect(),
     ))
@@ -166,7 +166,7 @@ pub(super) fn publish<'p>(
         args: vec![persist::output_argument()],
         env: Default::default(),
     });
-    Ok(Value::Build(Rc::new(Computation::Pure(Value::Object(
+    Ok(Value::Build(Arc::new(Computation::Pure(Value::Object(
         Export::Drv(Ref::Node(index)),
     )))))
 }

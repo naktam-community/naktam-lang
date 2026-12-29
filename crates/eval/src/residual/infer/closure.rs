@@ -2,6 +2,7 @@
 //! not evaluator closures: their environments can contain unrelated producers.
 use super::*;
 use reference::Reader;
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
 pub(super) enum Origin<'p> {

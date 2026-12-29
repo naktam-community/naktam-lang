@@ -4,14 +4,8 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Component, Path, PathBuf},
 };
-fn series(prefix: Vec<V>, tail: V) -> V {
-    Job(Rc::new(move |pending| {
-        for op in &prefix {
-            force(&step_job(op, pending)?);
-        }
-        Some(force(&step_job(&tail, pending)?))
-    }))
-}
+include!("batch.rs");
+
 fn local(args: Vec<V>) -> V {
     if args.len() < 4 {
         return function(move |x| {
@@ -113,14 +107,10 @@ fn read_member(root: &Path, parts: &[String]) -> Vec<u8> {
 }
 fn perform(op: &str, xs: &[String], vars: &[String], data: &[u8]) -> Vec<u8> {
     match (op, xs) {
+        // Dynamic or interrupted batches retain the ordinary serial meaning.
+        ("batch" | "barrier", []) => (),
         ("run" | "capture", [exe, args @ ..]) => {
-            let mut cmd = Command::new(exe);
-            cmd.args(args);
-            for binding in vars {
-                let (k, v) = binding.split_once('=').expect("invalid process binding");
-                assert!(!k.is_empty());
-                cmd.env(k, v);
-            }
+            let mut cmd = command(exe, args, vars);
             // A failed tool is a build failure, not a runtime invariant
             // violation. Keep its stderr and never publish partial stdout.
             let result = if op == "capture" {

@@ -6,13 +6,13 @@ use super::*;
 pub(super) enum Computation<'p> {
     Pure(Value<'p>),
     Local(usize, Vec<Value<'p>>),
-    Sequence(Vec<Vec<Value<'p>>>, Rc<Self>),
+    Sequence(Vec<Vec<Value<'p>>>, Arc<Self>),
     Failed(String),
     ReadText(Export),
     ReadBytes(Export),
     ReadMember(Export, Vec<String>),
-    Bind(Rc<Self>, Value<'p>),
-    Both(Rc<Self>, Rc<Self>),
+    Bind(Arc<Self>, Value<'p>),
+    Both(Arc<Self>, Arc<Self>),
 }
 
 /// The visible frontier, not a serialization of executable closures. A
@@ -55,7 +55,7 @@ impl Computation<'_> {
 impl<'p> Machine<'p> {
     pub(super) fn chain(
         &mut self,
-        first: &Rc<Computation<'p>>,
+        first: &Arc<Computation<'p>>,
         k: &Value<'p>,
     ) -> Result<Value<'p>> {
         use Computation::*;
@@ -72,7 +72,7 @@ impl<'p> Machine<'p> {
                 self.apply(k.clone(), x)
             }
             Failed(_) => Ok(Build(first.clone())),
-            _ => Ok(Build(Rc::new(Bind(first.clone(), k.clone())))),
+            _ => Ok(Build(Arc::new(Bind(first.clone(), k.clone())))),
         }
     }
 
@@ -80,20 +80,20 @@ impl<'p> Machine<'p> {
         product::pair(
             first,
             second,
-            |name, args| Ctor(name.into(), 0, Rc::new(args)),
+            |name, args| Ctor(name.into(), 0, Arc::new(args)),
             |x| Implicit(Box::new(x)),
-            |key| Str(Rc::new(vec![Part::Literal(key.into())])),
+            |key| Str(Arc::new(vec![Part::Literal(key.into())])),
             Erased,
         )
     }
 
-    pub(super) fn both(a: &Rc<Computation<'p>>, b: &Rc<Computation<'p>>) -> Value<'p> {
+    pub(super) fn both(a: &Arc<Computation<'p>>, b: &Arc<Computation<'p>>) -> Value<'p> {
         use Computation::*;
         Build(match (a.as_ref(), b.as_ref()) {
             (Failed(_), _) => a.clone(),
             (_, Failed(_)) => b.clone(),
-            (Pure(x), Pure(y)) => Rc::new(Pure(Self::pair(x.clone(), y.clone()))),
-            _ => Rc::new(Both(a.clone(), b.clone())),
+            (Pure(x), Pure(y)) => Arc::new(Pure(Self::pair(x.clone(), y.clone()))),
+            _ => Arc::new(Both(a.clone(), b.clone())),
         })
     }
 
@@ -112,13 +112,13 @@ impl<'p> Machine<'p> {
     }
 }
 
-pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
+pub(super) fn exports<'p>(result: Value<'p>) -> Result<Arc<Env<'p>>> {
     // A single reference is the default output, not a new persistence site.
     // Only adapt at publication: ordinary evaluation still returns the Ref.
     if let Some(object) = result.reference_object() {
-        return Ok(Rc::new(Env::from([(
+        return Ok(Arc::new(Env::from([(
             "default".into(),
-            Rc::new(Object(object)),
+            Arc::new(Object(object)),
         )])));
     }
     if let KnownMap(fields) = result {
@@ -130,12 +130,12 @@ pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
             .map(|(name, value)| {
                 let value = value
                     .reference_object()
-                    .map(|object| Rc::new(Object(object)))
+                    .map(|object| Arc::new(Object(object)))
                     .unwrap_or(value);
                 (name, value)
             })
             .collect();
-        return Ok(Rc::new(fields));
+        return Ok(Arc::new(fields));
     }
     if let Ctor(name, 0, fields) = result
         && name == "Exports"
@@ -181,12 +181,12 @@ pub(super) fn exports<'p>(result: Value<'p>) -> Result<Rc<Env<'p>>> {
             );
             ensure!(
                 outputs
-                    .insert(key.clone(), Rc::new(Object(object)))
+                    .insert(key.clone(), Arc::new(Object(object)))
                     .is_none(),
                 "duplicate export `{key}`"
             );
         }
-        return Ok(Rc::new(outputs));
+        return Ok(Arc::new(outputs));
     }
     bail!("expected main to return a Ref a or a record of references, derivations or store objects")
 }

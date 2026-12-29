@@ -149,8 +149,8 @@ prepare = layout => stage => ldflags => \{ Prepared src extract fetch => steps =
   file = fetch u;
   vars = L.append (Linux.environment name ldflags) [Process.Set "src" file.out, Process.Set "pname" name, Process.Set "version" src.version];
   env = B.withBindings (B.environment Perm.build Native.host (search stage)) vars;
-  plan = listCons (A.run (extract (Path.storeFile file))) (Task.flatten steps);
-  D.workspace layout env "${name}-${src.version}" (w => B.forEach (A.build w) plan)
+  unpack = A.run (extract (Path.storeFile file));
+  D.workspace layout env "${name}-${src.version}" (w => B.then (A.build w unpack) (A.buildPlan w steps))
 }); }
 
 Tool : List Text -> Text -> Type

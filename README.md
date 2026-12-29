@@ -204,6 +204,7 @@ for compatibility tests.
 | Language | [Grammar, types, evidence and modules](docs/language.md) · [Standard library](docs/language.md#standard-library) |
 | Editor | [Diagnostics and `naktam-lsp`](docs/language.md#diagnostics-and-editor) |
 | Packages | [Bootstrap inputs, recipes and benchmarks](docs/catalog.md) |
+| Parallelism | [Automatic compiler work, workspace barriers and measurements](docs/parallelism.md) |
 | Implementation | [Compiler and limitations](docs/internals.md) · [Kernel audit](crates/kernel/AUDIT.md) · [Trust inventory](crates/verify/TRUST.md) · [Lean proofs](formal/README.md) |
 
 ## Development

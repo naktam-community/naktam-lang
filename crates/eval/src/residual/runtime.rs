@@ -36,6 +36,7 @@ enum V {
     Return(Rc<V>),
     BindJob(Rc<(V, V)>),
     LocalStep(Rc<Vec<V>>),
+    StaticStep(Rc<Frame>),
     Job(Rc<Step>),
 }
 use V::*;

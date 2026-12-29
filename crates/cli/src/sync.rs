@@ -336,37 +336,63 @@ fn check_resolved(
         )?;
         Ok(())
     };
+    // Resolve aliases once. Queue lookup errors in place so they cannot hide
+    // an earlier verification failure (public surface, named targets, main).
+    enum Entry {
+        Public,
+        File(std::path::PathBuf, String),
+    }
+    let mut jobs = Vec::new();
     if lib || !manifest.package.public.is_empty() {
-        let mut consumer = libraries.clone();
-        let (file, text) = manifest.public_entry(root, &mut consumer)?;
-        verify(file, text, consumer).context("checking public modules")?;
+        jobs.push(Ok(Entry::Public));
     }
-    if lib {
-        return Ok(());
-    }
-    // Each target owns its own main, import scope and sibling artifact lock.
-    let check_file = |path: &Path| -> Result<()> {
-        let file = path.to_str().context("target path must be UTF-8")?;
-        let text = fs::read_to_string(path).with_context(|| format!("cannot read {file}"))?;
-        verify(file.to_owned(), text, libraries.clone())
-    };
-    let mut checked = std::collections::BTreeSet::new();
-    for name in manifest.targets.keys() {
-        let path = manifest.target(root, name)?;
-        if !checked.contains(&path) {
-            check_file(&path).with_context(|| format!("checking target `{name}`"))?;
-            checked.insert(path);
+    if !lib {
+        let mut checked = std::collections::BTreeSet::new();
+        for name in manifest.targets.keys() {
+            match manifest.target(root, name) {
+                Ok(path) if checked.insert(path.clone()) => {
+                    jobs.push(Ok(Entry::File(path, format!("checking target `{name}`"))));
+                }
+                Ok(_) => (),
+                Err(e) => {
+                    jobs.push(Err(e));
+                    break;
+                }
+            }
+        }
+        if !manifest.targets.contains_key("default") {
+            let path = root.join("main.nk");
+            match path.try_exists() {
+                Ok(true) if !checked.contains(&path) => {
+                    jobs.push(Ok(Entry::File(path, "checking main.nk".into())))
+                }
+                Ok(_) => (),
+                Err(e) => jobs.push(Err(e.into())),
+            }
         }
     }
-    if !manifest.targets.contains_key("default") {
-        let default = root.join("main.nk");
-        if default.try_exists()? && !checked.contains(&default) {
-            check_file(&default).context("checking main.nk")?;
-        } else if checked.is_empty() && manifest.package.public.is_empty() {
-            anyhow::bail!("no public modules, targets or main.nk to check");
+    ensure!(
+        !jobs.is_empty(),
+        "no public modules, targets or main.nk to check"
+    );
+    naktam_core::parallel::map(jobs, |job| match job? {
+        Entry::Public => {
+            let mut consumer = libraries.clone();
+            let (file, text) = manifest.public_entry(root, &mut consumer)?;
+            verify(file, text, consumer).context("checking public modules")
         }
-    }
-    Ok(())
+        Entry::File(path, label) => {
+            let check = || {
+                let file = path.to_str().context("target path must be UTF-8")?;
+                let text =
+                    fs::read_to_string(&path).with_context(|| format!("cannot read {file}"))?;
+                verify(file.to_owned(), text, libraries.clone())
+            };
+            check().context(label)
+        }
+    })
+    .into_iter()
+    .collect()
 }
 
 fn init(dir: &Path) -> Result<()> {

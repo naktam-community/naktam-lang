@@ -44,7 +44,7 @@ impl<'p> Machine<'p> {
         let mut handler = self.force(&handlers[index])?;
         let mut hypotheses = vec![];
         let mut j = 0;
-        for field in Rc::unwrap_or_clone(fields)
+        for field in Arc::unwrap_or_clone(fields)
             .into_iter()
             .skip(rec.implicit - 1)
         {
@@ -120,12 +120,12 @@ impl<'p> Machine<'p> {
         let step = self.force(step)?;
         if kind == Elimination::Rec && step.discards_hypothesis(2) {
             let f = self.apply(step, head.clone())?;
-            let tail = Seq(Rc::new(xs.iter().skip(1).cloned().collect()));
+            let tail = Seq(Arc::new(xs.iter().skip(1).cloned().collect()));
             let f = self.apply(f, tail)?;
             return self.apply(f, Erased);
         }
         let mut acc = self.force(base)?;
-        let mut tail = Rc::new(VecDeque::new());
+        let mut tail = Arc::new(VecDeque::new());
         for x in xs.iter().rev() {
             let mut f = self.apply(step.clone(), x.clone())?;
             if kind == Elimination::Rec {
@@ -133,7 +133,7 @@ impl<'p> Machine<'p> {
             }
             acc = self.apply(f, acc)?;
             if kind == Elimination::Rec {
-                Rc::make_mut(&mut tail).push_front(x.clone());
+                Arc::make_mut(&mut tail).push_front(x.clone());
             }
         }
         Ok(acc)
@@ -153,7 +153,7 @@ mod tests {
             indices: 0,
             kind: Elimination::Rec,
         };
-        for input in [Nat(0u8.into()), Seq(Rc::default())] {
+        for input in [Nat(0u8.into()), Seq(Arc::default())] {
             assert!(machine.eliminate(&other, &[Erased, Erased], input).is_err());
         }
     }

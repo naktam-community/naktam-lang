@@ -21,6 +21,7 @@ pub use naktam_kernel::{Elimination, HostOp, Recursor};
 #[cfg(test)]
 mod kernel;
 mod lower;
+mod modules;
 mod normalize;
 mod proof;
 mod records;
@@ -791,7 +792,11 @@ impl Checker {
         s.collect_info = collect_info;
         s.verbose_diagnostics = options.verbose;
         s.dictionaries.traced_declaration = options.explain.then(String::new);
-        s.elaborate(p);
+        if collect_info || options.explain || p.dictionary_imports.is_empty() {
+            s.elaborate(p);
+        } else {
+            s.elaborate_modules(p, naktam_core::parallel::width());
+        }
         if s.report.errors.is_empty() {
             match kernel.recheck(&s.submission(p)) {
                 Ok(core) => return (s.report, Some(core)),

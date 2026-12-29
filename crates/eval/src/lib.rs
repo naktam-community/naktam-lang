@@ -1,3 +1,4 @@
+mod branches;
 mod build;
 mod workspace;
 use build::Computation;
@@ -22,9 +23,8 @@ use num_bigint::BigUint;
 use serde::Serialize;
 use std::{
     borrow::Cow,
-    cell::RefCell,
     collections::{BTreeMap, VecDeque},
-    rc::Rc,
+    sync::{Arc, RwLock},
 };
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -100,33 +100,33 @@ pub struct Graph {
     pub nodes: Vec<Derivation>,
     pub outputs: BTreeMap<String, Export>,
 }
-type Locals<'p> = BTreeMap<Id, Rc<Value<'p>>>;
-type Env<'p> = BTreeMap<String, Rc<Value<'p>>>;
+type Locals<'p> = BTreeMap<Id, Arc<Value<'p>>>;
+type Env<'p> = BTreeMap<String, Arc<Value<'p>>>;
 // Only bindings (globals, lambda parameters and record fields) can be
 // suspended. Evaluation and projection always return a forced value.
 #[derive(Debug)]
 enum Suspension<'p> {
-    Pending(Rc<Locals<'p>>, &'p T),
+    Pending(Arc<Locals<'p>>, &'p T, bool),
     Ready(Value<'p>),
 }
 #[derive(Clone, Debug)]
 enum Value<'p> {
-    Deferred(Rc<RefCell<Suspension<'p>>>),
+    Deferred(Arc<RwLock<Suspension<'p>>>),
     Nat(BigUint),
-    Str(Rc<ContextText>),
-    RuntimeText(Rc<Vec<persist::Chunk>>),
+    Str(Arc<ContextText>),
+    RuntimeText(Arc<Vec<persist::Chunk>>),
     Image(std::sync::Arc<Vec<u8>>, u32),
-    Seq(Rc<VecDeque<Value<'p>>>),
-    KnownMap(Rc<Env<'p>>),
+    Seq(Arc<VecDeque<Value<'p>>>),
+    KnownMap(Arc<Env<'p>>),
     // Borrow immutable code from Verified; applying a closure must not copy its body.
-    Closure(Rc<Locals<'p>>, Binder, &'p T),
+    Closure(Arc<Locals<'p>>, Binder, &'p T),
     // A selected match arm discards its next parameter. Keep the distinction
     // across partial application without changing eager ordinary graph calls.
-    Discard(Rc<Locals<'p>>, Binder, &'p T),
+    Discard(Arc<Locals<'p>>, Binder, &'p T),
     Implicit(Box<Value<'p>>),
     // Copying a list of rows or binding a tree must not recursively clone
     // every product cell. Only partial application extends the field list.
-    Ctor(String, usize, Rc<Vec<Value<'p>>>),
+    Ctor(String, usize, Arc<Vec<Value<'p>>>),
     // A partial host call borrows its remaining checked slots. Only explicit
     // operands enter the argument vector.
     Handler(usize, Vec<Value<'p>>),
@@ -136,7 +136,7 @@ enum Value<'p> {
     Eliminator(&'p Recursor, Vec<Value<'p>>),
     // Number of erased arguments before the payload (supports partial use).
     Transport(usize),
-    Build(Rc<Computation<'p>>),
+    Build(Arc<Computation<'p>>),
     Object(Export),
     Erased,
 }
@@ -221,7 +221,7 @@ impl<'p> Value<'p> {
                 ("#product.Join", [_, _, left, right]) => pending.extend([left, right]),
                 ("#product.Cons" | "#product.Prove", [Implicit(key), _, _, value, tail]) => {
                     let key = key.plain().ok()?;
-                    if fields.insert(key, Rc::new(value.clone())).is_some() {
+                    if fields.insert(key, Arc::new(value.clone())).is_some() {
                         return None;
                     }
                     pending.push(tail);
@@ -276,23 +276,27 @@ struct Machine<'p> {
     demand: bool,
     scope_count: usize,
     active_scope: Option<usize>,
+    branch_base: Option<usize>,
     specializing: bool,
     pure_bytes: BTreeMap<usize, Value<'p>>,
-    globals: Env<'p>,
-    layouts: BTreeMap<String, Vec<bool>>,
+    globals: Arc<Env<'p>>,
+    layouts: Arc<BTreeMap<String, Vec<bool>>>,
     nodes: Vec<Derivation>,
 }
 fn boolean<'p>(b: bool) -> Value<'p> {
-    Ctor(if b { "True" } else { "False" }.into(), 0, Rc::default())
+    Ctor(if b { "True" } else { "False" }.into(), 0, Arc::default())
 }
 impl<'p> Machine<'p> {
-    fn bind(&mut self, env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
+    fn bind(&mut self, env: &Arc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
         if !self.demand || matches!(term, T::Const(name) if name == "#inputs") {
             return self.eval(env, term);
         }
         Self::delay(env, term)
     }
-    fn delay(env: &Rc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
+    fn delay(env: &Arc<Locals<'p>>, term: &'p T) -> Result<Value<'p>> {
+        Self::suspend(env, term, false)
+    }
+    fn suspend(env: &Arc<Locals<'p>>, term: &'p T, private: bool) -> Result<Value<'p>> {
         // Forward an existing binding without building chains of indirections.
         if let T::Local(id, name) = term {
             return Ok(env
@@ -301,9 +305,10 @@ impl<'p> Machine<'p> {
                 .as_ref()
                 .clone());
         }
-        Ok(Deferred(Rc::new(RefCell::new(Suspension::Pending(
+        Ok(Deferred(Arc::new(RwLock::new(Suspension::Pending(
             env.clone(),
             term,
+            private,
         )))))
     }
     fn force(&mut self, value: &Value<'p>) -> Result<Value<'p>> {
@@ -312,10 +317,14 @@ impl<'p> Machine<'p> {
         };
         // Hold the borrow across evaluation to detect re-entry. Replacing
         // Pending releases the captured locals and shares the resulting node.
-        let mut state = cell.try_borrow_mut().context("recursive binding")?;
+        let mut state = cell.try_write().ok().context("recursive binding")?;
         match &*state {
             Suspension::Ready(v) => Ok(v.clone()),
-            Suspension::Pending(env, term) => {
+            Suspension::Pending(env, term, private) => {
+                ensure!(
+                    self.branch_base.is_none() || *private,
+                    "shared lazy binding needs serial evaluation"
+                );
                 let v = self.eval(env, term)?;
                 // A speculative text specialization owns its file slots;
                 // do not leak them into the surrounding lexical environment.
@@ -331,32 +340,8 @@ impl<'p> Machine<'p> {
             Transport(0) => Ok(x),
             Transport(n) => Ok(Transport(n - 1)),
             Closure(mut env, binder, body) | Discard(mut env, binder, body) => {
-                Rc::make_mut(&mut env).insert(binder.id, Rc::new(x));
+                Arc::make_mut(&mut env).insert(binder.id, Arc::new(x));
                 self.eval(&env, body)
-            }
-            Ctor(c, k, mut args) if k > 0 => {
-                if c == compact::SUCC {
-                    let Nat(i) = x else {
-                        bail!("expected a natural")
-                    };
-                    return Ok(Nat(i + 1u8));
-                }
-                if c == compact::NIL {
-                    return Ok(Seq(Rc::new(VecDeque::new())));
-                }
-                // An iterator often hands the constructor the only reference
-                // to the growing tail. Copy only when that tail is shared.
-                if c == compact::CONS && k == 1 {
-                    let Seq(mut tail) = x else {
-                        bail!("expected list tail")
-                    };
-                    let head = Rc::make_mut(&mut args).pop().context("missing list head")?;
-                    Rc::make_mut(&mut tail).push_front(head);
-                    return Ok(Seq(tail));
-                }
-                let hidden = self.layouts.get(&c).is_some_and(|mask| !mask[args.len()]);
-                Rc::make_mut(&mut args).push(if hidden { Implicit(Box::new(x)) } else { x });
-                Ok(Ctor(c, k - 1, args))
             }
             Eliminator(rec, mut args) => {
                 if args.len() == rec.scrutinee() {
@@ -364,14 +349,6 @@ impl<'p> Machine<'p> {
                 }
                 args.push(x);
                 Ok(Eliminator(rec, args))
-            }
-            Handler(scope, mut args) => {
-                args.push(x);
-                if args.len() == 4 {
-                    Ok(Build(Rc::new(Computation::Local(scope, args))))
-                } else {
-                    Ok(Handler(scope, args))
-                }
             }
             Host(op, slots, mut args) => {
                 let (explicit, rest) = slots.split_first().context("empty host layout")?;
@@ -382,6 +359,46 @@ impl<'p> Machine<'p> {
                     self.host(op, &args)
                 } else {
                     Ok(Host(op, rest, args))
+                }
+            }
+            _ => self.apply_primitive(f, x),
+        }
+    }
+    // Keep temporary operands off the recursive closure/recursor stack.
+    fn apply_primitive(&mut self, f: Value<'p>, x: Value<'p>) -> Result<Value<'p>> {
+        match f {
+            Ctor(c, k, mut args) if k > 0 => {
+                if c == compact::SUCC {
+                    let Nat(i) = x else {
+                        bail!("expected a natural")
+                    };
+                    return Ok(Nat(i + 1u8));
+                }
+                if c == compact::NIL {
+                    return Ok(Seq(Arc::new(VecDeque::new())));
+                }
+                // An iterator often hands the constructor the only reference
+                // to the growing tail. Copy only when that tail is shared.
+                if c == compact::CONS && k == 1 {
+                    let Seq(mut tail) = x else {
+                        bail!("expected list tail")
+                    };
+                    let head = Arc::make_mut(&mut args)
+                        .pop()
+                        .context("missing list head")?;
+                    Arc::make_mut(&mut tail).push_front(head);
+                    return Ok(Seq(tail));
+                }
+                let hidden = self.layouts.get(&c).is_some_and(|mask| !mask[args.len()]);
+                Arc::make_mut(&mut args).push(if hidden { Implicit(Box::new(x)) } else { x });
+                Ok(Ctor(c, k - 1, args))
+            }
+            Handler(scope, mut args) => {
+                args.push(x);
+                if args.len() == 4 {
+                    Ok(Build(Arc::new(Computation::Local(scope, args))))
+                } else {
+                    Ok(Handler(scope, args))
                 }
             }
             Integer(op, mut args) => {
@@ -424,23 +441,100 @@ impl<'p> Machine<'p> {
             _ => bail!("not a function"),
         }
     }
+    fn application(&mut self, env: &Arc<Locals<'p>>, f: &'p T, xs: &'p [T]) -> Result<Value<'p>> {
+        let mut value = self.eval(env, f)?;
+        for (i, x) in xs.iter().enumerate() {
+            if matches!(value, Host(HostOp::Independent, [true, true], _))
+                && let [left, right] = &xs[i..]
+                && let Some(jobs) = self.branches(env, vec![left, right])
+            {
+                return jobs
+                    .into_iter()
+                    .try_fold(value, |v, job| self.apply(v, job));
+            }
+            if matches!(value, Erased) {
+                return Ok(Erased);
+            }
+            let slot = match &value {
+                Ctor(n, _, args) => product::slot(n, args.len()),
+                _ => product::Slot::Ordinary,
+            };
+            // A type-level index may itself mention a derivation. It
+            // must not add a graph node just because it was inferred.
+            let arg = if matches!(
+                value,
+                Discard(..) | Transport(1..) | Host(_, [false, ..], _)
+            ) || slot == product::Slot::Index
+            {
+                Erased
+            } else if let Eliminator(rec, args) = &value
+                && rec.handlers().contains(&args.len())
+            {
+                // A flat match chooses one branch. Do not evaluate a
+                // nullary handler (or a host call in it) before selection.
+                Self::suspend(env, x, self.branch_base.is_some())?
+            } else if self.demand
+                && (matches!(value, Closure(..) | Host(HostOp::Pure, ..))
+                    || slot == product::Slot::Field)
+            {
+                // Semicolon blocks elaborate to lambda applications.
+                self.bind(env, x)?
+            } else if i == 4
+                && xs.len() == 5
+                && matches!(f, T::Const(k) if k == "Std.RecordGadt.collectBuilds")
+                && let Some(row) = self.collected(env, x)?
+            {
+                row
+            } else {
+                self.eval(env, x)?
+            };
+            value = self.apply(value, arg)?;
+        }
+        Ok(value)
+    }
     // Execute the elaborated core, including inferred indices, not the untyped AST.
-    fn eval(&mut self, env: &Rc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
-        Ok(match t {
-            T::Meta(never) | T::Certificate(never) | T::Case(never, _) => match *never {},
+    fn eval(&mut self, env: &Arc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
+        match t {
             // Immediate applications are the checked encoding of a block.
             // Extend the environment in order without retaining one Rust
             // call frame per binding. A suspension still sees the old scope.
-            T::App(f, xs) if matches!(**f, T::Lam(..)) && xs.len() == 1 => {
-                let mut scope = env.clone();
-                let mut tail = t;
-                while let (T::Lam(binder, _, body), [rhs]) = tail.split() {
-                    let value = self.bind(&scope, rhs)?;
-                    Rc::make_mut(&mut scope).insert(binder.id, Rc::new(value));
-                    tail = body;
-                }
-                self.eval(&scope, tail)?
+            T::App(f, xs) if matches!(**f, T::Lam(..)) && xs.len() == 1 => self.block(env, t),
+            T::App(_, _) if let Some((root, parts)) = workspace::member_read(t) => {
+                self.read_member(env, root, parts)
             }
+            T::App(f, xs) => self.application(env, f, xs),
+            _ => self.atom(env, t),
+        }
+    }
+    fn block(&mut self, env: &Arc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
+        let mut scope = env.clone();
+        let mut tail = t;
+        while let (T::Lam(binder, _, body), [rhs]) = tail.split() {
+            let value = self.bind(&scope, rhs)?;
+            Arc::make_mut(&mut scope).insert(binder.id, Arc::new(value));
+            tail = body;
+        }
+        self.eval(&scope, tail)
+    }
+    fn read_member(
+        &mut self,
+        env: &Arc<Locals<'p>>,
+        root: &'p T,
+        parts: &'p T,
+    ) -> Result<Value<'p>> {
+        let Object(root) = self.eval(env, root)? else {
+            bail!("expected member root")
+        };
+        let Seq(parts) = self.eval(env, parts)? else {
+            bail!("expected member components")
+        };
+        let parts = parts.iter().map(Value::plain).collect::<Result<_>>()?;
+        Ok(Build(Arc::new(Computation::ReadMember(root, parts))))
+    }
+    fn atom(&mut self, env: &Arc<Locals<'p>>, t: &'p T) -> Result<Value<'p>> {
+        Ok(match t {
+            T::Meta(never) | T::Certificate(never) | T::Case(never, _) => match *never {},
+            T::App(..) => unreachable!(),
             T::Local(i, n) => self.force(
                 env.get(i)
                     .with_context(|| format!("unbound core local {n}"))?,
@@ -453,62 +547,15 @@ impl<'p> Machine<'p> {
                 } else if n == compact::ZERO {
                     Nat(BigUint::default())
                 } else if let Some(layout) = self.layouts.get(n) {
-                    Ctor(n.clone(), layout.len(), Rc::default())
+                    Ctor(n.clone(), layout.len(), Arc::default())
                 } else {
                     Erased
                 }
             }
             T::Lam(binder, _, body) => Closure(env.clone(), *binder, body),
-            T::App(_, _) if let Some((root, parts)) = workspace::member_read(t) => {
-                let Object(root) = self.eval(env, root)? else {
-                    bail!("expected member root")
-                };
-                let Seq(parts) = self.eval(env, parts)? else {
-                    bail!("expected member components")
-                };
-                let parts = parts.iter().map(Value::plain).collect::<Result<_>>()?;
-                Build(Rc::new(Computation::ReadMember(root, parts)))
-            }
-            T::App(f, xs) => {
-                let mut value = self.eval(env, f)?;
-                for x in xs {
-                    if matches!(value, Erased) {
-                        return Ok(Erased);
-                    }
-                    let slot = match &value {
-                        Ctor(n, _, args) => product::slot(n, args.len()),
-                        _ => product::Slot::Ordinary,
-                    };
-                    // A type-level index may itself mention a derivation. It
-                    // must not add a graph node just because it was inferred.
-                    let arg = if matches!(
-                        value,
-                        Discard(..) | Transport(1..) | Host(_, [false, ..], _)
-                    ) || slot == product::Slot::Index
-                    {
-                        Erased
-                    } else if let Eliminator(rec, args) = &value
-                        && rec.handlers().contains(&args.len())
-                    {
-                        // A flat match chooses one branch. Do not evaluate a
-                        // nullary handler (or a host call in it) before selection.
-                        Self::delay(env, x)?
-                    } else if self.demand
-                        && (matches!(value, Closure(..) | Host(HostOp::Pure, ..))
-                            || slot == product::Slot::Field)
-                    {
-                        // Semicolon blocks elaborate to lambda applications.
-                        self.bind(env, x)?
-                    } else {
-                        self.eval(env, x)?
-                    };
-                    value = self.apply(value, arg)?;
-                }
-                value
-            }
             T::Nat(n) => Nat(n.clone()),
-            T::Text(s) => Str(Rc::new(vec![Part::Literal(s.clone())])),
-            T::List(xs) => Seq(Rc::new(
+            T::Text(s) => Str(Arc::new(vec![Part::Literal(s.clone())])),
+            T::List(xs) => Seq(Arc::new(
                 xs.iter()
                     .map(|x| self.eval(env, x))
                     .collect::<Result<_>>()?,
@@ -518,17 +565,17 @@ impl<'p> Machine<'p> {
     }
     fn run(&mut self, verified: &'p Verified) -> Result<Value<'p>> {
         self.verified = Some(verified);
-        self.layouts = verified.layouts().clone();
+        self.layouts = Arc::new(verified.layouts().clone());
         self.install_hosts(verified);
         // Proof and type eliminators are erased. In particular an
         // induction proof over a large literal must not iterate at runtime.
         for (name, rec) in verified.recursors() {
             if matches!(rec.kind, Elimination::Rec | Elimination::Fold) {
-                self.globals
-                    .insert(name.clone(), Rc::new(Eliminator(rec, vec![])));
+                Arc::make_mut(&mut self.globals)
+                    .insert(name.clone(), Arc::new(Eliminator(rec, vec![])));
             }
         }
-        let env = Rc::new(Locals::new());
+        let env = Arc::new(Locals::new());
         for (name, body) in verified.ordered_definitions() {
             let x = if let Some(op) = verified.integer_operation(name) {
                 Integer(op, vec![])
@@ -540,7 +587,7 @@ impl<'p> Machine<'p> {
                 self.bind(&env, body)
                     .with_context(|| format!("evaluating {name}"))?
             };
-            self.globals.insert(name.into(), Rc::new(x));
+            Arc::make_mut(&mut self.globals).insert(name.into(), Arc::new(x));
         }
         if let Some(entry) = verified.entry() {
             let inputs = symbolic_inputs(verified);
@@ -549,16 +596,16 @@ impl<'p> Machine<'p> {
                 // symbolic leaves in manifest order, not sorted field order.
                 for (i, key) in verified.input_keys().iter().enumerate() {
                     let slot = naktam_core::product::input_slot(i);
-                    self.globals
-                        .insert(slot, Rc::new(Object(inputs[key].clone())));
+                    Arc::make_mut(&mut self.globals)
+                        .insert(slot, Arc::new(Object(inputs[key].clone())));
                 }
             } else {
                 let fields = inputs
                     .into_iter()
-                    .map(|(k, input)| (k, Rc::new(Object(input))))
+                    .map(|(k, input)| (k, Arc::new(Object(input))))
                     .collect();
-                self.globals
-                    .insert("#inputs".into(), Rc::new(KnownMap(Rc::new(fields))));
+                Arc::make_mut(&mut self.globals)
+                    .insert("#inputs".into(), Arc::new(KnownMap(Arc::new(fields))));
             }
             self.eval(&env, entry)
         } else {

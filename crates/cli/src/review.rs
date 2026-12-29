@@ -175,11 +175,18 @@ pub(super) fn run(cmd: &str, mut args: impl Iterator<Item = String>) -> Result<(
     } else {
         Resolutions::Entry
     };
-    let (a, left_choices) = a
-        .read(left, mode)
+    // Each side owns its database and returns only the finished analysis.
+    let mut sides = naktam_core::parallel::map(vec![(a, left), (b, right)], |(project, path)| {
+        project.read(path, mode)
+    })
+    .into_iter();
+    let (a, left_choices) = sides
+        .next()
+        .unwrap()
         .with_context(|| format!("left project: {left}"))?;
-    let (b, right_choices) = b
-        .read(right, mode)
+    let (b, right_choices) = sides
+        .next()
+        .unwrap()
         .with_context(|| format!("right project: {right}"))?;
     let report = Report {
         construction: if all { diff_all(&a, &b) } else { diff(&a, &b) },

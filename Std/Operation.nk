@@ -1,5 +1,5 @@
 !{ P = "Std/Path.nk", Cmd = "Std/Process.nk", F = "Std/File.nk",
-   Perm = "Std/Permission.nk", B = "Std/Build.nk" }
+   S = "Std/Scope.nk", Task = "Std/Task.nk", Perm = "Std/Permission.nk", B = "Std/Build.nk" }
 
 -- Closed steps in an inspectable software plan. Unlike a staged IO program
 -- this data retains command roots, file kinds and installation intent.
@@ -37,7 +37,19 @@ build = w => \{
   Alias src dest => F.link w src dest;
 }
 
-{ Operation = Operation, Binding = Cmd.Binding, Set = Cmd.Set, Execute = Execute, run = run,
+-- Preserve stage boundaries without changing individual commands or their
+-- arguments. A singleton needs neither a scheduler nor a barrier.
+buildPlan : B.Workspace Perm.build -> Task.Plan Operation -> Build B.Unit
+buildPlan = w => plan => {
+  one = op => [build w op];
+  batch : Operation -> List Operation -> List (Build B.Unit) = first => \{
+    ListNil => one first;
+    ListCons x xs => [S.batch w (B.forEach (build w) (listCons first (listCons x xs)))];
+  };
+  B.forEach (job => job) (Task.interpret one batch plan)
+}
+
+{ buildPlan, Operation = Operation, Binding = Cmd.Binding, Set = Cmd.Set, Execute = Execute, run = run,
   Rewrite = Rewrite, Copy = Copy, Install = Install, InstallLibrary = InstallLibrary,
   Publish = Publish, InstallScript = InstallScript, Write = Write, WriteWork = WriteWork,
   Directory = Directory, Symlink = Symlink, Alias = Alias, build = build }

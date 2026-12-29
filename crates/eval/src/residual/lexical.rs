@@ -99,10 +99,10 @@ fn literal_probe(t: &T) -> Option<LiteralProbe<'_>> {
 }
 
 // In particular, never look through a pending replacement to its base map.
-fn known_map<'p>(env: &Locals<'p>, id: Id) -> Option<Rc<Env<'p>>> {
+fn known_map<'p>(env: &Locals<'p>, id: Id) -> Option<Arc<Env<'p>>> {
     match env.get(&id)?.as_ref() {
         KnownMap(fields) => Some(fields.clone()),
-        Deferred(cell) => match &*cell.try_borrow().ok()? {
+        Deferred(cell) => match &*cell.try_read().ok()? {
             Suspension::Ready(KnownMap(fields)) => Some(fields.clone()),
             _ => None,
         },
@@ -117,7 +117,7 @@ pub(super) enum Selection {
 
 #[derive(Clone)]
 pub(super) enum Leaf<'p> {
-    Projected(Rc<Value<'p>>),
+    Projected(Arc<Value<'p>>),
     Artifact(Export),
     SelectedRef(Export),
     ProbeMap(Option<(String, Export)>),
@@ -147,7 +147,7 @@ pub(super) fn selected_ref_adapter(program: &Verified) -> bool {
 
 // Keep the original delayed field (including its reader) rather than
 // serializing unrelated siblings when the projection is not a raw handle.
-fn projected<'p>(env: &Locals<'p>, t: &'p T) -> Option<Rc<Value<'p>>> {
+fn projected<'p>(env: &Locals<'p>, t: &'p T) -> Option<Arc<Value<'p>>> {
     let (root, key) = field_root(t)?;
     project_cells(env, root, key)
 }
@@ -156,7 +156,7 @@ fn projected<'p>(env: &Locals<'p>, t: &'p T) -> Option<Rc<Value<'p>>> {
 // Follow only those checked steps, in each suspension's own environment.
 // A forced prefix is a payload, not a wrapped row. Both representations
 // must still have a unique literal field; never force a pending sibling.
-fn project_cells<'p>(env: &Locals<'p>, root: &'p T, key: &str) -> Option<Rc<Value<'p>>> {
+fn project_cells<'p>(env: &Locals<'p>, root: &'p T, key: &str) -> Option<Arc<Value<'p>>> {
     let (id, wrapped) = match root.named() {
         ("#product.unpack", [_, _, T::Local(id, _)]) => (id, true),
         ("#product.leftPart" | "#product.rightPart", [_, _, T::Local(id, _)]) => (id, false),
@@ -171,11 +171,11 @@ fn project_cells<'p>(env: &Locals<'p>, root: &'p T, key: &str) -> Option<Rc<Valu
         }
     };
     let mut fields = match env.get(id)?.as_ref() {
-        Deferred(cell) => match &*cell.try_borrow().ok()? {
+        Deferred(cell) => match &*cell.try_read().ok()? {
             Suspension::Ready(row) => fields(row)?,
-            Suspension::Pending(e, step) if !wrapped => return project_cells(e, step, key),
-            Suspension::Pending(e, row) => {
-                return Some(Rc::new(Machine::delay(e, literal_field(row, key)?).ok()?));
+            Suspension::Pending(e, step, _) if !wrapped => return project_cells(e, step, key),
+            Suspension::Pending(e, row, _) => {
+                return Some(Arc::new(Machine::delay(e, literal_field(row, key)?).ok()?));
             }
         },
         row => fields(row)?,
@@ -288,9 +288,9 @@ impl<'p> Compiler<'_, 'p> {
         // may still be a suspended projection or have been forced already.
         match value {
             Object(r) => Some(Leaf::Artifact(r.clone())),
-            Deferred(cell) => match &*cell.try_borrow().ok()? {
+            Deferred(cell) => match &*cell.try_read().ok()? {
                 Suspension::Ready(v) => self.known_artifact(v),
-                Suspension::Pending(e, term) => self.lexical_artifact(e, term),
+                Suspension::Pending(e, term, _) => self.lexical_artifact(e, term),
             },
             // Forcing a local before the read memoizes its constructor, not
             // the call to select. Only restore the original closed reader

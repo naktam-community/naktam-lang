@@ -1066,3 +1066,18 @@ main = {
         }])
     );
 }
+
+#[test]
+fn competing_project_errors_always_report_left_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("left.nk"), "main : Nat\nmain = False").unwrap();
+    let args = ["diff", "left.nk", "missing.nk", "--json"];
+    let out = run(d, &args);
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("left project: left.nk"));
+    assert_eq!(run(d, &args).stderr, out.stderr);
+    fs::write(d.join("left.nk"), "main = pure {}").unwrap();
+    let out = run(d, &args);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("right project: missing.nk"));
+}

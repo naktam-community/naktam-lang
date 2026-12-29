@@ -174,7 +174,7 @@ impl<'p> Compiler<'_, 'p> {
         use lexical::Selection;
         let machine = self.machine;
         let output = |op: &str| {
-            matches!(machine.globals.get(op).map(Rc::as_ref),
+            matches!(machine.globals.get(op).map(Arc::as_ref),
             Some(Host(HostOp::Output, _, args)) if args.is_empty())
         };
         let selection = |op: &str| {

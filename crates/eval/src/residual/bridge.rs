@@ -246,22 +246,29 @@ extern "C" fn Local(a: u64, b: u64, c: u64, d: u64) -> u64 {
     give(local(vecs(a)))
 }
 extern "C" fn Effect(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    give(immediate(move || {
-        ARGS.with(|argv| {
-            let start = b as usize;
-            let middle = start + (c as u32 as usize);
-            let end = middle + (c >> 32) as usize;
-            bytes(&perform(
-                string(a),
-                &argv[start..middle],
-                &argv[middle..end],
-                blob(d),
-            ))
-        })
-    }))
+    let start = b as usize;
+    let middle = start + (c as u32 as usize);
+    let end = middle + (c >> 32) as usize;
+    give(StaticStep(Rc::new(Frame {
+        op: string(a),
+        args: start..middle,
+        vars: middle..end,
+        data: blob(d),
+    })))
 }
 extern "C" fn Series(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    give(series(vecs(a), val(b)))
+    let prefix: Vec<_> = vecs(a)
+        .into_iter()
+        .map(|v| {
+            let StaticStep(frame) = v else { unreachable!() };
+            Rc::unwrap_or_clone(frame)
+        })
+        .collect();
+    let tail = val(b);
+    give(Job(Rc::new(move |pending| {
+        ARGS.with(|argv| series(&prefix, argv));
+        Some(force(&step_job(&tail, pending)?))
+    })))
 }
 extern "C" fn Worker(a: u64, b: u64, c: u64, d: u64) -> u64 {
     let job = worker(a, val(b), val(c));

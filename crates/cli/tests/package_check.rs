@@ -351,3 +351,24 @@ fn pin_checks_symbolic_inputs_only_when_requested() {
     }
     assert!(!d.join("naktam.lock").exists());
 }
+
+#[test]
+fn public_then_named_then_lookup_errors_have_stable_priority() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    write(
+        d,
+        "naktam.toml",
+        "[package]\nname='Pkg'\npublic=['Api.nk']\n[targets]\na='A.nk'\nalias='A.nk'\nb='B.nk'\nlast='Missing.nk'\n",
+    );
+    write(d, "src/Api.nk", "value : Nat\nvalue = True\n{ value }");
+    write(d, "src/A.nk", "main : Nat\nmain = False");
+    write(d, "src/B.nk", "main = missing");
+    check(d, &[], &["checking public modules", "Api.nk"]);
+    write(d, "src/Api.nk", "{ value = True }");
+    check(d, &[], &["checking target `a`", "A.nk"]);
+    write(d, "src/A.nk", "main = True");
+    check(d, &[], &["checking target `b`", "B.nk"]);
+    write(d, "src/B.nk", "main = False");
+    check(d, &[], &["cannot resolve target `last`"]);
+}

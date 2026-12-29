@@ -49,7 +49,7 @@ impl<'p> Machine<'p> {
                 let arg = self.host(HostOp::Render, &[Object(r.clone())])?;
                 let slot = inputs.len();
                 inputs.push(arg.text()?.clone());
-                Ok(RuntimeText(Rc::new(vec![Chunk::File(slot)])))
+                Ok(RuntimeText(Arc::new(vec![Chunk::File(slot)])))
             }
             Bind(first, k) => {
                 let x = self.specialize(first, inputs)?;
@@ -74,7 +74,7 @@ impl<'p> Machine<'p> {
             "cannot persist across an active workspace; publish local state first"
         );
         if let Computation::Failed(msg) = c {
-            return Ok(Build(Rc::new(Computation::Failed(msg.clone()))));
+            return Ok(Build(Arc::new(Computation::Failed(msg.clone()))));
         }
         let mut args = vec![];
         // A nested persistence boundary needs general lowering, rather than
@@ -139,7 +139,7 @@ impl<'p> Machine<'p> {
         }
         let drv = Ref::Node(start);
         self.nodes.push(node);
-        Ok(Build(Rc::new(Computation::Pure(Object(
+        Ok(Build(Arc::new(Computation::Pure(Object(
             Export::Selected {
                 drv,
                 name: "out".into(),

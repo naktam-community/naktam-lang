@@ -114,7 +114,7 @@ impl<'p> Machine<'p> {
         });
         let index = self.nodes.len();
         self.nodes.push(d);
-        Ok(Build(Rc::new(Computation::Pure(Object(Export::Drv(
+        Ok(Build(Arc::new(Computation::Pure(Object(Export::Drv(
             Ref::Node(index),
         ))))))
     }
@@ -162,7 +162,7 @@ impl<'p> Machine<'p> {
                         break;
                     }
                     code.push(args.clone());
-                    Seq(Rc::default())
+                    Seq(Arc::default())
                 }
                 ReadText(_) | ReadBytes(_) | ReadMember(..) => {
                     bail!("load dependencies before opening a workspace; publish local state first")
@@ -174,7 +174,7 @@ impl<'p> Machine<'p> {
                 Sequence(..) => unreachable!(),
             };
             let Some(k) = stack.pop() else {
-                c = Rc::new(Pure(self.force(&result)?));
+                c = Arc::new(Pure(self.force(&result)?));
                 break;
             };
             let Build(next) = self.apply(k, result)? else {
@@ -184,7 +184,7 @@ impl<'p> Machine<'p> {
         }
         if deferred {
             for k in stack.into_iter().rev() {
-                c = Rc::new(Bind(c, k));
+                c = Arc::new(Bind(c, k));
             }
         }
         Ok((Sequence(code, c), ops, deferred))

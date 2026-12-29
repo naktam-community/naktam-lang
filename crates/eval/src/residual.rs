@@ -22,7 +22,7 @@ fn runtime_args<'a, 'p: 'a>(
     args: &'p [T],
 ) -> impl Iterator<Item = Option<&'p T>> + 'a {
     let binding = match head {
-        T::Const(name) => machine.globals.get(name).map(Rc::as_ref),
+        T::Const(name) => machine.globals.get(name).map(Arc::as_ref),
         _ => None,
     };
     args.iter().enumerate().map(move |(i, arg)| match binding {
@@ -150,7 +150,7 @@ struct Compiler<'a, 'p> {
     slots: BTreeMap<*const T, usize>,
     globals: BTreeMap<String, usize>,
     // Keep projected thunks alive while their addresses identify shared globals.
-    shared: BTreeMap<*const RefCell<Suspension<'p>>, (usize, Rc<RefCell<Suspension<'p>>>)>,
+    shared: BTreeMap<*const RwLock<Suspension<'p>>, (usize, Arc<RwLock<Suspension<'p>>>)>,
     captures: Vec<Export>,
 }
 
@@ -663,13 +663,13 @@ impl<'a, 'p> Compiler<'a, 'p> {
     fn value(&mut self, v: &Value<'p>) -> Result<Expr> {
         Ok(match v {
             Deferred(cell) => {
-                let key = Rc::as_ptr(cell);
+                let key = Arc::as_ptr(cell);
                 if let Some(&(id, _)) = self.shared.get(&key) {
                     return Ok(call!(Global, Word(id as u64)));
                 }
-                let init = match &*cell.try_borrow().context("recursive native capture")? {
+                let init = match &*cell.try_read().ok().context("recursive native capture")? {
                     Suspension::Ready(v) => self.value(v)?,
-                    Suspension::Pending(e, t) => {
+                    Suspension::Pending(e, t, _) => {
                         let (env, body) = self.close(e, t)?;
                         call!(Delay, env, body)
                     }

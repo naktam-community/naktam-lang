@@ -24,6 +24,15 @@ publish = \{ Env host search vars => name => outputs => kind => body =>
 perform : @{caps : Perm.Effects} -> Workspace caps -> Text -> List Text -> List Text -> List Nat -> Build Unit
 perform = \{ Active _ handle => op => args => vars => data => bind (handle op args vars data) (ignored => pure Done); }
 
+-- A hint, not a new effect or a change to bind. The builder can always
+-- replay this body serially, including across a deferred workspace read.
+batch : Workspace Perm.build -> Build Unit -> Build Unit
+batch = w => body => {
+  _ <- perform w "batch" [] [] [];
+  _ <- body;
+  perform w "barrier" [] [] []
+}
+
 -- Output paths are resolved only by Nix. No author needs to know this token.
 destination : @{kind : P.Kind} -> P.Path P.Output kind -> Text
 destination = path => P.resolveOutput "/1rz4g4znpzjwh1xymhjpm42vipw92pr73vdgl6xs1hycac8kf2n9" path
@@ -116,7 +125,7 @@ checkLine : Workspace Perm.build -> P.Path P.Store P.File -> Text -> Build Unit
 checkLine = w => file => expected => perform w "line" [P.render file, expected] [] []
 
 { Environment = Environment, Workspace = Workspace, Unit = Unit, done = Done,
-  environment = environment, withBindings = withBindings, publish = publish, run = run, capture = capture, read = read,
+  batch, environment = environment, withBindings = withBindings, publish = publish, run = run, capture = capture, read = read,
   toolLink = toolLink, sameFile = sameFile, checkLine = checkLine,
   script = script, library = library, link = link, files = files, rewrite = rewrite,
   onPlatform = onPlatform, destination = destination, write = write, writeOutput = writeOutput, mkdir = mkdir,
