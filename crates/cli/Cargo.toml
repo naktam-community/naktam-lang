@@ -14,6 +14,7 @@ naktam-db.workspace = true
 naktam-nix.workspace = true
 naktam-eval.workspace = true
 naktam-verify.workspace = true
+percent-encoding = "2"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

@@ -1427,7 +1427,7 @@ main = D.complete { flags = ["x"], parallel = True } "#;
         naktam_db::packages::resolve(
             tmp.path(),
             &mut Default::default(),
-            Some(|_, _, _| panic!("unexpected fetch")),
+            Some(|_, _| panic!("unexpected fetch")),
         )
         .unwrap();
         let roots = workspace_libraries(&init).unwrap();

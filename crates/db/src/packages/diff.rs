@@ -72,7 +72,8 @@ impl Graph {
                     continue;
                 };
                 // Pins belong to the incoming edge, even on a repeated visit.
-                report.compare(&route, "rev", &a.rev, &b.rev);
+                report.compare(&route, "rev", &a.rev(), &b.rev());
+                report.compare(&route, "store", &a.store(), &b.store());
                 // Expand each *pair* once, not every path through a diamond
                 // and not just the first pairing of either instance.
                 let targets = report.splits.entry(a.id.clone()).or_default();

@@ -73,6 +73,7 @@ pub struct Dependency {
     pub path: Option<PathBuf>,
     pub git: Option<String>,
     pub rev: Option<String>,
+    pub store: Option<String>,
     #[serde(default)]
     pub builtin: bool,
 }
@@ -148,9 +149,28 @@ pub fn discover(dir: &Path) -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
-pub type Fetch = fn(url: &str, rev: &str, dest: &Path) -> Result<()>;
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Git { url: &'a str, rev: &'a str },
+    Store(&'a str),
+}
 
-pub fn git_revision(rev: &str) -> bool {
+pub type Fetch = fn(Source<'_>, &Path) -> Result<()>;
+
+/// Only logical, concrete store paths are portable package identities. The
+/// basename also keys the local binding, never a caller-supplied host path.
+pub fn store_key(path: &str) -> Result<&str> {
+    naktam_core::objects::concrete_name(path)
+        .filter(|key| {
+            key.split_once('-').is_some_and(|(_, name)| {
+                name.strip_prefix("naktam-")
+                    .is_some_and(|package| Libraries::validate_name(package).is_ok())
+            })
+        })
+        .with_context(|| format!("invalid published package store path `{path}`"))
+}
+
+pub(crate) fn git_revision(rev: &str) -> bool {
     rev.len() == 40
         && rev
             .bytes()
@@ -169,8 +189,7 @@ fn validate_git(name: &str, url: &str, rev: &str, fetched: bool) -> Result<()> {
     Ok(())
 }
 
-// Explicit operations can bind a loader to a set of published sources.
-pub type Loader<'a> = &'a dyn Fn(&str, &str, &Path) -> Result<()>;
+type Loader<'a> = &'a dyn Fn(Source<'_>, &Path) -> Result<()>;
 
 #[derive(Clone, Copy)]
 enum Resolution<'a> {
@@ -191,26 +210,13 @@ pub fn resolve(
     fetch: Option<Fetch>,
 ) -> Result<BTreeMap<String, PathBuf>> {
     match fetch {
-        Some(fetch) => resolve_with(dir, libraries, &fetch),
+        Some(fetch) => resolve_graph(dir, libraries, Resolution::Update(&fetch), None),
         None => resolve_graph(dir, libraries, Resolution::Offline, None),
     }
 }
 
-/// Refresh the source lock using a loader scoped to the supplied entries.
-pub fn resolve_with(
-    dir: &Path,
-    libraries: &mut Libraries,
-    load: Loader<'_>,
-) -> Result<BTreeMap<String, PathBuf>> {
-    resolve_graph(dir, libraries, Resolution::Update(load), None)
-}
-
 /// Restore absent checkouts but still require and verify the original graph.
-pub fn restore(
-    dir: &Path,
-    libraries: &mut Libraries,
-    fetch: impl Fn(&str, &str, &Path) -> Result<()>,
-) -> Result<()> {
+pub fn restore(dir: &Path, libraries: &mut Libraries, fetch: Fetch) -> Result<()> {
     resolve_graph(dir, libraries, Resolution::Restore(&fetch), None).map(|_| ())
 }
 
@@ -237,16 +243,56 @@ struct Instance {
 #[derive(Serialize)]
 struct Edge {
     id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rev: Option<String>,
+    #[serde(flatten)]
+    pin: Option<SourcePin>,
+}
+
+// Keep repository URLs and physical mount paths out of portable reports.
+#[derive(Clone, Serialize)]
+#[serde(untagged)]
+enum SourcePin {
+    Git { rev: String },
+    Store { store: String },
+}
+
+impl SourcePin {
+    fn key(&self) -> &str {
+        match self {
+            Self::Git { rev } => rev,
+            Self::Store { store } => store_key(store).expect("validated store pin"),
+        }
+    }
+}
+
+impl std::fmt::Display for SourcePin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Git { rev } => write!(f, "Git {rev}"),
+            Self::Store { store } => write!(f, "store {store}"),
+        }
+    }
+}
+
+impl Edge {
+    fn rev(&self) -> Option<&str> {
+        match &self.pin {
+            Some(SourcePin::Git { rev }) => Some(rev),
+            _ => None,
+        }
+    }
+    fn store(&self) -> Option<&str> {
+        match &self.pin {
+            Some(SourcePin::Store { store }) => Some(store),
+            _ => None,
+        }
+    }
 }
 
 impl Graph {
-    fn git_pins(&self) -> impl Iterator<Item = &str> {
+    fn edges(&self) -> impl Iterator<Item = &Edge> {
         self.dependencies
             .values()
             .chain(self.packages.values().flat_map(|p| p.dependencies.values()))
-            .filter_map(|edge| edge.rev.as_deref())
     }
 
     // Follow declared aliases, not the shortest route used as an instance ID.
@@ -397,22 +443,22 @@ struct Node {
 
 struct Child {
     dir: PathBuf,
-    rev: Option<String>,
+    pin: Option<SourcePin>,
 }
 
 impl Node {
-    // Take identities from the checked graph and revisions from the
+    // Take identities from the checked graph and pins from the
     // corresponding manifest edges. Neither package names nor pins are IDs.
     fn edges(&self, imports: &Imports) -> BTreeMap<String, Edge> {
         imports
             .iter()
             .map(|(alias, id)| {
-                let rev = self.dependencies[alias].rev.clone();
+                let pin = self.dependencies[alias].pin.clone();
                 (
                     alias.clone(),
                     Edge {
                         id: id.clone(),
-                        rev,
+                        pin,
                     },
                 )
             })
@@ -420,11 +466,19 @@ impl Node {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Local,
+    Git,
+    Published,
+}
+
 struct Resolver<'f> {
     cache: PathBuf,
     overrides: BTreeSet<String>,
     replacements: workspace::Replacements,
     fetch: Option<Loader<'f>>,
+    staged: bool,
     nodes: BTreeMap<PathBuf, Node>,
     visiting: BTreeSet<PathBuf>,
 }
@@ -477,15 +531,20 @@ impl<'f> Resolver<'f> {
             | Resolution::Checkout(f) => Some(f),
         };
         let mut resolver = Self::new(root, libraries, fetch);
-        // The stage may already contain locally published commits.
-        // Its offline loader restores upstream pins here, never into the workspace.
+        // Local trees already exist in the stage. Bind upstream trees
+        // there as well, never in the author's working copy.
         if let Resolution::Staged(cache, _) = mode {
             resolver.cache = cache.to_owned();
+            resolver.staged = true;
         }
         resolver.visit(
             root,
             package,
-            matches!(mode, Resolution::Checkout(_) | Resolution::Staged(..)),
+            if matches!(mode, Resolution::Checkout(_) | Resolution::Staged(..)) {
+                Origin::Published
+            } else {
+                Origin::Local
+            },
         )?;
         Ok(resolver)
     }
@@ -496,14 +555,14 @@ impl<'f> Resolver<'f> {
             overrides: libraries.names().map(str::to_owned).collect(),
             replacements: Default::default(),
             fetch,
+            staged: false,
             nodes: BTreeMap::new(),
             visiting: BTreeSet::new(),
         }
     }
 
-    // Canonical package directories identify instances during discovery. Git
-    // pins already use a per-commit checkout under the consuming project.
-    fn visit(&mut self, dir: &Path, package: Manifest, fetched: bool) -> Result<()> {
+    // Canonical directories identify shared instances, including store links.
+    fn visit(&mut self, dir: &Path, package: Manifest, origin: Origin) -> Result<()> {
         ensure!(
             self.visiting.len() < 128 && self.visiting.insert(dir.to_owned()),
             "cyclic or excessively deep package dependency at {}",
@@ -528,17 +587,26 @@ impl<'f> Resolver<'f> {
         for (name, dependency) in package.dependencies {
             if dependency.builtin {
                 ensure!(name == "Std", "only Std may be a builtin package");
+                ensure!(
+                    dependency.path.is_none()
+                        && dependency.git.is_none()
+                        && dependency.rev.is_none()
+                        && dependency.store.is_none(),
+                    "builtin Std cannot have another source"
+                );
                 continue;
             }
             Libraries::validate_name(name.as_str())?;
             if self.overrides.contains(&name) {
                 continue;
             }
-            let (child, mut child_fetched) = self.child(dir, &name, &dependency, fetched)?;
+            let (child, mut child_origin) = self.child(dir, &name, &dependency, origin)?;
             let mut child = child
                 .canonicalize()
                 .with_context(|| format!("cannot resolve `{name}`"))?;
-            if fetched && let Some(path) = &dependency.path {
+            if origin == Origin::Git
+                && let Some(path) = &dependency.path
+            {
                 // Check before reading a nested manifest, including for an
                 // already populated cache. Git checkouts never need symlinks.
                 ensure!(
@@ -548,18 +616,21 @@ impl<'f> Resolver<'f> {
                     "Git package cannot depend on local path `{name}` outside a bundled subdirectory"
                 );
             }
-            let mut rev = dependency.rev;
+            let mut pin = dependency
+                .rev
+                .map(|rev| SourcePin::Git { rev })
+                .or_else(|| dependency.store.map(|store| SourcePin::Store { store }));
             if let Some(local) = self.replacements.redirect(&child) {
                 child = local;
-                child_fetched = false;
-                rev = None;
+                child_origin = Origin::Local;
+                pin = None;
             }
             if !self.nodes.contains_key(&child) {
                 read_manifest(&child)
-                    .and_then(|package| self.visit(&child, package, child_fetched))
+                    .and_then(|package| self.visit(&child, package, child_origin))
                     .with_context(|| format!("package `{name}` required by {}", dir.display()))?;
             }
-            dependencies.insert(name, Child { dir: child, rev });
+            dependencies.insert(name, Child { dir: child, pin });
         }
         self.visiting.remove(dir);
         self.nodes.insert(
@@ -588,7 +659,7 @@ impl<'f> Resolver<'f> {
         let mut queue = VecDeque::from([root]);
         while let Some(dir) = queue.pop_front() {
             let owner = ids[dir].clone();
-            for (alias, Child { dir: child, rev }) in &self.nodes[dir].dependencies {
+            for (alias, Child { dir: child, pin }) in &self.nodes[dir].dependencies {
                 if ids.contains_key(child.as_path()) {
                     continue;
                 }
@@ -614,7 +685,13 @@ impl<'f> Resolver<'f> {
                     !id.is_empty() && seen.insert(id.clone()),
                     "conflicting package `{id}`; run `naktam package resolve`"
                 );
-                origins.record(&id, &self.nodes[child].name, &owner, alias, rev.as_deref());
+                origins.record(
+                    &id,
+                    &self.nodes[child].name,
+                    &owner,
+                    alias,
+                    pin.as_ref().map(ToString::to_string),
+                );
                 ids.insert(child, id);
                 queue.push_back(child);
             }
@@ -711,15 +788,39 @@ impl<'f> Resolver<'f> {
         dir: &Path,
         name: &str,
         dependency: &Dependency,
-        fetched: bool,
-    ) -> Result<(PathBuf, bool)> {
+        origin: Origin,
+    ) -> Result<(PathBuf, Origin)> {
+        if let Some(store) = &dependency.store {
+            ensure!(
+                dependency.path.is_none() && dependency.git.is_none() && dependency.rev.is_none(),
+                "dependency `{name}` must specify exactly one source"
+            );
+            let key = store_key(store)?;
+            let dest = self.cache.join(key);
+            if !dest.try_exists()? {
+                let load = self.fetch.with_context(|| {
+                    format!("missing `{name}` at {store}; run `naktam package restore`")
+                })?;
+                load(Source::Store(store), &dest)?;
+            }
+            ensure!(
+                (self.staged || dest.is_symlink())
+                    && dest.canonicalize()?.file_name() == Some(key.as_ref()),
+                "binding for `{name}` does not match store pin {store}"
+            );
+            return Ok((dest, Origin::Published));
+        }
+        ensure!(
+            origin != Origin::Published,
+            "published dependency `{name}` requires a store pin"
+        );
         match (&dependency.path, &dependency.git, &dependency.rev) {
             (Some(path), None, None) => {
                 ensure!(
                     path.is_relative() && !path.as_os_str().is_empty(),
                     "expected a relative path for `{name}`"
                 );
-                if fetched {
+                if origin == Origin::Git {
                     // A subpackage travels with the pinned checkout. Never
                     // resolve a parent path or grant local privileges to it.
                     ensure!(
@@ -728,23 +829,25 @@ impl<'f> Resolver<'f> {
                             .any(|part| part == std::path::Component::ParentDir),
                         "Git package cannot depend on local path `{name}` outside a bundled subdirectory"
                     );
-                    return Ok((dir.join(path), true));
+                    return Ok((dir.join(path), Origin::Git));
                 }
-                Ok((checkout_path(dir, path)?, false))
+                Ok((checkout_path(dir, path)?, Origin::Local))
             }
             (None, Some(url), Some(rev)) => {
-                validate_git(name, url, rev, fetched)?;
+                validate_git(name, url, rev, origin == Origin::Git)?;
                 let dest = self.cache.join(rev);
                 if !dest.try_exists()? {
                     let fetch = self.fetch.with_context(|| {
                         format!("missing `{name}` at {rev}; run `naktam package restore`")
                     })?;
-                    fetch(url, rev, &dest)?;
+                    fetch(Source::Git { url, rev }, &dest)?;
                 }
-                Ok((dest, true))
+                Ok((dest, Origin::Git))
             }
             _ => {
-                anyhow::bail!("dependency `{name}` must specify exactly one path or git/rev source")
+                anyhow::bail!(
+                    "dependency `{name}` must specify exactly one path, git/rev or store source"
+                )
             }
         }
     }

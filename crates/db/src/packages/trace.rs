@@ -100,8 +100,8 @@ impl fmt::Display for Trace<'_> {
             }
             if step.workspace {
                 writeln!(f, " (workspace replacement)")?;
-            } else if let Some(rev) = &step.edge.rev {
-                writeln!(f, " (Git {rev})")?;
+            } else if let Some(pin) = &step.edge.pin {
+                writeln!(f, " ({pin})")?;
             } else {
                 writeln!(f, " (path)")?;
             }

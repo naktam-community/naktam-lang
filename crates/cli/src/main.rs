@@ -30,13 +30,10 @@ const HELP: &str = "Usage: naktam COMMAND ...
   package pin NAME --rev REV [NAME --rev REV ...] [--dry-run] [--check [--inputs FILE]] [--json]
                                         Preview or apply Git pins together; optionally check the consumer first
   package remove NAME                   Remove a direct dependency and resolve
-  package publish PLAN DIR [--inputs FILE] [--upstream ENTRY ...]
+  package publish PLAN DIR [--inputs FILE]
                                         Publish checked source closures as Nix store links in DIR
-  package checkout ENTRY DIR            Verify a local Nix entry and install its locked sources
-  package resolve [DIR] [--upstream ENTRY ...]
-                                        Refresh source locks, using supplied entries for published pins
-  package restore [DIR] [--upstream ENTRY ...]
-                                        Restore missing locked sources without loading a target
+  package checkout ENTRY DIR            Copy the editable root and link its dependencies from Nix
+  package restore [DIR]                 Restore missing locked sources without loading a target
   package check [DIR] [--lib] [--inputs FILE] [--workspace FILE]
                                         Check public modules and, unless --lib, targets offline
   package graph [DIR] [--json] [--workspace FILE]

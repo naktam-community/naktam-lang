@@ -282,13 +282,13 @@ Right = { path = "../right" }
 ```
 
 Both libraries can import `"Base/Api.nk"`. Each declares its own `Base`,
-which can point to a different checkout or Git commit. Neither binding is
+which can point to a different checkout, Git commit or published tree. Neither binding is
 available to the app. If the app also needs `Base`, declare it in the app.
 Without a declared prefix, `"Base/Api.nk"` remains a relative import. An
 app dependency cannot silently replace a library's relative module.
 
-Two paths to the same canonical package directory (including the same cached
-Git commit) share one module and one set of types, even under different
+Two paths to the same canonical package directory (including the same store
+pin or cached Git commit) share one module and one set of types under different
 aliases. Two separate checkouts are distinct, even if their files have the
 same contents. For example, a constructor of `Left`'s `Base.Token` cannot
 stand in for `Right`'s `Base.Token` unless both use the same declaration.
@@ -343,9 +343,10 @@ modules and that package's own `dependencies`. For example, compare
 If both are `Left:Base`, the two libraries share one instance. If the second
 is `Right:Base`, their declarations are distinct even if the names and
 digests match. Compare IDs **within** a graph; they can change when routes
-change. Git edges also include the `rev` from the declaring manifest. Paths
-and URLs are omitted. The report describes all declared source dependencies
-except builtin `Std`, not just modules linked by a particular target.
+change. Git edges include `rev`; published edges include the logical `store`
+path. Host paths and repository URLs are omitted. The report describes all
+declared source dependencies except builtin `Std`, not just modules linked by
+a particular target.
 
 `lock_version` is `null` when no lock is present or required, `1` for a legacy
 lock and `2` for a scoped lock. With version 1 the report still shows the
@@ -392,7 +393,8 @@ under `also named Base`. Trace that ID separately to compare the pins.
 `--json` returns `id`, `name`, `digest`, `other_instances` (IDs with the same
 declared name) and `edges`. Each edge gives the declaring `owner` ID (`null`
 for the consumer), local `alias` and destination `id`. A Git edge includes
-`rev`; `workspace: true` marks an effective replacement. Other edges are path
+`rev`, a published edge includes `store`, and `workspace: true` marks an
+effective replacement. Other edges are path
 dependencies, including subpackages bundled inside a parent's Git pin.
 Follow `id` to the next `owner`. Each edge appears once, in breadth-first alias
 order, so shared branches need not be repeated for each route.
@@ -421,7 +423,8 @@ package name, digest or checkout path. The JSON report contains:
 
 - `changes`: a `route`, `field`, `before` and `after` for each difference.
   `dependency` with a `null` side marks the first added or removed edge;
-  `rev` compares Git pins. Each paired instance reports its `name`, `public`,
+  `rev` compares Git pins and `store` compares published source pins.
+  Each paired instance reports its `name`, `public`,
   `digest` or diagnostic `id` changes once. `<root>` covers the package name
   and lock version, **not** edits to the root's own modules.
 - `splits`: for each old ID now reached as multiple new IDs, a map from
@@ -551,11 +554,11 @@ same [manifest and lock replacement](#edit-direct-dependencies) as `package add`
 
 ### Publish a local source graph
 
-`naktam package publish PLAN DIR [--inputs FILE] [--upstream ENTRY ...]`
+`naktam package publish PLAN DIR [--inputs FILE]`
 checks the packages and publishes one **Nix store closure per entry**.
-It requires Git and a writable Nix store with `nix-command` enabled. It
+It requires a writable Nix store with `nix-command` enabled, not Git. It
 builds only the entry text objects, not the products described by the
-packages. It neither evaluates Nix expressions nor pushes Git repositories.
+packages. It neither evaluates Nix expressions nor contacts Git repositories.
 
 Put the plan at the common root of the participating packages. For example,
 with two entry packages and their shared libraries under `projects/`, write
@@ -563,7 +566,6 @@ with two entry packages and their shared libraries under `projects/`, write
 
 ```toml
 version = 1
-base = "https://example.org/team/"
 
 [entries]
 filter = "filter-release"
@@ -582,7 +584,7 @@ Each plan key names an out-link in the new directory. Values name package
 directories relative to the plan. The output parent must exist.
 
 - Use relative paths within the plan directory for packages you own and
-  [pinned HTTPS Git dependencies](#publish-against-existing-git-pins) for
+  [pinned store trees](#pin-a-published-source) for
   packages maintained elsewhere. Builtin `Std` stays builtin. Cycles and
   distinct local directories with the same package name are rejected.
 - Review the source locks of **all** packages with dependencies before
@@ -594,87 +596,112 @@ directories relative to the plan. The output parent must exist.
   `.git`, `.naktam`, artifact locks, build results and non-module assets.
   Review the files and manifests before sharing them.
 
-Dependencies are staged before their importers. In the staged manifest only,
-each path becomes a Git pin at `base` plus the dependency's declared package
-name. A parentless Git commit with fixed metadata identifies each snapshot.
-The publisher prints `NAME COMMIT` for each local package on success. It checks
-every local package's public modules and targets against its existing source
-lock. `--inputs FILE` supplies symbolic artifact bindings, not distributed files.
+Dependencies are staged before their importers. Nix computes each source
+address with `nix store add --dry-run`. In the staged manifests only, local
+paths become exact `store` pins. The publisher checks every local package's
+public modules and targets against the reviewed source lock before adding any
+trees. On success it prints `NAME /nix/store/…-naktam-NAME` for each local
+package. `--inputs FILE` supplies symbolic artifact bindings, not distributed
+files.
 
-Nix stores the normalized source directories, not repositories or Git packs.
-The entry is a checked Naktam text output containing actual store references:
-the root followed by its distinct transitive sources in Git revision order.
+A **tree path** identifies one immutable source directory. A **release entry**
+is a checked Naktam text output with real Nix references to the root tree
+and its distinct dependencies, sorted by store path after the root. Transfer
+the entry, not a tree: literal paths in source files are not Nix references.
 Two entries that need the same snapshot refer to the same store path.
 The out-links are GC roots. Keep them **at their original locations** while
 you need the releases. Removing a link releases that root; Nix decides which
-objects remain reachable. A working checkout is not a GC root.
+objects remain reachable. A published checkout gets its own root.
 
 ### Check out a published entry
 
 `naktam package checkout ENTRY DIR` accepts the publisher's out-link or its
 exact `/nix/store/…` target. Use a trusted entry path: it selects the root
 and therefore the lock being checked. The entire closure must already be in
-the configured store. Use your usual Nix signing and trust policy to distribute
-it, for example with a configured destination store:
+a locally accessible Nix store. Use `nix copy` to transfer missing paths
+under your usual signing and trust policy. A newly built entry may require
+signing before another store will accept it:
 
 ```sh
 # Sender: communicate this exact entry path to the recipient.
 entry=$(readlink release/filter)
 nix copy --to "$destination" "$entry"
 
-# Recipient: retain the entry locally and install the working copy.
-nix-store --realise "$entry" --add-root "$PWD/keep-filter"
-naktam package checkout keep-filter client
+# Recipient: check out from the local store and inspect the dependency paths.
+naktam package checkout "$entry" client
+naktam package graph client
 ```
 
-Nix transfers missing paths, including the entry itself. A newly built entry
-may require signing before another store will accept it. Checkout verifies
-that the entry names real Nix references, restores each source with Git
-transport disabled, recomputes its snapshot commit, and validates the
-root lock and exact dependency closure before installing the new directory.
-There is no fallback to a remote or working tree. Ordinary checking, linking,
-evaluation and editor loading need neither Git nor Nix after checkout.
+Only the **entry package** is copied into the editable `client/` directory.
+Each `client/.naktam/deps/STORE-BASENAME` is a symlink to a read-only Nix source tree.
+Consumers of the same tree share files, not just identical contents. To edit
+a dependency, [use a workspace](#develop-against-local-checkouts) pointing at
+a separate development checkout. Do not modify the store.
 
-### Publish against existing Git pins
+Checkout verifies the entry's references, asks `nix store verify` to check the
+content-addressed trees together, then checks the editable copy, root lock and
+exact dependency closure. It needs Nix with `nix-command` and permission to
+register a GC root, but no Git. Keep the local store accessible afterwards. Checking, linking, evaluation and native
+editor loading read the trees directly without invoking Git or Nix. Physical
+store paths do not enter package locks or frozen source identities.
 
-`--upstream ENTRY` supplies source objects for exact HTTPS Git pins. Repeat
-it for independent upstream entries. This is an input, not an override:
-URLs, revisions and aliases in your manifest stay unchanged. Only snapshots
-created by this publication format have the required deterministic Git IDs.
-A pin to an arbitrary Git history is not a published snapshot.
+`client/.naktam/entry` is a Nix GC root for the complete entry. Removing the
+publisher's link will not invalidate the checkout. Nix tracks the root by its
+absolute location: to relocate, check out again at the new location before
+removing the old checkout. To repair missing dependency links, run
+`naktam package restore client` with the same store configured. It uses the
+manifest's store pins, not Git URLs or another working copy. Deleting the
+checkout releases its root; collection remains Nix's job.
 
-```sh
-naktam package publish downstream/publish.toml delivery \
-  --upstream release/filter --upstream release/pack
-naktam package checkout delivery/client fresh-client
+### Pin a published source
+
+Use the **tree path** printed by `package publish` in your `naktam.toml`.
+For example, this is a pin from the compression collection:
+
+```toml
+[dependencies]
+Release = { store = "/nix/store/2fk4hcy8wcl60jxrlpgp023sbsn2aikk-naktam-ToolRelease" }
 ```
 
-The publisher checks upstream sources from the supplied entries, never
-editable `.naktam/deps` copies. Only needed trees become references of the
-new entry, not the upstream entry objects or unrelated siblings. The downstream
-entry alone suffices for `nix copy` and checkout. A missing pin, changed source
-or stale lock fails publication. To restore missing sources while developing,
-use `package restore DIR --upstream ENTRY`; to deliberately refresh the lock,
-use `package resolve DIR --upstream ENTRY`. Neither falls back to Git transport
-when entries are supplied.
+First make the upstream entry available locally with `nix copy` if needed.
+Run `naktam package resolve` after editing the manifest and review the source
+lock. `package graph --json`, `package why` and `package diff` report the
+logical store path, never the machine's physical store location. Repeated
+pins share an instance; two distinct pins can have identical module bytes
+and still define different types. Keep the lock and the pins under review.
+
+Publish the downstream plan normally. Its entry references only the required
+trees, not whole upstream releases. The publisher checks the trees directly
+from the store, never from the developer's `.naktam/deps`. Missing pins and
+stale locks fail publication. Individually restored store pins are retained
+under `.naktam/roots/`; remove an unused pin's root when discarding it.
+
+Git pins remain available for development and explicit Git acquisition.
+A publication accepts only workspace paths, store pins and builtin `Std`.
+Publish external libraries independently before pinning them in a release.
+To migrate an experimental Git-snapshot publication, remove `base` from the
+plan, republish dependencies first, and replace synthetic Git edges with the
+printed store pins. Republish the entry; old Git-based entries are not the
+new format. No upstream search path or `--upstream` option is needed.
 
 ### Restore sources after cloning
 
 With a committed `naktam.toml` and `naktam.package.lock`, run:
 
 ```sh
-naktam package restore          # fetch missing Git checkouts, validate the graph
+naktam package restore          # restore missing pins, validate the graph
 naktam package graph --json     # inspect it offline
 ```
 
 `package restore [DIR]` works for a library without a target or `main.nk`.
-It follows the Git revisions in the manifests and checks the resulting source
+It follows the Git and store pins in the manifests and checks the source
 digests and public modules against the package lock. Version 2 also checks
 dependency edges, including which libraries share an instance. Local
 path dependencies must already exist. It does not rewrite locks, compile the
-package or read artifact pins. Without `--upstream` it never invokes Nix,
-and if the dependencies are present, Git is not needed. Use `package graph`
-for a read-only check.
+package or read artifact pins. Restoring a Git pin requires Git; restoring a
+store pin requires the exact local Nix tree and never falls back to Git.
+If dependencies are present, `package restore` needs neither tool. Use
+`package graph` for a read-only check.
 
 If the lock is missing for a package with dependencies or no longer matches,
 restore fails. Use `package resolve` or `package update` only when you intend
@@ -719,10 +746,12 @@ of declarations. Do not also list `"Repack:Data"`: two selectors for one
 locked instance are ambiguous. An unused replacement is an error.
 
 The workspace is explicit and offline. It requires a verified version 2
-source lock and cached Git sources, including any introduced by local edits.
+source lock and installed Git or store dependencies, including any introduced
+by local edits.
 Naktam never discovers `dev.toml` automatically. Without the flag the original
 lock applies. Workspace graph JSON reports `lock_version: null` and lists the
-effective IDs under `replacements`; replaced edges no longer claim a Git `rev`.
+effective IDs under `replacements`; replaced edges no longer claim a Git
+`rev` or a `store` pin.
 
 `package check`, `package graph`, `package why`, `check`, `explain`, `eval`, `types`,
 `graph`, `inspect` and `why` accept `--workspace`. Use `--left-workspace` or

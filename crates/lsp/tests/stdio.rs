@@ -472,7 +472,7 @@ fn package_workspace_follows_shared_checkouts_and_preserves_open_buffers_on_relo
     naktam_db::packages::resolve(
         &app,
         &mut Default::default(),
-        Some(|_, _, _| panic!("unexpected fetch")),
+        Some(|_, _| panic!("unexpected fetch")),
     )
     .unwrap();
     let lock = app.join("naktam.package.lock");
@@ -580,6 +580,30 @@ fn package_workspace_follows_shared_checkouts_and_preserves_open_buffers_on_relo
         manifest
     );
     assert!(!app.join("main.nk").exists());
+
+    // An installed publication binds the same pin to its immutable tree.
+    // Navigate to that file directly, without a workspace or tools on PATH.
+    #[cfg(unix)]
+    {
+        let tree = root.join(format!("store tree-naktam-{rev}"));
+        fs::rename(&cached, &tree).unwrap();
+        std::os::unix::fs::symlink(&tree, &cached).unwrap();
+        session(json!({"rootUri":uri(&app)}), |send, recv| {
+            send(
+                json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                    "uri":main,"version":1,"text":"!{ D = \"Direct/N.nk\", A = \"Adapter/Api.nk\" }\nmain = D.n + A.n"
+                }}}),
+            );
+            assert_eq!(recv()["params"]["diagnostics"], json!([]));
+            send(json!({"id":22,"method":"textDocument/definition","params":{
+                "textDocument":{"uri":main},"position":{"line":1,"character":9}
+            }}));
+            assert_eq!(
+                recv()["result"]["uri"],
+                naktam_db::file_uri(&tree.join("src/N.nk"))
+            );
+        });
+    }
 }
 
 #[test]
@@ -607,12 +631,8 @@ fn split_diagnostic_uses_the_current_workspace_even_for_identical_sources() {
         .unwrap();
     }
     fs::write(app.join("naktam.toml"), format!("[package]\nname='Client'\nsource='.'\n[dependencies]\nA={{git='https://example.invalid/types',rev='{rev}'}}\nB={{path='../two'}}\n")).unwrap();
-    naktam_db::packages::resolve(
-        &app,
-        &mut Default::default(),
-        Some(|_, _, _| unreachable!()),
-    )
-    .unwrap();
+    naktam_db::packages::resolve(&app, &mut Default::default(), Some(|_, _| unreachable!()))
+        .unwrap();
     let spec = app.join("dev.toml");
     fs::write(&spec, "[replace]\nA='../one'\n").unwrap();
     let uri = naktam_db::file_uri(&app.join("main.nk"));

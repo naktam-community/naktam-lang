@@ -1,4 +1,4 @@
-use super::source::fetch;
+use super::publication::fetch;
 use anyhow::{Context, Result, ensure};
 use naktam_db::{Libraries, packages};
 use std::{fs, io::Write, path::Path};
@@ -55,15 +55,11 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         return edit(&action, args);
     }
     const CHECKOUT: &str = "usage: naktam package checkout ENTRY DIR";
-    let mut upstream = Vec::new();
     const WHY: &str = "usage: naktam package why ROUTE [DIR] [--json] [--workspace FILE]";
     let (mut positional, mut json) = (Vec::new(), false);
     let (mut workspace, mut right_workspace) = (None, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--upstream" if matches!(action.as_str(), "resolve" | "restore") => {
-                upstream.push(args.next().context("expected --upstream ENTRY")?)
-            }
             "--workspace" if matches!(action.as_str(), "graph" | "why") => {
                 super::workspace_arg(&mut workspace, args.next())?
             }
@@ -117,19 +113,11 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         "init" => init(dir),
         "resolve" | "update" | "restore" => {
             let root = packages::discover(dir)?.context("no naktam.toml found")?;
-            let sources = super::publication::Sources::read(&upstream)?;
-            let load = |url: &str, rev: &str, dest: &Path| {
-                if upstream.is_empty() {
-                    fetch(url, rev, dest)
-                } else {
-                    sources.install(rev, dest)
-                }
-            };
             let mut libraries = Libraries::default();
             if action == "restore" {
-                return packages::restore(&root, &mut libraries, load);
+                return packages::restore(&root, &mut libraries, fetch);
             }
-            let roots = packages::resolve_with(&root, &mut libraries, &load)?;
+            let roots = packages::resolve(&root, &mut libraries, Some(fetch))?;
             for (name, path) in roots {
                 println!("{name}={}", path.display());
             }
@@ -255,14 +243,11 @@ fn edit(action: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
 }
 
 fn publish(mut args: impl Iterator<Item = String>) -> Result<()> {
-    const USAGE: &str =
-        "usage: naktam package publish PLAN DIR [--inputs FILE] [--upstream ENTRY ...]";
+    const USAGE: &str = "usage: naktam package publish PLAN DIR [--inputs FILE]";
     let mut paths = Vec::new();
-    let mut upstream = Vec::new();
     let mut inputs = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--upstream" => upstream.push(args.next().context(USAGE)?),
             "--inputs" if inputs.is_none() => inputs = Some(args.next().context(USAGE)?),
             _ if !arg.starts_with('-') => paths.push(arg),
             _ => anyhow::bail!(USAGE),
@@ -278,17 +263,17 @@ fn publish(mut args: impl Iterator<Item = String>) -> Result<()> {
         "{} already exists",
         dest.display()
     );
-    let sources = super::publication::Sources::read(&upstream)?;
+    let sources = super::publication::Sources::open()?;
     let publication = packages::publish(
         Path::new(plan),
         dest,
-        super::source::commit,
-        &|_, rev, path| sources.install(rev, path),
+        super::publication::address,
+        &|store, dest| sources.link(store, dest),
         |root, libraries| check_resolved(root, libraries, false, inputs.as_ref()),
     )?;
-    sources.publish(&publication, dest)?;
-    for (name, rev) in publication.revisions {
-        println!("{name} {rev}");
+    super::publication::publish(&publication, dest)?;
+    for (name, path) in publication.paths {
+        println!("{name} {path}");
     }
     Ok(())
 }

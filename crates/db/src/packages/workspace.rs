@@ -57,16 +57,25 @@ pub fn workspace(dir: &Path, file: &Path) -> Result<Workspace> {
     );
     let mut libraries = Libraries::default();
     let mut resolver = Resolver::new(&root, &libraries, None);
+    // Canonicalizing a published dependency follows its binding out of
+    // .naktam/deps. The store tree is still not a development checkout.
+    let linked = locked
+        .edges()
+        .filter_map(|edge| edge.pin.as_ref())
+        .map(|pin| resolver.cache.join(pin.key()))
+        .filter(|path| path.is_symlink())
+        .map(|path| path.canonicalize())
+        .collect::<std::io::Result<Vec<_>>>()?;
     let base = file.parent().unwrap_or(Path::new("."));
     for (route, path) in spec.replace {
         let edge = locked
             .follow(&route)
             .with_context(|| format!("unknown workspace route `{route}`"))?;
-        let rev = edge
-            .rev
+        let pin = edge
+            .pin
             .as_ref()
-            .with_context(|| format!("workspace route `{route}` is not a Git pin"))?;
-        let checkout = resolver.cache.join(rev).canonicalize()?;
+            .with_context(|| format!("workspace route `{route}` is not a Git pin or store pin"))?;
+        let checkout = resolver.cache.join(pin.key()).canonicalize()?;
         ensure!(
             !path.as_os_str().is_empty(),
             "empty replacement path for `{route}`"
@@ -80,7 +89,9 @@ pub fn workspace(dir: &Path, file: &Path) -> Result<Workspace> {
                 )
             })?;
         ensure!(
-            local != root && !local.starts_with(&resolver.cache),
+            local != root
+                && !local.starts_with(&resolver.cache)
+                && !linked.iter().any(|dir| local.starts_with(dir)),
             "expected a local checkout outside the package cache for `{route}`"
         );
         let name = read_manifest(&local)?.package.name;
@@ -105,7 +116,7 @@ pub fn workspace(dir: &Path, file: &Path) -> Result<Workspace> {
         );
     }
 
-    resolver.visit(&root, read_manifest(&root)?, false)?;
+    resolver.visit(&root, read_manifest(&root)?, super::Origin::Local)?;
     let ids = resolver.routes(&root, None, &mut libraries.origins)?;
     let (candidate, roots) = resolver.install(&ids, &mut libraries, None)?;
     let mut graph = resolver.report(&ids, &candidate, None);

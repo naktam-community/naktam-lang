@@ -1,4 +1,4 @@
-//! A diagnostic view of the resolved graph. No file paths, repository URLs
+//! A diagnostic view of the resolved graph. No host paths, repository URLs
 //! or new lookups: a checked pin preview may never have existed on disk.
 use naktam_core::{Diagnostic, ItemKind, Program};
 use std::{collections::BTreeMap, fmt::Write, sync::Arc};
@@ -11,7 +11,7 @@ struct Origin {
     package: String,
     owner: String,
     alias: String,
-    rev: Option<String>,
+    pin: Option<String>,
     workspace: bool,
 }
 
@@ -24,7 +24,7 @@ impl Origins {
         package: &str,
         owner: &str,
         alias: &str,
-        rev: Option<&str>,
+        pin: Option<String>,
     ) {
         Arc::make_mut(&mut self.0).insert(
             id.into(),
@@ -32,7 +32,7 @@ impl Origins {
                 package: package.into(),
                 owner: owner.into(),
                 alias: alias.into(),
-                rev: rev.map(str::to_owned),
+                pin,
                 workspace: false,
             },
         );
@@ -58,14 +58,14 @@ impl Origins {
             .join(":");
         let source = if origin.workspace {
             "workspace replacement".to_owned()
-        } else if let Some(rev) = &origin.rev {
-            format!("Git {rev}")
-        } else if let Some((i, rev)) = chain
+        } else if let Some(pin) = &origin.pin {
+            pin.clone()
+        } else if let Some((i, pin)) = chain
             .iter()
             .enumerate()
             .rev()
             .take_while(|(_, edge)| !edge.workspace)
-            .find_map(|(i, edge)| Some((i, edge.rev.as_ref()?)))
+            .find_map(|(i, edge)| Some((i, edge.pin.as_ref()?)))
         {
             // A path below a fetched package is bundled in that pin. Never
             // attribute its parent's revision to the child as a direct pin.
@@ -74,7 +74,7 @@ impl Origins {
                 .map(|edge| edge.alias.as_str())
                 .collect::<Vec<_>>()
                 .join(":");
-            format!("bundled with `{owner}` at Git {rev}")
+            format!("bundled with `{owner}` at {pin}")
         } else {
             "local path".to_owned()
         };
@@ -125,7 +125,7 @@ impl Origins {
         };
         let _ = write!(
             error.message,
-            "\nPackage split: `{name}` comes from two instances of `{}`.\n  expected via {}\n  found via {}\nUse the same Git pin or local checkout on both routes. Inspect `naktam package graph --json`.",
+            "\nPackage split: `{name}` comes from two instances of `{}`.\n  expected via {}\n  found via {}\nUse the same source pin or local checkout on both routes. Inspect `naktam package graph --json`.",
             a.package,
             self.describe(a),
             self.describe(b)

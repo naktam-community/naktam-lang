@@ -28,6 +28,18 @@ pub fn store_name(path: &str) -> Option<&str> {
     })
 }
 
+/// A concrete store object, as opposed to a symbolic checking placeholder.
+pub fn concrete_name(path: &str) -> Option<&str> {
+    let base = store_name(path)?;
+    let (hash, name) = base.split_once('-')?;
+    (hash.len() == 32
+        && !name.is_empty()
+        && hash
+            .bytes()
+            .all(|c| b"0123456789abcdfghijklmnpqrsvwxyz".contains(&c)))
+    .then_some(base)
+}
+
 pub fn output_name(name: &str) -> bool {
     !name.is_empty()
         && name != "drvPath"

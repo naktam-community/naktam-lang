@@ -168,8 +168,11 @@ To [publish a local source graph](docs/usage.md#publish-a-local-source-graph),
 run `naktam package publish publish.toml release`. Each entry is a Nix
 out-link to its checked source closure. Use `nix copy` to transfer it and
 `naktam package checkout release/filter client` to install it offline.
-[Downstream publications](docs/usage.md#publish-against-existing-git-pins)
-can reference the same source trees with `--upstream release/filter`.
+Only the root package is copied for editing. The checkout retains the entry
+and [reads its dependencies directly from Nix](docs/usage.md#check-out-a-published-entry).
+[Downstream packages](docs/usage.md#pin-a-published-source) use the exact
+Nix source paths printed by `publish`. Publishing and checking out these
+closures require no Git executable or repository URL.
 After cloning, [run `naktam package restore`](docs/usage.md#restore-sources-after-cloning)
 to fetch missing dependencies without changing the lock or needing a build
 target. [Run `naktam package check`](docs/usage.md#check-a-package) to verify

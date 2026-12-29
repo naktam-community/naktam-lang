@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use naktam_core::objects::{Object, Objects, StoreInput, output_name, store_name};
+use naktam_core::objects::{Object, Objects, StoreInput, concrete_name, output_name, store_name};
 use naktam_eval::{ContextText, Derivation, Export, Graph, Part, Ref};
 use naktam_verify::Verified;
 use serde_json::{Value, json};
@@ -170,17 +170,7 @@ fn validate(program: &Verified, g: Graph) -> Result<Graph> {
     }
     Ok(g)
 }
-// Never pass a relative path, flake reference or arbitrary installable to Nix.
-fn concrete_name(path: &str) -> Option<&str> {
-    let base = store_name(path)?;
-    let (hash, name) = base.split_once('-')?;
-    (hash.len() == 32
-        && !name.is_empty()
-        && hash
-            .bytes()
-            .all(|c| b"0123456789abcdfghijklmnpqrsvwxyz".contains(&c)))
-    .then_some(base)
-}
+
 struct Path {
     drv: String,
     outputs: BTreeMap<String, String>,

@@ -1,4 +1,4 @@
-//! Nix integration uses only disposable local stores. No Git transport.
+//! Publication uses only disposable local Nix stores.
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
 fn put(root: &Path, name: &str, text: &str) {
@@ -31,11 +31,15 @@ fn cli(root: &Path, args: &[&str], error: Option<&str>) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn key(path: &str) -> &str {
+    naktam_db::packages::store_key(path).unwrap()
+}
+
 fn workspace(root: &Path) {
     put(
         root,
         "plan.toml",
-        "version = 1\nbase = 'https://example.invalid/git/'\n[entries]\nclient = 'app'\nother = 'other'\n",
+        "version = 1\n[entries]\nclient = 'app'\nother = 'other'\n",
     );
     put(
         root,
@@ -67,8 +71,8 @@ fn publish(d: &Path, plan: &str, dest: &str) -> BTreeMap<String, String> {
     report
         .lines()
         .map(|line| {
-            let (name, rev) = line.split_once(' ').unwrap();
-            (name.to_owned(), rev.to_owned())
+            let (name, path) = line.split_once(' ').unwrap();
+            (name.to_owned(), path.to_owned())
         })
         .collect()
 }
@@ -98,7 +102,7 @@ fn deterministic_source_closure_replays_and_propagates_only_changed_pins() {
     workspace(&copy);
     assert_eq!(publish(d, "relocated/plan.toml", "again"), first);
     assert_eq!(entry("again", "client"), entry("release", "client"));
-    // A changed library must be approved locally before its new commit and
+    // A changed library must be approved locally before its new store path and
     // its importer's new edge can be distributed.
     put(&work, "lib/src/Api.nk", "{ n = 43 }");
     cli(
@@ -126,9 +130,53 @@ fn deterministic_source_closure_replays_and_propagates_only_changed_pins() {
         None,
     );
     assert!(!d.join("consumer/.git").exists());
+    assert_eq!(
+        entry("consumer/.naktam", "entry"),
+        entry("release", "client")
+    );
+    let lib = d.join("consumer/.naktam/deps").join(key(&first["Lib"]));
+    assert!(lib.is_symlink());
+    let shared = lib.canonicalize().unwrap();
+    assert!(shared.starts_with(d.join("private-store/nix/store")));
+    assert!(!shared.join(".git").exists());
+    cli(
+        d,
+        &["package", "checkout", "release/client", "second"],
+        None,
+    );
+    assert_eq!(
+        d.join("second/.naktam/deps")
+            .join(key(&first["Lib"]))
+            .canonicalize()
+            .unwrap(),
+        shared
+    );
+    put(d, "second/src/Main.nk", "main = 17");
+    assert_eq!(cli(d, &["eval", "second"], None).trim(), "17");
+    put(
+        d,
+        "override.toml",
+        &format!("[replace]\nAlias = '{}'", shared.display()),
+    );
+    cli(
+        d,
+        &["eval", "consumer", "--workspace", "override.toml"],
+        Some("outside the package cache"),
+    );
+    put(d, "override.toml", "[replace]\nAlias = 'relocated/lib'");
+    put(d, "relocated/lib/src/Api.nk", "{ n = 88 }");
+    assert_eq!(
+        cli(
+            d,
+            &["eval", "consumer", "--workspace", "override.toml"],
+            None
+        )
+        .trim(),
+        "88"
+    );
     assert!(
         !d.join("consumer/.naktam/deps")
-            .join(&first["Lib"])
+            .join(key(&first["Lib"]))
             .join("src/notes.txt")
             .exists()
     );
@@ -138,32 +186,23 @@ fn deterministic_source_closure_replays_and_propagates_only_changed_pins() {
         approved
     );
     fs::remove_dir_all(d.join("consumer/.naktam/deps")).unwrap();
+    fs::remove_dir_all(d.join("release")).unwrap();
+    cli(d, &["package", "restore", "consumer"], None);
+    assert_eq!(lib.canonicalize().unwrap(), shared);
+    fs::remove_file(&lib).unwrap();
     cli(
         d,
-        &[
-            "package",
-            "restore",
-            "consumer",
-            "--upstream",
-            "release/other",
-        ],
-        Some("no published source"),
+        &["sync", "--offline", "consumer"],
+        Some("package restore"),
     );
-    cli(
-        d,
-        &[
-            "package",
-            "restore",
-            "consumer",
-            "--upstream",
-            "release/client",
-        ],
-        None,
-    );
+    assert!(!lib.exists());
+    cli(d, &["sync", "--locked", "consumer"], None);
+    assert_eq!(lib.canonicalize().unwrap(), shared);
     assert_eq!(cli(d, &["eval", "consumer"], None).trim(), "42");
 }
 
 #[test]
+#[ignore = "requires Nix with local store support"]
 fn publication_rejects_invalid_or_ambiguous_sources_without_installing() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
@@ -218,6 +257,15 @@ fn publication_rejects_invalid_or_ambiguous_sources_without_installing() {
         ),
     );
     reject("unsupported Git URL");
+    put(
+        &work,
+        "app/naktam.toml",
+        &format!(
+            "[package]\nname = 'App'\n[dependencies]\nA = {{ git = 'https://example.invalid/lib', rev = '{}' }}",
+            "b".repeat(40)
+        ),
+    );
+    reject("publication never fetches Git");
     put(d, "release/keep", "original");
     cli(
         d,
@@ -239,50 +287,32 @@ fn downstream_replays_pins_without_adopting_or_trusting_workspace_copies() {
     workspace(&work);
     let pins = publish(d, "work/plan.toml", "release");
     let lib = &pins["Lib"];
-    let manifest = |rev: &str| {
+    let manifest = |store: &str| {
         format!(
-            "[package]\nname = 'Downstream'\n[targets]\ndefault = 'Main.nk'\n[dependencies]\nAlias = {{ git = 'https://example.invalid/git/Lib', rev = '{rev}' }}"
+            "[package]\nname = 'Downstream'\n[targets]\ndefault = 'Main.nk'\n[dependencies]\nAlias = {{ store = '{store}' }}"
         )
     };
     put(&work, "app/naktam.toml", &manifest(lib));
-    put(
-        &work,
-        "plan.toml",
-        "version = 1\nbase = 'https://downstream.invalid/'\n[entries]\nclient = 'app'",
-    );
-    cli(
-        d,
-        &[
-            "package",
-            "resolve",
-            "work/app",
-            "--upstream",
-            "release/client",
-        ],
-        None,
-    );
+    put(&work, "plan.toml", "version = 1\n[entries]\nclient = 'app'");
+    cli(d, &["package", "resolve", "work/app"], None);
     let lock = work.join("app/naktam.package.lock");
     let approved = fs::read(&lock).unwrap();
-    let dependency = work.join("app/.naktam/deps").join(lib);
-    assert!(dependency.exists());
+    let dependency = work.join("app/.naktam/deps").join(key(lib));
+    assert!(dependency.is_symlink());
+    let shared = dependency.canonicalize().unwrap();
+    assert!(shared.starts_with(d.join("private-store/nix/store")));
+    assert!(work.join("app/.naktam/roots").join(key(lib)).is_symlink());
     let cmd = ["package", "publish", "work/plan.toml", "down"];
-    // Only the exact commit can supply the source, not a local checkout
-    // (even an unmodified one) or the development copy under work/lib.
-    cli(d, &cmd, Some("no published source"));
-    assert!(!d.join("down").exists());
+    // Substitute a mutable local copy; never edit the shared Nix tree.
+    fs::remove_file(&dependency).unwrap();
     put(&dependency, "src/Api.nk", "{ n = 99 }");
-    let local = cli(
+    cli(
         d,
-        &[
-            "package",
-            "publish",
-            "work/plan.toml",
-            "down",
-            "--upstream",
-            "release/client",
-        ],
-        None,
+        &["package", "graph", "work/app"],
+        Some("does not match store pin"),
     );
+    // Publication uses the store, never the local working copies.
+    let local = cli(d, &cmd, None);
     assert!(local.starts_with("Downstream ") && local.lines().count() == 1);
     assert_eq!(
         fs::read_to_string(dependency.join("src/Api.nk")).unwrap(),
@@ -293,21 +323,22 @@ fn downstream_replays_pins_without_adopting_or_trusting_workspace_copies() {
     put(&work, "app/naktam.toml", &manifest(&pins["Other"]));
     cli(
         d,
-        &[
-            "package",
-            "publish",
-            "work/plan.toml",
-            "stale",
-            "--upstream",
-            "release/other",
-        ],
+        &["package", "publish", "work/plan.toml", "stale"],
         Some("source changed"),
     );
     assert!(!d.join("stale").exists());
     fs::remove_dir_all(&work).unwrap();
     fs::remove_dir_all(d.join("release")).unwrap();
     cli(d, &["package", "checkout", "down/client", "fresh"], None);
+    assert_eq!(
+        d.join("fresh/.naktam/deps")
+            .join(key(lib))
+            .canonicalize()
+            .unwrap(),
+        shared
+    );
     assert_eq!(cli(d, &["eval", "fresh"], None).trim(), "42");
+    assert!(cli(d, &["package", "why", "Alias", "fresh"], None).contains(&format!("store {lib}")));
 }
 
 #[test]
@@ -330,4 +361,92 @@ fn checkout_requires_a_store_entry_and_has_no_cache_or_network_switch() {
     }
     assert!(!d.join("consumer").exists());
     assert!(!d.join("private-store").exists());
+}
+
+#[test]
+fn malformed_store_pins_fail_before_acquisition() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    for (source, error) in [
+        ("store = '../lib'", "invalid published package store path"),
+        (
+            "store = '/nix/store/fake-naktam-Lib'",
+            "invalid published package store path",
+        ),
+        (
+            "store = '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-naktam-Lib/src'",
+            "invalid published package store path",
+        ),
+        (
+            "store = '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-naktam-Lib', path = '../lib'",
+            "exactly one source",
+        ),
+    ] {
+        put(
+            root,
+            "naktam.toml",
+            &format!("[package]\nname = 'App'\n[dependencies]\nLib = {{ {source} }}"),
+        );
+        cli(root, &["package", "resolve"], Some(error));
+        assert!(!root.join("naktam.package.lock").exists());
+        assert!(!root.join("private-store").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires Nix with local store support"]
+fn store_pins_preserve_sharing_and_split_identical_module_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "publish.toml",
+        "version = 1\n[entries]\nlib = 'lib'\n",
+    );
+    put(
+        root,
+        "lib/src/Api.nk",
+        "Token ::= { Mk : Token; }\ntake : Token -> Nat\ntake = x => 1\n{ Mk, take }",
+    );
+    let publish_lib = |dir: &str, extra: &str| {
+        // Changing a target changes the package identity but neither the
+        // module bytes nor the list of public modules.
+        put(
+            root,
+            "lib/naktam.toml",
+            &format!("[package]\nname='Lib'\npublic=['Api.nk']\n{extra}"),
+        );
+        publish(root, "publish.toml", dir)["Lib"].clone()
+    };
+    let a = publish_lib("first", "");
+    let b = publish_lib("second", "[targets]\napi='Api.nk'\n");
+    assert_ne!(a, b);
+    for (app, other) in [("shared", &a), ("split", &b)] {
+        put(
+            root,
+            &format!("{app}/naktam.toml"),
+            &format!(
+                "[package]\nname='Client'\n[targets]\ndefault='Main.nk'\n[dependencies]\nA={{store='{a}'}}\nB={{store='{other}'}}\n"
+            ),
+        );
+        put(
+            root,
+            &format!("{app}/src/Main.nk"),
+            "!{ X = \"A/Api.nk\", Y = \"B/Api.nk\" }\nmain = X.take Y.Mk",
+        );
+        cli(root, &["package", "resolve", app], None);
+    }
+    cli(root, &["check", "shared"], None);
+    cli(root, &["check", "split"], Some("Package split"));
+    let diff = cli(
+        root,
+        &["package", "diff", "shared", "split", "--json"],
+        None,
+    );
+    let diff: serde_json::Value = serde_json::from_str(&diff).unwrap();
+    assert_eq!(diff["changes"][0]["field"], "store");
+    assert_eq!(diff["changes"][0]["before"], a);
+    assert_eq!(diff["changes"][0]["after"], b);
+    assert!(diff["splits"]["A"].is_object());
 }

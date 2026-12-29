@@ -1,9 +1,9 @@
-//! Publish the local portion of a source graph, preserving upstream Git pins.
+//! Publish the local portion of a source graph, preserving upstream store pins.
 //! Only the staged manifests change. In particular publication never approves
 //! a new dependency graph by regenerating a lock.
 use super::{
-    Graph, LOCK_FILE, Libraries, Loader, MANIFEST_FILE, Manifest, Resolution, collect_files,
-    parse_manifest, resolve_graph, source_root, validate_git,
+    Graph, LOCK_FILE, Libraries, MANIFEST_FILE, Manifest, Resolution, Source, collect_files,
+    parse_manifest, resolve_graph, source_root, store_key, validate_git,
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -17,31 +17,29 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Plan {
     version: u32,
-    base: String,
     entries: BTreeMap<String, PathBuf>,
 }
 
 #[derive(Serialize)]
 struct Entry {
-    git: String,
-    rev: String,
+    store: String,
 }
 
 /// Only verified snapshots leave the staging area. The first pin in each
-/// entry is its root, followed by its distinct transitive Git dependencies.
+/// entry is its root, followed by its distinct transitive store dependencies.
 pub struct Publication {
     pub trees: tempfile::TempDir,
-    pub revisions: BTreeMap<String, String>,
+    pub paths: BTreeMap<String, String>,
     pub entries: BTreeMap<String, Vec<String>>,
 }
 
-type Commit = fn(&Path) -> Result<String>;
+type Address = fn(&str, &Path) -> Result<String>;
 
 pub fn publish(
     plan: &Path,
     dest: &Path,
-    commit: Commit,
-    offline: Loader<'_>,
+    address: Address,
+    offline: &dyn Fn(&str, &Path) -> Result<()>,
     check: impl Fn(&Path, &Libraries) -> Result<()>,
 ) -> Result<Publication> {
     let plan = plan.canonicalize()?;
@@ -51,26 +49,14 @@ pub fn publish(
         spec.version == 1 && !spec.entries.is_empty(),
         "expected version 1 and at least one publication entry"
     );
-    ensure!(
-        spec.base
-            .strip_prefix("https://")
-            .is_some_and(|s| !s.starts_with('/'))
-            && spec.base.ends_with('/')
-            && !spec.base.contains(['?', '#', '@'])
-            && !spec
-                .base
-                .contains(|c: char| c.is_whitespace() || c.is_control()),
-        "expected an HTTPS repository base ending in /"
-    );
     let trees = tempfile::tempdir_in(parent(dest).canonicalize()?)?;
     let mut publisher = Publisher {
         workspace,
-        base: &spec.base,
         out: trees.path(),
-        commit,
+        address,
         active: BTreeSet::new(),
         done: BTreeMap::new(),
-        revisions: BTreeMap::new(),
+        paths: BTreeMap::new(),
     };
     let mut entries = BTreeMap::new();
     for (key, path) in spec.entries {
@@ -82,26 +68,29 @@ pub fn publish(
         let entry = publisher
             .visit(&workspace.join(path))
             .with_context(|| format!("publishing `{key}`"))?;
-        entries.insert(key, vec![entry.rev]);
+        entries.insert(key, vec![entry.store]);
     }
-    for (name, rev) in &publisher.revisions {
-        let root = trees.path().join(rev);
+    for (name, path) in &publisher.paths {
+        let root = trees.path().join(store_key(path)?);
         let mut libraries = Libraries::default();
         let mut graph = Graph::default();
         resolve_graph(
             &root,
             &mut libraries,
-            Resolution::Staged(trees.path(), offline),
+            Resolution::Staged(trees.path(), &|source, dest| match source {
+                Source::Store(path) => offline(path, dest),
+                Source::Git { .. } => anyhow::bail!("published dependency requires a store pin"),
+            }),
             Some(&mut graph),
         )
         .and_then(|_| check(&root, &libraries))
         .with_context(|| format!("checking published package `{name}`"))?;
-        for pins in entries.values_mut().filter(|pins| &pins[0] == rev) {
+        for pins in entries.values_mut().filter(|pins| &pins[0] == path) {
             pins.extend(dependencies(&graph).into_iter().map(str::to_owned));
         }
     }
     Ok(Publication {
-        revisions: publisher.revisions,
+        paths: publisher.paths,
         trees,
         entries,
     })
@@ -109,12 +98,11 @@ pub fn publish(
 
 struct Publisher<'a> {
     workspace: &'a Path,
-    base: &'a str,
     out: &'a Path,
-    commit: Commit,
+    address: Address,
     active: BTreeSet<PathBuf>,
     done: BTreeMap<PathBuf, String>,
-    revisions: BTreeMap<String, String>,
+    paths: BTreeMap<String, String>,
 }
 
 impl Publisher<'_> {
@@ -129,8 +117,7 @@ impl Publisher<'_> {
         );
         if let Some(name) = self.done.get(&dir) {
             return Ok(Entry {
-                git: format!("{}{name}", self.base),
-                rev: self.revisions[name].clone(),
+                store: self.paths[name].clone(),
             });
         }
         ensure!(
@@ -143,55 +130,59 @@ impl Publisher<'_> {
         let package = parse_manifest(&file, &original)?;
         let name = &package.package.name;
         Libraries::validate_name(name)?;
-        let repo = self.out.join(name);
+        let tree = self.out.join(name);
         ensure!(
-            !self.revisions.contains_key(name) && !repo.try_exists()?,
+            !self.paths.contains_key(name) && !tree.try_exists()?,
             "duplicate publication package name `{name}`"
         );
-        fs::create_dir(&repo)?;
+        fs::create_dir(&tree)?;
         // Keep the original input declarations, not their resolved views.
         let mut text: toml::Table = toml::from_str(&original)?;
         for (alias, dep) in &package.dependencies {
-            let path = match (dep.builtin, &dep.path, &dep.git, &dep.rev) {
-                (true, None, None, None) if alias == "Std" => continue,
-                (false, None, Some(url), Some(rev)) => {
-                    // The published importer will itself be a fetched package.
-                    // In particular it cannot ask a consumer for file:/// pins.
-                    validate_git(alias, url, rev, true)?;
+            let path = match (dep.builtin, &dep.path, &dep.git, &dep.rev, &dep.store) {
+                (true, None, None, None, None) if alias == "Std" => continue,
+                (false, None, None, None, Some(store)) => {
+                    store_key(store)?;
                     continue;
                 }
-                (false, Some(path), None, None)
+                (false, None, Some(url), Some(rev), None) => {
+                    validate_git(alias, url, rev, true)?;
+                    anyhow::bail!(
+                        "publish `{name}:{alias}` first and pin its store path; publication never fetches Git"
+                    )
+                }
+                (false, Some(path), None, None, None)
                     if path.is_relative() && !path.as_os_str().is_empty() =>
                 {
                     path
                 }
                 _ => {
-                    anyhow::bail!("expected a local path or pinned Git source for `{name}:{alias}`")
+                    anyhow::bail!("expected a local path or store pin for `{name}:{alias}`")
                 }
             };
             let child = self.visit(&dir.join(path))?;
             text["dependencies"][alias] = toml::Value::try_from(child)?;
         }
-        fs::write(repo.join(MANIFEST_FILE), toml::to_string(&text)?)?;
-        copy_sources(&dir, &package, &repo, self.out)?;
-        let rev = (self.commit)(&repo)?;
-        let git = format!("{}{name}", self.base);
-        validate_git(name, &git, &rev, true)?;
-        fs::rename(repo, self.out.join(&rev))?;
+        fs::write(tree.join(MANIFEST_FILE), toml::to_string(&text)?)?;
+        copy_sources(&dir, &package, &tree, self.out)?;
+        // Ask Nix for the content address without registering anything.
+        // The staged importer's manifest can now name the exact child.
+        let store = (self.address)(name, &tree)?;
+        fs::rename(tree, self.out.join(store_key(&store)?))?;
         self.active.remove(&dir);
         self.done.insert(dir, name.clone());
-        self.revisions.insert(name.clone(), rev.clone());
-        Ok(Entry { git, rev })
+        self.paths.insert(name.clone(), store.clone());
+        Ok(Entry { store })
     }
 }
 
 // Match the v2 source digest's file selection. Do not stage artifact locks,
 // snapshots, previous checkouts or unrelated workspace files.
-fn copy_sources(dir: &Path, package: &Manifest, repo: &Path, out: &Path) -> Result<()> {
+fn copy_sources(dir: &Path, package: &Manifest, tree: &Path, out: &Path) -> Result<()> {
     let lock = dir.join(LOCK_FILE);
     ensure!(!lock.is_symlink(), "cannot publish a symlinked source lock");
     if lock.try_exists()? {
-        fs::write(repo.join(LOCK_FILE), fs::read(lock)?)?;
+        fs::write(tree.join(LOCK_FILE), fs::read(lock)?)?;
     }
     let source = source_root(dir, &package.package)?;
     let relative = source.strip_prefix(dir)?;
@@ -209,7 +200,7 @@ fn copy_sources(dir: &Path, package: &Manifest, repo: &Path, out: &Path) -> Resu
     let mut files = Vec::new();
     collect_files(&source, &source, false, &mut files)?;
     for (path, original) in files {
-        let target = repo.join(relative).join(path);
+        let target = tree.join(relative).join(path);
         fs::create_dir_all(target.parent().unwrap())?;
         fs::write(target, fs::read(original)?)?;
     }
@@ -221,13 +212,13 @@ fn copy_sources(dir: &Path, package: &Manifest, repo: &Path, out: &Path) -> Resu
             !dir.join("main.nk").is_symlink(),
             "cannot publish a symlinked main.nk"
         );
-        fs::write(repo.join("main.nk"), fs::read(dir.join("main.nk"))?)?;
+        fs::write(tree.join("main.nk"), fs::read(dir.join("main.nk"))?)?;
     }
     Ok(())
 }
 
 fn dependencies(graph: &Graph) -> BTreeSet<&str> {
-    graph.git_pins().collect()
+    graph.edges().filter_map(super::Edge::store).collect()
 }
 
 fn parent(dest: &Path) -> &Path {
@@ -241,10 +232,12 @@ fn parent(dest: &Path) -> &Path {
 pub fn checkout(
     pins: &[String],
     dest: &Path,
-    load: impl Fn(&str, &Path) -> Result<()>,
+    copy_root: impl FnOnce(&str, &Path) -> Result<()>,
+    link: impl Fn(&str, &Path) -> Result<()>,
+    retain: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-    let (rev, deps) = pins.split_first().context("empty package entry")?;
-    ensure!(super::git_revision(rev), "invalid entry revision");
+    let (path, deps) = pins.split_first().context("empty package entry")?;
+    store_key(path)?;
     let vacant = || -> Result<()> {
         ensure!(
             !dest.try_exists()? && !dest.is_symlink(),
@@ -256,7 +249,7 @@ pub fn checkout(
     vacant()?;
     let tmp = tempfile::tempdir_in(parent(dest))?;
     let root = tmp.path().join("entry");
-    load(rev, &root)?;
+    copy_root(path, &root)?;
     ensure!(
         !root.join(".naktam").try_exists()?,
         "package entry contains .naktam"
@@ -265,7 +258,16 @@ pub fn checkout(
     resolve_graph(
         &root,
         &mut Libraries::default(),
-        Resolution::Checkout(&|_, rev, path| load(rev, path)),
+        Resolution::Checkout(&|source, dest| match source {
+            Source::Store(path) => {
+                ensure!(
+                    deps.binary_search_by(|pin| pin.as_str().cmp(path)).is_ok(),
+                    "store pin {path} is not in the Nix entry"
+                );
+                link(path, dest)
+            }
+            Source::Git { .. } => anyhow::bail!("published dependency requires a store pin"),
+        }),
         Some(&mut graph),
     )?;
     ensure!(
@@ -275,5 +277,40 @@ pub fn checkout(
         "Nix entry does not match the locked source closure"
     );
     vacant()?;
-    fs::rename(&root, dest).with_context(|| format!("cannot install {}", dest.display()))
+    fs::rename(&root, dest).with_context(|| format!("cannot install {}", dest.display()))?;
+    // Nix records the absolute location of a GC root. Register it only
+    // after the rename, rolling the verified checkout back on failure.
+    if let Err(error) = retain(dest) {
+        fs::rename(dest, &root).context("cannot roll back unrooted checkout")?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_failure_does_not_leave_an_unrooted_checkout() {
+        let parent = tempfile::tempdir().unwrap();
+        let dest = parent.path().join("client");
+        let err = checkout(
+            &[format!("/nix/store/{}-naktam-Example", "a".repeat(32))],
+            &dest,
+            |_, root| {
+                fs::create_dir_all(root.join("src"))?;
+                fs::write(root.join(MANIFEST_FILE), "[package]\nname = 'Example'\n")?;
+                Ok(())
+            },
+            |_, _| panic!("unexpected dependency"),
+            |root| {
+                assert_eq!(root, dest);
+                anyhow::bail!("failed to register root")
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "failed to register root");
+        assert!(!dest.exists());
+    }
 }
