@@ -202,7 +202,7 @@ impl Evaluator {
 fn snapshot(url: &str, rev: &str, name: &str) -> Result<String> {
     let tmp = tempfile::tempdir()?;
     let tree = tmp.path().join("tree");
-    super::sync::fetch(url, rev, &tree)?;
+    super::source::fetch(url, rev, &tree)?;
     let result = Command::new("nix")
         .args(["store", "add-path", "--name", name, "--"])
         .arg(tree)

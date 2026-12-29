@@ -15,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod publish;
+pub use publish::{Publication, checkout, publish};
 mod diff;
 pub use diff::Diff;
 mod trace;
@@ -148,11 +150,35 @@ pub fn discover(dir: &Path) -> Result<Option<PathBuf>> {
 
 pub type Fetch = fn(url: &str, rev: &str, dest: &Path) -> Result<()>;
 
-pub(crate) fn git_revision(rev: &str) -> bool {
+pub fn git_revision(rev: &str) -> bool {
     rev.len() == 40
         && rev
             .bytes()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+fn validate_git(name: &str, url: &str, rev: &str, fetched: bool) -> Result<()> {
+    ensure!(
+        git_revision(rev),
+        "package `{name}` needs a full lowercase Git commit ID"
+    );
+    ensure!(
+        url.starts_with("https://") || (!fetched && url.starts_with("file:///")),
+        "unsupported Git URL for `{name}`"
+    );
+    Ok(())
+}
+
+// Explicit operations can bind a loader to a set of published sources.
+pub type Loader<'a> = &'a dyn Fn(&str, &str, &Path) -> Result<()>;
+
+#[derive(Clone, Copy)]
+enum Resolution<'a> {
+    Staged(&'a Path, Loader<'a>),
+    Offline,
+    Update(Loader<'a>),
+    Restore(Loader<'a>),
+    Checkout(Loader<'a>),
 }
 
 /// Resolve the package graph. With no fetcher this is an offline operation and
@@ -164,12 +190,28 @@ pub fn resolve(
     libraries: &mut Libraries,
     fetch: Option<Fetch>,
 ) -> Result<BTreeMap<String, PathBuf>> {
-    resolve_graph(dir, libraries, fetch, fetch.is_some(), None)
+    match fetch {
+        Some(fetch) => resolve_with(dir, libraries, &fetch),
+        None => resolve_graph(dir, libraries, Resolution::Offline, None),
+    }
+}
+
+/// Refresh the source lock using a loader scoped to the supplied entries.
+pub fn resolve_with(
+    dir: &Path,
+    libraries: &mut Libraries,
+    load: Loader<'_>,
+) -> Result<BTreeMap<String, PathBuf>> {
+    resolve_graph(dir, libraries, Resolution::Update(load), None)
 }
 
 /// Restore absent checkouts but still require and verify the original graph.
-pub fn restore(dir: &Path, libraries: &mut Libraries, fetch: Fetch) -> Result<()> {
-    resolve_graph(dir, libraries, Some(fetch), false, None).map(|_| ())
+pub fn restore(
+    dir: &Path,
+    libraries: &mut Libraries,
+    fetch: impl Fn(&str, &str, &Path) -> Result<()>,
+) -> Result<()> {
+    resolve_graph(dir, libraries, Resolution::Restore(&fetch), None).map(|_| ())
 }
 
 /// A portable view of declared edges, not a new lock format. In particular,
@@ -200,6 +242,13 @@ struct Edge {
 }
 
 impl Graph {
+    fn git_pins(&self) -> impl Iterator<Item = &str> {
+        self.dependencies
+            .values()
+            .chain(self.packages.values().flat_map(|p| p.dependencies.values()))
+            .filter_map(|edge| edge.rev.as_deref())
+    }
+
     // Follow declared aliases, not the shortest route used as an instance ID.
     fn follow(&self, route: &str) -> Option<&Edge> {
         let mut aliases = route.split(':');
@@ -219,17 +268,17 @@ pub fn graph(dir: &Path) -> Result<Graph> {
 
 fn locked_graph(dir: &Path, libraries: &mut Libraries) -> Result<Graph> {
     let mut report = Graph::default();
-    resolve_graph(dir, libraries, None, false, Some(&mut report))?;
+    resolve_graph(dir, libraries, Resolution::Offline, Some(&mut report))?;
     Ok(report)
 }
 
 fn resolve_graph(
     dir: &Path,
     libraries: &mut Libraries,
-    fetch: Option<Fetch>,
-    update: bool,
+    mode: Resolution<'_>,
     report: Option<&mut Graph>,
 ) -> Result<BTreeMap<String, PathBuf>> {
+    let update = matches!(mode, Resolution::Update(_));
     let root = dir.canonicalize()?;
     #[cfg(unix)]
     let _writer = update.then(|| edit::writer(&root)).transpose()?;
@@ -265,7 +314,7 @@ fn resolve_graph(
             lock_path.display()
         );
     }
-    let resolver = Resolver::discover(&root, package, libraries, fetch)?;
+    let resolver = Resolver::discover(&root, package, libraries, mode)?;
     // Publish the entire mapping at once, never partially installed roots
     // from a failed lock check.
     let mut resolved = libraries.clone();
@@ -371,16 +420,16 @@ impl Node {
     }
 }
 
-struct Resolver {
+struct Resolver<'f> {
     cache: PathBuf,
     overrides: BTreeSet<String>,
     replacements: workspace::Replacements,
-    fetch: Option<Fetch>,
+    fetch: Option<Loader<'f>>,
     nodes: BTreeMap<PathBuf, Node>,
     visiting: BTreeSet<PathBuf>,
 }
 
-impl Resolver {
+impl<'f> Resolver<'f> {
     // Describe installed instances with pins from the same traversal. This
     // also works for a candidate whose manifest has never been on disk.
     fn report(
@@ -418,14 +467,30 @@ impl Resolver {
         root: &Path,
         package: Manifest,
         libraries: &Libraries,
-        fetch: Option<Fetch>,
+        mode: Resolution<'f>,
     ) -> Result<Self> {
+        let fetch = match mode {
+            Resolution::Offline => None,
+            Resolution::Staged(_, f)
+            | Resolution::Update(f)
+            | Resolution::Restore(f)
+            | Resolution::Checkout(f) => Some(f),
+        };
         let mut resolver = Self::new(root, libraries, fetch);
-        resolver.visit(root, package, false)?;
+        // The stage may already contain locally published commits.
+        // Its offline loader restores upstream pins here, never into the workspace.
+        if let Resolution::Staged(cache, _) = mode {
+            resolver.cache = cache.to_owned();
+        }
+        resolver.visit(
+            root,
+            package,
+            matches!(mode, Resolution::Checkout(_) | Resolution::Staged(..)),
+        )?;
         Ok(resolver)
     }
 
-    fn new(root: &Path, libraries: &Libraries, fetch: Option<Fetch>) -> Self {
+    fn new(root: &Path, libraries: &Libraries, fetch: Option<Loader<'f>>) -> Self {
         Self {
             cache: root.join(".naktam/deps"),
             overrides: libraries.names().map(str::to_owned).collect(),
@@ -668,14 +733,7 @@ impl Resolver {
                 Ok((checkout_path(dir, path)?, false))
             }
             (None, Some(url), Some(rev)) => {
-                ensure!(
-                    git_revision(rev),
-                    "package `{name}` needs a full lowercase Git commit ID"
-                );
-                ensure!(
-                    url.starts_with("https://") || (!fetched && url.starts_with("file:///")),
-                    "unsupported Git URL for `{name}`"
-                );
+                validate_git(name, url, rev, fetched)?;
                 let dest = self.cache.join(rev);
                 if !dest.try_exists()? {
                     let fetch = self.fetch.with_context(|| {

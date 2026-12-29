@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+naktam-core.workspace = true
 naktam-db.workspace = true
 naktam-nix.workspace = true
 naktam-eval.workspace = true
@@ -19,5 +20,4 @@ sha2 = "0.10"
 tempfile.workspace = true
 
 [dev-dependencies]
-naktam-core.workspace = true
 naktam-syntax.workspace = true

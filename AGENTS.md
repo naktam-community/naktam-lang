@@ -15,6 +15,14 @@ never query Nix, import host files or run staged IO while evaluating programs.
 Keep store registration and realization explicit. Test interchange without
 Nix-language evaluation as well as compatibility with existing projects.
 
+# Source package publication
+
+Prefer one canonical workflow over user-selectable backends. Publish source
+packages only as Nix store closures. Naktam verifies package semantics, Git
+pins and source locks; Nix owns storage, sharing, transfer, signing and garbage
+collection. Do not build a parallel source cache or transfer protocol. Keep
+store access explicit and ordinary checking and editor loading offline.
+
 # Constructive mathematics research
 
 Use docs/MATHLIB.md and the Mathlib research baseline to guide experiments.

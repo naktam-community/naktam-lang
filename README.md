@@ -164,6 +164,12 @@ against the proposed sources. Omit `--dry-run` to apply only if checks pass.
 When libraries must agree on a shared type, [upgrade them together](docs/usage.md#upgrade-dependencies-together)
 by repeating `NAME --rev REV` in one command.
 Use `naktam package resolve` after manual edits.
+To [publish a local source graph](docs/usage.md#publish-a-local-source-graph),
+run `naktam package publish publish.toml release`. Each entry is a Nix
+out-link to its checked source closure. Use `nix copy` to transfer it and
+`naktam package checkout release/filter client` to install it offline.
+[Downstream publications](docs/usage.md#publish-against-existing-git-pins)
+can reference the same source trees with `--upstream release/filter`.
 After cloning, [run `naktam package restore`](docs/usage.md#restore-sources-after-cloning)
 to fetch missing dependencies without changing the lock or needing a build
 target. [Run `naktam package check`](docs/usage.md#check-a-package) to verify

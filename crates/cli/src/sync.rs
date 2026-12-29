@@ -1,6 +1,7 @@
+use super::source::fetch;
 use anyhow::{Context, Result, ensure};
 use naktam_db::{Libraries, packages};
-use std::{fs, io::Write, path::Path, process::Command};
+use std::{fs, io::Write, path::Path};
 
 pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     let (mut locked, mut offline, mut entry) = (false, false, None);
@@ -41,6 +42,9 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
 
 pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
     let action = args.next().unwrap_or_else(|| "resolve".into());
+    if action == "publish" {
+        return publish(args);
+    }
     if action == "check" {
         return check(args);
     }
@@ -50,11 +54,16 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
     if matches!(action.as_str(), "add" | "remove") {
         return edit(&action, args);
     }
+    const CHECKOUT: &str = "usage: naktam package checkout ENTRY DIR";
+    let mut upstream = Vec::new();
     const WHY: &str = "usage: naktam package why ROUTE [DIR] [--json] [--workspace FILE]";
     let (mut positional, mut json) = (Vec::new(), false);
     let (mut workspace, mut right_workspace) = (None, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--upstream" if matches!(action.as_str(), "resolve" | "restore") => {
+                upstream.push(args.next().context("expected --upstream ENTRY")?)
+            }
             "--workspace" if matches!(action.as_str(), "graph" | "why") => {
                 super::workspace_arg(&mut workspace, args.next())?
             }
@@ -66,6 +75,7 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
             }
             "--json" if matches!(action.as_str(), "graph" | "why" | "diff") && !json => json = true,
             _ if !arg.starts_with('-') => positional.push(arg),
+            _ if action == "checkout" => anyhow::bail!(CHECKOUT),
             _ if action == "why" => anyhow::bail!(WHY),
             _ => anyhow::bail!(
                 "usage: naktam package init|resolve|update|restore [DIR], package graph [DIR] [--json] [--workspace FILE] or package diff LEFT RIGHT [--json]"
@@ -76,6 +86,12 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         let root = packages::discover(Path::new(dir))?.context("no naktam.toml found")?;
         package_graph(&root, workspace)
     };
+    if action == "checkout" {
+        let [entry, dest] = positional.as_slice() else {
+            anyhow::bail!(CHECKOUT);
+        };
+        return super::publication::checkout(Path::new(entry), Path::new(dest));
+    }
     if action == "why" {
         let (route, dir) = match positional.as_slice() {
             [route] => (route, "."),
@@ -99,13 +115,21 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
     let dir = Path::new(positional.first().map_or(".", String::as_str));
     match action.as_str() {
         "init" => init(dir),
-        "restore" => {
+        "resolve" | "update" | "restore" => {
             let root = packages::discover(dir)?.context("no naktam.toml found")?;
-            packages::restore(&root, &mut Libraries::default(), fetch)
-        }
-        "resolve" | "update" => {
-            let root = packages::discover(dir)?.context("no naktam.toml found")?;
-            let roots = packages::resolve(&root, &mut Libraries::default(), Some(fetch))?;
+            let sources = super::publication::Sources::read(&upstream)?;
+            let load = |url: &str, rev: &str, dest: &Path| {
+                if upstream.is_empty() {
+                    fetch(url, rev, dest)
+                } else {
+                    sources.install(rev, dest)
+                }
+            };
+            let mut libraries = Libraries::default();
+            if action == "restore" {
+                return packages::restore(&root, &mut libraries, load);
+            }
+            let roots = packages::resolve_with(&root, &mut libraries, &load)?;
             for (name, path) in roots {
                 println!("{name}={}", path.display());
             }
@@ -136,7 +160,7 @@ pub fn package(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         _ => {
             anyhow::bail!(
-                "unknown package command `{action}`; use init, add, pin, remove, resolve, update, restore, check, graph, why or diff"
+                "unknown package command `{action}`; use init, add, pin, remove, resolve, update, publish, checkout, restore, check, graph, why or diff"
             )
         }
     }
@@ -187,7 +211,10 @@ fn pin(mut args: impl Iterator<Item = String>) -> Result<()> {
     ensure!(check || inputs.is_none(), USAGE);
     let root = packages::discover(Path::new("."))?.context("no naktam.toml found")?;
     let pin = packages::prepare_pin(&root, &pins, fetch)?;
-    if check && let Err(error) = check_resolved(&root, &pin.libraries, false, inputs) {
+    if check
+        && let Err(error) = read_inputs(inputs)
+            .and_then(|pins| check_resolved(&root, &pin.libraries, false, pins.as_ref()))
+    {
         // A complete graph diff is useful even when the consumer rejects it.
         print_report(&pin.diff, json)?;
         let candidate = pins
@@ -227,6 +254,45 @@ fn edit(action: &str, mut args: impl Iterator<Item = String>) -> Result<()> {
     packages::edit(&root, &alias, change, fetch)
 }
 
+fn publish(mut args: impl Iterator<Item = String>) -> Result<()> {
+    const USAGE: &str =
+        "usage: naktam package publish PLAN DIR [--inputs FILE] [--upstream ENTRY ...]";
+    let mut paths = Vec::new();
+    let mut upstream = Vec::new();
+    let mut inputs = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--upstream" => upstream.push(args.next().context(USAGE)?),
+            "--inputs" if inputs.is_none() => inputs = Some(args.next().context(USAGE)?),
+            _ if !arg.starts_with('-') => paths.push(arg),
+            _ => anyhow::bail!(USAGE),
+        }
+    }
+    let [plan, dest] = paths.as_slice() else {
+        anyhow::bail!(USAGE);
+    };
+    let inputs = read_inputs(inputs)?;
+    let dest = Path::new(dest);
+    ensure!(
+        !dest.try_exists()? && !dest.is_symlink(),
+        "{} already exists",
+        dest.display()
+    );
+    let sources = super::publication::Sources::read(&upstream)?;
+    let publication = packages::publish(
+        Path::new(plan),
+        dest,
+        super::source::commit,
+        &|_, rev, path| sources.install(rev, path),
+        |root, libraries| check_resolved(root, libraries, false, inputs.as_ref()),
+    )?;
+    sources.publish(&publication, dest)?;
+    for (name, rev) in publication.revisions {
+        println!("{name} {rev}");
+    }
+    Ok(())
+}
+
 fn check(mut args: impl Iterator<Item = String>) -> Result<()> {
     let (mut dir, mut lib, mut inputs) = (None, false, None);
     let mut workspace = None;
@@ -251,7 +317,12 @@ fn check(mut args: impl Iterator<Item = String>) -> Result<()> {
     } else {
         packages::resolve(&root, &mut libraries, None)?;
     }
-    check_resolved(&root, &libraries, lib, inputs)
+    check_resolved(&root, &libraries, lib, read_inputs(inputs)?.as_ref())
+}
+
+fn read_inputs(file: Option<String>) -> Result<Option<super::Objects>> {
+    file.map(|file| super::lock::manifest(Path::new(&file)))
+        .transpose()
 }
 
 // Read the consumer's public list and targets as usual. For workspaces and
@@ -260,19 +331,16 @@ fn check_resolved(
     root: &Path,
     libraries: &Libraries,
     lib: bool,
-    inputs: Option<String>,
+    inputs: Option<&super::Objects>,
 ) -> Result<()> {
     let manifest = packages::read_manifest(root)?;
-    let inputs = inputs
-        .map(|file| super::lock::manifest(Path::new(&file)))
-        .transpose()?;
     let verify = |file, text, libraries| -> Result<()> {
         super::verify_source(
             &mut naktam_db::Database::default(),
             file,
             text,
             libraries,
-            inputs.clone(),
+            inputs.cloned(),
             super::LoadOptions {
                 snapshot: super::snapshot::Mode::Off,
                 workspace: None,
@@ -343,56 +411,5 @@ fn init(dir: &Path) -> Result<()> {
         ),
     )?;
     println!("initialized package `{name}`");
-    Ok(())
-}
-
-// Fetch only the requested commit. Keep the Git metadata out of the package
-// and publish a complete checkout in one rename, never a partial download.
-pub(super) fn fetch(url: &str, rev: &str, dest: &Path) -> Result<()> {
-    let cache = dest.parent().unwrap();
-    fs::create_dir_all(cache)?;
-    let tmp = tempfile::tempdir_in(cache)?;
-    let git = |args: &[&str]| -> Result<Vec<u8>> {
-        let output = Command::new("git")
-            .current_dir(tmp.path())
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "core.symlinks=false",
-                "-c",
-                "core.autocrlf=false",
-            ])
-            .args(args)
-            .output()
-            .context("cannot run git to fetch a pinned source")?;
-        ensure!(
-            output.status.success(),
-            "git {} failed: {}",
-            args[0],
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(output.stdout)
-    };
-    git(&["init", "--quiet", "--object-format=sha1"])?;
-    git(&[
-        "fetch",
-        "--depth=1",
-        "--no-tags",
-        "--no-recurse-submodules",
-        "--",
-        url,
-        rev,
-    ])?;
-    ensure!(
-        git(&["rev-parse", "FETCH_HEAD^{commit}"])? == format!("{rev}\n").as_bytes(),
-        "expected commit {rev}"
-    );
-    git(&["checkout", "--quiet", "--detach", rev])?;
-    fs::remove_dir_all(tmp.path().join(".git"))?;
-    fs::rename(tmp.path(), dest).with_context(|| format!("cannot install {}", dest.display()))?;
     Ok(())
 }

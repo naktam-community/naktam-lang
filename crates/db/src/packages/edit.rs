@@ -233,7 +233,12 @@ impl Editor {
     ) -> Result<(LockFile, Libraries)> {
         let package = parse_manifest(&self.root.join(MANIFEST_FILE), text)?;
         let mut libraries = Libraries::default();
-        let resolver = Resolver::discover(&self.root, package, &libraries, Some(fetch))?;
+        let resolver = Resolver::discover(
+            &self.root,
+            package,
+            &libraries,
+            super::Resolution::Update(&fetch),
+        )?;
         let ids = resolver.routes(&self.root, None, &mut libraries.origins)?;
         let (graph, _) = resolver.install(&ids, &mut libraries, None)?;
         if let Some(report) = report {

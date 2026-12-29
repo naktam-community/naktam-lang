@@ -549,6 +549,115 @@ unknown aliases and local path dependencies. If any revision fails to resolve
 or a requested check fails, none of the pins change. Successful edits use the
 same [manifest and lock replacement](#edit-direct-dependencies) as `package add`.
 
+### Publish a local source graph
+
+`naktam package publish PLAN DIR [--inputs FILE] [--upstream ENTRY ...]`
+checks the packages and publishes one **Nix store closure per entry**.
+It requires Git and a writable Nix store with `nix-command` enabled. It
+builds only the entry text objects, not the products described by the
+packages. It neither evaluates Nix expressions nor pushes Git repositories.
+
+Put the plan at the common root of the participating packages. For example,
+with two entry packages and their shared libraries under `projects/`, write
+`projects/publish.toml`:
+
+```toml
+version = 1
+base = "https://example.org/team/"
+
+[entries]
+filter = "filter-release"
+pack = "archive-release"
+```
+
+```sh
+naktam package publish projects/publish.toml release
+entry=$(readlink release/filter)
+nix-store --query --references "$entry"
+naktam package checkout release/filter fresh
+naktam package graph fresh --json
+```
+
+Each plan key names an out-link in the new directory. Values name package
+directories relative to the plan. The output parent must exist.
+
+- Use relative paths within the plan directory for packages you own and
+  [pinned HTTPS Git dependencies](#publish-against-existing-git-pins) for
+  packages maintained elsewhere. Builtin `Std` stays builtin. Cycles and
+  distinct local directories with the same package name are rejected.
+- Review the source locks of **all** packages with dependencies before
+  publishing. Publication copies them byte for byte. A missing or stale
+  lock fails the release; resolve and review changes in the workspace first.
+- Keep the output outside the source directories. The publisher includes
+  all `.nk` modules under each declared source root, including private and
+  untracked modules, and the fallback `main.nk` when applicable. It omits
+  `.git`, `.naktam`, artifact locks, build results and non-module assets.
+  Review the files and manifests before sharing them.
+
+Dependencies are staged before their importers. In the staged manifest only,
+each path becomes a Git pin at `base` plus the dependency's declared package
+name. A parentless Git commit with fixed metadata identifies each snapshot.
+The publisher prints `NAME COMMIT` for each local package on success. It checks
+every local package's public modules and targets against its existing source
+lock. `--inputs FILE` supplies symbolic artifact bindings, not distributed files.
+
+Nix stores the normalized source directories, not repositories or Git packs.
+The entry is a checked Naktam text output containing actual store references:
+the root followed by its distinct transitive sources in Git revision order.
+Two entries that need the same snapshot refer to the same store path.
+The out-links are GC roots. Keep them **at their original locations** while
+you need the releases. Removing a link releases that root; Nix decides which
+objects remain reachable. A working checkout is not a GC root.
+
+### Check out a published entry
+
+`naktam package checkout ENTRY DIR` accepts the publisher's out-link or its
+exact `/nix/store/…` target. Use a trusted entry path: it selects the root
+and therefore the lock being checked. The entire closure must already be in
+the configured store. Use your usual Nix signing and trust policy to distribute
+it, for example with a configured destination store:
+
+```sh
+# Sender: communicate this exact entry path to the recipient.
+entry=$(readlink release/filter)
+nix copy --to "$destination" "$entry"
+
+# Recipient: retain the entry locally and install the working copy.
+nix-store --realise "$entry" --add-root "$PWD/keep-filter"
+naktam package checkout keep-filter client
+```
+
+Nix transfers missing paths, including the entry itself. A newly built entry
+may require signing before another store will accept it. Checkout verifies
+that the entry names real Nix references, restores each source with Git
+transport disabled, recomputes its snapshot commit, and validates the
+root lock and exact dependency closure before installing the new directory.
+There is no fallback to a remote or working tree. Ordinary checking, linking,
+evaluation and editor loading need neither Git nor Nix after checkout.
+
+### Publish against existing Git pins
+
+`--upstream ENTRY` supplies source objects for exact HTTPS Git pins. Repeat
+it for independent upstream entries. This is an input, not an override:
+URLs, revisions and aliases in your manifest stay unchanged. Only snapshots
+created by this publication format have the required deterministic Git IDs.
+A pin to an arbitrary Git history is not a published snapshot.
+
+```sh
+naktam package publish downstream/publish.toml delivery \
+  --upstream release/filter --upstream release/pack
+naktam package checkout delivery/client fresh-client
+```
+
+The publisher checks upstream sources from the supplied entries, never
+editable `.naktam/deps` copies. Only needed trees become references of the
+new entry, not the upstream entry objects or unrelated siblings. The downstream
+entry alone suffices for `nix copy` and checkout. A missing pin, changed source
+or stale lock fails publication. To restore missing sources while developing,
+use `package restore DIR --upstream ENTRY`; to deliberately refresh the lock,
+use `package resolve DIR --upstream ENTRY`. Neither falls back to Git transport
+when entries are supplied.
+
 ### Restore sources after cloning
 
 With a committed `naktam.toml` and `naktam.package.lock`, run:
@@ -563,8 +672,9 @@ It follows the Git revisions in the manifests and checks the resulting source
 digests and public modules against the package lock. Version 2 also checks
 dependency edges, including which libraries share an instance. Local
 path dependencies must already exist. It does not rewrite locks, compile the
-package, read artifact pins or invoke Nix. A populated cache needs no Git.
-For an offline-only check, use `package graph` instead.
+package or read artifact pins. Without `--upstream` it never invokes Nix,
+and if the dependencies are present, Git is not needed. Use `package graph`
+for a read-only check.
 
 If the lock is missing for a package with dependencies or no longer matches,
 restore fails. Use `package resolve` or `package update` only when you intend

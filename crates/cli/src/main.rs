@@ -9,8 +9,10 @@ mod acquire;
 mod explain;
 mod export;
 mod inputs;
+mod publication;
 mod review;
 mod snapshot;
+mod source;
 mod sync;
 
 const HELP: &str = "Usage: naktam COMMAND ...
@@ -28,7 +30,13 @@ const HELP: &str = "Usage: naktam COMMAND ...
   package pin NAME --rev REV [NAME --rev REV ...] [--dry-run] [--check [--inputs FILE]] [--json]
                                         Preview or apply Git pins together; optionally check the consumer first
   package remove NAME                   Remove a direct dependency and resolve
-  package restore [DIR]                 Fetch missing locked sources without loading a target
+  package publish PLAN DIR [--inputs FILE] [--upstream ENTRY ...]
+                                        Publish checked source closures as Nix store links in DIR
+  package checkout ENTRY DIR            Verify a local Nix entry and install its locked sources
+  package resolve [DIR] [--upstream ENTRY ...]
+                                        Refresh source locks, using supplied entries for published pins
+  package restore [DIR] [--upstream ENTRY ...]
+                                        Restore missing locked sources without loading a target
   package check [DIR] [--lib] [--inputs FILE] [--workspace FILE]
                                         Check public modules and, unless --lib, targets offline
   package graph [DIR] [--json] [--workspace FILE]

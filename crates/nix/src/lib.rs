@@ -388,14 +388,18 @@ pub fn register_selected(program: &Verified, paths: Objects, output: &str) -> Re
     register_graph(graph, program, paths, false, Some(output))
 }
 
-pub fn build(program: &Verified, paths: Objects, output: &str) -> Result<()> {
+pub fn build_target(program: &Verified, paths: Objects, output: &str) -> Result<String> {
     let graph = validate(program, naktam_eval::selected_graph(program, output)?)?;
     let objects = register_graph(graph, program, paths, true, Some(output))?;
-    let target = match &objects[output] {
+    Ok(match &objects[output] {
         Object::Drv(drv) => format!("{drv}^out"),
         Object::Output { drv, name } => format!("{drv}^{name}"),
         Object::Store(path) => path.clone(),
-    };
+    })
+}
+
+pub fn build(program: &Verified, paths: Objects, output: &str) -> Result<()> {
+    let target = build_target(program, paths, output)?;
     let status = Command::new("nix")
         .args(["build", "--print-out-paths", &target])
         .status()
