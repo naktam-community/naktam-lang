@@ -49,6 +49,9 @@ const HELP: &str = "Usage: naktam COMMAND ...
   check|eval|types [FILE] [KEY ...]     Verify, evaluate or show inferred types
   check --reduced [FILE] [KEY ...]      Require reduced replay (the default)
   check --verbose [FILE] [KEY ...]      Show full diagnostics and expanded types
+  check --timings [FILE] [KEY ...]      Print phase and declaration times as JSON on stderr
+  check --batch [--reduced] FILE ...    Share elaboration; one JSON result per file on stdout
+  check --cache [FILE]                  Reuse local compiled proposals; still replay every header
   explain [FILE] [KEY ...] [--json] [--all]
                                         Show dictionary choices and prerequisites (--all includes imports)
   graph|inspect [FILE] [KEY ...]       Print JSON graph or readable dependencies
@@ -171,6 +174,8 @@ fn main() -> Result<()> {
     }
     let mut args = args.peekable();
     let mut verbose = false;
+    let mut batch = false;
+    let mut cache = false;
     let mut reduced = false;
     let mut json = false;
     let mut all = false;
@@ -197,10 +202,20 @@ fn main() -> Result<()> {
             || (cmd == "lock" && matches!(a.as_str(), "--update" | "--timings"))
             || a == "--frozen"
             || a.starts_with("--frozen=")
-            || (cmd == "check" && matches!(a.as_str(), "--reduced" | "--verbose"))
+            || (cmd == "check"
+                && matches!(
+                    a.as_str(),
+                    "--reduced" | "--verbose" | "--timings" | "--batch" | "--cache"
+                ))
             || (cmd == "explain" && matches!(a.as_str(), "--json" | "--all"))
     }) {
-        if flag == "--timings" {
+        if flag == "--cache" {
+            ensure!(!cache, "duplicate --cache");
+            cache = true;
+        } else if flag == "--batch" {
+            ensure!(!batch, "duplicate --batch");
+            batch = true;
+        } else if flag == "--timings" {
             ensure!(!timings, "duplicate --timings");
             timings = true;
         } else if flag == "--update" {
@@ -215,6 +230,20 @@ fn main() -> Result<()> {
         } else {
             set_flag(&flag)?;
         }
+    }
+    if batch {
+        ensure!(
+            matches!(snapshot, snapshot::Mode::Off),
+            "--batch cannot use --frozen"
+        );
+        return check_batch(
+            args.collect(),
+            libraries,
+            workspace,
+            verbose,
+            timings,
+            cache,
+        );
     }
     let file = match cmd.as_str() {
         "lock" | "native" | "build" | "check" | "eval" | "types" | "graph" | "inspect" | "emit"
@@ -232,7 +261,7 @@ fn main() -> Result<()> {
             set_flag(&input)?;
             continue;
         }
-        if cmd == "lock" && input == "--timings" {
+        if matches!(cmd.as_str(), "lock" | "check") && input == "--timings" {
             ensure!(!timings, "duplicate --timings");
             timings = true;
             continue;
@@ -330,35 +359,47 @@ fn main() -> Result<()> {
     }
     let file = file.unwrap_or_else(|| ".".into());
     let mut db = naktam_db::Database::default();
+    let options = LoadOptions {
+        snapshot,
+        verification: naktam_verify::VerifyOptions {
+            verbose,
+            explain: cmd == "explain",
+        },
+        workspace,
+        fetch: None,
+        mode: match cmd.as_str() {
+            "lock" => Bindings::Discover,
+            "build" | "add" => Bindings::Locked,
+            _ => Bindings::Symbolic,
+        },
+    };
+    if cmd == "check" {
+        let run = || {
+            let mut session = cache
+                .then(naktam_verify::CheckSession::persistent)
+                .transpose()?;
+            load_in(
+                &mut db,
+                file,
+                libraries,
+                explicit,
+                options,
+                |bundle, options| bundle.check_using(options, session.as_mut()),
+            )
+            .map(drop)
+        };
+        return if timings { timed_check(run) } else { run() };
+    }
     let Loaded {
         bundle,
         libraries,
         inputs,
         verified,
         catalog,
-    } = load(
-        &mut db,
-        file,
-        libraries,
-        explicit,
-        LoadOptions {
-            snapshot,
-            verification: naktam_verify::VerifyOptions {
-                verbose,
-                explain: cmd == "explain",
-            },
-            workspace,
-            fetch: None,
-            mode: match cmd.as_str() {
-                "lock" => Bindings::Discover,
-                "build" | "add" => Bindings::Locked,
-                _ => Bindings::Symbolic,
-            },
-        },
-    )?;
+    } = load(&mut db, file, libraries, explicit, options)?;
     match &*cmd {
         "lock" => return acquire::lock(bundle, &catalog, update, timings),
-        "check" | "freeze" => {}
+        "freeze" => {}
         "explain" => {
             explain::Report::collect(bundle, libraries, verified.resolutions, all)?.show(json)?
         }
@@ -427,6 +468,90 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn check_batch(
+    files: Vec<String>,
+    libraries: naktam_db::Libraries,
+    workspace: Option<String>,
+    verbose: bool,
+    timings: bool,
+    cache: bool,
+) -> Result<()> {
+    ensure!(
+        !files.is_empty()
+            && files
+                .iter()
+                .all(|f| !f.starts_with('-') && !f.contains('=')),
+        "usage: check --batch [--reduced] [--library NAME=DIR] FILE ..."
+    );
+    let mut session = if cache {
+        naktam_verify::CheckSession::persistent()?
+    } else {
+        Default::default()
+    };
+    let mut failed = 0;
+    for file in files {
+        let start = std::time::Instant::now();
+        // Resolve manifests, source files and locks afresh. Only the linked
+        // proposal can be reused, and every success goes through recheck.
+        let mut run = || {
+            load_in(
+                &mut naktam_db::Database::default(),
+                file.clone(),
+                libraries.clone(),
+                None,
+                LoadOptions {
+                    snapshot: snapshot::Mode::Off,
+                    verification: naktam_verify::VerifyOptions {
+                        verbose,
+                        explain: false,
+                    },
+                    workspace: workspace.clone(),
+                    mode: Bindings::Symbolic,
+                    fetch: None,
+                },
+                |bundle, options| bundle.check_using(options, Some(&mut session)),
+            )
+            .map(|loaded| loaded.verified)
+        };
+        let result = if timings { timed_check(run) } else { run() };
+        let headers = result.as_ref().ok();
+        let error = result.as_ref().err().map(|e| format!("Error: {e:#}\n"));
+        failed += usize::from(error.is_some());
+        println!(
+            "{}",
+            serde_json::json!({"file":file, "error":error,
+            "headers": headers, "reused":headers.map(|_|session.reused_headers()),
+                "kernel_reused":headers.map(|_|session.reinstated_headers()),
+            "elapsed_us":start.elapsed().as_micros()})
+        );
+    }
+    ensure!(failed == 0, "{failed} batch checks failed");
+    Ok(())
+}
+
+fn timed_check<T>(run: impl FnOnce() -> Result<T>) -> Result<T> {
+    use serde_json::json;
+    let start = std::time::Instant::now();
+    let (result, samples) = naktam_core::timings::capture(run);
+    let total_us = start.elapsed().as_micros();
+    let mut phases = BTreeMap::new();
+    let mut headers = Vec::new();
+    for sample in samples {
+        let us = sample.elapsed.as_micros();
+        if let Some((kind, name)) = sample.header {
+            headers.push(json!({"phase": sample.phase, "kind": kind, "name": name, "us": us}));
+        } else {
+            *phases.entry(sample.phase).or_insert(0u128) += us;
+        }
+    }
+    eprintln!(
+        "{}",
+        json!({"version": 1, "success": result.is_ok(), "total_us": total_us,
+        "phases_us": phases, "headers": headers})
+    );
+    result
+}
+
 struct LoadOptions {
     snapshot: snapshot::Mode,
     verification: naktam_verify::VerifyOptions,
@@ -435,21 +560,40 @@ struct LoadOptions {
     fetch: Option<naktam_db::packages::Fetch>,
 }
 
-struct Loaded<'a> {
+struct Loaded<'a, T = naktam_verify::Verified> {
     bundle: &'a naktam_db::Bundle,
     libraries: &'a naktam_db::Libraries,
     inputs: Objects,
-    verified: naktam_verify::Verified,
+    verified: T,
     catalog: lock::named::Catalog,
 }
 
 fn load(
     db: &mut naktam_db::Database,
     file: String,
-    mut libraries: naktam_db::Libraries,
+    libraries: naktam_db::Libraries,
     inputs: Option<Objects>,
     options: LoadOptions,
 ) -> Result<Loaded<'_>> {
+    load_in(
+        db,
+        file,
+        libraries,
+        inputs,
+        options,
+        naktam_db::Bundle::verify_with_options,
+    )
+}
+
+fn load_in<T>(
+    db: &mut naktam_db::Database,
+    file: String,
+    mut libraries: naktam_db::Libraries,
+    inputs: Option<Objects>,
+    options: LoadOptions,
+    verify: impl FnOnce(&naktam_db::Bundle, naktam_verify::VerifyOptions) -> Result<T>,
+) -> Result<Loaded<'_, T>> {
+    let entry = naktam_core::timings::phase("entry");
     let file = resolve_entry(file)?;
     let text = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
     let path = std::path::absolute(&file)?;
@@ -481,19 +625,22 @@ fn load(
             .context("entry path must be UTF-8")?
             .to_owned()
     };
-    verify_source(db, file, text, libraries, inputs, options)
+    drop(entry);
+    verify_source(db, file, text, libraries, inputs, options, verify)
 }
 
 // The package's in-memory consumer and ordinary files go through the same
 // symbolic binding, linking, diagnostics and independent kernel replay.
-fn verify_source(
+fn verify_source<T>(
     db: &mut naktam_db::Database,
     file: String,
     text: String,
     libraries: naktam_db::Libraries,
     inputs: Option<Objects>,
     options: LoadOptions,
-) -> Result<Loaded<'_>> {
+    verify: impl FnOnce(&naktam_db::Bundle, naktam_verify::VerifyOptions) -> Result<T>,
+) -> Result<Loaded<'_, T>> {
+    let discovery = naktam_core::timings::phase("discovery");
     let LoadOptions {
         snapshot,
         verification,
@@ -523,8 +670,11 @@ fn verify_source(
     let requirements = ws.load(db, &file, &Default::default());
     let (inputs, catalog) = external::bind(path, &requirements, project, mode)?;
     root.update_inputs(db, &inputs);
+    drop(discovery);
+    let linking = naktam_core::timings::phase("link");
     let bundle = naktam_db::link(db, ws, root);
-    let verified = bundle.verify_with_options(verification)?;
+    drop(linking);
+    let verified = verify(bundle, verification)?;
     let inputs = bundle
         .artifact_keys
         .iter()

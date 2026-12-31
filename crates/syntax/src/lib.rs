@@ -60,13 +60,13 @@ impl ArtifactImport {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PatternField {
     pub label: String,
     pub span: Span,
     pub pattern: Pattern,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Pattern {
     pub name: String,
     pub span: Span,
@@ -111,24 +111,24 @@ impl Pattern {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Item {
     pub kind: ItemKind,
     pub name_span: Span,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ItemKind {
     Signature(String, Expr),
     Def(String, Expr),
     Data(String, Vec<String>, Fields),
 }
 pub type Fields = Vec<(String, Expr)>;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BindingKind {
     Value,
     Monadic,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockBinding {
     pub kind: BindingKind,
     pub name: String,
@@ -143,13 +143,13 @@ impl BlockBinding {
         self.kind == BindingKind::Value || self.name != "_"
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Explicit,
     Implicit,
     Evidence,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Expr {
     pub kind: ExprKind,
     /// Bare spelling before qualification, if `...` might bind it locally.
@@ -159,13 +159,13 @@ pub struct Expr {
     pub binding: Option<Span>,
     pub span: Option<Span>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LambdaBinder {
     Name(String),
     /// A single record arm with no constructor tests, including hidden binders.
     Record(Box<Pattern>),
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ExprKind {
     Var(String),
     Num(String),

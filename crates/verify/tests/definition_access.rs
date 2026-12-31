@@ -143,16 +143,27 @@ fn direct_access_is_limited_to_reviewed_sites() {
         "kernel/src/data.rs data: self . env . defs . insert (elim . clone () , body)",
         "kernel/src/lib.rs declaration: core . defs . get (n)",
         "kernel/src/lib.rs declaration: self . env . defs . insert (n . clone () , body . clone ())",
-        "kernel/src/lib.rs recheck: self . env . state . defs . into_iter ()",
+        "kernel/src/lib.rs export: self . env . state . defs . into_iter ()",
         "kernel/src/lib.rs recheck_sealed: self . env . defs . remove (name)",
         "kernel/src/lib.rs replay: core . defs . values ()",
         "kernel/src/lib.rs snapshot: defs : self . defs . clone ()",
+        // Scan admitted terms only after all header judgments are complete.
+        "kernel/src/lib.rs validate_export: self . env . defs . values ()",
         "kernel/src/normalize.rs reduce: self . defs . contains_key (n)",
         "kernel/src/representation.rs lookup_body: self . defs . get (name)",
+        // Reinstatement compares the complete submitted body and installs
+        // the previously checked one, never arbitrary proposed definitions.
+        "kernel/src/session.rs capture: defs",
+        // One-time maximum fixed ID of the trusted seed, outside replay.
+        "kernel/src/session.rs new: seed . env . defs . values ()",
+        "kernel/src/session.rs restore: core . defs . get (name)",
+        "kernel/src/session.rs restore: kernel . env . defs . insert (name . clone () , body . clone ())",
         "verify/src/bodies.rs contains: self . 0 . defs . contains_key (name)",
         "verify/src/bodies.rs define: self . defs . insert (name , term)",
         "verify/src/bodies.rs get: # [cfg (not (test))] self . 0 . defs . get (name)",
         "verify/src/contracts.rs check_pairs: self . defs . keys ()",
+        // Negative control mutating a private checkpoint, not a production read.
+        "verify/src/session/tests.rs : session . last . as_mut () . unwrap () . state . defs . insert (\"lemma\" . into () , Nat (7u32 . into ()))",
         "verify/src/submit.rs submission_from: defs : & state . defs",
     ];
     assert_eq!(
@@ -182,14 +193,20 @@ fn candidate_type_reads_go_through_global_type() {
         "kernel/src/lib.rs entry: ensure ! (slots . iter () . all (| s | ! self . env . globals . contains_key (s)) , \"reserved input slot\")",
         "kernel/src/lib.rs entry: self . env . globals . insert (slot . clone () , input_handle (stores . contains_key (key)))",
         "kernel/src/lib.rs entry: self . env . globals . remove (& slot)",
+        "kernel/src/lib.rs export: globals",
         "kernel/src/lib.rs global_type: self . globals . get (name)",
         "kernel/src/lib.rs host: self . env . globals . insert (name . into () , ty . clone ())",
         "kernel/src/lib.rs interface_sort: ensure ! (! self . env . globals . contains_key (name) , \"duplicate declaration\")",
         "kernel/src/lib.rs new: globals",
         "kernel/src/lib.rs new: globals",
-        "kernel/src/lib.rs recheck: globals",
         "kernel/src/lib.rs recheck_sealed: opaque . env . globals . insert (name . clone () , ty . clone ())",
         "kernel/src/lib.rs recheck_sealed: self . env . globals . clone ()",
+        "kernel/src/lib.rs validate_export: self . env . globals . contains_key (n)",
+        "kernel/src/lib.rs validate_export: self . env . globals . values ()",
+        "kernel/src/session.rs capture: globals",
+        "kernel/src/session.rs new: seed . env . globals . values ()",
+        "kernel/src/session.rs restore: kernel . env . globals . insert (name . clone () , ty . clone ())",
+        "kernel/src/session.rs run: self . seed . env . globals . clone ()",
         "kernel/src/testing.rs : globals : BTreeMap :: new ()",
     ];
     assert_eq!(sites, expected, "review kernel global type accesses");
@@ -218,14 +235,15 @@ fn branch_and_constructor_lookups_are_observed() {
         "kernel/src/data.rs data: self . env . families . insert (name . into () , branches . iter () . map (| (k , _) | k . clone ()) . collect () ,)",
         "kernel/src/data.rs data: self . env . recursors . insert (elim , layout)",
         "kernel/src/data.rs interface: constructors",
+        "kernel/src/lib.rs export: constructors",
+        "kernel/src/lib.rs export: recursors : self . env . state . recursors",
         "kernel/src/lib.rs lookup_constructor: self . constructors . get (name)",
         "kernel/src/lib.rs lookup_recursor: self . recursors . get (name)",
-        "kernel/src/lib.rs recheck: constructors",
-        "kernel/src/lib.rs recheck: recursors : self . env . state . recursors",
         "kernel/src/lib.rs snapshot: constructors : self . constructors . clone ()",
         "kernel/src/lib.rs snapshot: families : self . families . clone ()",
         "kernel/src/lib.rs snapshot: recursors : self . recursors . clone ()",
         "kernel/src/normalize.rs reduce: self . families . contains_key (name)",
+        "kernel/src/session.rs capture: core . recursors . get (& name)",
         "kernel/src/testing.rs : env . families . contains_key (CONS)",
         "kernel/src/testing.rs : env . families . contains_key (name)",
         "kernel/src/testing.rs : env . recursors . contains_key (CONS)",
@@ -248,6 +266,16 @@ fn branch_and_constructor_lookups_are_observed() {
         "verify/src/lib.rs recursors: recursors",
         "verify/src/lib.rs recursors: recursors",
         "verify/src/lower.rs compile_match: self . recursors . contains_key (& kind . name (domain . named () . 0))",
+        // Copy matched layouts into the elaborator only. A changed data
+        // header invalidates dependent modules; the kernel regenerates it.
+        "verify/src/session.rs : s . constructors . insert (ctor . clone () , state . constructors [ctor] . clone ())",
+        "verify/src/session.rs : s . families . contains_key (name)",
+        "verify/src/session.rs : s . families . insert (name . clone () , state . families [name] . clone ())",
+        "verify/src/session.rs : s . recursors . contains_key (& k)",
+        "verify/src/session.rs : s . recursors . insert (k , layout . clone ())",
+        "verify/src/session.rs : state . recursors . get (& k)",
+        // External test compares exported layouts after full vs resumed replay.
+        "verify/src/session/tests.rs : assert_eq ! (warm . core . recursors , cold . core . recursors)",
         "verify/src/submit.rs submission_from: recursors : & state . recursors",
     ];
     assert_eq!(sites, expected, "review layout accesses");
@@ -265,7 +293,14 @@ fn rejects_unobserved_lookups_aliases_and_macros() {
         "inspect!([&s.defs])",
     ] {
         let source = format!("fn bypass() {{ {expr}; }}");
-        for map in ["defs", "globals", "constructors", "families", "recursors"] {
+        for map in [
+            "defs",
+            "globals",
+            "constructors",
+            "families",
+            "recursors",
+            "signatures",
+        ] {
             let source = source.replace("defs", map);
             assert!(!inventory(&source, map).is_empty(), "missed {source}");
         }
@@ -277,4 +312,27 @@ fn rejects_unobserved_lookups_aliases_and_macros() {
         )
         .is_empty()
     );
+}
+
+#[test]
+fn kernel_signature_access_is_limited_to_reviewed_sites() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut sites = vec![];
+    scan(&root.join("kernel/src"), root, "signatures", &mut sites);
+    sites.sort();
+    // Replay observes the entire prior binding at every possible write,
+    // including signatures for constructor, family and definition names.
+    let expected = [
+        "kernel/src/data.rs data: self . env . signatures . contains_key (name)",
+        "kernel/src/data.rs declare: self . env . signatures . get (name)",
+        "kernel/src/lib.rs declaration: core . signatures . get (n)",
+        "kernel/src/lib.rs declaration: self . env . signatures . get (n)",
+        "kernel/src/lib.rs declaration: self . env . signatures . insert (n . clone () , ty . clone ())",
+        "kernel/src/lib.rs recheck_sealed: self . env . signatures . remove (name)",
+        "kernel/src/lib.rs replay: core . signatures . values ()",
+        "kernel/src/session.rs capture: signatures",
+        "kernel/src/session.rs restore: core . signatures . get (name)",
+        "kernel/src/session.rs restore: kernel . env . signatures . insert (name . clone () , ty . clone ())",
+    ];
+    assert_eq!(sites, expected, "review prior signature access");
 }

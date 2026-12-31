@@ -16,7 +16,10 @@ mod host;
 mod indices;
 mod inductive;
 mod infer;
-use naktam_kernel::{Eliminate, Normalize, ORDER, SPECIAL, State, interface, special};
+use naktam_kernel::{
+    Eliminate, Kernel, Normalize, ORDER, ReplaySession, SPECIAL, State, Submission, interface,
+    special,
+};
 pub use naktam_kernel::{Elimination, HostOp, Recursor};
 #[cfg(test)]
 mod kernel;
@@ -25,7 +28,9 @@ mod modules;
 mod normalize;
 mod proof;
 mod records;
+mod session;
 mod submit;
+pub use session::CheckSession;
 
 use Term::*;
 pub use diagnostics::diagnostics;
@@ -35,6 +40,7 @@ use naktam_core::{
     compact::ListOp,
     spine,
     term::{Code, Id, Term, arrow, c, call},
+    timings,
 };
 use std::{
     cell::RefCell,
@@ -194,11 +200,11 @@ fn comparison_file(source: &str) -> anyhow::Result<naktam_syntax::File> {
 // Don't elaborate and recheck the bundled library on every editor change.
 // Each pass still gets its own fresh-ID counter and isolated solver state.
 thread_local! {
-    static PRELUDE: Checker = {
+    static PRELUDE: Checker = timings::suspend(|| {
         let mut base = Checker::default();
         base.prelude();
         base
-    };
+    });
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,18 +328,19 @@ struct Hints {
     adapters: BTreeMap<BTreeSet<String>, host::Adapter>,
     comparators: BTreeMap<(String, usize), String>,
 }
+#[cfg(not(test))]
+type Globals = BTreeMap<String, Binding>;
+#[cfg(test)]
+type Globals = global_reads::Globals;
+
 #[derive(Default)]
 struct Checker {
-    // Test-only checkpoints for resuming at an exact linked header boundary.
-    #[cfg(test)]
+    // Only sessions record the fresh counter and cache boundary per header.
     header_marks: Option<Vec<(Id, usize)>>,
-    #[cfg(test)]
     list_origins: [BTreeMap<String, usize>; 2],
+    editor_marks: Vec<(usize, usize)>,
     state: State,
-    #[cfg(not(test))]
-    globals: BTreeMap<String, Binding>,
-    #[cfg(test)]
-    globals: global_reads::Globals,
+    globals: Globals,
     locals: Vec<Binding>,
     input_fields: BTreeMap<String, Judgment>,
     // Preserve local predicate arities for match lowering after judge pops
@@ -782,24 +789,69 @@ impl Checker {
         }
         Ok(templates)
     }
-    fn run(
+    fn validate(
         p: &Program,
         collect_info: bool,
         options: VerifyOptions,
-    ) -> (Analysis, Option<naktam_kernel::Executable>) {
-        let (mut s, kernel) = PRELUDE.with(|base| (base.prelude_context(), base.kernel()));
+        session: Option<&mut CheckSession>,
+    ) -> (Analysis, Option<()>) {
+        Self::run_with(
+            p,
+            collect_info,
+            options,
+            session,
+            Kernel::validate,
+            ReplaySession::validate,
+        )
+    }
+    fn run_with<T>(
+        p: &Program,
+        collect_info: bool,
+        options: VerifyOptions,
+        mut session: Option<&mut CheckSession>,
+        fresh: fn(Kernel, &Submission<'_>) -> Result<T>,
+        resume: fn(&mut ReplaySession, &Submission<'_>, usize) -> Result<T>,
+    ) -> (Analysis, Option<T>) {
+        // Traces include unsuccessful candidates and require a complete run.
+        if options.explain
+            && let Some(old) = session.take()
+        {
+            old.reset_reuse();
+        }
+        let (mut s, kernel) = {
+            let _time = timings::phase("prelude");
+            PRELUDE.with(|base| (base.prelude_context(), base.kernel()))
+        };
         s.builtin = false;
         s.collect_info = collect_info;
         s.verbose_diagnostics = options.verbose;
         s.dictionaries.traced_declaration = options.explain.then(String::new);
-        if collect_info || options.explain || p.dictionary_imports.is_empty() {
+        let elaboration = timings::phase(timings::ELABORATE);
+        if let Some(session) = session.as_deref_mut() {
+            session.elaborate(&mut s, p);
+        } else if collect_info || options.explain || p.dictionary_imports.is_empty() {
             s.elaborate(p);
         } else {
             s.elaborate_modules(p, naktam_core::parallel::width());
         }
+        drop(elaboration);
         if s.report.errors.is_empty() {
-            match kernel.recheck(&s.submission(p)) {
-                Ok(core) => return (s.report, Some(core)),
+            let submission = {
+                let _time = timings::phase("submission");
+                s.submission(p)
+            };
+            let replay = match session.as_deref_mut() {
+                Some(session) => session.recheck(kernel, p, &submission, resume),
+                None => fresh(kernel, &submission),
+            };
+            match replay {
+                Ok(core) => {
+                    let report = std::mem::take(&mut s.report);
+                    if let Some(session) = session {
+                        session.save(p, s, &report);
+                    }
+                    return (report, Some(core));
+                }
                 Err(d) => s.report.errors.push(d),
             }
         }
@@ -824,6 +876,12 @@ impl Checker {
             }
             #[cfg(test)]
             let _timer = naktam_kernel::testing::header();
+            let (kind, name) = match &item.kind {
+                ItemKind::Signature(n, _) => (timings::SIGNATURE, n),
+                ItemKind::Def(n, _) => (timings::DEFINITION, n),
+                ItemKind::Data(n, ..) => (timings::DATA, n),
+            };
+            let _time = timings::header(timings::ELABORATE, kind, name);
             #[cfg(test)]
             if self.header_marks.is_some() {
                 self.globals.begin();
@@ -850,8 +908,14 @@ impl Checker {
             self.local_predicates.clear();
             self.let_values.clear();
             #[cfg(test)]
-            if let Some(marks) = &mut self.header_marks {
+            if self.header_marks.is_some() {
                 self.globals.end();
+            }
+            if let Some(marks) = &mut self.header_marks {
+                if self.collect_info {
+                    self.editor_marks
+                        .push((self.report.info.len(), self.report.configurations.len()));
+                }
                 let caches = [
                     self.state.text_lists.borrow(),
                     self.simplified_text_lists.borrow(),
@@ -1075,7 +1139,17 @@ pub fn prelude_names() -> Vec<String> {
 }
 
 pub fn analyze(p: &Program) -> Analysis {
-    Checker::run(p, true, VerifyOptions::default()).0
+    Checker::validate(p, true, VerifyOptions::default(), None).0
+}
+
+/// Check all judgments and exportability, without constructing a Verified.
+pub fn check_using(
+    p: &Program,
+    options: VerifyOptions,
+    session: Option<&mut CheckSession>,
+) -> anyhow::Result<()> {
+    let (report, checked) = Checker::validate(p, false, options, session);
+    Ok(checked.ok_or(diagnostics::Errors(report.errors))?)
 }
 /// Replay user declarations without recursive applications, pattern
 /// judgments, certificates or theorem-directed conversion. No retry.
@@ -1093,7 +1167,22 @@ pub fn verify_with_diagnostics(program: Program, verbose: bool) -> anyhow::Resul
     )
 }
 pub fn verify_with_options(program: Program, options: VerifyOptions) -> anyhow::Result<Verified> {
-    let (report, core) = Checker::run(&program, false, options);
+    verify_using(program, options, None)
+}
+
+fn verify_using(
+    program: Program,
+    options: VerifyOptions,
+    session: Option<&mut CheckSession>,
+) -> anyhow::Result<Verified> {
+    let (report, core) = Checker::run_with(
+        &program,
+        false,
+        options,
+        session,
+        Kernel::recheck,
+        ReplaySession::recheck,
+    );
     Ok(Verified {
         program,
         core: core.ok_or(diagnostics::Errors(report.errors))?,

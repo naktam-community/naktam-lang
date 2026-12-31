@@ -1,6 +1,8 @@
 use super::*;
 use naktam_syntax::LambdaBinder;
 
+mod demand;
+use demand::Goal;
 mod unify;
 
 // Consume explicit and automatic arguments in the same source order. Proof
@@ -108,29 +110,14 @@ impl Checker {
     }
     pub(super) fn judge(&mut self, e: &Expr, expected: Option<&Term>) -> Result<Judgment> {
         let mark = self.locals.len();
-        // A visible binder already exposes its domain. Keep that domain
-        // typed: it may later supply an implicit argument for an operation.
-        let original = expected;
-        let expected = expected.map(|t| {
-            if matches!(t, Pi(..))
-                // Preserve named goals for diagnostics. Evidence search
-                // itself can unfold predicates such as Record.Fresh.
-                || (self.is_evidence(e) && (self.interface_key(t).is_some() || self.predicate(t)))
-                || self.constructor_application(t)
-                || (matches!(e.kind, E::Var(_) | E::App(..) | E::Block(..))
-                    && self.constructor_parts(t).is_some())
-            {
-                self.zonk(t)
-            } else {
-                self.simplify(t)
-            }
-        });
-        let result = self.infer(e, expected.as_ref(), original);
+        let goal = expected.map(|t| Goal::new(self, e, t));
+        let result = self.infer(e, goal.as_ref());
         self.truncate_locals(mark);
         let (mut v, mut ty) = result?;
-        if expected
-            .as_ref()
-            .is_some_and(|want| renders_store(&ty, want))
+        if ty.is_artifact()
+            && goal
+                .as_ref()
+                .is_some_and(|g| renders_store(&ty, g.force(self)))
         {
             v = call("#nix.render", [v]);
             ty = c("Text");
@@ -140,7 +127,7 @@ impl Checker {
         let mut witnessed = false;
         if let Certificate(id) = v
             && self.proof_terms.get(&id) == Some(&c("#proof"))
-            && let Some(goal) = original
+            && let Some(goal) = expected
             && matches!(goal.named(), ("=", [Const(n), _, _]) if n == "Nat" || n == "Bool")
             && let Some(proof) = self.law_witness(&self.nf(goal))
         {
@@ -148,14 +135,20 @@ impl Checker {
             v = proof;
             witnessed = true;
         }
-        if let Some(want) = &expected
-            && !self.unify(&ty, want)
+        // Inference may already have returned the exact unsimplified type.
+        // Comparing it only with the simplified goal can force one side of
+        // a bounded computation twice and reject even identical judgments.
+        let agreed = goal.as_ref().is_some_and(|g| g.agrees(self, &ty));
+        if let Some(g) = &goal
+            && !agreed
+            && !self.unify(&ty, g.force(self))
         {
-            return Err(self.mismatch(e, original.unwrap_or(want), &ty));
+            return Err(self.mismatch(e, g.original, &ty));
         }
         let mut ty = self.zonk(&ty);
         if !witnessed
-            && let Some(want) = original
+            && !agreed
+            && let Some(want) = expected
             && let Some(transport) = self.transport_laws(&v, &ty, &self.zonk(want))
         {
             v = transport;
@@ -330,12 +323,8 @@ impl Checker {
         self.dictionaries.local(id);
         Ok(Mode::Implicit)
     }
-    fn infer(
-        &mut self,
-        e: &Expr,
-        expected: Option<&Term>,
-        original: Option<&Term>,
-    ) -> Result<Judgment> {
+    fn infer(&mut self, e: &Expr, goal: Option<&Goal<'_>>) -> Result<Judgment> {
+        let expected = goal.map(Goal::shape);
         if let Some(Pi(mode @ (Mode::Implicit | Mode::Evidence), i, n, a, b)) = expected
             && !matches!(e.kind, E::Lambda(Mode::Implicit | Mode::Evidence, ..))
         {
@@ -403,7 +392,7 @@ impl Checker {
                 let id = self.require_refl(goal, e)?;
                 (Certificate(id), goal.clone())
             }
-            E::Var(_) | E::App(..) => return self.application(e, expected, original),
+            E::Var(_) | E::App(..) => return self.application(e, goal),
             E::Pi(mode, name, a, b) => {
                 let (ty, sort) = self.family_type(a)?;
                 let sort = self.nf(&sort);
@@ -622,7 +611,7 @@ impl Checker {
         // Reveal aliases only when they hide inferred arguments. In
         // particular, a State result must retain its named constructor.
         let expose_hidden = |env: &Self, ty: Term| {
-            if matches!(ty, Pi(..)) {
+            if matches!(ty, Pi(..)) || demand::no_hidden(env, &ty) {
                 return ty;
             }
             let exposed = env.expose_alias(&ty);
@@ -809,12 +798,8 @@ impl Checker {
         }
         Ok((term, result))
     }
-    fn application(
-        &mut self,
-        e: &Expr,
-        expected: Option<&Term>,
-        original: Option<&Term>,
-    ) -> Result<Judgment> {
+    fn application(&mut self, e: &Expr, goal: Option<&Goal<'_>>) -> Result<Judgment> {
+        let expected = goal.map(Goal::shape);
         let (f, args) = spine(e);
         let mut call = Arguments {
             rest: &args,
@@ -920,14 +905,13 @@ impl Checker {
             (Const(n), [_, divisor, ..]) if n == "divide" => *divisor,
             _ => e,
         };
-        self.apply_arguments(site, expected, original, function, call)
+        self.apply_arguments(site, goal, function, call)
     }
 
     fn apply_arguments(
         &mut self,
         e: &Expr,
-        expected: Option<&Term>,
-        original: Option<&Term>,
+        goal: Option<&Goal<'_>>,
         (mut head, mut ty): Judgment,
         mut call: Arguments<'_>,
     ) -> Result<Judgment> {
@@ -1009,18 +993,17 @@ impl Checker {
         // (e.g. the second parameter of Sigma), not only small types.
         // Don't try to invert a computed result such as `f x === f y`:
         // proof arguments may still be needed to determine x and y.
-        if let Some(want) = expected
+        if let Some(g) = goal
             && ty.metas()
+            && let result = self.zonk(&ty)
+            && result.metas()
         {
-            let result = self.zonk(&ty);
+            let want = g.force(self);
             // A bare result parameter becomes an argument in the replayed
             // term. Prefer the actual goal: simplifying a predicate alias
             // can use arithmetic laws that are not definitional equalities.
-            if matches!(result, Meta(_))
-                && let Some(goal) = original
-                && goal != want
-            {
-                self.guide_result(&result, &self.zonk(goal));
+            if matches!(result, Meta(_)) && g.original != want {
+                self.guide_result(&result, &self.zonk(g.original));
             }
             let want = self.zonk(want);
             self.guide_result(&result, &want);
@@ -1037,11 +1020,12 @@ impl Checker {
         }
         let value = self.finish_arguments(head, &mut plan)?;
         self.infer_indexed_result(&ty, &call.indexed)?;
-        if let Some(want) = expected
-            && !renders_store(&ty, want)
-            && !self.unify(&ty, want)
+        if let Some(g) = goal
+            && !g.agrees(self, &ty)
+            && !renders_store(&ty, g.force(self))
+            && !self.unify(&ty, g.force(self))
         {
-            return Err(self.mismatch(e, original.unwrap_or(want), &ty));
+            return Err(self.mismatch(e, g.original, &ty));
         }
         self.discharge(&call, e)?;
         Ok((value, ty))
@@ -1275,5 +1259,56 @@ mod tests {
         assert!(env.comparison(&ty).is_none());
         env.register_comparator("other").unwrap();
         assert!(env.comparison(&ty).unwrap().references_global("other"));
+    }
+}
+
+#[cfg(test)]
+mod conversion_tests {
+    use super::*;
+
+    #[test]
+    fn infer_the_original_predicate_of_a_decision() {
+        let p = bundled(
+            r#"Choice : Prop -> Type
+Choice ::= p => { Chosen : p -> Choice p; }
+holds : Nat -> Prop
+holds = x => x === x
+choose : (n : Nat) -> Choice (holds n)
+choose = n => Chosen Refl
+accept : @{p : Prop} -> Choice p -> Bool
+accept = _ => True
+result = accept (choose 1)"#,
+        )
+        .unwrap();
+        let mut s = PRELUDE.with(Checker::prelude_context);
+        s.builtin = false;
+        s.elaborate(&p);
+        assert!(s.report.errors.is_empty(), "{:?}", s.report.errors);
+        assert!(
+            Bodies::new(&s.state)
+                .require("result")
+                .references_global("holds")
+        );
+        PRELUDE
+            .with(Checker::kernel)
+            .recheck(&s.submission(&p))
+            .unwrap();
+    }
+
+    #[test]
+    fn identical_named_result_does_not_demand_the_computation_twice() {
+        let src = r#"twice : (Nat -> Nat) -> Nat -> Nat
+twice = f => x => f (f x)
+agrees : Nat -> Prop
+agrees = n => n === n
+proof : (n : Nat) -> agrees n
+proof = n => Refl
+large : Nat
+large = (foldNat ((x : Nat) => x) (i => twice) 12) 4
+special : agrees large
+special = proof large"#;
+        verify(bundled(src).unwrap()).unwrap();
+        let invalid = src.replace("special : agrees large", "special : large === 5");
+        assert!(verify(bundled(&invalid).unwrap()).is_err());
     }
 }

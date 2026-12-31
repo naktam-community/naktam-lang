@@ -3,6 +3,7 @@ pub mod compact;
 pub mod parallel;
 pub mod product;
 pub mod term;
+pub mod timings;
 use ExprKind::*;
 pub use naktam_syntax::{Diagnostic, Expr, ExprKind, Fields, Item, ItemKind, Mode, Pattern, Span};
 use std::collections::BTreeMap;

@@ -96,6 +96,24 @@ naktam check --verbose FILE
 naktam check --reduced --verbose FILE
 ```
 
+For repeated checks, put options before the files:
+
+```sh
+naktam check --timings FILE
+naktam check --cache FILE
+naktam check --batch --cache --library Mathlib=../naktam-mathlib First.nk Second.nk
+```
+
+`--timings` emits a JSON line on stderr. `--batch` emits one JSON result
+per file on stdout and exits unsuccessfully if any check fails. An in-memory
+session can reuse independently replayed, unchanged imports. `--cache` also
+persists compiled elaboration proposals for use by later processes. This is
+opt-in, offline, local to the user and independent of source-package locks.
+It never persists kernel admissions. `check` and editor analysis validate
+[exportability](CHECK-EXPORT.md) after replay without normally generating
+executable code. See [session measurements](CHECK-SESSIONS.md)
+and [storage, invalidation and cleanup](ARTIFACTS.md).
+
 Both commands run the same reduced replay and remain silent on success.
 
 ## Explain dictionary choices

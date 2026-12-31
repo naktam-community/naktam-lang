@@ -19,6 +19,8 @@ fn reject_program(p: Program, change: impl FnOnce(&mut Checker), message: &str) 
         .kernel()
         .recheck(&core.submission(&p))
         .expect_err("mutation passed replay");
+    let checked = base.kernel().validate(&core.submission(&p)).unwrap_err();
+    assert_eq!(checked, d);
     assert!(d.span.is_some() && d.message.contains(message), "{d:?}");
 }
 
@@ -424,7 +426,7 @@ fn replay_checks_scope_before_opening_binders() {
         Lam(0, "y".into(), Box::new(Local(1, "x".into()))),
         App(
             Box::new(Lam(2, "y".into(), Box::new(Local(1, "x".into())))),
-            vec![],
+            vec![].into(),
         ),
     ] {
         reject(

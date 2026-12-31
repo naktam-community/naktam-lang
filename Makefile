@@ -72,6 +72,11 @@ bench-review:
 
 # Optional independent mathematics repository. The compiler suite needs only Std.
 MATHLIB ?= ../naktam-mathlib
+MATHLIB_JOBS ?= 2
 .PHONY: test-mathlib
-test-mathlib: all
-	python3 "$(MATHLIB)/tests/check.py" --naktam "$(CURDIR)/target/debug/naktam"
+test-mathlib:
+	cargo build --locked --release -p naktam-cli
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	XDG_CACHE_HOME="$$tmp/cache" XDG_STATE_HOME="$$tmp/state" \
+	python3 "$(MATHLIB)/tests/check.py" --naktam "$(CURDIR)/target/release/naktam" \
+		--batch --cache --jobs "$(MATHLIB_JOBS)"

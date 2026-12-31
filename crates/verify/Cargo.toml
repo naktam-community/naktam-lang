@@ -10,6 +10,11 @@ naktam-kernel.workspace = true
 naktam-elab.workspace = true
 naktam-syntax.workspace = true
 num-bigint.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process", "fs"] }
 
 [dev-dependencies]
 # The ignored declaration census links real projects, never part of verification.

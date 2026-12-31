@@ -60,6 +60,38 @@ fn captures(i: Id, body: &Term, id: Id, value: &Term) -> bool {
     }
 }
 
+// Prove that mapping this application would reproduce it exactly. Even
+// an absent local isn't enough on its own: map_children collapses empty
+// spines and flattens nested heads. Bound speculative work on deep chains.
+fn unaffected_by_subst(t: &Term, id: Id) -> bool {
+    #[cfg(feature = "test-support")]
+    if testing::copying_substitution() {
+        return false;
+    }
+    fn visit(t: &Term, id: Id, left: &mut usize) -> bool {
+        if *left == 0 {
+            return false;
+        }
+        *left -= 1;
+        match t {
+            Local(i, _) => *i != id,
+            App(f, xs) => {
+                !xs.is_empty()
+                    && !matches!(**f, App(..))
+                    && visit(f, id, left)
+                    && xs.iter().all(|x| visit(x, id, left))
+            }
+            Lam(_, _, body) => visit(body, id, left),
+            Pi(_, _, _, a, b) | Ann(a, b) => visit(a, id, left) && visit(b, id, left),
+            List(xs) => xs.iter().all(|x| visit(x, id, left)),
+            Case(_, arms) => arms.iter().all(|(_, body)| visit(body, id, left)),
+            Const(_) | Nat(_) | Text(_) | Meta(_) | Certificate(_) => true,
+        }
+    }
+    let mut remaining = 128;
+    visit(t, id, &mut remaining)
+}
+
 // The caller is about to discard the entire old tree. Reuse its storage on
 // straight-line paths. Delegate renaming and spine reconstruction to subst,
 // including malformed spines (map_children also collapses empty applications).
@@ -87,6 +119,7 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
                     visit(env, domain, id, value);
                 }
             }
+            App(..) if unaffected_by_subst(t, id) => (),
             App(head, args) => {
                 if args.is_empty()
                     || matches!(**head, App(..))
@@ -180,6 +213,7 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
                     Box::new(b),
                 )
             }
+            App(..) if unaffected_by_subst(t, id) => t.clone(),
             _ => t.map_children(|x| self.subst(x, id, value)),
         }
     }
@@ -327,17 +361,21 @@ trait Reduce: Normalize {
             let mut xs: Vec<_> = args[..pos].iter().map(&mut next).collect();
             xs.push(value);
             xs.extend(args[pos + 1..].iter().map(next));
-            return App(f.clone(), xs);
+            return App(f.clone(), xs.into());
         }
         // Products, families and constructors have no head step. Their
         // children still share the current depth and reduction budget.
         // Do not exempt compact operations that can actually compute.
         let inert = match t {
             Pi(..) => true,
-            Const(n) => !self.defs.contains_key(n) && n != naktam_core::compact::ZERO,
+            Const(n) => {
+                session::observe(n);
+                !self.defs.contains_key(n) && n != naktam_core::compact::ZERO
+            }
             Local(i, _) => !self.let_values.contains_key(i),
             App(..) => {
                 let name = t.named().0;
+                session::observe(name);
                 self.families.contains_key(name)
                     || self.lookup_constructor(name).is_some()
                         && !matches!(
@@ -423,7 +461,7 @@ trait Reduce: Normalize {
                 let mut g = next(f);
                 if let App(h, mut prev) = g {
                     prev.append(&mut xs);
-                    xs = prev;
+                    xs = prev.into_vec();
                     g = *h;
                 }
                 if let Const(n) = &g {
@@ -464,7 +502,7 @@ trait Reduce: Normalize {
                         // Unfolding a definition can expose a partial
                         // application. Otherwise the spine is already flat.
                         App(..) => return xs.into_iter().fold(g, Term::app),
-                        _ => return App(Box::new(g), xs),
+                        _ => return App(Box::new(g), xs.into()),
                     };
                     // Arguments have already been visited together. Consume
                     // consecutive lambdas without normalizing the remaining
@@ -552,6 +590,81 @@ trait Reduce: Normalize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substitution_retains_shared_unaffected_arguments() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let target = Local(1, "target".into());
+        let payload = call("many", (0..32).map(|i| c(&format!("unchanged{i}"))));
+        let term = call("pair", [target, payload]);
+        let ptr = |t: &Term| t.split().1[1].split().1.as_ptr();
+        let original = ptr(&term);
+        let expected = env.subst(&term, 1, &c("replacement"));
+        let actual = subst_owned(&env, term.clone(), 1, &c("replacement"));
+        assert_eq!(expected, actual);
+        assert_eq!(expected.split().1[0], c("replacement"));
+        assert_eq!(ptr(&expected), original);
+        assert_eq!(ptr(&actual), original);
+        assert_eq!(env.fresh.get(), 0);
+    }
+
+    #[test]
+    fn substitution_falls_back_on_late_uses_and_nested_malformed_spines() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let local = Local(1, "target".into());
+        let outside = Local(2, "outside".into());
+        let shadow = Lam(2, "y".into(), Box::new(local.clone()));
+        let late = |x| call("many", (0..200).map(|_| c("unused")).chain([x]));
+        let term = late(shadow);
+        let expected = late(Lam(101, "y".into(), Box::new(outside.clone())));
+        env.fresh.set(100);
+        assert_eq!(env.subst(&term, 1, &outside), expected);
+        assert_eq!(env.fresh.replace(100), 101);
+        assert_eq!(subst_owned(&env, term, 1, &outside), expected);
+        assert_eq!(env.fresh.get(), 101);
+
+        // Even without a matching local, substitution must still do
+        // map_children's collapse/flatten below a list and annotation.
+        let nested = App(Box::new(c("a").app(c("b"))), vec![c("c")].into());
+        let empty = App(Box::new(c("ty")), vec![].into());
+        let wrap = |x: Term, ty| c("f").app(List(vec![x.annotated(ty)]));
+        let malformed = wrap(nested, empty);
+        let expected = wrap(call("a", [c("b"), c("c")]), c("ty"));
+        assert_eq!(env.subst(&malformed, 1, &outside), expected);
+        assert_eq!(subst_owned(&env, malformed, 1, &outside), expected);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn sparse_substitution_agrees_with_copying_at_budget_boundaries() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let payload = c("p").app(c("q"));
+        let body = call("f", [Local(1, "x".into()), payload.clone(), payload]);
+        let redex = Lam(1, "x".into(), Box::new(body)).app(c("g").app(c("v")));
+        for mode in [Reduction::Compute, Reduction::WithLaws] {
+            for depth in [0, 94, 95, 96] {
+                for steps in 0..12 {
+                    let run = || {
+                        env.fresh.set(100);
+                        let mut fuel = Fuel::new(mode);
+                        fuel.steps = steps;
+                        let result = env.reduce(&redex, depth, &mut fuel);
+                        (result, fuel.steps, env.fresh.get())
+                    };
+                    assert_eq!(run(), testing::with_copying_substitution(run));
+                }
+            }
+        }
+    }
 
     #[cfg(feature = "test-support")]
     #[test]
@@ -738,8 +851,11 @@ mod tests {
                 Certificate(5),
             ]),
             target.clone().app(c("argument")),
-            App(Box::new(target.clone()), vec![]),
-            App(Box::new(target.clone().app(c("a"))), vec![target.clone()]),
+            App(Box::new(target.clone()), vec![].into()),
+            App(
+                Box::new(target.clone().app(c("a"))),
+                vec![target.clone()].into(),
+            ),
         ];
         for value in [
             Local(2, "outside".into()),

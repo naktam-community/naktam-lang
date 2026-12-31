@@ -333,6 +333,7 @@ fn check_resolved(
                 mode: super::Bindings::Symbolic,
                 fetch: None,
             },
+            naktam_db::Bundle::verify_with_options,
         )?;
         Ok(())
     };

@@ -55,3 +55,48 @@ theorem faithful (h : encode a = encode b) : a = b := by
   simpa using congrArg decode h
 
 end Naktam.Canonical
+
+namespace Naktam.Canonical
+
+/-- Logical reading of the argument sequence of a flat application. The
+    order and multiplicity of elements matter; physical sharing does not. -/
+def spine (f : Term) (args : List Term) := args.foldl Term.app f
+
+theorem spine_append (f : Term) (xs ys : List Term) :
+    spine f (xs ++ ys) = spine (spine f xs) ys := by
+  simp [spine, List.foldl_append]
+
+theorem spine_sub (σ : Term.Sub) (f : Term) (xs : List Term) :
+    (spine f xs).sub σ = spine (f.sub σ) (xs.map (Term.sub σ)) := by
+  induction xs generalizing f with
+  | nil => rfl
+  | cons x xs ih => exact ih (.app f x)
+
+theorem spine_decode (f : Term) (xs ys : List Term) :
+    decode (encode (spine f (xs ++ ys))) = some (spine (spine f xs) ys) := by
+  rw [roundtrip, spine_append]
+
+end Naktam.Canonical
+
+namespace Naktam.Canonical
+
+/-- Syntactic support test: the substitution acts as the identity at each
+    variable occurrence. Products lift it only in their range. -/
+def fixed (σ : Term.Sub) : Term → Prop
+  | .var i => σ i = .var i
+  | .pi _ a b => fixed σ a ∧ fixed (Term.lift σ) b
+  | .lam b => fixed (Term.lift σ) b
+  | .app f x | .ann f x => fixed σ f ∧ fixed σ x
+  | .eq a x y => fixed σ a ∧ fixed σ x ∧ fixed σ y
+  | .transport _ a x y p e v => fixed σ a ∧ fixed σ x ∧ fixed σ y ∧
+      fixed σ p ∧ fixed σ e ∧ fixed σ v
+  | _ => True
+
+theorem sub_fixed (t : Term) (σ : Term.Sub) (h : fixed σ t) : t.sub σ = t := by
+  induction t generalizing σ <;> simp_all only [fixed, Term.sub]
+
+theorem spine_fixed (f : Term) (xs : List Term) (σ : Term.Sub)
+    (ok : ∀ x ∈ xs, fixed σ x) : (spine f xs).sub σ = spine (f.sub σ) xs := by
+  rw [spine_sub, List.map_congr_left (g := id) (fun x hx => sub_fixed x σ (ok x hx)), List.map_id]
+
+end Naktam.Canonical

@@ -620,35 +620,52 @@ pub(super) fn reference_subst(start: Id, t: &Term, id: Id, value: &Term) -> Opti
         globals: BTreeMap::new(),
     };
     env.fresh.set(start);
-    Some((env.subst(t, id, value), env.fresh.get()))
+    let term = with_copying_substitution(|| env.subst(t, id, value));
+    Some((term, env.fresh.get()))
 }
 
 // Independent of the observer. Use the original copying implementation as
 // a differential control in the verifier; absent in a normal dependency.
 thread_local! {
+    static COPY_SUBST: Cell<bool> = const { Cell::new(false) };
     static COPY_LISTS: Cell<bool> = const { Cell::new(false) };
     static BATCH_LISTS: Cell<bool> = const { Cell::new(false) };
 }
 
-fn list_control<T>(flag: &'static std::thread::LocalKey<Cell<bool>>, run: impl FnOnce() -> T) -> T {
+fn control<T>(flag: &'static std::thread::LocalKey<Cell<bool>>, run: impl FnOnce() -> T) -> T {
     struct Reset(&'static std::thread::LocalKey<Cell<bool>>);
     impl Drop for Reset {
         fn drop(&mut self) {
             self.0.set(false);
         }
     }
-    assert!(!COPY_LISTS.get() && !BATCH_LISTS.get());
+    assert!(!flag.get());
     flag.set(true);
     let _reset = Reset(flag);
     run()
 }
 
+// Disable both shortcuts, including recursive borrowed substitutions.
+// This is an observation control, not a second checker.
+pub fn with_copying_substitution<T>(run: impl FnOnce() -> T) -> T {
+    if copying_substitution() {
+        return run();
+    }
+    control(&COPY_SUBST, run)
+}
+
+pub(super) fn copying_substitution() -> bool {
+    COPY_SUBST.get()
+}
+
 pub fn with_copying_lists<T>(run: impl FnOnce() -> T) -> T {
-    list_control(&COPY_LISTS, run)
+    assert!(!COPY_LISTS.get() && !BATCH_LISTS.get());
+    control(&COPY_LISTS, run)
 }
 
 pub fn with_batched_lists<T>(run: impl FnOnce() -> T) -> T {
-    list_control(&BATCH_LISTS, run)
+    assert!(!COPY_LISTS.get() && !BATCH_LISTS.get());
+    control(&BATCH_LISTS, run)
 }
 
 pub(super) fn copying_lists() -> bool {

@@ -353,6 +353,7 @@ fn build_entry(paths: &[String], link: &Path) -> Result<()> {
             mode: Bindings::Explicit,
             fetch: None,
         },
+        naktam_db::Bundle::verify_with_options,
     )?;
     let target = naktam_nix::build_target(&loaded.verified, loaded.inputs, "default")?;
     retain(&target, link)

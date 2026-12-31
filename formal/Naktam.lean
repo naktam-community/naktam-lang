@@ -1,9 +1,12 @@
+import Naktam.CheckExport
 import Naktam.Canonical
 import Naktam.Identity
 import Naktam.Arithmetic
 import Naktam.Laws
 import Naktam.Soundness
 import Naktam.Batch
+import Naktam.Observations
+import Naktam.FreshSupply
 import Naktam.Erasure
 import Naktam.Evidence
 import Naktam.Inductive

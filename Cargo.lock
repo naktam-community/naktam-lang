@@ -604,7 +604,10 @@ dependencies = [
  "naktam-syntax",
  "num-bigint",
  "quote",
+ "rustix",
+ "sha2",
  "syn",
+ "tempfile",
 ]
 
 [[package]]

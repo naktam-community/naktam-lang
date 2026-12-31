@@ -1,0 +1,460 @@
+{
+  "exe_sha256": {
+    "previous": "3575969818f4b8cba0f63d79cb79bff0a3ff0fd830875eb7068528cd9597433d",
+    "updated": "e8c5539d9e9286793502b9a1a123a5061d6e47f1988e913379a536103b8d7b62"
+  },
+  "series": [
+    {
+      "cpu_affinity": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "runs": [
+        {
+          "wall_seconds": 39.2812,
+          "entries": [
+            {
+              "elapsed_us": 31468302,
+              "error": null,
+              "file": "tests/research/m42/EqualityAPI.nk",
+              "headers": 1776,
+              "kernel_reused": 0,
+              "reused": 0,
+              "phases_us": {
+                "discovery": 36321,
+                "elaborate": 21864413,
+                "entry": 88,
+                "export": 1161783,
+                "link": 163056,
+                "prelude": 3264,
+                "replay": 8097830,
+                "submission": 86
+              },
+              "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79"
+            },
+            {
+              "elapsed_us": 7683217,
+              "error": null,
+              "file": "tests/research/m42/NameClient.nk",
+              "headers": 1806,
+              "kernel_reused": 0,
+              "reused": 1766,
+              "phases_us": {
+                "discovery": 34065,
+                "elaborate": 288910,
+                "entry": 111,
+                "export": 1116157,
+                "link": 38357,
+                "prelude": 1780,
+                "replay": 5982498,
+                "submission": 87
+              },
+              "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed"
+            }
+          ],
+          "trial": 0,
+          "build": "updated"
+        },
+        {
+          "wall_seconds": 53.3375,
+          "entries": [
+            {
+              "elapsed_us": 26006737,
+              "error": null,
+              "file": "tests/research/m42/EqualityAPI.nk",
+              "headers": 1776,
+              "kernel_reused": 0,
+              "reused": 0,
+              "phases_us": {
+                "discovery": 36168,
+                "elaborate": 20502775,
+                "entry": 90,
+                "export": 755827,
+                "link": 161326,
+                "prelude": 3327,
+                "replay": 4440587,
+                "submission": 88
+              },
+              "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79"
+            },
+            {
+              "elapsed_us": 27227560,
+              "error": null,
+              "file": "tests/research/m42/NameClient.nk",
+              "headers": 1806,
+              "kernel_reused": 0,
+              "reused": 0,
+              "phases_us": {
+                "discovery": 23681,
+                "elaborate": 22432520,
+                "entry": 87,
+                "export": 733351,
+                "link": 27360,
+                "prelude": 1145,
+                "replay": 3848796,
+                "submission": 88
+              },
+              "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed"
+            }
+          ],
+          "trial": 0,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.98,
+          "cpu_seconds": 4.9445,
+          "max_rss_kib": 83236,
+          "trial": 0,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.92,
+          "cpu_seconds": 4.8832,
+          "max_rss_kib": 83168,
+          "trial": 0,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m52/PolynomialAPI.nk",
+          "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+          "wall_seconds": 227.0449,
+          "cpu_seconds": 221.9821,
+          "max_rss_kib": 1073340,
+          "trial": 0,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m52/PolynomialAPI.nk",
+          "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+          "wall_seconds": 147.3907,
+          "cpu_seconds": 142.9228,
+          "max_rss_kib": 1073576,
+          "trial": 0,
+          "build": "updated"
+        },
+        {
+          "wall_seconds": 71.0724,
+          "entries": [
+            {
+              "elapsed_us": 39019976,
+              "error": null,
+              "file": "tests/research/m42/EqualityAPI.nk",
+              "headers": 1776,
+              "kernel_reused": 0,
+              "reused": 0,
+              "phases_us": {
+                "discovery": 35914,
+                "elaborate": 31189341,
+                "entry": 87,
+                "export": 1178387,
+                "link": 169525,
+                "prelude": 3287,
+                "replay": 6295108,
+                "submission": 76
+              },
+              "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79"
+            },
+            {
+              "elapsed_us": 31943982,
+              "error": null,
+              "file": "tests/research/m42/NameClient.nk",
+              "headers": 1806,
+              "kernel_reused": 0,
+              "reused": 0,
+              "phases_us": {
+                "discovery": 34527,
+                "elaborate": 26323169,
+                "entry": 110,
+                "export": 730467,
+                "link": 38480,
+                "prelude": 1841,
+                "replay": 4648599,
+                "submission": 72
+              },
+              "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed"
+            }
+          ],
+          "trial": 1,
+          "build": "previous"
+        },
+        {
+          "wall_seconds": 34.2928,
+          "entries": [
+            {
+              "elapsed_us": 26086854,
+              "error": null,
+              "file": "tests/research/m42/EqualityAPI.nk",
+              "headers": 1776,
+              "kernel_reused": 0,
+              "reused": 0,
+              "phases_us": {
+                "discovery": 24842,
+                "elaborate": 18982004,
+                "entry": 77,
+                "export": 1194760,
+                "link": 109889,
+                "prelude": 3307,
+                "replay": 5619444,
+                "submission": 100
+              },
+              "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79"
+            },
+            {
+              "elapsed_us": 8062007,
+              "error": null,
+              "file": "tests/research/m42/NameClient.nk",
+              "headers": 1806,
+              "kernel_reused": 0,
+              "reused": 1766,
+              "phases_us": {
+                "discovery": 37142,
+                "elaborate": 300083,
+                "entry": 128,
+                "export": 1175348,
+                "link": 43133,
+                "prelude": 1914,
+                "replay": 6264303,
+                "submission": 104
+              },
+              "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed"
+            }
+          ],
+          "trial": 1,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 6.6212,
+          "cpu_seconds": 6.5616,
+          "max_rss_kib": 83400,
+          "trial": 1,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 5.3193,
+          "cpu_seconds": 5.2804,
+          "max_rss_kib": 83344,
+          "trial": 1,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m52/PolynomialAPI.nk",
+          "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+          "wall_seconds": 96.7311,
+          "cpu_seconds": 96.0245,
+          "max_rss_kib": 1073612,
+          "trial": 1,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m52/PolynomialAPI.nk",
+          "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+          "wall_seconds": 154.0263,
+          "cpu_seconds": 152.9143,
+          "max_rss_kib": 1073336,
+          "trial": 1,
+          "build": "previous"
+        }
+      ]
+    },
+    {
+      "cpu_affinity": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "runs": [
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 7.7184,
+          "cpu_seconds": 7.578,
+          "max_rss_kib": 83300,
+          "trial": 0,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 7.027,
+          "cpu_seconds": 6.8956,
+          "max_rss_kib": 83180,
+          "trial": 0,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 26.0208,
+          "cpu_seconds": 25.5415,
+          "max_rss_kib": 214856,
+          "trial": 0,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 23.8892,
+          "cpu_seconds": 23.5108,
+          "max_rss_kib": 214600,
+          "trial": 0,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.4456,
+          "cpu_seconds": 4.3985,
+          "max_rss_kib": 83168,
+          "trial": 1,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.9393,
+          "cpu_seconds": 4.858,
+          "max_rss_kib": 83424,
+          "trial": 1,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 26.229,
+          "cpu_seconds": 25.7922,
+          "max_rss_kib": 214612,
+          "trial": 1,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 19.1395,
+          "cpu_seconds": 18.8645,
+          "max_rss_kib": 214684,
+          "trial": 1,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.666,
+          "cpu_seconds": 4.6117,
+          "max_rss_kib": 83180,
+          "trial": 2,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.2503,
+          "cpu_seconds": 4.1951,
+          "max_rss_kib": 82872,
+          "trial": 2,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 16.017,
+          "cpu_seconds": 15.8333,
+          "max_rss_kib": 214640,
+          "trial": 2,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 22.0318,
+          "cpu_seconds": 21.7633,
+          "max_rss_kib": 214760,
+          "trial": 2,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 6.7587,
+          "cpu_seconds": 6.7096,
+          "max_rss_kib": 83228,
+          "trial": 3,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 7.0371,
+          "cpu_seconds": 6.9361,
+          "max_rss_kib": 83212,
+          "trial": 3,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 30.2257,
+          "cpu_seconds": 29.8945,
+          "max_rss_kib": 214564,
+          "trial": 3,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m42/EqualityAPI.nk",
+          "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+          "wall_seconds": 16.8061,
+          "cpu_seconds": 16.6149,
+          "max_rss_kib": 214556,
+          "trial": 3,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.8343,
+          "cpu_seconds": 4.7533,
+          "max_rss_kib": 83384,
+          "trial": 4,
+          "build": "previous"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.3689,
+          "cpu_seconds": 4.3385,
+          "max_rss_kib": 83128,
+          "trial": 4,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.3736,
+          "cpu_seconds": 4.3023,
+          "max_rss_kib": 83452,
+          "trial": 5,
+          "build": "updated"
+        },
+        {
+          "path": "tests/research/m31/RationalAPI.nk",
+          "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+          "wall_seconds": 4.8329,
+          "cpu_seconds": 4.7995,
+          "max_rss_kib": 83372,
+          "trial": 5,
+          "build": "previous"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "exe_sha256": "2714e31f6984ddac138285b42425c743ca01379a79439930fef6affff2fb820f",
+  "pairs": [
+    {
+      "paths": [
+        "tests/research/m31/RationalAPI.nk",
+        "tests/research/m31/RationalClient.nk"
+      ],
+      "separate_s": [
+        7.7977,
+        15.3065
+      ],
+      "batch_s": 22.873,
+      "entries": [
+        {
+          "elapsed_us": 7615924,
+          "error": null,
+          "file": "tests/research/m31/RationalAPI.nk",
+          "headers": 662,
+          "kernel_reused": 0,
+          "reused": 0
+        },
+        {
+          "elapsed_us": 15175925,
+          "error": null,
+          "file": "tests/research/m31/RationalClient.nk",
+          "headers": 1076,
+          "kernel_reused": 0,
+          "reused": 360
+        }
+      ]
+    },
+    {
+      "paths": [
+        "tests/research/m42/EqualityAPI.nk",
+        "tests/research/m42/NameClient.nk"
+      ],
+      "separate_s": [
+        27.0038,
+        36.8269
+      ],
+      "batch_s": 67.9895,
+      "entries": [
+        {
+          "elapsed_us": 39448249,
+          "error": null,
+          "file": "tests/research/m42/EqualityAPI.nk",
+          "headers": 1776,
+          "kernel_reused": 0,
+          "reused": 0
+        },
+        {
+          "elapsed_us": 28436342,
+          "error": null,
+          "file": "tests/research/m42/NameClient.nk",
+          "headers": 1806,
+          "kernel_reused": 0,
+          "reused": 0
+        }
+      ]
+    },
+    {
+      "paths": [
+        "tests/research/m52/PolynomialAPI.nk",
+        "tests/research/m52/PowerAPI.nk"
+      ],
+      "separate_s": [
+        222.8552,
+        209.5583
+      ],
+      "batch_s": 246.5498,
+      "entries": [
+        {
+          "elapsed_us": 172622484,
+          "error": null,
+          "file": "tests/research/m52/PolynomialAPI.nk",
+          "headers": 2648,
+          "kernel_reused": 0,
+          "reused": 0
+        },
+        {
+          "elapsed_us": 73726743,
+          "error": null,
+          "file": "tests/research/m52/PowerAPI.nk",
+          "headers": 2570,
+          "kernel_reused": 0,
+          "reused": 2296
+        }
+      ]
+    }
+  ]
+}

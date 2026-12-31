@@ -36,7 +36,10 @@ mod tests {
         assert_eq!(env.zonk(&block(Meta(1), Meta(2))), expected);
         assert_eq!(env.zonk(&expected), expected);
         // A meta-free malformed application must not be repaired by zonk.
-        let malformed = App(Box::new(Lam(3, "x".into(), Box::new(c("b")))), vec![]);
+        let malformed = App(
+            Box::new(Lam(3, "x".into(), Box::new(c("b")))),
+            vec![].into(),
+        );
         assert_eq!(env.zonk(&malformed), malformed);
     }
 

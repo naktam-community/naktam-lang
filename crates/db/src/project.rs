@@ -226,10 +226,38 @@ impl Bundle {
         &self,
         options: naktam_verify::VerifyOptions,
     ) -> anyhow::Result<Verified> {
+        self.verify_using(options, None)
+    }
+    pub fn verify_using(
+        &self,
+        options: naktam_verify::VerifyOptions,
+        session: Option<&mut naktam_verify::CheckSession>,
+    ) -> anyhow::Result<Verified> {
+        self.with_program(options, |p| match session {
+            Some(s) => s.verify(p.clone(), options),
+            None => naktam_verify::verify_with_options(p.clone(), options),
+        })
+    }
+    /// Return the linked header count, not an executable capability.
+    pub fn check_using(
+        &self,
+        options: naktam_verify::VerifyOptions,
+        session: Option<&mut naktam_verify::CheckSession>,
+    ) -> anyhow::Result<usize> {
+        self.with_program(options, |p| {
+            naktam_verify::check_using(p, options, session)?;
+            Ok(p.items.len())
+        })
+    }
+    fn with_program<T>(
+        &self,
+        options: naktam_verify::VerifyOptions,
+        run: impl FnOnce(&Program) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         self.program
-            .clone()
-            .map_err(anyhow::Error::new)
-            .and_then(|p| naktam_verify::verify_with_options(p, options))
+            .as_ref()
+            .map_err(|e| anyhow::Error::new(e.clone()))
+            .and_then(run)
             .map_err(|e| {
                 anyhow::Error::msg(
                     naktam_verify::diagnostics(e)
@@ -248,13 +276,18 @@ impl Bundle {
     pub fn verify_reduced(&self) -> anyhow::Result<Verified> {
         self.verify()
     }
+    pub fn analyze_using(&self, session: &mut naktam_verify::CheckSession) -> Analysis {
+        analyze_bundle(self, |p| session.analyze(p))
+    }
 }
 #[salsa::tracked(returns(ref))]
 pub fn check_project(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Analysis {
-    let bundle = link(db, ws, src);
+    analyze_bundle(link(db, ws, src), naktam_verify::analyze)
+}
+fn analyze_bundle(bundle: &Bundle, analyze: impl FnOnce(&Program) -> Analysis) -> Analysis {
     match &bundle.program {
         Ok(p) => {
-            let mut report = naktam_verify::analyze(p);
+            let mut report = analyze(p);
             for error in &mut report.errors {
                 bundle.origins.explain(p, error);
             }

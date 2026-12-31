@@ -12,6 +12,7 @@ use naktam_core::{
     compact::ListOp,
     product,
     term::{Code, Id, Term, arrow, c, call},
+    timings,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -23,10 +24,12 @@ mod integer;
 pub mod interface;
 mod normalize;
 mod representation;
+mod session;
 pub use eliminate::{Eliminate, Elimination, Recursor, Slot, lambdas};
 pub use integer::Steps;
 pub use interface::HostOp;
 pub use normalize::Normalize;
+pub use session::ReplaySession;
 type Result<T> = std::result::Result<T, Diagnostic>;
 
 pub enum Declaration<'a> {
@@ -134,6 +137,7 @@ pub struct State {
 }
 impl State {
     fn lookup_constructor(&self, name: &str) -> Option<&[Slot]> {
+        session::observe(name);
         // A miss matters too: a new constructor can make a head inert.
         #[cfg(feature = "test-support")]
         testing::read_layout(name);
@@ -141,6 +145,7 @@ impl State {
     }
 
     fn lookup_recursor(&self, name: &str) -> Option<&Recursor> {
+        session::observe(name);
         // The probe still requires an identical set of eliminator names.
         let layout = self.recursors.get(name)?;
         #[cfg(feature = "test-support")]
@@ -165,7 +170,12 @@ impl State {
     }
 
     pub fn id(&self) -> Id {
-        let id = self.fresh.get() + 1;
+        // A wrapped ID could alias a submitted binder in release builds.
+        let id = self
+            .fresh
+            .get()
+            .checked_add(1)
+            .expect("binder identity exhausted");
         self.fresh.set(id);
         id
     }
@@ -272,6 +282,7 @@ impl std::ops::DerefMut for Environment {
 }
 impl Normalize for Environment {
     fn global_type(&self, name: &str) -> Option<&Term> {
+        session::observe(name);
         #[cfg(feature = "test-support")]
         testing::read_type(name);
         self.globals.get(name)
@@ -388,7 +399,11 @@ impl Kernel {
         Ok(())
     }
 
-    fn replay(&mut self, core: &Submission<'_>) -> Result<()> {
+    fn replay(
+        &mut self,
+        core: &Submission<'_>,
+        mut trial: Option<&mut session::Trial<'_>>,
+    ) -> Result<()> {
         #[cfg(feature = "test-support")]
         let _validation = testing::Clock::work(testing::WorkKind::Validation);
         declarations(core)?;
@@ -412,21 +427,43 @@ impl Kernel {
         drop(_scan);
         self.reserve(largest)
             .map_err(|e| Diagnostic::new(None, format!("core check failed: {e}")))?;
+        if let Some(log) = trial.as_deref_mut() {
+            log.begin(self.env.fresh.get());
+        }
         for item in &core.headers {
+            let (kind, name) = match &item.kind {
+                Declaration::Signature(n) => (timings::SIGNATURE, n),
+                Declaration::Def(n) => (timings::DEFINITION, n),
+                Declaration::Data(n, ..) => (timings::DATA, n),
+            };
+            let before = self.env.fresh.get();
+            let mut time = timings::header(timings::REPLAY, kind, name);
+            if let Some(log) = trial.as_deref_mut()
+                && log.restore(self, item, core)
+            {
+                if let Some(clock) = &mut time {
+                    clock.reinstated();
+                }
+                continue;
+            }
             #[cfg(feature = "test-support")]
             let _timer = testing::header();
+            let recording = trial.as_deref().and_then(session::Trial::recording);
             if let Err(e) = self.declaration(item, core) {
                 return Err(Diagnostic::new(
                     item.name_span.clone(),
                     format!("core check failed: {e:#}"),
                 ));
             }
+            if let (Some(log), Some(recording)) = (trial.as_deref_mut(), recording) {
+                log.record(self, item, core, before, recording);
+            }
         }
         Ok(())
     }
 
     pub fn recheck_library(mut self, core: &Submission<'_>) -> Result<Environment> {
-        self.replay(core)?;
+        self.replay(core, None)?;
         Ok(self.env)
     }
 
@@ -435,7 +472,7 @@ impl Kernel {
     // caller can request admission of a detached proposition or partial batch.
     pub fn recheck_sealed(mut self, core: &Submission<'_>) -> Checked<SealedBatch> {
         let mut opaque = Self::new(&self.env, self.env.globals.clone());
-        self.replay(core)?;
+        self.replay(core, None)?;
         let mut exports = Vec::new();
         for header in &core.headers {
             let name = match &header.kind {
@@ -476,14 +513,70 @@ impl Kernel {
         })
     }
 
-    pub fn recheck(mut self, core: &Submission<'_>) -> Result<Executable> {
+    pub fn recheck(self, core: &Submission<'_>) -> Result<Executable> {
+        self.recheck_with(core, None, Self::export)
+    }
+
+    /// Replay and check exportability without returning executable code.
+    pub fn validate(self, core: &Submission<'_>) -> Result<()> {
+        self.recheck_with(core, None, Self::validate_export)
+    }
+
+    fn recheck_with<T>(
+        mut self,
+        core: &Submission<'_>,
+        trial: Option<&mut session::Trial<'_>>,
+        finish: fn(Self, &Submission<'_>) -> Result<T>,
+    ) -> Result<T> {
         {
+            let _time = timings::phase(timings::REPLAY);
             #[cfg(feature = "test-support")]
             let _clock = testing::Clock::phase();
-            self.replay(core)?;
+            self.replay(core, trial)?;
         }
+        let _time = timings::phase(timings::EXPORT);
         #[cfg(feature = "test-support")]
         let _clock = testing::Clock::phase();
+        finish(self, core)
+    }
+
+    fn validate_export(self, core: &Submission<'_>) -> Result<()> {
+        // `into_code` fails only on these three draft nodes. Check even
+        // erased operands. Compute-mode normalization of ordered types
+        // cannot introduce them from clean inputs (docs/CHECK-EXPORT.md).
+        fn clean(t: &Term) -> bool {
+            match t {
+                Meta(_) | Certificate(_) | Case(..) => false,
+                Const(_) | Local(..) | Nat(_) | Text(_) => true,
+                Lam(_, _, body) => clean(body),
+                Pi(_, _, _, a, b) | Ann(a, b) => clean(a) && clean(b),
+                App(f, xs) => clean(f) && xs.iter().all(clean),
+                List(xs) => xs.iter().all(clean),
+            }
+        }
+        if self.env.let_values.is_empty()
+            && self.env.fresh.get() <= Id::MAX / 2
+            && self
+                .env
+                .order
+                .iter()
+                .all(|n| self.env.globals.contains_key(n))
+            && self.env.globals.values().all(clean)
+            && self.env.defs.values().all(clean)
+            && self.env.text_lists.borrow().values().all(clean)
+            && self.env.entry.as_ref().is_none_or(clean)
+            && self.entry_type.as_ref().is_none_or(clean)
+        {
+            return Ok(());
+        }
+        // The scan is sufficient, not necessary: a raw type can reduce
+        // away a residual, or a seed binding may not be exported at all.
+        self.export(core).map(drop)
+    }
+
+    fn export(self, core: &Submission<'_>) -> Result<Executable> {
+        #[cfg(feature = "test-support")]
+        let _materialize = timings::phase("materialize");
         // Export only what was admitted here, not the elaborator's maps.
         let mut layouts = BTreeMap::new();
         for (name, slots) in &self.env.constructors {

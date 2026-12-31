@@ -84,6 +84,22 @@ impl Checker {
         if a == b {
             return true;
         }
+        // At a rigid proposition-indexed family (e.g. Dec), infer a bare
+        // parameter from the actual typed index, not its simplified result.
+        // Simplification can consume arithmetic laws or stop halfway through
+        // a large decision, leaving an index replay cannot reconstruct.
+        if let ((Const(f), [x]), (Const(g), [y])) = (a.split(), b.split())
+            && f == g
+            && let (Meta(i), index) | (index, Meta(i)) = (x, y)
+            && !index.metas()
+            && self.family_branches(f).is_some()
+            && matches!(self.globals.get(f).map(|b| &b.ty),
+                Some(Pi(Mode::Explicit, _, _, dom, _)) if dom.named() == ("Prop", &[]))
+            && (self.solutions.get(i) == Some(index)
+                || (!self.solutions.contains_key(i) && self.solve(*i, index)))
+        {
+            return true;
+        }
         // Walk the typed spine *before* normalizing. A named callback such
         // as Nat -> State Nat Nat, or a family argument Monad (State Nat),
         // otherwise loses the constructor under a product or record.

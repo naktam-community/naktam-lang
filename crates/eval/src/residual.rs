@@ -511,7 +511,7 @@ impl<'a, 'p> Compiler<'a, 'p> {
             return Ok(None);
         }
         let site = |execution| {
-            let result = T::App(Box::new(T::Const("Ref".into())), vec![a.clone()]);
+            let result = T::App(Box::new(T::Const("Ref".into())), vec![a.clone()].into());
             PersistenceSite::new(function, &result, execution)
         };
         // Conservative: closed global functions (or their partial applications).

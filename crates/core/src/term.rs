@@ -1,7 +1,9 @@
 //! Internal terms use fresh binder identities, never textual substitution. Applications
 //! include inferred arguments; surface syntax and source ranges are kept separately.
+mod spine;
 use crate::{Mode, Pattern};
 use num_bigint::BigUint;
+pub use spine::Spine;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -56,7 +58,7 @@ pub enum Term<P: Phase = Draft> {
     Meta(P::Hole),
     Pi(Mode, Id, String, Box<Self>, Box<Self>),
     Lam(P::Binder, String, Box<Self>),
-    App(Box<Self>, Vec<Self>),
+    App(Box<Self>, Spine<Self>),
     /// A checked type ascription at a synthesis boundary (value, type).
     Ann(Box<Self>, Box<Self>),
     /// A single proof derivation to be checked against the expected type.
@@ -136,7 +138,7 @@ impl Term {
         let terms = |xs: Vec<Term>, used: &mut BTreeSet<Id>| {
             xs.into_iter()
                 .map(|x| x.export(used))
-                .collect::<Result<_, _>>()
+                .collect::<Result<Vec<_>, _>>()
         };
         Ok(match self {
             Meta(_) | Certificate(_) | Case(..) => return Err("residual elaboration term"),
@@ -189,7 +191,12 @@ impl Term {
                             };
                             (f, xs) = (next, args);
                         }
-                        head => break App(Box::new(head.export(used)?), terms(xs, used)?),
+                        head => {
+                            break App(
+                                Box::new(head.export(used)?),
+                                terms(xs.into_vec(), used)?.into(),
+                            );
+                        }
                     }
                 };
                 for (id, name, args, outer) in frames.into_iter().rev() {
@@ -198,7 +205,7 @@ impl Term {
                         used.insert(id);
                     }
                     let f = Lam(Binder { id, unused }, name, Box::new(tail));
-                    tail = App(Box::new(f), terms(args, used)?);
+                    tail = App(Box::new(f), terms(args.into_vec(), used)?.into());
                 }
                 tail
             }
@@ -250,7 +257,7 @@ impl<P: Phase> Term<P> {
                 xs.push(x);
                 App(f, xs)
             }
-            f => App(Box::new(f), vec![x]),
+            f => App(Box::new(f), vec![x].into()),
         }
     }
     pub fn split(&self) -> (&Self, &[Self]) {
@@ -605,6 +612,34 @@ mod canonical_tests {
     use super::*;
 
     #[test]
+    fn application_clones_share_until_the_first_write_at_each_level() {
+        let proof = call("proof", [c("x"), c("y")]);
+        let original = call("use", [proof.clone(), proof]);
+        let mut changed = original.clone();
+        let first = |t: &Term| t.split().1.as_ptr();
+        assert_eq!(first(&original), first(&changed));
+        let App(_, args) = &mut changed else {
+            unreachable!()
+        };
+        let App(_, nested) = &mut args[0] else {
+            unreachable!()
+        };
+        nested[1] = c("wrong");
+        assert_ne!(first(&original), first(&changed));
+        assert_ne!(original, changed);
+        let old = original.split().1;
+        let new = changed.split().1;
+        assert_eq!(first(&old[1]), first(&new[1]));
+        assert_ne!(first(&old[0]), first(&new[0]));
+        assert_eq!(old[0], old[1]);
+        assert_eq!(old[0].split().1[1], c("y"));
+        let extended = original.clone().app(c("extra"));
+        assert_eq!(extended.split().1.len(), 3);
+        assert_eq!(original.split().1.len(), 2);
+        assert_eq!(original.clone().into_code(), original.into_code());
+    }
+
+    #[test]
     fn closed_global_scan_matches_the_two_independent_queries() {
         let terms = [
             c("Nat"),
@@ -617,7 +652,7 @@ mod canonical_tests {
             ),
             Lam(0, String::new(), Box::new(c("target"))),
             Local(0, String::new()),
-            App(Box::new(c("f").app(c("x"))), vec![c("target")]),
+            App(Box::new(c("f").app(c("x"))), vec![c("target")].into()),
             c("outer").annotated(c("target")),
             call("=", [c("target"), c("x"), c("y")]),
             call("#subst", vec![c("x"); 7]),
@@ -798,8 +833,8 @@ mod canonical_tests {
             lam(0, c("Nat")),
             lam(1, lam(1, x.clone())),
             arrow(c("Nat"), Local(0, String::new())),
-            App(Box::new(c("Nat")), vec![]),
-            App(Box::new(c("f").app(c("x"))), vec![c("y")]),
+            App(Box::new(c("Nat")), vec![].into()),
+            App(Box::new(c("f").app(c("x"))), vec![c("y")].into()),
             List(vec![x]),
         ] {
             assert!(!bad.closed());

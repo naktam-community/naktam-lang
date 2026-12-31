@@ -1,0 +1,164 @@
+{
+  "exe_sha256": "acdf47aa705cbdc0826d17e4bd0c189176ae489b13e23d6d5cdac427d12b85d8",
+  "cpu_affinity": [
+    4,
+    5,
+    10,
+    11
+  ],
+  "results": [
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "phases_us": {
+        "discovery": 6082,
+        "elaborate": 4189840,
+        "entry": 60,
+        "export": 197315,
+        "link": 80535,
+        "prelude": 2063,
+        "replay": 938556,
+        "submission": 28
+      },
+      "total_us": 5428010,
+      "headers": {
+        "elaborate": 662,
+        "replay": 662
+      },
+      "slowest": [
+        {
+          "kind": "definition",
+          "name": "Mathlib.Algebra.Polynomials.evaluateAppendFromRing",
+          "phase": "elaborate",
+          "us": 319827
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Algebra.LinearPolynomials.termsOfLinearFromRing",
+          "phase": "elaborate",
+          "us": 224770
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Algebra.LinearPolynomials.linearOfTermsFromRing",
+          "phase": "elaborate",
+          "us": 224279
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Algebra.Polynomials.evaluateScaleFromRing",
+          "phase": "elaborate",
+          "us": 149780
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Algebra.Powers.productPower",
+          "phase": "elaborate",
+          "us": 120737
+        }
+      ]
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "phases_us": {
+        "discovery": 22001,
+        "elaborate": 22945524,
+        "entry": 61,
+        "export": 652275,
+        "link": 99086,
+        "prelude": 2089,
+        "replay": 3343756,
+        "submission": 57
+      },
+      "total_us": 27103037,
+      "headers": {
+        "elaborate": 1776,
+        "replay": 1776
+      },
+      "slowest": [
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.RationalBalls.eventualJoin",
+          "phase": "elaborate",
+          "us": 675080
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.RealRepresentatives.delay",
+          "phase": "elaborate",
+          "us": 631721
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.RealEquality.laws",
+          "phase": "elaborate",
+          "us": 605901
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.RealEquality.chain",
+          "phase": "elaborate",
+          "us": 573890
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.RationalBalls.joinAt",
+          "phase": "elaborate",
+          "us": 568952
+        }
+      ]
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "phases_us": {
+        "discovery": 48777,
+        "elaborate": 188234458,
+        "entry": 63,
+        "export": 2262573,
+        "link": 125905,
+        "prelude": 1979,
+        "replay": 11680078,
+        "submission": 72
+      },
+      "total_us": 202429925,
+      "headers": {
+        "elaborate": 2648,
+        "replay": 2648
+      },
+      "slowest": [
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.DerivativeProduct.product",
+          "phase": "elaborate",
+          "us": 9794641
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.DerivativeScaling.scale",
+          "phase": "elaborate",
+          "us": 8901583
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.DerivativePolynomials.realProduct",
+          "phase": "elaborate",
+          "us": 8761858
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.DerivativePolynomials.realSum",
+          "phase": "elaborate",
+          "us": 8561463
+        },
+        {
+          "kind": "definition",
+          "name": "Mathlib.Analysis.DerivativePolynomials.derivative",
+          "phase": "elaborate",
+          "us": 6806604
+        }
+      ]
+    }
+  ]
+}

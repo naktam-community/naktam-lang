@@ -2,12 +2,28 @@ import Naktam
 import Lean
 
 open Naktam
+#print axioms CheckExport.success
+#print axioms CheckExport.preserved
+#print axioms CheckExport.validate
 #print axioms Canonical.faithful
+#print axioms Canonical.spine_append
+#print axioms Canonical.spine_sub
+#print axioms Canonical.sub_fixed
+#print axioms Canonical.spine_fixed
+#print axioms Canonical.spine_decode
 #print axioms HasType.sub
 #print axioms check_sound
 #print axioms check_closed
 #print axioms Batch.sound
 #print axioms Batch.client
+#print axioms Batch.replay_append
+#print axioms Batch.resume
+#print axioms Batch.resumed_client
+#print axioms Observations.rejoin
+#print axioms Observations.versions
+#print axioms FreshSupply.compare
+#print axioms FreshSupply.advance
+#print axioms FreshSupply.resume
 #print axioms Red.confluent
 #print axioms Converts.after_steps
 #print axioms type_not_small

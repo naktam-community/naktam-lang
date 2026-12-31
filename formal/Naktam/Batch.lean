@@ -83,4 +83,33 @@ theorem client (ok : replay fuel depth empty var ds = true)
   have initial : Replaces empty empty var := fun _ _ e => nomatch e
   exact (check_sound useIt).sub (sound .nil initial ok).2
 
+/-- Ordered replay can split only at an actual declaration boundary. The
+suffix sees both the opaque types and the transparent implementations. -/
+theorem replay_append (pre suffix : List Decl) :
+    replay fuel depth Γ σ (pre ++ suffix) =
+      (replay fuel depth Γ σ pre &&
+       replay fuel depth (context Γ pre) (values σ pre) suffix) := by
+  induction pre generalizing Γ σ with
+  | nil => simp [replay, context, values]
+  | cons d ds ih =>
+    simp only [List.cons_append, replay, context, values]
+    split
+    · rfl
+    · simp only [ih, Bool.and_assoc]
+
+/-- A successful old batch justifies resuming at the *same* prefix, not
+at a list with equal names or signatures. No success of the new suffix is
+assumed. A failed suffix cannot be accepted by reusing the prefix. -/
+theorem resume (ok : replay fuel depth Γ σ (pre ++ old) = true) :
+    replay fuel depth Γ σ (pre ++ suffix) =
+      replay fuel depth (context Γ pre) (values σ pre) suffix := by
+  rw [replay_append, Bool.and_eq_true] at ok
+  rw [replay_append, ok.1, Bool.true_and]
+
+theorem resumed_client (prior : replay fuel depth empty var (pre ++ old) = true)
+    (next : replay fuel depth (context empty pre) (values var pre) suffix = true)
+    (useIt : check fuel' depth' (context empty (pre ++ suffix)) t a = true) :
+    HasType empty (t.sub (values var (pre ++ suffix))) (a.sub (values var (pre ++ suffix))) :=
+  client ((resume prior).trans next) useIt
+
 end Naktam.Batch

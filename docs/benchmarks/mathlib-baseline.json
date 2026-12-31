@@ -1,0 +1,76 @@
+{
+  "compiler": "21fcb5d0498c9bfa3bf67d6bfe976e39601a32c2",
+  "mathlib": "03985adb357bcd80b047c1f546baf31e3eb90c6e",
+  "exe_sha256": "b4b8f746ea862b5c25616c98f01fd54f6a87325d08995a7d27945ef970371ce7",
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "results": [
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "wall_seconds": 4.9185,
+      "cpu_seconds": 4.8777,
+      "max_rss_kib": 82984
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "wall_seconds": 24.2504,
+      "cpu_seconds": 24.0727,
+      "max_rss_kib": 214420
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "wall_seconds": 193.9581,
+      "cpu_seconds": 192.1602,
+      "max_rss_kib": 1073056
+    },
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "wall_seconds": 4.9307,
+      "cpu_seconds": 4.9112,
+      "max_rss_kib": 82712
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "wall_seconds": 25.5825,
+      "cpu_seconds": 25.386,
+      "max_rss_kib": 214160
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "wall_seconds": 206.4823,
+      "cpu_seconds": 204.3576,
+      "max_rss_kib": 1073276
+    },
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "wall_seconds": 5.2786,
+      "cpu_seconds": 5.2353,
+      "max_rss_kib": 82856
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "wall_seconds": 27.2351,
+      "cpu_seconds": 27.0237,
+      "max_rss_kib": 214292
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "wall_seconds": 193.6168,
+      "cpu_seconds": 192.0183,
+      "max_rss_kib": 1073036
+    }
+  ]
+}

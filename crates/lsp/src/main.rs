@@ -508,9 +508,21 @@ struct Document {
     src: Source,
     version: Value,
     last: Option<Program>,
+    session: naktam_verify::CheckSession,
+    analysis: Option<Analysis>,
     published: Option<Value>,
 }
 impl Document {
+    fn checked<'a>(&'a self, db: &'a Database, ws: Workspace, bundle: &Bundle) -> &'a Analysis {
+        if let Some(report) = &self.analysis
+            && let Ok(p) = &bundle.program
+            && self.last.as_ref() == Some(p)
+        {
+            return report;
+        }
+        check_project(db, ws, self.src)
+    }
+
     fn publish(&mut self, conn: &Connection, diagnostics: Vec<Value>) -> Result<()> {
         let params = json!({"uri":self.uri,"version":self.version,"diagnostics":diagnostics});
         if self.published.as_ref() != Some(&params) {
@@ -751,10 +763,16 @@ impl Server {
                 }
             }
             let bundle = link(&self.db, self.ws, doc.src);
-            if let Ok(p) = &bundle.program {
-                doc.last = Some(p.clone())
+            if bundle.program.is_err()
+                || doc.last.as_ref() != bundle.program.as_ref().ok()
+                || doc.analysis.as_ref().is_none_or(|a| !a.errors.is_empty())
+            {
+                doc.analysis = Some(bundle.analyze_using(&mut doc.session));
+                if let Ok(p) = &bundle.program {
+                    doc.last = Some(p.clone())
+                }
             }
-            let checked = check_project(&self.db, self.ws, doc.src);
+            let checked = doc.analysis.as_ref().unwrap();
             let diagnostics: Vec<_> = lock_error
                 .iter()
                 .chain(&checked.errors)
@@ -774,7 +792,7 @@ impl Server {
         let mut locations = vec![];
         for doc in self.docs.values() {
             let bundle = link(&self.db, self.ws, doc.src);
-            for info in &check_project(&self.db, self.ws, doc.src).info {
+            for info in &doc.checked(&self.db, self.ws, bundle).info {
                 if let Some(def) = &info.definition
                     && self.location(bundle, def) == *target
                 {
@@ -821,7 +839,7 @@ impl Server {
         };
         let text = doc.src.text(&self.db);
         let bundle = link(&self.db, self.ws, doc.src);
-        let report = check_project(&self.db, self.ws, doc.src);
+        let report = doc.checked(&self.db, self.ws, bundle);
         let at = offset(text, &params["position"]);
         let info = info_at(report, at);
         let fallback = || {
@@ -1188,6 +1206,8 @@ impl Server {
                     {
                         for doc in self.docs.values_mut() {
                             doc.last = None;
+                            doc.session = Default::default();
+                            doc.analysis = None;
                         }
                     }
                     self.refresh(conn)?;
@@ -1234,6 +1254,8 @@ impl Server {
                     src,
                     version: Value::Null,
                     last: None,
+                    session: Default::default(),
+                    analysis: None,
                     published: None,
                 });
                 doc.version = d["version"].clone();
@@ -1344,6 +1366,8 @@ mod tests {
                 src,
                 version: json!(1),
                 last: None,
+                session: Default::default(),
+                analysis: None,
                 published: None,
             },
         );
@@ -1443,6 +1467,8 @@ main = D.complete { flags = ["x"], parallel = True } "#;
             src,
             version: json!(1),
             last: None,
+            session: Default::default(),
+            analysis: None,
             published: None,
         };
         let mut server = Server {
@@ -1534,6 +1560,8 @@ main = D.complete { flags = ["x"], parallel = True } "#;
             src,
             version: Value::Null,
             last: None,
+            session: Default::default(),
+            analysis: None,
             published: None,
         };
         let server = Server {

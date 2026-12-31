@@ -89,6 +89,8 @@ for ordinary substitution or a partial result. Other arguments still reduce
 before the head. [Demand during conversion](../../docs/DEMAND.md) explains
 why this is not permission to skip argument checking. Consecutive beta steps
 use the same capture-avoiding substitution and share one argument spine.
+[Unchanged application subtrees](../../docs/SPARSE-SUBSTITUTION.md) may
+retain their storage during substitution, not skip checking or reduction.
 Inert heads do not consume unfolding fuel; reductions in
 their arguments still share the depth and step limits. A suspended lambda
 costs no step until applied. A `Pi` has no head step; both domain and range
@@ -140,6 +142,24 @@ replay implementation, including in tests. The kernel rejects residual patterns,
 recursive self-references and evidence slots. Even reflexivity must be an
 explicit `#proof`, checked by conversion.
 
+An in-process [module replay session](../../docs/MODULE-REPLAY.md) owns
+ordered logs of independent kernel admissions at a single seed. It can
+reinstate imported signatures and definitions only at the same position in
+an unchanged module prefix, with identical pre-erasure terms, the same
+[private allocation offset](../../docs/BINDER-REPLAY.md) and matching earlier
+writers of every observed or potentially written name (including misses).
+The initial reservation can move for qualified imports only when fixed IDs
+fit and both allocation intervals are bounded. Submitted binder IDs must
+still match exactly. The kernel regenerates adapters in the current run.
+Other modules can rejoin after an edit. The kernel records its own
+reads, not the elaborator's dependency graph. The entire ordered submission
+still enters replay. Input shape changes invalidate all reuse. Data and
+entry code are checked anew. No session state is
+serialized. [Compiled proposals](../../docs/ARTIFACTS.md) are elaborator
+inputs only: their private producer receipts protect source fidelity, **not**
+typing, and a new process has no admitted imports. Bootstrap, sealing and
+lowering candidates do not use either cache.
+
 The [submission](src/submit.rs) supplies declaration headers and input keys,
 plus proposed types, signatures, definitions, recursor layouts and entry term.
 Headers contain names, spans, parameter counts and constructor order, not
@@ -175,6 +195,18 @@ payload in this phase. Export rejects a residual even inside an annotation;
 the evaluator has no runtime recovery path for such terms. Only final lambda
 binders carry argument usage. The submission cannot supply it, and neither
 typing nor conversion consults it.
+
+`Kernel::validate` and `ReplaySession::validate` provide the unit-valued
+result used by `check` and editor analysis. They share `recheck_with` and
+all replay judgments with `recheck`; only the private post-replay finisher
+differs. [Export validation](../../docs/CHECK-EXPORT.md) checks a sufficient
+condition on the **admitted** environment. No draft nodes in the inputs to
+kernel computation means none in normalized definition types either. Any
+uncertainty runs full export and discards the executable. Neither a failed
+check nor a caller-supplied callback can publish admissions. The new trust
+obligation is the [closure argument](../../docs/CHECK-EXPORT-REVIEW.md)
+and completeness of the failure inventory, not a new conversion rule.
+Only full export can supply the executable inside `Verified`.
 
 Lowering and proof expansion are incomplete. Failure to construct an explicit
 term is not evidence of an invalid source judgment.
@@ -1083,3 +1115,12 @@ literal representations and primitive reductions below.
 The [evaluator](../eval/src/lib.rs), [native compiler](../native/src/lib.rs) and
 [Nix backend](../nix/src/lib.rs) are additional execution dependencies. A
 well-typed derivation is not a proof of what its external builder will do.
+
+### Application spines
+
+For the P10 change to the frozen `Term::App` argument field see the
+[representation design](../../docs/SHARED-SPINES.md) and [formal review](../../docs/SHARED-SPINES-REVIEW.md).
+The shared sequence is immutable across owners; callers using `App` directly
+convert their argument `Vec` with `.into()`. Neither pointer identity nor a
+prior reduction discharges a judgment. P9 closure comparison is confined to
+elaboration; no closure, substitution environment or new rule is submitted.

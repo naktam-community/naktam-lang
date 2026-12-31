@@ -8,7 +8,7 @@ use naktam_kernel::{
 use std::time::Instant;
 mod demand;
 mod rebase;
-mod relocate;
+use crate::session::{self, relocate};
 mod tests;
 use rebase::Rebase;
 
@@ -132,49 +132,9 @@ impl Snapshot {
             s.fresh.set(end);
             s.header_marks.as_mut().unwrap().push((end, lists));
             s.dictionaries.enter(item, p);
-            match &item.kind {
-                ItemKind::Signature(name, _) => {
-                    s.signatures
-                        .insert(name.clone(), ids.term(&self.state.signatures[name])?);
-                    if self.proofs.contains(name) {
-                        s.proof_signatures.insert(name.clone());
-                    }
-                }
-                ItemKind::Def(name, _) => {
-                    self.install(s, name, Some(item.name_span.clone()), ids)?;
-                    if let Some(ty) = s.state.signatures.get(name) {
-                        s.dictionaries
-                            .register(&s.globals[name], ty, Bodies::new(&s.state), false);
-                    }
-                    if name == "main"
-                        && let Some(entry) = &self.state.entry
-                    {
-                        s.entry = Some(ids.term(entry)?);
-                    }
-                }
-                ItemKind::Data(name, params, ctors) => {
-                    if !s.families.contains_key(name) {
-                        s.dictionaries.inductives.insert(name.clone(), params.len());
-                    }
-                    self.install(s, name, Some(item.name_span.clone()), ids)?;
-                    s.families
-                        .insert(name.clone(), self.state.families[name].clone());
-                    for (ctor, ty) in ctors {
-                        self.install(s, ctor, ty.binding.clone(), ids)?;
-                        s.constructors
-                            .insert(ctor.clone(), self.state.constructors[ctor].clone());
-                    }
-                    for kind in Elimination::ALL {
-                        let k = kind.name(name);
-                        if let Some(layout) = self.state.recursors.get(&k)
-                            && !s.recursors.contains_key(&k)
-                        {
-                            self.install(s, &k, Some(item.name_span.clone()), ids)?;
-                            s.recursors.insert(k, layout.clone());
-                        }
-                    }
-                }
-            }
+            session::restore_item(s, item, &self.state, &self.globals, &self.proofs, |t| {
+                ids.term(t)
+            })?;
         }
         Some(())
     }
@@ -334,15 +294,6 @@ impl Snapshot {
             && (interface_only || ids.term(&self.state.defs[name])? != s.defs[name])
         {
             changed.bodies.insert(name.clone());
-        }
-        Some(())
-    }
-
-    fn install(&self, s: &mut Checker, name: &str, span: Option<Span>, ids: &Rebase) -> Option<()> {
-        let b = &self.globals[name];
-        s.global(name, ids.term(&b.ty)?, span);
-        if let Some(body) = self.state.defs.get(name) {
-            s.defs.insert(name.into(), ids.term(body)?);
         }
         Some(())
     }
@@ -547,13 +498,16 @@ impl Session {
 // Compare raw executable terms (including IDs and usage masks), not just
 // success or an example output. Diagnostics must point at the current edit.
 fn agrees(session: &Session, p: &Program, run: &Run) {
-    let (report, clean) = Checker::run(
+    let (report, clean) = Checker::run_with(
         p,
         false,
         VerifyOptions {
             verbose: true,
             explain: false,
         },
+        None,
+        Kernel::recheck,
+        ReplaySession::recheck,
     );
     assert_eq!(report.types, run.types);
     match (&run.result, clean) {
@@ -1057,7 +1011,7 @@ fn phases() -> anyhow::Result<()> {
     }
     Ok(())
 }
-fn assert_executable(a: &Executable, b: &Executable) {
+pub(crate) fn assert_executable(a: &Executable, b: &Executable) {
     assert_eq!(a.order, b.order);
     assert!(a.definitions == b.definitions);
     assert!(a.definition_types == b.definition_types);

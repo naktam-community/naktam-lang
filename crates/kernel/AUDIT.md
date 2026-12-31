@@ -9,13 +9,21 @@ applies only to the explicitly modeled fragment. Regression names are in the
 
 ## Admission and authority
 
+For the design, threat model, exact equality conditions and formal split
+theorems, see [Ordered replay sessions](../../docs/REPLAY-SESSIONS.md), the
+[module design](../../docs/MODULE-REPLAY.md) and [formal review](../../docs/MODULE-REPLAY-REVIEW.md).
+
 | Source and decision | Required invariant | Regression / outstanding trust |
 | --- | --- | --- |
-| [Verifier](../verify/src/lib.rs) `prelude`, `run`; [kernel](src/lib.rs) `new` | Seed `Prop : Type`, `Type : #Kind` and previously admitted declarations. Copy types and computational state, never the final elaborator, its locals, solutions, entry, signatures or reduction caches. | [Snapshot test](src/tests.rs), `no_forward_definitions_or_elaborator_solutions`. Seed assembly and freshness are trusted. The low-level crate accepts caller-selected seeds; it cannot manufacture `Verified`. |
+| `ReplaySession::run` (`recheck` or `validate`), `Trial::record`, `Trial::restore` | An immutable pre-erasure admission is produced only by this kernel with its fixed seed after complete success. Visit all headers after preflight, restore only matching ordered module prefixes at the same private allocation offset with matching earlier writer identities, regenerate data, and stop on warmed cache or entry. Never accept a disk record as a judgment. | `session_matches_fresh_replay_and_never_uses_erased_proof_identity`, `changing_a_dependency_invalidates_the_unchanged_suffix`, `replay_log_rechecks_families_entry_and_changed_constructor_sets`. `Batch.resume` proves the split for the logical model, not Rust state matching. |
+| `Trial::begin`, `matching`, `State::id` | Both runs must reserve above fixed seed and submission IDs. Only qualified imports may rejoin across a base change, with identical submitted IDs and matching relative endpoints within the lower half. Never wrap allocation. Generated adapters use current IDs. | [Supply review](../../docs/BINDER-REPLAY-REVIEW.md), Lean `FreshSupply.resume`, `advance`; `shifted_reservation_does_not_rename_submitted_ids_or_skip_proof_checks`, `shifted_replay_falls_back_at_seed_and_cursor_bounds`, `matching_absolute_cursor_is_not_a_match_at_different_offsets`. |
+| `session::observe`, `writes`, `Trial::matching`, `append` | Record all name reads, even misses, at type/body/layout lookups and direct inert-head membership checks. Include the old versions of all possible writes, including signatures, constructors and generated names. Advance writer identity only from the current independent run or an unchanged prior admission. A module key alone never authorizes reuse. | `module_rejoin_checks_transitive_writers_even_after_an_unrelated_hit`, `recording_observes_missing_bindings_and_discards_interrupted_scopes`, `definition_access` raw-map inventory. Lean `Observations.versions` models deterministic adaptive reads, not the Rust instrumentation. |
+| [Verifier](../verify/src/lib.rs) `prelude`, `run_with`; [kernel](src/lib.rs) `new` | Seed `Prop : Type`, `Type : #Kind` and previously admitted declarations. Copy types and computational state, never the final elaborator, its locals, solutions, entry, signatures or reduction caches. | [Snapshot test](src/tests.rs), `no_forward_definitions_or_elaborator_solutions`. Seed assembly and freshness are trusted. The low-level crate accepts caller-selected seeds; it cannot manufacture `Verified`. |
 | `host`, `interface_sort`, [registry](src/interface.rs) | New, closed, well-sorted interface, not a direct proof. Classify all 26 names, validate twenty-one execution tags and derive saturation masks. Only bootstrap can submit a batch. | [Bootstrap tests](../verify/src/audit.rs), `Host.operand_count`. This is not a consistency check: the actual **types**, not merely names and slots, are assumptions. |
 | `recheck_sealed`, [sealing and indexing](../verify/src/lib.rs) | Replay the bodies transparently first. Require signatures, reject data, and form the exact signatures again with earlier batch bodies hidden. Export only propositions' proofs or predicates ending in `Prop`, atomically. | `sealed_signatures_cannot_be_detached_from_their_replayed_proofs` in the [audit tests](../verify/src/audit.rs). Lean [Batch](../../formal/Naktam/Batch.lean) covers ordered logical declarations, not Rust name resolution or publication. Templates are elaboration inputs only. |
 | [Arithmetic bootstrap](../verify/src/arithmetic.rs), [list bootstrap](../verify/src/contracts.rs) | Laws must be sealed before private renaming; `Law::read` admits only closed single-variable Nat equations with fixed atoms. Their witnesses must type-check again. Computational contracts instead require definitional equality with the optimization disabled. | `dependent_laws_do_not_authorize_reflexivity_in_replay`; contract tests cover corrupt equations and circular rewrites. Equation selection, arity and enabling order remain trusted. |
 | `declarations`, `highest`, `reserve`, [term walk](../core/src/term.rs) | No duplicate keys, orphan stores, missing or repeated declarations, reserved names, free/zero locals, repeated live IDs, metas or malformed spines. Reserve above every submitted ID. Scope is not a typing judgment: residual cases and evidence slots also fail typing or export. | `replay_checks_scope_before_opening_binders`, `replay_rejects_duplicate_inputs_and_orphan_entries`. Canonical encoding is tested against Lean, not proved to implement the Rust walk. |
+| `validate`, `validate_export`, `export` | Identical replay before either private finisher. Only skip materialization if **all** sources are free of draft nodes and computation preserves that property; otherwise full export decides. No new seed authority, public callback, weakened entry check or checkpoint publication on failure. | `validation_falls_back_to_the_exact_export_decision`, `failed_validation_does_not_publish_admissions`, `validation_and_execution_share_only_successful_checkpoints`. Lean `CheckExport.validate` assumes the [reviewed structural closure](../../docs/CHECK-EXPORT-REVIEW.md); revisit on any new failure, source of syntax or reduction hook. |
 | `replay`, `declaration`, `recheck_library`, `recheck` | A signature alone never supplies a global. Check each type and body against the preceding environment before installation. No self-reference. Use only replayed order and layouts. Candidate probes cannot publish anything. | `checks_signatures_ascriptions_and_unused_lets`, `residual_matches_and_recursion_are_rejected_even_in_signed_definitions`, `only_bootstrap_can_supply_payload_layouts`. Unconsumed proposal maps are not executable definitions. |
 | `entry`, `inputs`, [input kinds](../core/src/objects.rs) | Check exactly one explicit argument: the derivation map `#inputs` or a [mixed product](#mixed-input-entry). Check hidden arguments outside the slot scope and substitute through the result. | `entry_uses_the_actual_input_set_and_package_evidence`, `replay_rejects_forged_store_handles_and_changed_input_kinds`, `mixed_entry_checks_slot_identity_and_confines_handles_to_the_argument`. Host fulfillment and concrete identity remain external. |
 
@@ -40,6 +48,14 @@ applies only to the explicitly modeled fragment. Regression names are in the
 | [Representation](src/representation.rs) and `reduce_recursor` | Expose one literal constructor, including the checked successor offset. Delay branches until selection. For indexed children substitute through the checked telescope. Keep neutral computations stuck. | `successor_handlers_cannot_assume_the_refined_index`, `fold_adapter_reuses_formation_of_stuck_dependent_fields`. Compact evaluator loops are separate execution dependencies. |
 | [Integer steps](src/integer.rs), [compact workers](../core/src/compact.rs) | Flat linear patterns, exhaustive nonoverlapping cases, simultaneous substitution, saturation, literal projection and no zero divisor. List comparison walks in order with the four checked terminal results. A blocked callback cannot retry by unfolding. | [Integer tests](../verify/src/arithmetic.rs), [list tests](../verify/src/contracts.rs). Lean `Arithmetic.literal_correct`, `Lists.loop_of_contract`, `length_of_contract`. The four integer and two list shortcuts still influence replay. |
 | `primitive_step`, `unfold_global` | Only saturated admitted host operations reduce: plain prefix and literal joining. Cache only closed literal manifests in the current mode. | `removed_record_operations_are_neither_admitted_nor_reduced`, [cache test](../verify/src/normalize.rs). Lean `Lists.textEq_correct` covers the plain comparator, not Rust caches. |
+
+[Sparse substitution](../../docs/SPARSE-SUBSTITUTION.md) may retain an
+application only after ruling out matching locals, empty spines and nested
+application heads throughout that subtree. On scan exhaustion use ordinary
+substitution. [Formal review](../../docs/SPARSE-SUBSTITUTION-REVIEW.md):
+`Canonical.sub_fixed` and `spine_fixed` model structural identity, not the
+Rust scan. Tests: `substitution_falls_back_on_late_uses_and_nested_malformed_spines`,
+`sparse_substitution_agrees_with_copying_at_budget_boundaries`.
 
 `subst_owned` is an implementation of `subst` on a consumed tree, not a
 different substitution rule. It must return the same term **and** advance
@@ -254,3 +270,15 @@ Argument marshalling, record demand checks, codec preservation and worker
 isolation remain execution obligations. The native regressions in
 `crates/cli/tests/build.rs` and the private-store document matrix exercise
 this boundary. There is no formal correctness proof of this lowering.
+
+## Shared argument storage (P10)
+
+`Term::App` uses [copy-on-write spines](../core/src/term/spine.rs), covered
+by the surface snapshot. An application still has a head and an ordered
+sequence, **not** an identity-based proof or an environment-dependent
+memo. Shared drafts, admitted terms and executable terms have immutable
+children; all writes detach before mutation. Equality remains structural.
+`subst_owned`, binder traversal, fuel and export visit each occurrence in
+the same order. The [design](../../docs/SHARED-SPINES.md) and [formal
+review](../../docs/SHARED-SPINES-REVIEW.md) explain the Lean spine lemmas
+and their limits. Regression: `application_clones_share_until_the_first_write_at_each_level`.

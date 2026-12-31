@@ -184,7 +184,7 @@ pub(super) fn loaded_project(
     load_entry(std::path::Path::new(&std::env::var("CENSUS_FILE")?), edit)
 }
 
-pub(super) fn load_entry(
+pub(crate) fn load_entry(
     entry: &std::path::Path,
     edit: impl FnOnce(&mut String),
 ) -> anyhow::Result<(naktam_db::Database, naktam_db::Workspace, naktam_db::Source)> {

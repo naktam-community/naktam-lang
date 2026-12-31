@@ -1,0 +1,2159 @@
+{
+  "p10": {
+    "exe_sha256": "0b497af9df1bf61ae36751163203c504f35f717bb3d9fea956ab18a50bcee847",
+    "trials": [
+      {
+        "mode": "cold",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 2.6544,
+        "entries": [
+          {
+            "file": "RationalAPI.nk",
+            "elapsed_us": 2628859,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5092,
+              "elaborate": 1750424,
+              "entry": 53,
+              "export": 136368,
+              "link": 56810,
+              "prelude": 769,
+              "replay": 669194,
+              "submission": 31
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 4.2837,
+        "entries": [
+          {
+            "elapsed_us": 2849095,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5220,
+              "elaborate": 1890289,
+              "entry": 52,
+              "export": 146602,
+              "link": 59315,
+              "prelude": 818,
+              "replay": 720566,
+              "submission": 25
+            }
+          },
+          {
+            "elapsed_us": 234865,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 647,
+            "reused": 662,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 4564,
+              "elaborate": 4028,
+              "entry": 80,
+              "export": 142085,
+              "link": 7022,
+              "prelude": 441,
+              "replay": 50659,
+              "submission": 18
+            }
+          },
+          {
+            "elapsed_us": 912804,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 661,
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "phases_us": {
+              "discovery": 4778,
+              "elaborate": 32156,
+              "entry": 72,
+              "export": 140062,
+              "link": 8308,
+              "prelude": 743,
+              "replay": 699421,
+              "submission": 27
+            }
+          },
+          {
+            "elapsed_us": 263833,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 662,
+            "kernel_reused": 647,
+            "reused": 661,
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "phases_us": {
+              "discovery": 5139,
+              "elaborate": 31402,
+              "entry": 53,
+              "export": 139423,
+              "link": 9304,
+              "prelude": 638,
+              "replay": 51118,
+              "submission": 27
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 7.2994,
+        "entries": [
+          {
+            "elapsed_us": 2737149,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5284,
+              "elaborate": 1817111,
+              "entry": 49,
+              "export": 140216,
+              "link": 59547,
+              "prelude": 791,
+              "replay": 689651,
+              "submission": 24
+            }
+          },
+          {
+            "elapsed_us": 4532526,
+            "error": null,
+            "file": "RationalClient.nk",
+            "headers": 1076,
+            "kernel_reused": 0,
+            "reused": 360,
+            "sha256": "6159a5e7f4142648f8a3659d31645c7dee7bd6ad3ab3d28316f5c3a49d344f54",
+            "phases_us": {
+              "discovery": 7804,
+              "elaborate": 3087595,
+              "entry": 78,
+              "export": 224030,
+              "link": 9891,
+              "prelude": 442,
+              "replay": 1155130,
+              "submission": 37
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 8.0271,
+        "entries": [
+          {
+            "elapsed_us": 2767681,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5165,
+              "elaborate": 1824489,
+              "entry": 47,
+              "export": 147933,
+              "link": 57608,
+              "prelude": 777,
+              "replay": 705025,
+              "submission": 25
+            }
+          },
+          {
+            "elapsed_us": 2687786,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 663,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "f8a5e33f10b3d179e486639ad8b72897de930645870645d8c93656632952f5a6",
+            "phases_us": {
+              "discovery": 4345,
+              "elaborate": 1860838,
+              "entry": 41,
+              "export": 134586,
+              "link": 6789,
+              "prelude": 430,
+              "replay": 648036,
+              "submission": 21
+            }
+          },
+          {
+            "elapsed_us": 2548887,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 663,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "c59a496c3ab137cd66756117f78a291b1aabbfca304c153587ceda3339396319",
+            "phases_us": {
+              "discovery": 4067,
+              "elaborate": 1730834,
+              "entry": 45,
+              "export": 130056,
+              "link": 6282,
+              "prelude": 448,
+              "replay": 643392,
+              "submission": 21
+            }
+          }
+        ]
+      },
+      {
+        "mode": "cold",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 7.1087,
+        "entries": [
+          {
+            "file": "EqualityAPI.nk",
+            "elapsed_us": 7025102,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19375,
+              "elaborate": 4076934,
+              "entry": 48,
+              "export": 435061,
+              "link": 77663,
+              "prelude": 929,
+              "replay": 2384958,
+              "submission": 50
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 11.2056,
+        "entries": [
+          {
+            "elapsed_us": 7039503,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19328,
+              "elaborate": 4071300,
+              "entry": 48,
+              "export": 449745,
+              "link": 79730,
+              "prelude": 938,
+              "replay": 2334491,
+              "submission": 55
+            }
+          },
+          {
+            "elapsed_us": 582232,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 1755,
+            "reused": 1776,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 15906,
+              "elaborate": 13025,
+              "entry": 78,
+              "export": 411866,
+              "link": 19198,
+              "prelude": 482,
+              "replay": 33815,
+              "submission": 59
+            }
+          },
+          {
+            "elapsed_us": 2928302,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 1775,
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "phases_us": {
+              "discovery": 20872,
+              "elaborate": 30234,
+              "entry": 72,
+              "export": 410526,
+              "link": 22227,
+              "prelude": 1380,
+              "replay": 2352287,
+              "submission": 51
+            }
+          },
+          {
+            "elapsed_us": 604329,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 1776,
+            "kernel_reused": 1755,
+            "reused": 1775,
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "phases_us": {
+              "discovery": 20629,
+              "elaborate": 28799,
+              "entry": 45,
+              "export": 409074,
+              "link": 22742,
+              "prelude": 1016,
+              "replay": 34350,
+              "submission": 44
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 9.9994,
+        "entries": [
+          {
+            "elapsed_us": 6964541,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19375,
+              "elaborate": 4035746,
+              "entry": 58,
+              "export": 437457,
+              "link": 77415,
+              "prelude": 946,
+              "replay": 2313484,
+              "submission": 52
+            }
+          },
+          {
+            "elapsed_us": 2976566,
+            "error": null,
+            "file": "NameClient.nk",
+            "headers": 1806,
+            "kernel_reused": 0,
+            "reused": 1766,
+            "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed",
+            "phases_us": {
+              "discovery": 15720,
+              "elaborate": 122774,
+              "entry": 73,
+              "export": 423319,
+              "link": 18450,
+              "prelude": 461,
+              "replay": 2288836,
+              "submission": 48
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 19.6992,
+        "entries": [
+          {
+            "elapsed_us": 6699457,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19119,
+              "elaborate": 3877879,
+              "entry": 47,
+              "export": 420010,
+              "link": 75587,
+              "prelude": 867,
+              "replay": 2225870,
+              "submission": 51
+            }
+          },
+          {
+            "elapsed_us": 6623124,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 1777,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "94371065570dc6f3ffab54a32f23e6abdad883163c173e98a2593db3766519bc",
+            "phases_us": {
+              "discovery": 15301,
+              "elaborate": 3922354,
+              "entry": 45,
+              "export": 392631,
+              "link": 17916,
+              "prelude": 460,
+              "replay": 2172246,
+              "submission": 52
+            }
+          },
+          {
+            "elapsed_us": 6321904,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 1777,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "f749587eac95c23d62df706547b47495539c828f92f4aa6d94ce1fa01e357cd0",
+            "phases_us": {
+              "discovery": 15524,
+              "elaborate": 3711708,
+              "entry": 40,
+              "export": 370653,
+              "link": 15774,
+              "prelude": 686,
+              "replay": 2103097,
+              "submission": 43
+            }
+          }
+        ]
+      },
+      {
+        "mode": "cold",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 25.1164,
+        "entries": [
+          {
+            "file": "PolynomialAPI.nk",
+            "elapsed_us": 24880720,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 43740,
+              "elaborate": 15475747,
+              "entry": 54,
+              "export": 1276284,
+              "link": 106076,
+              "prelude": 906,
+              "replay": 7913175,
+              "submission": 68
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 38.8378,
+        "entries": [
+          {
+            "elapsed_us": 25383192,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 42113,
+              "elaborate": 15833601,
+              "entry": 51,
+              "export": 1289921,
+              "link": 106455,
+              "prelude": 1306,
+              "replay": 7916348,
+              "submission": 68
+            }
+          },
+          {
+            "elapsed_us": 1674263,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 2629,
+            "reused": 2648,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 35146,
+              "elaborate": 24376,
+              "entry": 78,
+              "export": 1277599,
+              "link": 35815,
+              "prelude": 545,
+              "replay": 97930,
+              "submission": 71
+            }
+          },
+          {
+            "elapsed_us": 9741581,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 2647,
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "phases_us": {
+              "discovery": 41011,
+              "elaborate": 231106,
+              "entry": 70,
+              "export": 1304222,
+              "link": 42110,
+              "prelude": 1496,
+              "replay": 7901772,
+              "submission": 72
+            }
+          },
+          {
+            "elapsed_us": 1916484,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 2648,
+            "kernel_reused": 2629,
+            "reused": 2647,
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "phases_us": {
+              "discovery": 44191,
+              "elaborate": 229492,
+              "entry": 53,
+              "export": 1283145,
+              "link": 44994,
+              "prelude": 1529,
+              "replay": 98820,
+              "submission": 70
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 45.4927,
+        "entries": [
+          {
+            "elapsed_us": 25493441,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 44678,
+              "elaborate": 15837778,
+              "entry": 66,
+              "export": 1306005,
+              "link": 105517,
+              "prelude": 1150,
+              "replay": 8003677,
+              "submission": 78
+            }
+          },
+          {
+            "elapsed_us": 19870423,
+            "error": null,
+            "file": "PowerAPI.nk",
+            "headers": 2570,
+            "kernel_reused": 0,
+            "reused": 2296,
+            "sha256": "e535fee5937f2dcbca6aca4968baa23ec49334a06cd34b2653ffbd34e7ea0de2",
+            "phases_us": {
+              "discovery": 32933,
+              "elaborate": 10003811,
+              "entry": 77,
+              "export": 1529809,
+              "link": 34093,
+              "prelude": 548,
+              "replay": 8013355,
+              "submission": 72
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 73.6088,
+        "entries": [
+          {
+            "elapsed_us": 25890948,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 44328,
+              "elaborate": 16165522,
+              "entry": 56,
+              "export": 1324335,
+              "link": 109834,
+              "prelude": 823,
+              "replay": 8046905,
+              "submission": 67
+            }
+          },
+          {
+            "elapsed_us": 24598780,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 2649,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "740ee7a755c7501d80067fadb6229fc0d4231d4cad24e9a525f0fa2f44615ca8",
+            "phases_us": {
+              "discovery": 35951,
+              "elaborate": 15600195,
+              "entry": 51,
+              "export": 1206938,
+              "link": 35659,
+              "prelude": 581,
+              "replay": 7480957,
+              "submission": 71
+            }
+          },
+          {
+            "elapsed_us": 22993727,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 2649,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "68e711251fefcd26e5229c69b49afea86a44833d5a49c87c0b186d33b66b9868",
+            "phases_us": {
+              "discovery": 37174,
+              "elaborate": 14247990,
+              "entry": 38,
+              "export": 1199126,
+              "link": 35679,
+              "prelude": 751,
+              "replay": 7225314,
+              "submission": 67
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "p8": {
+    "exe_sha256": "1ce2b20e56e5bb231390e427df8b653a54759ddd6c62fb2d4d889dfcfbf3c5bb",
+    "trials": [
+      {
+        "mode": "cold",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 2.7392,
+        "entries": [
+          {
+            "file": "RationalAPI.nk",
+            "elapsed_us": 2713308,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5198,
+              "elaborate": 1809881,
+              "entry": 51,
+              "export": 139414,
+              "link": 60455,
+              "prelude": 768,
+              "replay": 687866,
+              "submission": 24
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 4.3061,
+        "entries": [
+          {
+            "elapsed_us": 2860776,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5316,
+              "elaborate": 1903112,
+              "entry": 53,
+              "export": 146028,
+              "link": 59752,
+              "prelude": 791,
+              "replay": 720147,
+              "submission": 24
+            }
+          },
+          {
+            "elapsed_us": 236197,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 647,
+            "reused": 662,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 4321,
+              "elaborate": 4355,
+              "entry": 70,
+              "export": 142378,
+              "link": 6840,
+              "prelude": 447,
+              "replay": 51651,
+              "submission": 18
+            }
+          },
+          {
+            "elapsed_us": 924695,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 661,
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "phases_us": {
+              "discovery": 4749,
+              "elaborate": 34711,
+              "entry": 40,
+              "export": 141551,
+              "link": 7310,
+              "prelude": 768,
+              "replay": 708417,
+              "submission": 27
+            }
+          },
+          {
+            "elapsed_us": 264105,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 662,
+            "kernel_reused": 647,
+            "reused": 661,
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "phases_us": {
+              "discovery": 4898,
+              "elaborate": 31607,
+              "entry": 48,
+              "export": 141379,
+              "link": 7566,
+              "prelude": 584,
+              "replay": 51519,
+              "submission": 19
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 5.6732,
+        "entries": [
+          {
+            "elapsed_us": 2772835,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5306,
+              "elaborate": 1836974,
+              "entry": 51,
+              "export": 141738,
+              "link": 59642,
+              "prelude": 758,
+              "replay": 703881,
+              "submission": 23
+            }
+          },
+          {
+            "elapsed_us": 2870738,
+            "error": null,
+            "file": "RationalClient.nk",
+            "headers": 1076,
+            "kernel_reused": 0,
+            "reused": 650,
+            "sha256": "6159a5e7f4142648f8a3659d31645c7dee7bd6ad3ab3d28316f5c3a49d344f54",
+            "phases_us": {
+              "discovery": 7587,
+              "elaborate": 1346499,
+              "entry": 73,
+              "export": 232517,
+              "link": 8718,
+              "prelude": 424,
+              "replay": 1224719,
+              "submission": 32
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 4.4919,
+        "entries": [
+          {
+            "elapsed_us": 2716325,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5198,
+              "elaborate": 1798148,
+              "entry": 52,
+              "export": 141229,
+              "link": 57663,
+              "prelude": 782,
+              "replay": 689400,
+              "submission": 23
+            }
+          },
+          {
+            "elapsed_us": 882677,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 663,
+            "kernel_reused": 0,
+            "reused": 650,
+            "sha256": "f8a5e33f10b3d179e486639ad8b72897de930645870645d8c93656632952f5a6",
+            "phases_us": {
+              "discovery": 4139,
+              "elaborate": 24587,
+              "entry": 49,
+              "export": 135701,
+              "link": 6208,
+              "prelude": 423,
+              "replay": 676691,
+              "submission": 23
+            }
+          },
+          {
+            "elapsed_us": 871480,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 663,
+            "kernel_reused": 0,
+            "reused": 650,
+            "sha256": "c59a496c3ab137cd66756117f78a291b1aabbfca304c153587ceda3339396319",
+            "phases_us": {
+              "discovery": 4355,
+              "elaborate": 21798,
+              "entry": 41,
+              "export": 133295,
+              "link": 6810,
+              "prelude": 468,
+              "replay": 673107,
+              "submission": 21
+            }
+          }
+        ]
+      },
+      {
+        "mode": "cold",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 7.105,
+        "entries": [
+          {
+            "file": "EqualityAPI.nk",
+            "elapsed_us": 7019838,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19317,
+              "elaborate": 4082044,
+              "entry": 50,
+              "export": 435616,
+              "link": 77543,
+              "prelude": 941,
+              "replay": 2373938,
+              "submission": 46
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 11.1652,
+        "entries": [
+          {
+            "elapsed_us": 7086371,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19429,
+              "elaborate": 4152068,
+              "entry": 48,
+              "export": 434505,
+              "link": 82532,
+              "prelude": 826,
+              "replay": 2315997,
+              "submission": 47
+            }
+          },
+          {
+            "elapsed_us": 569217,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 1755,
+            "reused": 1776,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 15724,
+              "elaborate": 15522,
+              "entry": 85,
+              "export": 403623,
+              "link": 17649,
+              "prelude": 472,
+              "replay": 33143,
+              "submission": 40
+            }
+          },
+          {
+            "elapsed_us": 2860927,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 1775,
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "phases_us": {
+              "discovery": 19932,
+              "elaborate": 37182,
+              "entry": 53,
+              "export": 399204,
+              "link": 21097,
+              "prelude": 1053,
+              "replay": 2293543,
+              "submission": 55
+            }
+          },
+          {
+            "elapsed_us": 595936,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 1776,
+            "kernel_reused": 1755,
+            "reused": 1775,
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "phases_us": {
+              "discovery": 20373,
+              "elaborate": 29064,
+              "entry": 50,
+              "export": 400237,
+              "link": 22663,
+              "prelude": 963,
+              "replay": 34744,
+              "submission": 46
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 10.0222,
+        "entries": [
+          {
+            "elapsed_us": 6987387,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19488,
+              "elaborate": 4046582,
+              "entry": 61,
+              "export": 436923,
+              "link": 79499,
+              "prelude": 864,
+              "replay": 2321550,
+              "submission": 50
+            }
+          },
+          {
+            "elapsed_us": 2976043,
+            "error": null,
+            "file": "NameClient.nk",
+            "headers": 1806,
+            "kernel_reused": 0,
+            "reused": 1766,
+            "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed",
+            "phases_us": {
+              "discovery": 16380,
+              "elaborate": 123566,
+              "entry": 80,
+              "export": 425674,
+              "link": 19108,
+              "prelude": 486,
+              "replay": 2280969,
+              "submission": 46
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 12.3694,
+        "entries": [
+          {
+            "elapsed_us": 6752569,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19976,
+              "elaborate": 3900088,
+              "entry": 53,
+              "export": 424701,
+              "link": 78652,
+              "prelude": 833,
+              "replay": 2247936,
+              "submission": 49
+            }
+          },
+          {
+            "elapsed_us": 2794238,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 1777,
+            "kernel_reused": 0,
+            "reused": 1766,
+            "sha256": "94371065570dc6f3ffab54a32f23e6abdad883163c173e98a2593db3766519bc",
+            "phases_us": {
+              "discovery": 15825,
+              "elaborate": 61108,
+              "entry": 49,
+              "export": 410433,
+              "link": 16739,
+              "prelude": 464,
+              "replay": 2187806,
+              "submission": 39
+            }
+          },
+          {
+            "elapsed_us": 2766104,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 1777,
+            "kernel_reused": 0,
+            "reused": 1766,
+            "sha256": "f749587eac95c23d62df706547b47495539c828f92f4aa6d94ce1fa01e357cd0",
+            "phases_us": {
+              "discovery": 16963,
+              "elaborate": 53445,
+              "entry": 46,
+              "export": 384596,
+              "link": 19080,
+              "prelude": 571,
+              "replay": 2191194,
+              "submission": 45
+            }
+          }
+        ]
+      },
+      {
+        "mode": "cold",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 25.2506,
+        "entries": [
+          {
+            "file": "PolynomialAPI.nk",
+            "elapsed_us": 25020443,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 43656,
+              "elaborate": 15597014,
+              "entry": 55,
+              "export": 1277629,
+              "link": 105570,
+              "prelude": 831,
+              "replay": 7931284,
+              "submission": 65
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 39.3714,
+        "entries": [
+          {
+            "elapsed_us": 25753806,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 44060,
+              "elaborate": 16102904,
+              "entry": 47,
+              "export": 1306690,
+              "link": 112167,
+              "prelude": 1089,
+              "replay": 7993606,
+              "submission": 64
+            }
+          },
+          {
+            "elapsed_us": 1678975,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 2629,
+            "reused": 2648,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 36010,
+              "elaborate": 27254,
+              "entry": 78,
+              "export": 1284521,
+              "link": 34695,
+              "prelude": 536,
+              "replay": 97672,
+              "submission": 62
+            }
+          },
+          {
+            "elapsed_us": 9897688,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 2647,
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "phases_us": {
+              "discovery": 41573,
+              "elaborate": 249044,
+              "entry": 53,
+              "export": 1298086,
+              "link": 42344,
+              "prelude": 1231,
+              "replay": 8051612,
+              "submission": 70
+            }
+          },
+          {
+            "elapsed_us": 1921606,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 2648,
+            "kernel_reused": 2629,
+            "reused": 2647,
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "phases_us": {
+              "discovery": 44883,
+              "elaborate": 234166,
+              "entry": 48,
+              "export": 1291439,
+              "link": 43946,
+              "prelude": 1144,
+              "replay": 96559,
+              "submission": 77
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 44.4063,
+        "entries": [
+          {
+            "elapsed_us": 26003981,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 44563,
+              "elaborate": 16221910,
+              "entry": 65,
+              "export": 1330906,
+              "link": 112385,
+              "prelude": 1004,
+              "replay": 8094148,
+              "submission": 78
+            }
+          },
+          {
+            "elapsed_us": 18272223,
+            "error": null,
+            "file": "PowerAPI.nk",
+            "headers": 2570,
+            "kernel_reused": 0,
+            "reused": 2476,
+            "sha256": "e535fee5937f2dcbca6aca4968baa23ec49334a06cd34b2653ffbd34e7ea0de2",
+            "phases_us": {
+              "discovery": 34477,
+              "elaborate": 8125786,
+              "entry": 82,
+              "export": 1561635,
+              "link": 35798,
+              "prelude": 566,
+              "replay": 8232529,
+              "submission": 70
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 45.3991,
+        "entries": [
+          {
+            "elapsed_us": 25921895,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 43711,
+              "elaborate": 16128185,
+              "entry": 49,
+              "export": 1326983,
+              "link": 110089,
+              "prelude": 892,
+              "replay": 8110404,
+              "submission": 70
+            }
+          },
+          {
+            "elapsed_us": 9768545,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 2649,
+            "kernel_reused": 0,
+            "reused": 2640,
+            "sha256": "740ee7a755c7501d80067fadb6229fc0d4231d4cad24e9a525f0fa2f44615ca8",
+            "phases_us": {
+              "discovery": 36445,
+              "elaborate": 148618,
+              "entry": 39,
+              "export": 1288322,
+              "link": 37154,
+              "prelude": 554,
+              "replay": 7991932,
+              "submission": 58
+            }
+          },
+          {
+            "elapsed_us": 9573082,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 2649,
+            "kernel_reused": 0,
+            "reused": 2640,
+            "sha256": "68e711251fefcd26e5229c69b49afea86a44833d5a49c87c0b186d33b66b9868",
+            "phases_us": {
+              "discovery": 40635,
+              "elaborate": 132210,
+              "entry": 48,
+              "export": 1270467,
+              "link": 41223,
+              "prelude": 637,
+              "replay": 7831911,
+              "submission": 66
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "p11": {
+    "exe_sha256": "b61bf5134fb61786671c8c0c7f866cb3193c1d2c7eb7134f9e5325b66f32244f",
+    "trials": [
+      {
+        "mode": "cold",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 2.757,
+        "entries": [
+          {
+            "file": "RationalAPI.nk",
+            "elapsed_us": 2732082,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5179,
+              "elaborate": 1827412,
+              "entry": 51,
+              "export": 140677,
+              "link": 59156,
+              "prelude": 756,
+              "replay": 688539,
+              "submission": 24
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 4.3979,
+        "entries": [
+          {
+            "elapsed_us": 2892797,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5195,
+              "elaborate": 1883460,
+              "entry": 49,
+              "export": 145558,
+              "link": 58905,
+              "prelude": 789,
+              "replay": 774092,
+              "submission": 24
+            }
+          },
+          {
+            "elapsed_us": 235927,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 647,
+            "reused": 662,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 4309,
+              "elaborate": 4134,
+              "entry": 71,
+              "export": 142479,
+              "link": 6470,
+              "prelude": 436,
+              "replay": 52037,
+              "submission": 15
+            }
+          },
+          {
+            "elapsed_us": 987704,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 661,
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "phases_us": {
+              "discovery": 4686,
+              "elaborate": 34996,
+              "entry": 43,
+              "export": 141841,
+              "link": 7348,
+              "prelude": 604,
+              "replay": 771937,
+              "submission": 22
+            }
+          },
+          {
+            "elapsed_us": 261752,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 662,
+            "kernel_reused": 647,
+            "reused": 661,
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "phases_us": {
+              "discovery": 4488,
+              "elaborate": 32281,
+              "entry": 43,
+              "export": 139442,
+              "link": 7055,
+              "prelude": 569,
+              "replay": 53147,
+              "submission": 24
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 5.8716,
+        "entries": [
+          {
+            "elapsed_us": 2838252,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5261,
+              "elaborate": 1849924,
+              "entry": 57,
+              "export": 142930,
+              "link": 58722,
+              "prelude": 752,
+              "replay": 756580,
+              "submission": 25
+            }
+          },
+          {
+            "elapsed_us": 3002364,
+            "error": null,
+            "file": "RationalClient.nk",
+            "headers": 1076,
+            "kernel_reused": 0,
+            "reused": 650,
+            "sha256": "6159a5e7f4142648f8a3659d31645c7dee7bd6ad3ab3d28316f5c3a49d344f54",
+            "phases_us": {
+              "discovery": 7435,
+              "elaborate": 1368524,
+              "entry": 77,
+              "export": 229161,
+              "link": 9246,
+              "prelude": 420,
+              "replay": 1336532,
+              "submission": 32
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 4.1327,
+        "entries": [
+          {
+            "elapsed_us": 2850267,
+            "error": null,
+            "file": "RationalAPI.nk",
+            "headers": 662,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "phases_us": {
+              "discovery": 5113,
+              "elaborate": 1848018,
+              "entry": 56,
+              "export": 142133,
+              "link": 58991,
+              "prelude": 765,
+              "replay": 771740,
+              "submission": 23
+            }
+          },
+          {
+            "elapsed_us": 267834,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 663,
+            "kernel_reused": 647,
+            "reused": 650,
+            "sha256": "f8a5e33f10b3d179e486639ad8b72897de930645870645d8c93656632952f5a6",
+            "phases_us": {
+              "discovery": 4230,
+              "elaborate": 26238,
+              "entry": 53,
+              "export": 150908,
+              "link": 6647,
+              "prelude": 436,
+              "replay": 54777,
+              "submission": 22
+            }
+          },
+          {
+            "elapsed_us": 987765,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 663,
+            "kernel_reused": 0,
+            "reused": 650,
+            "sha256": "c59a496c3ab137cd66756117f78a291b1aabbfca304c153587ceda3339396319",
+            "phases_us": {
+              "discovery": 4606,
+              "elaborate": 21971,
+              "entry": 53,
+              "export": 141059,
+              "link": 7394,
+              "prelude": 763,
+              "replay": 766405,
+              "submission": 24
+            }
+          }
+        ]
+      },
+      {
+        "mode": "cold",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 7.2207,
+        "entries": [
+          {
+            "file": "EqualityAPI.nk",
+            "elapsed_us": 7145421,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19253,
+              "elaborate": 4158211,
+              "entry": 52,
+              "export": 438568,
+              "link": 78009,
+              "prelude": 893,
+              "replay": 2422487,
+              "submission": 50
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 11.588,
+        "entries": [
+          {
+            "elapsed_us": 7282323,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19222,
+              "elaborate": 4102489,
+              "entry": 55,
+              "export": 434937,
+              "link": 79865,
+              "prelude": 804,
+              "replay": 2565419,
+              "submission": 48
+            }
+          },
+          {
+            "elapsed_us": 568461,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 1755,
+            "reused": 1776,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 15667,
+              "elaborate": 14334,
+              "entry": 84,
+              "export": 399212,
+              "link": 17303,
+              "prelude": 461,
+              "replay": 37573,
+              "submission": 44
+            }
+          },
+          {
+            "elapsed_us": 3102239,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 1775,
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "phases_us": {
+              "discovery": 18565,
+              "elaborate": 37181,
+              "entry": 45,
+              "export": 403463,
+              "link": 20131,
+              "prelude": 1025,
+              "replay": 2533935,
+              "submission": 40
+            }
+          },
+          {
+            "elapsed_us": 585526,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 1776,
+            "kernel_reused": 1755,
+            "reused": 1775,
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "phases_us": {
+              "discovery": 19859,
+              "elaborate": 30739,
+              "entry": 44,
+              "export": 389871,
+              "link": 22517,
+              "prelude": 969,
+              "replay": 39556,
+              "submission": 60
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 10.6763,
+        "entries": [
+          {
+            "elapsed_us": 7365156,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 20002,
+              "elaborate": 4140703,
+              "entry": 54,
+              "export": 444210,
+              "link": 81958,
+              "prelude": 825,
+              "replay": 2593681,
+              "submission": 53
+            }
+          },
+          {
+            "elapsed_us": 3253742,
+            "error": null,
+            "file": "NameClient.nk",
+            "headers": 1806,
+            "kernel_reused": 0,
+            "reused": 1766,
+            "sha256": "57862e89e3d64f315b612020ad91473c2138e7d27f65bd17227df7392cbc0eed",
+            "phases_us": {
+              "discovery": 15678,
+              "elaborate": 127148,
+              "entry": 72,
+              "export": 418170,
+              "link": 17571,
+              "prelude": 474,
+              "replay": 2568311,
+              "submission": 61
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 10.9371,
+        "entries": [
+          {
+            "elapsed_us": 7127653,
+            "error": null,
+            "file": "EqualityAPI.nk",
+            "headers": 1776,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "phases_us": {
+              "discovery": 19491,
+              "elaborate": 4010036,
+              "entry": 49,
+              "export": 433015,
+              "link": 76149,
+              "prelude": 811,
+              "replay": 2507321,
+              "submission": 48
+            }
+          },
+          {
+            "elapsed_us": 657742,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 1777,
+            "kernel_reused": 1755,
+            "reused": 1766,
+            "sha256": "94371065570dc6f3ffab54a32f23e6abdad883163c173e98a2593db3766519bc",
+            "phases_us": {
+              "discovery": 15601,
+              "elaborate": 63064,
+              "entry": 44,
+              "export": 433114,
+              "link": 17150,
+              "prelude": 482,
+              "replay": 45793,
+              "submission": 43
+            }
+          },
+          {
+            "elapsed_us": 3085987,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 1777,
+            "kernel_reused": 0,
+            "reused": 1766,
+            "sha256": "f749587eac95c23d62df706547b47495539c828f92f4aa6d94ce1fa01e357cd0",
+            "phases_us": {
+              "discovery": 18778,
+              "elaborate": 51398,
+              "entry": 56,
+              "export": 411409,
+              "link": 21340,
+              "prelude": 1060,
+              "replay": 2460325,
+              "submission": 42
+            }
+          }
+        ]
+      },
+      {
+        "mode": "cold",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 25.4928,
+        "entries": [
+          {
+            "file": "PolynomialAPI.nk",
+            "elapsed_us": 25277096,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 42652,
+              "elaborate": 15747169,
+              "entry": 58,
+              "export": 1292802,
+              "link": 105711,
+              "prelude": 844,
+              "replay": 8026130,
+              "submission": 65
+            }
+          }
+        ]
+      },
+      {
+        "mode": "session",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 41.3892,
+        "entries": [
+          {
+            "elapsed_us": 26815710,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 45865,
+              "elaborate": 15996341,
+              "entry": 53,
+              "export": 1335261,
+              "link": 112007,
+              "prelude": 805,
+              "replay": 9126897,
+              "submission": 65
+            }
+          },
+          {
+            "elapsed_us": 1745181,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 2629,
+            "reused": 2648,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 37047,
+              "elaborate": 29285,
+              "entry": 81,
+              "export": 1327068,
+              "link": 38466,
+              "prelude": 728,
+              "replay": 109299,
+              "submission": 81
+            }
+          },
+          {
+            "elapsed_us": 10844516,
+            "error": null,
+            "file": "Edit0.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 2647,
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "phases_us": {
+              "discovery": 42763,
+              "elaborate": 253344,
+              "entry": 61,
+              "export": 1327856,
+              "link": 43511,
+              "prelude": 1423,
+              "replay": 8956865,
+              "submission": 68
+            }
+          },
+          {
+            "elapsed_us": 1866482,
+            "error": null,
+            "file": "Edit1.nk",
+            "headers": 2648,
+            "kernel_reused": 2629,
+            "reused": 2647,
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "phases_us": {
+              "discovery": 43826,
+              "elaborate": 227310,
+              "entry": 45,
+              "export": 1244297,
+              "link": 43829,
+              "prelude": 1108,
+              "replay": 102797,
+              "submission": 66
+            }
+          }
+        ]
+      },
+      {
+        "mode": "pair",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          8,
+          9,
+          10,
+          11
+        ],
+        "wall_s": 46.0584,
+        "entries": [
+          {
+            "elapsed_us": 27072579,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 44912,
+              "elaborate": 16313681,
+              "entry": 66,
+              "export": 1318266,
+              "link": 108378,
+              "prelude": 819,
+              "replay": 9082207,
+              "submission": 75
+            }
+          },
+          {
+            "elapsed_us": 18851967,
+            "error": null,
+            "file": "PowerAPI.nk",
+            "headers": 2570,
+            "kernel_reused": 0,
+            "reused": 2476,
+            "sha256": "e535fee5937f2dcbca6aca4968baa23ec49334a06cd34b2653ffbd34e7ea0de2",
+            "phases_us": {
+              "discovery": 35322,
+              "elaborate": 8005290,
+              "entry": 80,
+              "export": 1534523,
+              "link": 35396,
+              "prelude": 755,
+              "replay": 8962472,
+              "submission": 68
+            }
+          }
+        ]
+      },
+      {
+        "mode": "partial",
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 40.0115,
+        "entries": [
+          {
+            "elapsed_us": 26864621,
+            "error": null,
+            "file": "PolynomialAPI.nk",
+            "headers": 2648,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "phases_us": {
+              "discovery": 42950,
+              "elaborate": 16144635,
+              "entry": 51,
+              "export": 1339481,
+              "link": 106845,
+              "prelude": 850,
+              "replay": 9033858,
+              "submission": 66
+            }
+          },
+          {
+            "elapsed_us": 1904742,
+            "error": null,
+            "file": "WithExtra.nk",
+            "headers": 2649,
+            "kernel_reused": 2629,
+            "reused": 2640,
+            "sha256": "740ee7a755c7501d80067fadb6229fc0d4231d4cad24e9a525f0fa2f44615ca8",
+            "phases_us": {
+              "discovery": 36528,
+              "elaborate": 147775,
+              "entry": 47,
+              "export": 1344081,
+              "link": 37440,
+              "prelude": 672,
+              "replay": 125353,
+              "submission": 80
+            }
+          },
+          {
+            "elapsed_us": 11085479,
+            "error": null,
+            "file": "WithShift.nk",
+            "headers": 2649,
+            "kernel_reused": 0,
+            "reused": 2640,
+            "sha256": "68e711251fefcd26e5229c69b49afea86a44833d5a49c87c0b186d33b66b9868",
+            "phases_us": {
+              "discovery": 43654,
+              "elaborate": 126254,
+              "entry": 55,
+              "export": 1397898,
+              "link": 44642,
+              "prelude": 1568,
+              "replay": 9154384,
+              "submission": 79
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

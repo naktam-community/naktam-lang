@@ -68,7 +68,7 @@ impl Budget {
                 // Match the CLI's stack headroom for recursive elaboration.
                 let worker = thread::Builder::new()
                     .stack_size(8 << 20)
-                    .spawn_scoped(scope, work);
+                    .spawn_scoped(scope, crate::timings::inherit(work));
                 let Ok(worker) = worker else { break }; // caller drains the queue
                 workers.push((worker, permit));
             }

@@ -45,7 +45,12 @@ fn surface(source: &str) -> Vec<String> {
             Item::Impl(x) => {
                 // Include even private methods on the checker, and the
                 // exact trait methods implemented by its environment.
-                if x.trait_.is_none() && x.self_ty.to_token_stream().to_string() != "Kernel" {
+                if x.trait_.is_none()
+                    && !matches!(
+                        x.self_ty.to_token_stream().to_string().as_str(),
+                        "Kernel" | "ReplaySession" | "Trial < '_ >" | "Effect"
+                    )
+                {
                     x.items.retain(|i| match i {
                         ImplItem::Fn(f) => public(&f.vis),
                         ImplItem::Const(c) => public(&c.vis),
@@ -108,6 +113,12 @@ fn reviewed_kernel_surface() {
                 actual.push_str(&format!("{}\n", e.to_token_stream()));
             }
         }
+    }
+    // Storage is shared by proposals, admissions and exported applications.
+    actual.push_str("\n[core/term/spine.rs]\n");
+    for line in surface(include_str!("../../core/src/term/spine.rs")) {
+        actual.push_str(&line);
+        actual.push('\n');
     }
     // Mixed entry replay uses this builder to reconstruct the exact input
     // wiring. Track its exported functions and constructor vocabulary too.

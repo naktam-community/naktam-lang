@@ -108,6 +108,28 @@ impl Checker {
         } else {
             self.simplify(goal)
         };
+        // A large computed constructor can be stuck behind its evidence when
+        // the first display pass spends the shared budget. On a *failed*
+        // equality show two distinct forms of the same constructor if one
+        // further display step exposes them. This never retries proof search.
+        if let ("=", [_, left, right]) = shown.named() {
+            for (stuck, value, flipped) in [(left, right, false), (right, left, true)] {
+                let head = value.named().0;
+                if self.constructor_slots(head).is_some()
+                    && stuck.named().0 != head
+                    && let reduced = self.nf(stuck)
+                    && reduced.named().0 == head
+                    && reduced != *value
+                {
+                    let (a, b) = if flipped {
+                        (value, &reduced)
+                    } else {
+                        (&reduced, value)
+                    };
+                    return format!("cannot establish evidence: {a} = {b}");
+                }
+            }
+        }
         format!("cannot establish evidence: {shown}")
     }
     pub(super) fn finish_proofs(&mut self) {

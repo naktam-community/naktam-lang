@@ -1,0 +1,110 @@
+[
+  {
+    "module": "m31/RationalAPI.nk",
+    "exe_sha256": "b3785008ee603d92d1ead59bfd3d9f349da96b5cdfdc27a47a86daad87ea0d76",
+    "source_sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+    "build": "p6",
+    "wall_seconds": 13.36,
+    "phase_us": {
+      "discovery": 20445,
+      "elaborate": 10169325,
+      "entry": 109,
+      "export": 349484,
+      "link": 259480,
+      "prelude": 6444,
+      "replay": 2447881,
+      "submission": 40
+    },
+    "headers": 662
+  },
+  {
+    "module": "m31/RationalAPI.nk",
+    "exe_sha256": "bc6a59c144a008064d6ce3e7a4e068b34d8376e09086c91404abe0e9bf1dc002",
+    "source_sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+    "build": "p4",
+    "wall_seconds": 9.549,
+    "phase_us": {
+      "discovery": 10106,
+      "elaborate": 7294286,
+      "entry": 95,
+      "export": 346244,
+      "link": 137360,
+      "prelude": 3354,
+      "replay": 1689180,
+      "submission": 47
+    },
+    "headers": 662
+  },
+  {
+    "module": "m42/EqualityAPI.nk",
+    "exe_sha256": "b3785008ee603d92d1ead59bfd3d9f349da96b5cdfdc27a47a86daad87ea0d76",
+    "source_sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+    "build": "p6",
+    "wall_seconds": 38.3659,
+    "phase_us": {
+      "discovery": 40128,
+      "elaborate": 30626168,
+      "entry": 89,
+      "export": 1169948,
+      "link": 163944,
+      "prelude": 3486,
+      "replay": 6150063,
+      "submission": 87
+    },
+    "headers": 1776
+  },
+  {
+    "module": "m42/EqualityAPI.nk",
+    "exe_sha256": "bc6a59c144a008064d6ce3e7a4e068b34d8376e09086c91404abe0e9bf1dc002",
+    "source_sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+    "build": "p4",
+    "wall_seconds": 43.5129,
+    "phase_us": {
+      "discovery": 36555,
+      "elaborate": 38485365,
+      "entry": 90,
+      "export": 725080,
+      "link": 163946,
+      "prelude": 3338,
+      "replay": 3958596,
+      "submission": 135
+    },
+    "headers": 1776
+  },
+  {
+    "module": "m52/PolynomialAPI.nk",
+    "exe_sha256": "b3785008ee603d92d1ead59bfd3d9f349da96b5cdfdc27a47a86daad87ea0d76",
+    "source_sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+    "build": "p6",
+    "wall_seconds": 184.8068,
+    "phase_us": {
+      "discovery": 58612,
+      "elaborate": 157951333,
+      "entry": 69,
+      "export": 4074394,
+      "link": 141421,
+      "prelude": 2179,
+      "replay": 22046583,
+      "submission": 106
+    },
+    "headers": 2648
+  },
+  {
+    "module": "m52/PolynomialAPI.nk",
+    "exe_sha256": "bc6a59c144a008064d6ce3e7a4e068b34d8376e09086c91404abe0e9bf1dc002",
+    "source_sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+    "build": "p4",
+    "wall_seconds": 264.1378,
+    "phase_us": {
+      "discovery": 81911,
+      "elaborate": 247511428,
+      "entry": 92,
+      "export": 2541336,
+      "link": 206664,
+      "prelude": 3294,
+      "replay": 13399653,
+      "submission": 87
+    },
+    "headers": 2648
+  }
+]

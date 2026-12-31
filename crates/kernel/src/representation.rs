@@ -16,6 +16,7 @@ impl State {
     // Observe the key before lookup, including misses, demand prediction and
     // cache hits. This is distinct from actually spending fuel on unfolding.
     pub(super) fn lookup_body(&self, name: &str) -> Option<&Term> {
+        session::observe(name);
         #[cfg(feature = "test-support")]
         testing::read_body(name);
         self.defs.get(name)

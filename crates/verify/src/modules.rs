@@ -4,7 +4,7 @@
 use super::*;
 use std::ops::Range;
 
-fn owner(item: &Item) -> &str {
+pub(super) fn owner(item: &Item) -> &str {
     let (ItemKind::Signature(n, _) | ItemKind::Def(n, _) | ItemKind::Data(n, ..)) = &item.kind;
     dictionary::namespace(n)
 }
@@ -56,34 +56,41 @@ fn groups(p: &Program, width: usize) -> Vec<Vec<Range<usize>>> {
 // provenance of a generated binder spelling or accept an open proposal.
 fn relocate(t: &mut Term, base: Id, offset: Id) -> Option<()> {
     t.closed().then_some(())?;
-    shift(t, base, offset)
+    renumber(t, &|i| {
+        if i <= base {
+            Some(i)
+        } else {
+            i.checked_add(offset)
+        }
+    })
 }
 
-fn shift(t: &mut Term, base: Id, offset: Id) -> Option<()> {
+pub(super) fn renumber(t: &mut Term, map: &impl Fn(Id) -> Option<Id>) -> Option<()> {
     match t {
-        Local(i, name) | Lam(i, name, _) | Pi(_, i, name, ..) if *i > base => {
-            if name.starts_with('_') && *name == format!("_{i}") {
+        Local(i, name) | Lam(i, name, _) | Pi(_, i, name, ..) => {
+            let new = map(*i)?;
+            if new != *i && name.starts_with('_') && *name == format!("_{i}") {
                 return None;
             }
-            *i = i.checked_add(offset)?;
+            *i = new;
         }
         _ => (),
     }
     match t {
         Pi(_, _, _, a, b) | Ann(a, b) => {
-            shift(a, base, offset)?;
-            shift(b, base, offset)?;
+            renumber(a, map)?;
+            renumber(b, map)?;
         }
-        Lam(_, _, body) => shift(body, base, offset)?,
+        Lam(_, _, body) => renumber(body, map)?,
         App(f, xs) => {
-            shift(f, base, offset)?;
+            renumber(f, map)?;
             for x in xs {
-                shift(x, base, offset)?;
+                renumber(x, map)?;
             }
         }
         List(xs) => {
             for x in xs {
-                shift(x, base, offset)?;
+                renumber(x, map)?;
             }
         }
         Const(_) | Text(_) | Nat(_) | Local(..) => (),

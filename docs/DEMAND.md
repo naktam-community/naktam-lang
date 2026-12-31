@@ -945,11 +945,14 @@ does not change the requirement to check every declaration in linked files.
 
 ## Reusing elaboration without skipping replay
 
-**Status: paused, test-only.** The [package revision experiment](#reuse-across-independently-resolved-package-revisions)
+**Status: read-tracking experiment paused, test-only.** The separate
+[production session](CHECK-SESSIONS.md) uses header prefixes and dependency-closed
+imported modules.
+The [package revision experiment](#reuse-across-independently-resolved-package-revisions)
 is the stopping point. A private payload edit or single constructor rename
 rechecks 3 of 1,599 headers in that fixture. Adding a branch still rechecks
-the 1,473-header suffix. Keep that conservative fallback; neither a persistent
-cache nor a production session is part of this work.
+the 1,473-header suffix. Keep that conservative fallback. Neither the
+production session nor compiled artifacts rely on this experimental rejoin.
 
 If package workloads justify revisiting branch additions or removals, start
 with the `branch` revision in `naktam-pkgs/tests/package_scale.py`. Before
@@ -975,7 +978,7 @@ elaboration; the census above is **not** a dependency cache.
   annotations and bodies. The linker assigns each file a base following the
   previous file's text. Lengthening the entry file can therefore move every
   imported item. The initial experiment lost the entire prefix in this case.
-  The [relocation check](../crates/verify/src/kernel/incremental/relocate.rs)
+  The [relocation check](../crates/verify/src/session/relocate.rs)
   permits one uniform translation of all locations in a header and then
   requires exact equality. Restored globals use the current spans; dictionary
   binder locations move with the header that introduced their IDs.

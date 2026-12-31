@@ -1,0 +1,209 @@
+{
+  "exe_sha256": "bc6a59c144a008064d6ce3e7a4e068b34d8376e09086c91404abe0e9bf1dc002",
+  "results": [
+    {
+      "module": "m31/RationalAPI.nk",
+      "case": "populate",
+      "wall_seconds": 10.8092,
+      "phases_us": {
+        "artifact-read": 1965,
+        "artifact-write": 16788,
+        "discovery": 8182,
+        "elaborate": 8523284,
+        "entry": 117,
+        "export": 302896,
+        "link": 198533,
+        "prelude": 3464,
+        "replay": 1681565,
+        "submission": 44
+      },
+      "headers": {
+        "elaborate": 662,
+        "replay": 662
+      },
+      "bytes": 2691450
+    },
+    {
+      "module": "m31/RationalAPI.nk",
+      "case": "hit",
+      "wall_seconds": 1.5629,
+      "phases_us": {
+        "artifact-read": 27126,
+        "artifact-write": 0,
+        "discovery": 7272,
+        "elaborate": 35141,
+        "entry": 96,
+        "export": 250545,
+        "link": 91848,
+        "prelude": 2115,
+        "replay": 1100630,
+        "submission": 42
+      },
+      "headers": {
+        "artifact": 659,
+        "elaborate": 3,
+        "replay": 662
+      },
+      "bytes": 2691450
+    },
+    {
+      "module": "m31/RationalAPI.nk",
+      "case": "relocate",
+      "wall_seconds": 2.3535,
+      "phases_us": {
+        "artifact-read": 38504,
+        "artifact-write": 0,
+        "discovery": 9253,
+        "elaborate": 49130,
+        "entry": 80,
+        "export": 341762,
+        "link": 124682,
+        "prelude": 3161,
+        "replay": 1719815,
+        "submission": 47
+      },
+      "headers": {
+        "artifact": 659,
+        "elaborate": 3,
+        "replay": 662
+      },
+      "bytes": 2691450
+    },
+    {
+      "module": "m42/EqualityAPI.nk",
+      "case": "populate",
+      "wall_seconds": 45.8176,
+      "phases_us": {
+        "artifact-read": 3191,
+        "artifact-write": 47999,
+        "discovery": 37254,
+        "elaborate": 39868332,
+        "entry": 113,
+        "export": 774627,
+        "link": 173112,
+        "prelude": 3636,
+        "replay": 4709443,
+        "submission": 124
+      },
+      "headers": {
+        "elaborate": 1776,
+        "replay": 1776
+      },
+      "bytes": 7318006
+    },
+    {
+      "module": "m42/EqualityAPI.nk",
+      "case": "hit",
+      "wall_seconds": 7.6396,
+      "phases_us": {
+        "artifact-read": 105232,
+        "artifact-write": 0,
+        "discovery": 34629,
+        "elaborate": 136576,
+        "entry": 113,
+        "export": 1119172,
+        "link": 160810,
+        "prelude": 3268,
+        "replay": 5970131,
+        "submission": 157
+      },
+      "headers": {
+        "artifact": 1765,
+        "elaborate": 11,
+        "replay": 1776
+      },
+      "bytes": 7318006
+    },
+    {
+      "module": "m42/EqualityAPI.nk",
+      "case": "relocate",
+      "wall_seconds": 6.2536,
+      "phases_us": {
+        "artifact-read": 103742,
+        "artifact-write": 0,
+        "discovery": 36101,
+        "elaborate": 134795,
+        "entry": 69,
+        "export": 760053,
+        "link": 160511,
+        "prelude": 3246,
+        "replay": 4999024,
+        "submission": 161
+      },
+      "headers": {
+        "artifact": 1765,
+        "elaborate": 11,
+        "replay": 1776
+      },
+      "bytes": 7318006
+    },
+    {
+      "module": "m52/PolynomialAPI.nk",
+      "case": "populate",
+      "wall_seconds": 245.0364,
+      "phases_us": {
+        "artifact-read": 4657,
+        "artifact-write": 79700,
+        "discovery": 54126,
+        "elaborate": 227821555,
+        "entry": 83,
+        "export": 2631735,
+        "link": 143672,
+        "prelude": 2214,
+        "replay": 13909389,
+        "submission": 108
+      },
+      "headers": {
+        "elaborate": 2648,
+        "replay": 2648
+      },
+      "bytes": 16452876
+    },
+    {
+      "module": "m52/PolynomialAPI.nk",
+      "case": "hit",
+      "wall_seconds": 25.5653,
+      "phases_us": {
+        "artifact-read": 161906,
+        "artifact-write": 0,
+        "discovery": 54206,
+        "elaborate": 204384,
+        "entry": 91,
+        "export": 4172803,
+        "link": 144261,
+        "prelude": 2272,
+        "replay": 20480967,
+        "submission": 147
+      },
+      "headers": {
+        "artifact": 2637,
+        "elaborate": 11,
+        "replay": 2648
+      },
+      "bytes": 16452876
+    },
+    {
+      "module": "m52/PolynomialAPI.nk",
+      "case": "relocate",
+      "wall_seconds": 27.8443,
+      "phases_us": {
+        "artifact-read": 236318,
+        "artifact-write": 0,
+        "discovery": 79531,
+        "elaborate": 296602,
+        "entry": 79,
+        "export": 4169976,
+        "link": 205354,
+        "prelude": 3396,
+        "replay": 22583065,
+        "submission": 167
+      },
+      "headers": {
+        "artifact": 2637,
+        "elaborate": 11,
+        "replay": 2648
+      },
+      "bytes": 16452876
+    }
+  ]
+}

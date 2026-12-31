@@ -71,6 +71,27 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   `Batch.client` shows a checked client's term and dependent type stay in
   the typing relation after substituting all implementations. The model uses
   ordered slots, not a Rust name table or the full bootstrap environment.
+- **Module replay.** [Observations](Naktam/Observations.lean) models an
+  adaptive deterministic judgment. Preserving every observed answer, even
+  a miss, gives the same result. `versions` specializes this to comparisons
+  of writer tokens. It does not prove that the Rust instrumentation covers
+  all reads. See the [review](../docs/MODULE-REPLAY-REVIEW.md).
+- **Export validation.** [CheckExport](Naktam/CheckExport.lean) models the
+  failure condition for materializing final code, including checking operands
+  erased by transport. Selecting, rebuilding and substituting from clean
+  syntax preserves cleanliness. The sufficient scan with an exact fallback
+  agrees with materialization on that model. The mapping of Rust computation
+  steps to these operations remains a [review obligation](../docs/CHECK-EXPORT-REVIEW.md).
+
+- **Sparse substitution.** [Canonical](Naktam/Canonical.lean) proves that
+  substitution leaves terms fixed when it fixes every occurring variable,
+  and that such arguments can stay unchanged across head substitution.
+  See the [review](../docs/SPARSE-SUBSTITUTION-REVIEW.md) for Rust limits.
+- **Replay supply.** [FreshSupply](Naktam/FreshSupply.lean) separates fixed
+  identifiers from private allocation indices. `compare` and `advance`
+  establish invariance of identity tests and relative allocation progress;
+  `resume` combines identity tests with the adaptive observation model. See
+  the [review](../docs/BINDER-REPLAY-REVIEW.md) for Rust obligations.
 - **Universes.** [Sort inversion](Naktam/Universe.lean) excludes a type for
   `#Kind`. `no_resize` applies even to expressions convertible to `Type`.
   `small_product` excludes such ranges and allows such domains in small
@@ -146,6 +167,9 @@ ignored, spines emit binary applications, and saturated `=` and `#subst` have
 dedicated opcodes. Other globals must be resolved against the modeled signature.
 An unsupported extension fails projection, not replay. The theorem concerns
 typed opcodes in Lean, **not** the Rust traversal or textual tokenization.
+`Canonical.spine_append`, `spine_sub` and `spine_decode` cover the ordered
+application sequences used to model [shared argument storage](../docs/SHARED-SPINES-REVIEW.md).
+They do not model pointer identity, memory ownership or the Rust allocator.
 
 The [Rust test](../crates/verify/src/kernel/crosscheck.rs) also submits
 single closed declarations directly to `naktam-kernel` with only `Type`
@@ -258,3 +282,13 @@ reflect a budget limit. The model does not prove Rust replay, source
 elaboration, the lazy evaluator, native compilation, Nix or external builds
 correct. The [production trust inventory](../crates/verify/TRUST.md) is
 unchanged by these proofs.
+
+### Replaying an unchanged prefix
+
+`Batch.replay_append` splits an ordered replay at a declaration boundary.
+`Batch.resume` proves that, after a previous successful batch, the suffix
+judgment at the same prefix's `context` and `values` agrees with fresh replay
+of the whole new batch. `Batch.resumed_client` then uses the original batch
+client theorem. This is not a theorem about the Rust implementation or a
+license to infer prefix equality from identical signatures. The extra Rust
+obligations are recorded in [the replay review](../docs/REPLAY-SESSIONS.md).

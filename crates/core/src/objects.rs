@@ -61,7 +61,7 @@ pub type Objects = BTreeMap<String, Object>;
 /// An input not in this map is a derivation. Preserve the original ordered
 /// keys separately for indexed `Packages` membership and replay.
 pub type Stores = BTreeMap<String, StoreInput>;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum StoreInput {
     Direct,
     Selected(String),

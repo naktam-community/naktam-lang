@@ -1,5 +1,9 @@
 # Checking performance
 
+For current profiling, batch checking and measured editor-style edits see
+[Check sessions](CHECK-SESSIONS.md). For release `check` and live language
+server comparisons, see [export validation](CHECK-EXPORT.md).
+
 For the separate experiment on unnecessary argument evaluation and
 duplicated function bodies, see [Demand during conversion](DEMAND.md).
 

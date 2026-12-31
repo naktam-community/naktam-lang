@@ -1,0 +1,119 @@
+{
+  "exe_sha256": "2714e31f6984ddac138285b42425c743ca01379a79439930fef6affff2fb820f",
+  "results": [
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "step": "cold",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "headers": 662,
+      "kernel_reused": 0,
+      "reused": 0,
+      "wall_seconds": 11.642246
+    },
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "step": "warm",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "headers": 662,
+      "kernel_reused": 647,
+      "reused": 662,
+      "wall_seconds": 0.654716
+    },
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "step": "edit",
+      "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+      "headers": 662,
+      "kernel_reused": 0,
+      "reused": 661,
+      "wall_seconds": 3.033559
+    },
+    {
+      "path": "tests/research/m31/RationalAPI.nk",
+      "step": "same_width",
+      "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+      "headers": 662,
+      "kernel_reused": 647,
+      "reused": 661,
+      "wall_seconds": 1.09863
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "step": "cold",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "headers": 1776,
+      "kernel_reused": 0,
+      "reused": 0,
+      "wall_seconds": 55.208588
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "step": "warm",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "headers": 1776,
+      "kernel_reused": 1755,
+      "reused": 1776,
+      "wall_seconds": 1.653581
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "step": "edit",
+      "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+      "headers": 1776,
+      "kernel_reused": 0,
+      "reused": 1775,
+      "wall_seconds": 7.717072
+    },
+    {
+      "path": "tests/research/m42/EqualityAPI.nk",
+      "step": "same_width",
+      "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+      "headers": 1776,
+      "kernel_reused": 1755,
+      "reused": 1775,
+      "wall_seconds": 1.638417
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "step": "cold",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "headers": 2648,
+      "kernel_reused": 0,
+      "reused": 0,
+      "wall_seconds": 213.988586
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "step": "warm",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "headers": 2648,
+      "kernel_reused": 2629,
+      "reused": 2648,
+      "wall_seconds": 5.273628
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "step": "edit",
+      "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+      "headers": 2648,
+      "kernel_reused": 0,
+      "reused": 2647,
+      "wall_seconds": 29.758483
+    },
+    {
+      "path": "tests/research/m52/PolynomialAPI.nk",
+      "step": "same_width",
+      "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+      "headers": 2648,
+      "kernel_reused": 2629,
+      "reused": 2647,
+      "wall_seconds": 6.160473
+    }
+  ],
+  "cpu_affinity": [
+    4,
+    5,
+    6,
+    7
+  ]
+}
