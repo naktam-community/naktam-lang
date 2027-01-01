@@ -83,8 +83,33 @@ struct Checkpoint {
 
 struct Editor {
     marks: Vec<(usize, usize)>,
-    info: Vec<Info>,
+    info: InfoRows,
+    signature_rows: Vec<usize>,
     configurations: Vec<(Span, BTreeMap<String, String>)>,
+}
+
+impl Editor {
+    // Header marks exclude exports. Signature links may point past the
+    // restored range, so unlink them before translating the copied rows.
+    fn append_rows<'a>(
+        &self,
+        target: &'a mut Vec<Info>,
+        range: std::ops::Range<usize>,
+    ) -> &'a mut [Info] {
+        let base = target.len();
+        target.extend_from_slice(&self.info[range.clone()]);
+        let rows = &mut target[base..];
+        // finish_info records indices in report order. On a graph join,
+        // the source and destination headers need not be in the same order.
+        let first = self.signature_rows.partition_point(|&i| i < range.start);
+        for &index in &self.signature_rows[first..] {
+            if index >= range.end {
+                break;
+            }
+            rows[index - range.start].definition = None;
+        }
+        rows
+    }
 }
 
 /// An in-process proposal cache, not a cache of successful judgments.
@@ -219,18 +244,11 @@ impl CheckSession {
         {
             cache.publish(&s, p);
         }
-        let editor = s.collect_info.then(|| {
-            // Export references and links from signatures to later bodies are
-            // recomputed from the current program, including on a shortened file.
-            let mut info = report.info[..s.editor_marks.last().map_or(0, |m| m.0)].to_vec();
-            for index in s.signature_rows {
-                info[index].definition = None;
-            }
-            Editor {
-                marks: s.editor_marks,
-                info,
-                configurations: report.configurations.clone(),
-            }
+        let editor = s.collect_info.then(|| Editor {
+            marks: s.editor_marks,
+            info: report.info.clone(),
+            signature_rows: s.signature_rows,
+            configurations: report.configurations.clone(),
         });
         self.last = Some(Checkpoint {
             source: p.clone(),
@@ -310,11 +328,10 @@ impl Checkpoint {
         if let Some(editor) = &self.editor {
             let (infos, configs) = editor.marks[count - 1];
             s.editor_marks.extend_from_slice(&editor.marks[..count]);
-            s.report.info.extend_from_slice(&editor.info[..infos]);
             s.report
                 .configurations
                 .extend_from_slice(&editor.configurations[..configs]);
-            for row in &mut s.report.info {
+            for row in editor.append_rows(&mut s.report.info, 0..infos) {
                 relocate::shift(&mut row.span, offset)?;
                 if let Some(span) = &mut row.definition {
                     relocate::shift(span, offset)?;

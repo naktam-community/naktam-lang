@@ -233,7 +233,7 @@ impl Editor {
     ) -> Option<()> {
         let (a, b) = self.marks[..i].last().copied().unwrap_or_default();
         let (x, y) = self.marks[i];
-        for mut row in self.info[a..x].iter().cloned() {
+        for row in self.append_rows(&mut s.report.info, a..x) {
             // Don't translate rendered fresh identities as text.
             if row
                 .ty
@@ -252,7 +252,6 @@ impl Editor {
                 let by = links.get(&(span.start, span.end)).copied().unwrap_or(delta);
                 relocate::shift(span, by)?;
             }
-            s.report.info.push(row);
         }
         if b != y {
             return None;

@@ -1,0 +1,11 @@
+{
+  "base": "mathlib-index-inputs.json through M74",
+  "M75_changes_from_M74": {
+    "Topology/RealContinuity.nk": "852a480b5da6235bf4db45ba3b74aacc45d2816f3b293a1eb7654fccaef07883",
+    "tests/manifest.json": "620b49c16238a384830339d0a5e8bbf47330bbb66632cc4f17bcbdadf2e0dd12",
+    "tests/research/m75/Client.nk": "cf411eea8cd05e26707a30879f80021c97d30debd99dd736b4db3782ffb093f0",
+    "tests/research/m75/PointwiseOnly.nk": "491fd9e78895fe18fd05ee0badcb34d9db4d23c5ba72c8ada4441801bce37a48",
+    "tests/research/m75/PolynomialClient.nk": "77dffc4e40f991dc8a84e10392c209e9b869b4b2df32efb5f5ab32635112b146",
+    "tests/research/m75/RealContinuityAPI.nk": "8497ad46a5bc63336af1a9293d54d5afe8d0505399d89c4b3c99698556089488"
+  }
+}

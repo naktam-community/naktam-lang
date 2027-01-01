@@ -16,6 +16,8 @@ mod host;
 mod indices;
 mod inductive;
 mod infer;
+mod info_rows;
+pub use info_rows::InfoRows;
 use naktam_kernel::{
     Eliminate, Kernel, Normalize, ORDER, ReplaySession, SPECIAL, State, Submission, interface,
     special,
@@ -219,7 +221,7 @@ pub struct Info {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Analysis {
     pub errors: Vec<Diagnostic>,
-    pub info: Vec<Info>,
+    pub info: InfoRows,
     pub types: BTreeMap<String, String>,
     /// Absent configuration fields at a partial literal, even before the
     /// user has supplied all required fields. Kept separate from hole fixes.
@@ -344,7 +346,7 @@ struct Checker {
     header_marks: Option<Vec<(Id, usize)>>,
     list_origins: [BTreeMap<String, usize>; 2],
     editor_marks: Vec<(usize, usize)>,
-    // First matching rows in this report only, for unlinking the saved prefix.
+    // First matching rows in this report only, for unlinking restored ranges.
     signature_rows: Vec<usize>,
     state: State,
     globals: Globals,

@@ -2,6 +2,57 @@ use super::*;
 use naktam_db::{Database, Workspace, link};
 
 #[test]
+fn saved_editor_rows_are_shared_but_caller_changes_are_not() {
+    let mut session = CheckSession::default();
+    let p = bundled("x : Nat\nx = 0\ny : Nat\ny = x").unwrap();
+    let expected = analyze(&p);
+    let mut published = session.analyze(&p);
+    assert_eq!(published, expected);
+    let saved = &session.last.as_ref().unwrap().editor.as_ref().unwrap().info;
+    assert!(std::ptr::eq(&published.info[0], &saved[0]));
+    published.info[0].ty.clear();
+    published.info[0].span = usize::MAX..usize::MAX;
+    published.info[0].definition = Some(99..100);
+    published.info.truncate(1);
+    assert_eq!(session.analyze(&p), expected);
+    assert_eq!(session.reused_headers(), p.items.len());
+}
+
+#[test]
+fn restored_signature_drops_old_target_on_error_and_relinks_after_repair() {
+    let mut session = CheckSession::default();
+    let p = bundled("x : Nat\nx = 1").unwrap();
+    let original = session.analyze(&p);
+    let target = |a: &Analysis| {
+        a.info
+            .iter()
+            .find(|r| r.span == p.items[0].name_span)
+            .unwrap()
+            .definition
+            .clone()
+    };
+    assert_eq!(target(&original), Some(p.items[1].name_span.clone()));
+    let invalid = bundled("x : Nat\n-- bad\nx = True").unwrap();
+    let failed = session.analyze(&invalid);
+    assert!(!failed.errors.is_empty());
+    assert_eq!(session.reused_headers(), 1);
+    assert_eq!(failed, analyze(&invalid));
+    assert_eq!(target(&failed), Some(invalid.items[1].name_span.clone()));
+    // Exercise a prefix cut immediately after the signature, with no
+    // corresponding definition to overwrite a stale link.
+    let mut short = p.clone();
+    short.items.truncate(1);
+    let shortened = session.analyze(&short);
+    assert_eq!(shortened, analyze(&short));
+    assert_eq!(target(&shortened), None);
+    let fixed = bundled("x : Nat\n-- moved\nx = 2").unwrap();
+    let repaired = session.analyze(&fixed);
+    assert_eq!(repaired, analyze(&fixed));
+    assert_eq!(target(&repaired), Some(fixed.items[1].name_span.clone()));
+    assert_eq!(original, analyze(&p));
+}
+
+#[test]
 fn signature_links_use_first_exact_row_and_last_available_binding() {
     let mut p = bundled("a : Nat\na = 0\nb : Nat\nb = 1\nc : Nat\nc = 2\nd : Nat\nd = 3").unwrap();
     let mut s = Checker::default();
@@ -17,7 +68,7 @@ fn signature_links_use_first_exact_row_and_last_available_binding() {
     for span in [1..2, 1..3, 1..4, 1..3] {
         s.record(span, &c("Nat"), Some(99..100));
     }
-    // Only the first two rows belong to the checkpoint, like an appended export.
+    // The last two rows model exports appended after the last header.
     s.header_marks = Some(vec![]);
     s.editor_marks.push((2, 0));
     s.finish_info(&p);
@@ -34,7 +85,15 @@ fn signature_links_use_first_exact_row_and_last_available_binding() {
     let mut session = CheckSession::default();
     session.save(&p, s, &report);
     let saved = session.last.unwrap().editor.unwrap();
-    assert_eq!(links(&saved.info), [Some(99..100), None]);
+    let mut restored = Vec::new();
+    saved.append_rows(&mut restored, 0..saved.marks[0].0);
+    assert_eq!(links(&restored), [Some(99..100), None]);
+    // A graph join can append headers in a different order, with a
+    // destination offset unrelated to the old row indices.
+    saved.append_rows(&mut restored, 1..2);
+    saved.append_rows(&mut restored, 0..1);
+    assert_eq!(links(&restored[2..]), [None, Some(99..100)]);
+    assert_eq!(saved.info, report.info);
 }
 
 #[test]
