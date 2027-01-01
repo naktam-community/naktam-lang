@@ -48,11 +48,8 @@ impl Source {
         }
     }
 }
-#[salsa::tracked(returns(ref))]
-pub fn parse(db: &dyn salsa::Database, src: Source) -> Result<naktam_syntax::File, Diagnostic> {
-    let mut file = naktam_syntax::parse(src.text(db))?;
-    naktam_elab::resolve::expand_inputs(&mut file)?;
-    Ok(file)
+pub fn parse(db: &dyn salsa::Database, src: Source) -> &Result<naktam_syntax::File, Diagnostic> {
+    &project::parsed(db, src).file
 }
 #[salsa::tracked(returns(ref))]
 pub fn analyze(db: &dyn salsa::Database, src: Source) -> Result<Program, Diagnostic> {
@@ -62,6 +59,7 @@ pub fn analyze(db: &dyn salsa::Database, src: Source) -> Result<Program, Diagnos
         &Libraries::default(),
         "<input>",
         src,
+        false,
     )
     .program
 }

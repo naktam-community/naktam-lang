@@ -111,6 +111,9 @@ impl Resolver<'_> {
             visit: None,
         }
     }
+    pub fn imports(&self) -> &BTreeMap<String, Exports> {
+        &self.imports
+    }
     pub fn items(&mut self, file: &mut File) -> Result<(), Diagnostic> {
         let mut signatures = BTreeMap::new();
         for item in &mut file.items {

@@ -1,3 +1,4 @@
+pub mod relocate;
 pub mod resolve;
 
 use naktam_core::{ExprKind::*, *};
@@ -54,10 +55,20 @@ pub fn elaborate_objects(
             "link the module's export record before elaboration",
         ));
     }
+    elaborate_linked(file.items.clone(), keys, stores)
+}
+
+/// The workspace linker has already resolved imports and materialized
+/// exports. Keep the ordered declarations rather than cloning every body.
+pub fn elaborate_linked(
+    items: Vec<Item>,
+    keys: Vec<String>,
+    stores: Stores,
+) -> Result<Program, Diagnostic> {
     let mut types = BTreeMap::new();
     let mut defined = BTreeSet::new();
     let mut constructors = BTreeMap::new();
-    for item in &file.items {
+    for item in &items {
         let error = |message| Diagnostic::new(item.name_span.clone(), message);
         match &item.kind {
             ItemKind::Signature(n, t) => {
@@ -125,7 +136,7 @@ pub fn elaborate_objects(
     Ok(Program {
         export_refs: vec![],
         dictionary_imports: BTreeMap::new(),
-        items: file.items.clone(),
+        items,
         types,
         constructors,
         keys,

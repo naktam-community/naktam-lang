@@ -18,7 +18,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     if !locked && !offline {
         return package(std::iter::once("resolve".to_owned()).chain(entry));
     }
-    let mut db = naktam_db::DiskProject::default();
+    let mut db = naktam_db::DiskProject::single();
     let super::Loaded {
         bundle,
         inputs,
@@ -321,7 +321,7 @@ fn check_resolved(
     let manifest = packages::read_manifest(root)?;
     let verify = |file, text, libraries| -> Result<()> {
         super::verify_source(
-            &mut naktam_db::DiskProject::default(),
+            &mut naktam_db::DiskProject::single(),
             file,
             text,
             libraries,

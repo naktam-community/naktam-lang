@@ -1,0 +1,19 @@
+{
+  "base": "mathlib-sources-inputs.json through M67",
+  "M68_changes_from_M67": {
+    "Algebra/MatrixBasis.nk": "87a2afc0a3816528b48cdf8b2254b7b60ec2e0349075b64e7fdd8578c897cbec",
+    "tests/manifest.json": "3e8d0de6a5484a72e6b0398cfc66ccb12eec72843d63139e4421fad6b732ee99",
+    "tests/research/m68/MatrixBasisAPI.nk": "1b314d7cb2c140b87a748ad6885169005014fa084da58213a8a9e448bd46ea49",
+    "tests/research/m68/OneColumn.nk": "bc44320f17dbaef7ac8f03ee7cb276cf7dcee65d35c598c26d9bf29d94b0ae04",
+    "tests/research/m68/RationalClient.nk": "cb201964e0be7907bbbb6a7af7624486f37be58f70e4622e4dac68d4934ace8b",
+    "tests/research/m68/RingClient.nk": "7d6ca324d8beeceac4fe13892b312eb0116f07ce6381103f80342c12bb19945c"
+  },
+  "M69_selection_from_M68": {
+    "Algebra/MatrixProductLaws.nk": "d981d6f28f03e13f05f9ac29849308ac5c9749365aa0f1da1e6d6978baf6f039",
+    "tests/manifest.json": "b04122bf6e35db12cdfc2e787a880156fd33ab8d29ed653a525b7ffc9c80e07f",
+    "tests/research/m69/MatrixProductLawsAPI.nk": "1ca603b319060bc528a768281333f5ebbafb216808b973e7c9bd6a083e1b79a1",
+    "tests/research/m69/RationalClient.nk": "99490adfeb4c17b9c07a55436517df0d33c679185260e63bb72b35a02074dcc3",
+    "tests/research/m69/RingClient.nk": "0b809d8faebb0745df8cee48e76a8eb24d29f36a96a5dcdc76ce58f75262b516",
+    "tests/research/m69/SwappedFactors.nk": "748093f95a5d982916c99db2cd069fc0b88339edf9e8ea390c8a73bd41427372"
+  }
+}

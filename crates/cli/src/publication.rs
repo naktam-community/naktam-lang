@@ -339,7 +339,7 @@ fn build_entry(paths: &[String], link: &Path) -> Result<()> {
         imports.join(", "),
         lines.join("\\n")
     );
-    let mut db = naktam_db::DiskProject::default();
+    let mut db = naktam_db::DiskProject::single();
     let loaded = super::verify_source(
         &mut db,
         "publication.nk".into(),

@@ -4,11 +4,14 @@ use super::*;
 use naktam_core::{ExprKind::Var, ItemKind, Span};
 use naktam_elab::resolve::{Exports, Resolver, declarations, shift};
 use naktam_verify::{Analysis, Verified};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod artifacts;
 mod disk;
+mod qualification;
 pub use disk::{DiskEntry, DiskProject};
+pub(super) use qualification::parsed;
 
 const MAX_IMPORT_DEPTH: usize = 128;
 
@@ -28,6 +31,9 @@ pub struct Workspace {
     #[default]
     #[returns(ref)]
     pub libraries: Libraries,
+    #[default]
+    #[returns(copy)]
+    single: bool,
 }
 impl Workspace {
     pub fn with_libraries(db: &mut Database, libraries: Libraries) -> Self {
@@ -340,7 +346,7 @@ pub fn link(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Bundle {
         .find(|(_, v)| **v == src)
         .expect("root in workspace")
         .0;
-    bundle(db, map, ws.libraries(db), path, src)
+    bundle(db, map, ws.libraries(db), path, src, !ws.single(db))
 }
 
 pub(super) fn bundle(
@@ -349,8 +355,10 @@ pub(super) fn bundle(
     libraries: &Libraries,
     path: &str,
     src: Source,
+    incremental: bool,
 ) -> Bundle {
     let mut linker = Linker {
+        incremental,
         db,
         map,
         libraries,
@@ -368,7 +376,6 @@ pub(super) fn bundle(
     let program = linker
         .visit(path, Input::Workspace(src), None, None)
         .and_then(|()| {
-            let mut file = parse(db, src).clone()?;
             let stores = linker
                 .artifacts
                 .keys
@@ -377,10 +384,7 @@ pub(super) fn bundle(
                 .collect();
             let keys: Vec<_> = linker.artifacts.keys.keys().cloned().collect();
             linker.artifacts.thread(&mut linker.items, &keys, &stores)?;
-            file.items = linker.items;
-            file.imports.clear();
-            file.exports.clear();
-            let mut program = naktam_elab::elaborate_objects(&file, keys, stores)?;
+            let mut program = naktam_elab::elaborate_linked(linker.items, keys, stores)?;
             program.dictionary_imports = linker.direct;
             program.export_refs = linker.export_refs;
             Ok(program)
@@ -397,9 +401,10 @@ pub(super) fn bundle(
 
 enum Input {
     Workspace(Source),
-    Standard(&'static str),
+    Standard(&'static StandardModule),
 }
 struct Linker<'a> {
+    incremental: bool,
     root: Source,
     artifacts: artifacts::Inputs,
     db: &'a dyn salsa::Database,
@@ -414,6 +419,10 @@ struct Linker<'a> {
     items: Vec<naktam_core::Item>,
     direct: BTreeMap<String, BTreeSet<String>>,
 }
+#[cfg(test)]
+thread_local! {
+    static RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 impl Linker<'_> {
     fn visit(
         &mut self,
@@ -427,8 +436,12 @@ impl Linker<'_> {
         }
         let base = self.files.last().map_or(0, |f| f.base + f.text.len() + 1);
         let (text, parsed) = match src {
-            Input::Workspace(s) => (s.text(self.db).clone(), parse(self.db, s).clone()),
-            Input::Standard(text) => (text.to_owned(), naktam_syntax::parse(text)),
+            Input::Workspace(s) => (s.text(self.db).clone(), Some(parsed(self.db, s))),
+            Input::Standard(module) => (
+                module.source.to_owned(),
+                self.incremental
+                    .then(|| qualification::embedded(self.db, module)),
+            ),
         };
         let unit = self.files.len();
         self.files.push(Unit {
@@ -438,16 +451,26 @@ impl Linker<'_> {
             base,
             imported_at: at.clone(),
         });
-        let mut file = parsed.map_err(|mut d| {
+        // A one-off embedded import can move its syntax straight into the
+        // program. In a session, borrow the parse until a copy is needed.
+        let mut file = match parsed {
+            Some(p) => p.file.as_ref().map(Cow::Borrowed).map_err(Clone::clone),
+            None => naktam_syntax::parse(&self.files[unit].text).map(Cow::Owned),
+        }
+        .map_err(|mut d| {
             if let Some(s) = &mut d.span {
                 shift(s, base)
             }
             d
         })?;
-        let mut adapters = if matches!(src, Input::Workspace(_)) {
+        let symbolic = file
+            .imports
+            .iter()
+            .any(|i| i.artifact.is_some() || i.input_namespace().is_some());
+        let mut adapters = if symbolic && matches!(src, Input::Workspace(_)) {
             self.artifacts
                 .prepare(
-                    &mut file,
+                    file.to_mut(),
                     namespace,
                     self.root.keys(self.db),
                     self.root.stores(self.db),
@@ -513,11 +536,7 @@ impl Linker<'_> {
                         format!("unknown standard module `{}`", imp.name),
                     )
                 })?;
-                (
-                    module.uri.into(),
-                    Input::Standard(module.source),
-                    imp.name.clone(),
-                )
+                (module.uri.into(), Input::Standard(module), imp.name.clone())
             } else {
                 if matches!(src, Input::Standard(_)) {
                     return Err(Diagnostic::new(
@@ -630,6 +649,10 @@ impl Linker<'_> {
                 }
             }
         }
+        let reuse = parsed
+            .zip(namespace)
+            .filter(|_| self.incremental && !symbolic);
+        let cached = reuse.and_then(|(parsed, ns)| parsed.reuse(ns, &names, &imports, base));
         let mut resolve = Resolver::new(base, names, imports);
         for mut adapter in adapters {
             shift(&mut adapter.span, base);
@@ -640,10 +663,22 @@ impl Linker<'_> {
                 .adapters
                 .insert(adapter.name.clone(), adapter);
         }
-        resolve.items(&mut file)?;
-        self.items.extend(file.items);
+        let fields = if let Some(items) = cached {
+            self.items.extend(items);
+            file.exports.clone()
+        } else {
+            let mut file = file.into_owned();
+            #[cfg(test)]
+            RESOLUTIONS.set(RESOLUTIONS.get() + 1);
+            resolve.items(&mut file)?;
+            if let Some((parsed, ns)) = reuse {
+                parsed.remember(ns, &resolve, base, &file.items);
+            }
+            self.items.extend(file.items);
+            file.exports
+        };
         let mut exported = Exports::new();
-        for (key, mut value) in file.exports {
+        for (key, mut value) in fields {
             resolve.expr(&mut value)?;
             if key == "_===_" && !matches!(&value.kind, Var(n) if n == &key) {
                 return Err(Diagnostic::new(
@@ -693,6 +728,29 @@ impl Linker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entry_edits_move_imports_without_requalifying_them() {
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, Default::default());
+        ws.put(&mut db, "Leaf.nk".into(), "n = 1\n{ n }".into(), vec![]);
+        ws.put(
+            &mut db,
+            "Lib.nk".into(),
+            "!{ L = \"Leaf.nk\" }\nx = L.n\n{ x }".into(),
+            vec![],
+        );
+        let text = "!{ M = \"Lib.nk\" }\nmain = M.x";
+        let root = ws.put(&mut db, "Main.nk".into(), text.into(), vec![]);
+        let initial = link(&db, ws, root).program.as_ref().unwrap().items[0]
+            .name_span
+            .clone();
+        let before = RESOLUTIONS.get();
+        root.edit(&mut db, format!("-- edit\n{text}"));
+        let edited = link(&db, ws, root).program.as_ref().unwrap();
+        assert_eq!(edited.items[0].name_span.start, initial.start + 8);
+        assert_eq!(RESOLUTIONS.get() - before, 1, "resolve just the entry");
+    }
 
     #[test]
     fn discovery_refreshes_a_diamond_without_replacing_open_or_existing_sources() {

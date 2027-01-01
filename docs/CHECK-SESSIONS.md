@@ -43,7 +43,9 @@ Each entry resolves its project, symbolic inputs and source graph afresh.
 The CLI [retains source queries](BATCH-SOURCES.md) within a batch. Files
 are still read on every entry. The database keeps one root slot and
 resets before the next entry if an imported source leaves the graph.
-Reusing a linked program does not reuse a verification result.
+When edits invalidate the whole link, the compiler and editor can still
+[reuse lexical qualification](MODULE-LINKING.md) of imports with unchanged
+syntax and scope. Neither kind of reuse supplies a verification result.
 `naktam_verify::CheckSession` retains **one** successful linked program and
 its elaboration proposal. Input keys and store shapes must agree. It prefers
 header-prefix restoration for ordinary edits, including inside the entry.

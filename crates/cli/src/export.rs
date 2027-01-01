@@ -218,7 +218,7 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
     }
     let output = output.context("export requires --output")?;
-    let mut db = naktam_db::DiskProject::default();
+    let mut db = naktam_db::DiskProject::single();
     let project = load(
         &mut db,
         entry.unwrap_or_else(|| ".".into()),

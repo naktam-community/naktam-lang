@@ -24,13 +24,24 @@ impl Default for DiskProject {
 }
 
 impl DiskProject {
+    /// One-off commands never use an imported module a second time.
+    pub fn single() -> Self {
+        let mut project = Self::default();
+        project.ws.set_single(&mut project.db).to(true);
+        project
+    }
+
     /// Resolve membership from scratch. Reuse only inputs at the same path
     /// after reading the current bytes. Binding remains the caller's job.
     pub fn load(&mut self, path: &str, text: String, libraries: Libraries) -> DiskEntry<'_> {
         // Salsa retains inputs even after removal from the map. Do not
         // accumulate inactive graphs. The verifier's checkpoint is separate.
         if self.retired {
-            *self = Self::default();
+            *self = if self.ws.single(&self.db) {
+                Self::single()
+            } else {
+                Self::default()
+            };
         }
         self.ws.update_libraries(&mut self.db, libraries);
         if self.entry.text(&self.db) != &text {

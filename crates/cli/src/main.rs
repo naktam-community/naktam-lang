@@ -358,7 +358,7 @@ fn main() -> Result<()> {
         return write_manifest(Path::new(lock::FILE), &text);
     }
     let file = file.unwrap_or_else(|| ".".into());
-    let mut db = naktam_db::DiskProject::default();
+    let mut db = naktam_db::DiskProject::single();
     let options = LoadOptions {
         snapshot,
         verification: naktam_verify::VerifyOptions {
