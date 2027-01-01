@@ -7,11 +7,37 @@ pub mod timings;
 use ExprKind::*;
 pub use naktam_syntax::{Diagnostic, Expr, ExprKind, Fields, Item, ItemKind, Mode, Pattern, Span};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 pub mod objects;
 pub use objects::{StoreInput, Stores};
 
+/// Linked syntax is shared by the source database, checking checkpoint and
+/// inspection API. Mutating a clone must not change any of those snapshots.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Program {
+pub struct Program(Arc<ProgramData>);
+
+impl From<ProgramData> for Program {
+    fn from(data: ProgramData) -> Self {
+        Self(Arc::new(data))
+    }
+}
+
+impl std::ops::Deref for Program {
+    type Target = ProgramData;
+
+    fn deref(&self) -> &ProgramData {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Program {
+    fn deref_mut(&mut self) -> &mut ProgramData {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgramData {
     pub items: Vec<Item>,
     /// Source references to exports in import patterns and final records, without wrappers.
     pub export_refs: Vec<(Span, String)>,

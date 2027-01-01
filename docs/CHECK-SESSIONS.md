@@ -47,7 +47,9 @@ When edits invalidate the whole link, the compiler and editor can still
 [reuse lexical qualification](MODULE-LINKING.md) of imports with unchanged
 syntax and scope. Neither kind of reuse supplies a verification result.
 `naktam_verify::CheckSession` retains **one** successful linked program and
-its elaboration proposal. Input keys and store shapes must agree. It prefers
+its elaboration proposal. The [linked syntax snapshot](SHARED-PROGRAMS.md)
+is shared with the database until mutation. Input keys and store shapes
+must agree. The checker prefers
 header-prefix restoration for ordinary edits, including inside the entry.
 The restored cut includes only the literal caches available at that cut.
 Explanations use a clean run. No pending goals, unifier solutions or

@@ -153,6 +153,45 @@ fn siblings(reverse: bool, invalid: bool) -> Program {
 }
 
 #[test]
+fn checkpoint_shares_linked_syntax_but_not_subsequent_edits() {
+    let mut session = CheckSession::default();
+    let mut p = siblings(false, false);
+    let expected = siblings(false, false);
+    check_using(&p, VerifyOptions::default(), Some(&mut session)).unwrap();
+    let saved = &session.last.as_ref().unwrap().source;
+    assert!(std::ptr::eq(&p.items[0], &saved.items[0]));
+    assert_eq!(saved, &expected);
+
+    // Edit the actual proposed proof's type through a clone of the linked
+    // program. Neither the checkpoint nor its replay log can certify it.
+    let bad = siblings(false, true);
+    let i = p.items.len() - 3;
+    assert!(matches!(&p.items[i].kind, ItemKind::Signature(n, _) if n == "proof"));
+    p.items[i].kind = bad.items[i].kind.clone();
+    assert_eq!(saved, &expected);
+    assert_eq!(
+        diagnostics(verify(p.clone()).unwrap_err()),
+        diagnostics(session.verify(p, VerifyOptions::default()).unwrap_err())
+    );
+    let saved = &session.last.as_ref().unwrap().source;
+    assert_eq!(saved, &expected);
+    let mut edited = saved.clone();
+    edited.items[0].name_span.start += 1;
+    edited.dictionary_imports.clear();
+    edited.types.clear();
+    edited.constructors.clear();
+    edited.export_refs.clear();
+    edited.keys.push("doc".into());
+    edited.stores.insert(
+        "doc".into(),
+        naktam_core::StoreInput::Selected("dev".into()),
+    );
+    assert_eq!(saved, &expected);
+    assert_ne!(edited, expected);
+    session.verify(expected, VerifyOptions::default()).unwrap();
+}
+
+#[test]
 fn reordered_imports_match_serial_proposals_replay_and_diagnostics() {
     let mut s = CheckSession::default();
     let options = VerifyOptions::default;

@@ -197,15 +197,18 @@ mod tests {
 
     #[test]
     fn only_runtime_primitives_are_installed_and_each_prefix_keeps_explicit_slots() {
-        let program = naktam_verify::verify(naktam_core::Program {
-            items: vec![],
-            export_refs: vec![],
-            dictionary_imports: BTreeMap::new(),
-            types: BTreeMap::new(),
-            constructors: BTreeMap::new(),
-            keys: vec![],
-            stores: BTreeMap::new(),
-        })
+        let program = naktam_verify::verify(
+            naktam_core::ProgramData {
+                items: vec![],
+                export_refs: vec![],
+                dictionary_imports: BTreeMap::new(),
+                types: BTreeMap::new(),
+                constructors: BTreeMap::new(),
+                keys: vec![],
+                stores: BTreeMap::new(),
+            }
+            .into(),
+        )
         .unwrap();
         let mut m = Machine::default();
         m.install_hosts(&program);

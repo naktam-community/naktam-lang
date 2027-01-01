@@ -1,0 +1,32 @@
+{
+  "base": "mathlib-link-inputs.json through M69",
+  "M73_changes_from_M69": {
+    "Algebra/MatrixDeterminant.nk": "96070633afda6d581023f5e2084021591a396b79b17e0bc62b0684fc55038887",
+    "Algebra/MatrixInverse.nk": "861b9052202dc9dbffb64dd15cf8fe0993806ca99bec617297e9ae1b91da98bc",
+    "Category/Equalizer.nk": "94011f55dc4c162371ddedafbd8559625f5456dbff0fb43c77fdf2b3e7b07525",
+    "Category/EqualizerLaws.nk": "4b83bac3b6ee703548587d64597ab660a07f48556f47735aa73557442a908765",
+    "Category/Pullback.nk": "7199723a54bcff0394f4cb1e0726edcedf5628cfc3b276517c90bc54a8c97570",
+    "Category/PullbackLaws.nk": "78c5ee6f6946ce2ccdb8b34c4e99e95d79c3b9a6fc68078fedaed567d0ef3c64",
+    "Numbers/RationalMatrixInverse.nk": "318594daa4fcdfdc11153120c9ef2f986c8412c1256f17f9bf6ca3e9e870e12f",
+    "tests/manifest.json": "860fd1534ad35f499ef1b160a1a557c4b9b49e37fc15f07949c176f2a87e02a8",
+    "tests/research/m70/MatrixDeterminantAPI.nk": "3d4167b50e51e626d2fae2dd446c071598ddf8c139e3c075ad2d79af0bb36c79",
+    "tests/research/m70/RationalClient.nk": "8b03842db1e55da76130eec90d9b118bca7b725c2c06e46a2d6d90342eed68d7",
+    "tests/research/m70/RingClient.nk": "f307818f489494301031118d9a8f6235f8750812b0a568740cbdb04f3f7cdbc1",
+    "tests/research/m70/UnsignedCofactor.nk": "6e91fa88f28b39fa6a0beaaf6834cb02dfc649361b3383490e787f8a93c4c9e1",
+    "tests/research/m71/MatrixInverseAPI.nk": "40b8b45f18cfb1c531410c6fb927828ed8ab7d98b0b00a3981c35a1d2c139814",
+    "tests/research/m71/RationalClient.nk": "2c0d0abc66a93928cee16318a02e13f8e890830ce6e413a8bc37152403b1782a",
+    "tests/research/m71/RationalMatrixInverseAPI.nk": "0228f3f96cd41e4fcf07dd93cc54126bbabcde6dd214833c84229a50cfdc9d05",
+    "tests/research/m71/RingClient.nk": "71a481f875ded0f4f71333d59674beb6bc3daeb826cb4f8c67665ad8a51c52cb",
+    "tests/research/m71/SingularInverse.nk": "bb2b8cfec0d381f7bcf2bf3e2ac59bd9a7696b1bb562ad8786c0c9d57dc0aec9",
+    "tests/research/m72/Client.nk": "3b6a114f6cb8d32b95e0e8103c4ae2e05b3bfde7c505f1483e9693a35ced97f1",
+    "tests/research/m72/EqualizerAPI.nk": "48c1e5049bc5e4b170522600c82ac0a5b18a7d8978603866a7b4ee5ae50e815b",
+    "tests/research/m72/EqualizerLawsAPI.nk": "317fe4647d19db243a74d9c215e5bfd26d3afa33acbfeb9302704595d4998c09",
+    "tests/research/m72/MissingCommutation.nk": "891ebf9bba512a9f059eac22daed507d1a209eaf59d236903ab8b41549aa59a0",
+    "tests/research/m72/RationalClient.nk": "ffae96193d8999953596f1e48ccf7bf70f9676a359f04108f17cf17ef39b274b",
+    "tests/research/m73/BadPair.nk": "0ea2a4fd1c7a283777d8c1910eb147403e220a0cbc2f257a5a2d6a733adfe4e9",
+    "tests/research/m73/Client.nk": "b093dd720afbae0db223efdda51ce6a865d9eae575d63b63e3518cc70669b57f",
+    "tests/research/m73/PullbackAPI.nk": "8de7a22d9bb5ede1a44f4c4edd54a173cb15dc7d07da4db58d128596f2f91392",
+    "tests/research/m73/PullbackLawsAPI.nk": "627af86ef85d4a4a471cafcebafe9609244a8f383522269a010dcdf8eff5aacc",
+    "tests/research/m73/RationalClient.nk": "470afd8fa8535a18a690c5891b753c3d7d730890eb5d043e9b0aff3284eec5e8"
+  }
+}

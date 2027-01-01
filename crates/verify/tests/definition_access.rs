@@ -276,6 +276,8 @@ fn branch_and_constructor_lookups_are_observed() {
         "verify/src/session.rs : state . recursors . get (& k)",
         // External test compares exported layouts after full vs resumed replay.
         "verify/src/session/tests.rs : assert_eq ! (warm . core . recursors , cold . core . recursors)",
+        // Isolation test mutates a detached source Program, not a checked layout.
+        "verify/src/session/tests.rs : edited . constructors . clear ()",
         "verify/src/submit.rs submission_from: recursors : & state . recursors",
     ];
     assert_eq!(sites, expected, "review layout accesses");

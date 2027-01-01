@@ -3,7 +3,8 @@
 Repeated local edits took 6.5–14.7% less time in the [longer batch
 measurements](#repeated-edits). This is an edit optimization, not a
 consistent cold speedup. It trades additional resident memory in sessions
-for less lexical resolution work.
+for less lexical resolution work. See [shared program snapshots](SHARED-PROGRAMS.md)
+for the follow-up on checkpoint memory.
 
 [Batch source reuse](BATCH-SOURCES.md) skips an unchanged link. In its
 M52 repeated-edit measurements, discovery and linking still took 70–71 ms

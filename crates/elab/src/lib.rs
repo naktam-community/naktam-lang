@@ -133,7 +133,7 @@ pub fn elaborate_linked(
             ));
         }
     }
-    Ok(Program {
+    Ok(ProgramData {
         export_refs: vec![],
         dictionary_imports: BTreeMap::new(),
         items,
@@ -141,7 +141,8 @@ pub fn elaborate_linked(
         constructors,
         keys,
         stores,
-    })
+    }
+    .into())
 }
 // The typed checker resolves `...` fields. Until then a bare name may be a
 // local, not an unsigned self-call. An absent field still needs a binding.
