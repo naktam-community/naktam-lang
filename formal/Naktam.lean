@@ -1,3 +1,4 @@
+import Naktam.DemandIndex
 import Naktam.SpineSupport
 import Naktam.DeclarationDemands
 import Naktam.Demand

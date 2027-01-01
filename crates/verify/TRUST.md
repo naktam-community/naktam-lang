@@ -104,7 +104,9 @@ comparisons cover modeled beta equations and projection results, not Rust
 resource bounds.
 
 [Repeated demands](../../docs/REDUCTION-REUSE.md) may reuse a completed
-reduction of an exactly equal application. A hit must charge the same
+reduction of an exactly equal application. The [candidate index](../../docs/DEMAND-INDEX.md)
+samples a bounded path in the last argument; collisions must still pass the
+full structural comparison. A hit must charge the same
 steps and fit the full depth trace at its new site. Exhaustion, fresh IDs,
 a comparator allowance or populated relevant literal caches exclude a
 trace. See the [trace review](../../docs/REDUCTION-REUSE-REVIEW.md).

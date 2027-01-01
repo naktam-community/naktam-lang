@@ -1,0 +1,25 @@
+{
+  "base": "9466c9f",
+  "M63_changes_from_base": {
+    "Algebra/NonnegativeCancellation.nk": "d882dba6dcc9305c5693522a6d6420eefe1e1b4baba3364fa45e1bd588bc62d2",
+    "Analysis/DerivativeUnique.nk": "17af5cdf74faa6a80b0f3419190bd8d007bf0c54d2bb7af1c7d822d8b1f06a57",
+    "Analysis/ErrorAlgebra.nk": "2c927f254b2ce1f5d8399209eb1b1bdbeb8f8546fa4f0909bdec718012b2e462",
+    "Analysis/StepBounds.nk": "329dca5ce7c2f78da3f592173c4196e96f239e5cb45f454e4527c84435fbc6da",
+    "tests/manifest.json": "9e0a29c03d7e25674bfd88851cd681e0a073a8547546016e7d76f1534f867bcb",
+    "tests/research/m63/NumericalClient.nk": "f1d72c96544ce285e6770a04de7d6c0754fce83caff40511dd78b263b7ef2e7d",
+    "tests/research/m63/StepAPI.nk": "f459314ff26209b3294b8d8909ec2638dc30c757cde6029437e174784a387fbd",
+    "tests/research/m63/UniqueAPI.nk": "88a1518c1a62b0493c4f00ba3c601d65c5135a2df63469097915155c0b49e46f",
+    "tests/research/m63/UnrelatedFunctions.nk": "7435a8ddad0255c1ca6df6ced283d2f1dc4adb919e6172c1ecb1b3dd1b79ff1f",
+    "tests/research/m63/WrongFunctionZero.nk": "095490f2b350db1969973edf82459217ce0e4b52b24be0b8bc9a6fef539bc170",
+    "tests/research/m63/ZeroStep.nk": "7f94711bf8f515ad6848081ab7acd0f1fef75e48f74f84674a8e334a1cc45049"
+  },
+  "M64_changes_from_M63": {
+    "Algebra/PolynomialDerivative.nk": "49b49b9e7932213d548327a61b2bf6a7942fc815d308602e627f5ea90d596655",
+    "Analysis/DerivativePolynomials.nk": "5aa3f5fb0a50bf77b40abc385929062a85d1ca7ae29bd8383c1b9647793f08e1",
+    "tests/manifest.json": "0c4c5808f202874f52363dd4efb64b142ca21f478cb9aefb2df601d5187ae461",
+    "tests/research/m64/NumericalClient.nk": "6ef7cd50719ce955c5f39e2cf55a157e42dd086b310b412344d7288399d94ee7",
+    "tests/research/m64/PolynomialAPI.nk": "52e2e4afc84c8ffa145ca81ee404697830a6bedd616336b3d05cf0ea83b40f34",
+    "tests/research/m64/RingClient.nk": "7ddbab1111dfc293ed354fa2e2c23d0148c75f71e99f0fc131c303745493677b",
+    "tests/research/m64/WrongFactor.nk": "d34bd35c0787b651493caaf2874266096a34a58a888bd01787abacdb7508b42e"
+  }
+}

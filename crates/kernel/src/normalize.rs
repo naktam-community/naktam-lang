@@ -113,10 +113,22 @@ fn slot(name: &str, args: &[Term]) -> usize {
             _ => 0,
         }
     }
+    // A family of projections can have identical outer heads and arities
+    // but differ at the end of a nested argument. Sample only a bounded
+    // path, even on noncanonical inputs. No lookup or normalization here.
+    fn tail(mut t: &Term) -> usize {
+        let mut key = head(t);
+        for _ in 0..4 {
+            let Some(arg) = t.split().1.last() else { break };
+            key = (key * 11 + head(arg)) % SLOTS;
+            t = arg;
+        }
+        key
+    }
     (tag(name) * 7
         + (args.len() % SLOTS) * 13
         + args.first().map_or(0, head) * 5
-        + args.last().map_or(0, head))
+        + args.last().map_or(0, tail))
         % SLOTS
 }
 
@@ -898,6 +910,56 @@ mod tests {
         assert_eq!(env.fresh.get(), 102);
         env.nf(&pair(manifest));
         assert!(env.text_lists.borrow().contains_key("strings"));
+    }
+
+    #[test]
+    fn cycling_projection_arguments_keep_distinct_demands_available() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("head"));
+        let terms = (1..=3)
+            .map(|id| c("alias").app(c("project").app(Local(id, "x".into()))))
+            .collect::<Vec<_>>();
+        let mut fuel = Fuel::new(Reduction::Compute);
+        let first = env.reduce(&terms[0], 1, &mut fuel);
+        for term in &terms[1..] {
+            assert_ne!(first, env.reduce(term, 1, &mut fuel));
+        }
+        let again = env.reduce(&terms[0], 1, &mut fuel);
+        assert_eq!(first, again);
+        assert_eq!(first.split().1.as_ptr(), again.split().1.as_ptr());
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn deep_slot_collisions_preserve_residuals_and_charges() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("head"));
+        let wrapped = |leaf| (0..12).fold(leaf, |t, _| c("project").app(t));
+        let input = |id, name: &str| c("alias").app(wrapped(Local(id, name.into())));
+        let terms = [input(3, "x"), input(4, "x"), input(3, "renamed")];
+        assert!(
+            terms
+                .iter()
+                .all(|t| slot("alias", t.split().1) == slot("alias", terms[0].split().1))
+        );
+        let list = List(terms.iter().chain(&terms).cloned().collect());
+        for depth in [0, 79, 81, 96] {
+            for steps in [2, 15, 31, 4096] {
+                let run = || {
+                    let mut fuel = Fuel::new(Reduction::Compute);
+                    fuel.steps = steps;
+                    let result = env.reduce(&list, depth, &mut fuel);
+                    (result, fuel.steps, fuel.peak)
+                };
+                assert_eq!(run(), testing::without_reuse(run));
+            }
+        }
     }
 
     #[test]

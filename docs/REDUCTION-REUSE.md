@@ -1,7 +1,8 @@
 # Repeated demands within a single normalization
 
 This is the per-call baseline. The [follow-up](DECLARATION-DEMANDS.md)
-shares eligible results between calls within one declaration.
+shares eligible results between calls within one declaration. A later
+[index refinement](DEMAND-INDEX.md) changes how candidates are selected.
 
 ## Design
 

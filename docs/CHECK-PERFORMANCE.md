@@ -4,8 +4,9 @@ For current profiling, batch checking and measured editor-style edits see
 [Check sessions](CHECK-SESSIONS.md). For release `check` and live language
 server comparisons, see [export validation](CHECK-EXPORT.md). For cold
 normalization results after that change, see [repeated demands](REDUCTION-REUSE.md),
-[declaration-scoped reuse](DECLARATION-DEMANDS.md)
-and [argument occurrence summaries](SPINE-SUPPORT.md).
+[declaration-scoped reuse](DECLARATION-DEMANDS.md),
+[argument occurrence summaries](SPINE-SUPPORT.md) and
+[reduction candidate selection](DEMAND-INDEX.md).
 
 For the separate experiment on unnecessary argument evaluation and
 duplicated function bodies, see [Demand during conversion](DEMAND.md).

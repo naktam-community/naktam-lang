@@ -2,6 +2,8 @@ import Naktam
 import Lean
 
 open Naktam
+#print axioms DemandIndex.selected
+#print axioms DemandIndex.independent
 #print axioms SpineSupport.absent
 #print axioms SpineSupport.reuse
 #print axioms DeclarationDemands.same_reads

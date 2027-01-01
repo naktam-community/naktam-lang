@@ -89,6 +89,10 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   [scope review](../docs/DECLARATION-DEMANDS-REVIEW.md) addresses the
   Rust obligation to maintain that hypothesis, including failed lookups.
 
+- **Candidate selection.** [DemandIndex](Naktam/DemandIndex.lean) proves
+  that selection need not be injective when a mismatch falls back to the
+  ordinary computation and a matching trace satisfies the replay premises.
+  See the [review](../docs/DEMAND-INDEX-REVIEW.md) for the Rust obligations.
 - **Export validation.** [CheckExport](Naktam/CheckExport.lean) models the
   failure condition for materializing final code, including checking operands
   erased by transport. Selecting, rebuilding and substituting from clean
