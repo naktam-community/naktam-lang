@@ -1704,7 +1704,7 @@ in import ./main.nix inputs // import ./modular.nix inputs
 
 Use the exact input names from the lock or passed to `emit`: package membership tests have already run. Paths are supplied later, so the wrapper does not hard-code the author's store paths. It preserves dependency references in builders, arguments and environment values. No compiler runs inside Nix evaluation, and no import-from-derivation is needed.
 
-Commit the generated files alongside the flake. **Regenerate them after changing a source file, an imported module or the input names.** `nix build` uses the last generated version; `naktam build` always reads the sources. `make test` checks the example wrappers for drift.
+Commit the generated files alongside the flake. **Regenerate them after changing a source file, an imported module or the input names.** `nix build` uses the last generated version; `naktam build` always reads the sources. `cargo xtask test` checks the example wrappers for drift.
 
 ## Diagnostics and editor
 

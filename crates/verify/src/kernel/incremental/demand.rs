@@ -201,7 +201,7 @@ fn list_scale() {
 }
 
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB; see docs/DEMAND.md"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR; see docs/DEMAND.md"]
 fn project() -> anyhow::Result<()> {
     compare_passes(&census::linked_project(|_| {})?);
     Ok(())

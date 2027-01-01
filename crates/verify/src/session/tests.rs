@@ -460,7 +460,7 @@ fn assert_checkpoint(clean: &CheckSession, warm: &CheckSession) {
 // Use the same project loader as the demand probes, but exercise the public
 // production session rather than the experimental dirty-read tracker.
 #[test]
-#[ignore = "set CENSUS_SERIES to a path list of successful clients and optionally CENSUS_MATHLIB"]
+#[ignore = "set CENSUS_SERIES to a path list of successful clients and optionally CENSUS_LIBRARY=NAME=DIR"]
 fn production_series() -> anyhow::Result<()> {
     let paths = std::env::var_os("CENSUS_SERIES")
         .ok_or_else(|| anyhow::anyhow!("missing CENSUS_SERIES"))?;

@@ -1051,7 +1051,7 @@ development dependency; it is not part of the production call graph.
   of domain, result, field schema or dependency.
 - The [dependency check](../../tests/kernel.sh) runs standalone kernel tests,
   checks the crate graph and excludes test probes from production. The full
-  gate is `nix develop .#formal -c make verify`.
+  gate is `nix develop .#formal -c cargo xtask verify`.
 
 Review any proposed expansion before updating either snapshot. Explain why
 checked Naktam cannot express it, update the rule audit and this inventory,

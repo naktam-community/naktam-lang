@@ -57,7 +57,7 @@ audit of 2,047 Lean declarations and 8,203 Rust/Lean comparisons.
 
 ## Reproduction
 
-The [editor driver](../tests/editor-speed.py) needs two release
+The [editor driver](../crates/xtask/src/bench/editor.rs) needs two release
 `naktam-lsp` executables, not the CLI. Each trial starts a fresh server,
 opens the same URI, then supplies the contents of each `--edit` file as
 an in-memory replacement. It waits for diagnostics for that version
@@ -68,7 +68,7 @@ trial and rejects unexpected successes or failures. For example:
 tmp=$(mktemp -d)
 printf 'x : Nat\nx = 0\n' > "$tmp/good.nk"
 printf 'x : Nat\nx = True\n' > "$tmp/bad.nk"
-python3 tests/editor-speed.py --before "$before" --after "$after" \
+cargo xtask editor-speed --before "$before" --after "$after" \
   --source "$tmp/good.nk" --edit "$tmp/bad.nk" --edit "$tmp/good.nk" \
   --invalid 2 --output "$tmp/results.json"
 ```

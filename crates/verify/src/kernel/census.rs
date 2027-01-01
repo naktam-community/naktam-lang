@@ -202,8 +202,11 @@ pub(crate) fn load_entry(
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("entry path must be UTF-8"))?;
     let mut libraries = Libraries::default();
-    if let Some(root) = std::env::var_os("CENSUS_MATHLIB") {
-        libraries.add("Mathlib", Path::new(&root))?;
+    if let Ok(spec) = std::env::var("CENSUS_LIBRARY") {
+        let (name, root) = spec
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("expected CENSUS_LIBRARY=NAME=DIR"))?;
+        libraries.add(name, Path::new(root))?;
     }
     if let Some(root) = packages::discover(path.parent().unwrap())? {
         packages::resolve(&root, &mut libraries, None)?;

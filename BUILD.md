@@ -387,7 +387,7 @@ order and checks each symbolic identity without Nix or any graph nodes:
 ```sh
 cargo test --locked --release -p naktam-cli --test backends -- wide_typed_imports
 cargo build --locked --release -p naktam-cli
-python3 tests/import_scale.py --sizes 512 1024 2048 4096 --runs 3
+cargo xtask import-scale --sizes 512 1024 2048 4096 --runs 3
 ```
 
 The compiler shares checked product projections instead of copying the
@@ -395,7 +395,7 @@ complete layout per slot. Replay, executable export and evaluation walk
 the resulting sequence of local bindings iteratively. This is independent
 of the number of names a *dynamic* `Exports` value can publish.
 
-The [timing comparison](tests/import_scale.py) holds the manifest and
+The [timing comparison](crates/xtask/src/bench/mod.rs) holds the manifest and
 export count fixed. Its control forwards one input repeatedly, then the
 wide consumer forwards a different named output for every key. It times
 the complete `graph` command and checks all identities outside the timer.
@@ -940,7 +940,7 @@ the generator skipped the pure computation of the payload.
 
 Plain text, bytes and manifests travel as hex in the derivation. The store
 delivers it to the writer through `passAsFile`, not `argv`. Splitting the
-arguments was insufficient: the [binary regression](tests/modules.py) uses
+arguments was insufficient: the [binary regression](crates/xtask/src/store/modules.rs) uses
 1,179,648 bytes, or 2,359,296 hex characters before argument overhead.
 This is **not streaming**. The generator keeps a binary read packed until a
 list operation needs individual elements, but still holds the file and
@@ -1050,18 +1050,26 @@ producers at equal dependency depths, not a command execution schedule.
 
 ## Verification
 
-For a focused run, use `nix develop --command make test-staging test-composition test-review test-frozen`.
-These targets need the compiler toolchain and Python for the scope check,
+Run `cargo xtask help` from the workspace root. The [task runner](crates/xtask)
+is a development-only Cargo package, not part of either installed binary.
+Use `cargo test --locked --workspace` for Rust tests, including the
+[elaboration and embedded Std regressions](crates/cli/tests/elaboration.rs).
+Use `cargo xtask integration` for the Nix and Bash suites alone or
+`cargo xtask test` for both. Neither workflow consults external mathematics
+libraries. The Nix suites require a provisioned store.
+
+For a focused run, use `nix develop --command cargo xtask offline`.
+These tasks need the Rust toolchain and static runtime dependencies,
 not a Nix store. The CLI probes run with an empty `PATH`.
 
-| Offline target | What it checks | Provisioned counterpart |
+| Offline task | What it checks | Provisioned counterpart |
 | --- | --- | --- |
-| `make test-staging` | Known list decoding, malformed payloads, capture boundaries and a deferred module index | `nix develop .#rpc --command make test-dynamic` |
-| `make test-composition` | Named jobs, independent additions, output selection, compatible and incompatible catalog substitutions | `python3 tests/unified.py` and `python3 tests/libraries.py` |
-| `make test-frozen` | [Source snapshots](docs/usage.md#freeze-a-project), relocation, changed imports and bindings, two library versions and the public catalog interface | `tests/unified.py` registers both downstream clients with frozen sources |
-| `make test-review` | `diff --all`, `why --dependents`, sharing, changed pins, executable contents, unresolved exports, scale-fixture shape and the offline [change-scope check](tests/review_scope.py) | `tests/unified.py` checks reports against derivations and runtime references; `tests/modules.py` checks static and discovered inputs |
-| `make test-projects` | Independent compression project roots, source composition, provider output selections and typed consumer contracts | `python3 tests/projects.py` registers the producers, checks runtime references and runs the client |
-| `make bench-review` | Median time and JSON size for 2,048-node diamond and wide graphs | Informational local performance measurement |
+| `cargo xtask test-staging` | Known list decoding, malformed payloads, capture boundaries and a deferred module index | `nix develop .#rpc --command cargo xtask test-dynamic` |
+| `cargo xtask test-composition` | Named jobs, independent additions, output selection, compatible and incompatible catalog substitutions | `cargo xtask unified` and `cargo xtask libraries` |
+| `cargo xtask test-frozen` | [Source snapshots](docs/usage.md#freeze-a-project), relocation, changed imports and bindings, two library versions and the public catalog interface | `cargo xtask unified` registers both downstream clients with frozen sources |
+| `cargo xtask test-review` | `diff --all`, `why --dependents`, sharing, changed pins, executable contents, unresolved exports, scale-fixture shape and the offline [change-scope check](crates/xtask/src/review.rs) | `cargo xtask unified` checks reports against derivations and runtime references; `cargo xtask modules` checks static and discovered inputs |
+| `cargo xtask test-projects` | Independent compression project roots, source composition, provider output selections and typed consumer contracts | `cargo xtask projects` registers the producers, checks runtime references and runs the client |
+| `cargo xtask bench-review` | Median time and JSON size for 2,048-node diamond and wide graphs | Informational local performance measurement |
 
 The separate [project fixture](examples/projects/README.md) demonstrates source, producer, selected-output and direct-store interchange.
 
@@ -1073,20 +1081,20 @@ also verifies the selected output in the actual derivation and reads back
 `body` instead of `header`. Adding `about` must preserve all 16 catalog
 exports, including the `default` alias.
 
-- `make verify` runs workspace, integration, object interchange, kernel,
+- `cargo xtask verify` runs workspace, integration, object interchange, kernel,
   Lean cross-check and formatting gates. [The object suite](tests/objects.sh)
   restricts Nix to direct store operations and tests imported typed files,
   malformed data and selected-output forwarding.
-- `make compiler-equivalence` compares checked programs with native execution
-  without image caching. `make native-independence` registers with only Nix
+- `cargo xtask compiler-equivalence` compares checked programs with native execution
+  without image caching. `cargo xtask native-independence` registers with only Nix
   on PATH, validates the ELF loads and dynamic tags, removes the project and
   runs the result with no tools on PATH.
-- `python3 tests/unified.py` is the opt-in catalog gate with provisioned
+- `cargo xtask unified` is the opt-in catalog gate with provisioned
   bootstrap inputs. It checks all 15 products from a forwarded manifest
   and checks installed files, propagation, substitution scope and absence
   of a runtime edge from libdeflate to either test-only zlib provider.
-- `make test-dynamic` runs the [nested and RPC probes](tests/dynamic.py),
-  [module suite](tests/modules.py) and [document reuse matrix](tests/documents.py) on a provisioned
+- `cargo xtask test-dynamic` runs the [nested and RPC probes](crates/xtask/src/dynamic.rs),
+  [module suite](crates/xtask/src/store/modules.rs) and [document reuse matrix](crates/xtask/src/store/documents.rs) on a provisioned
   Linux x86-64 runner. With a prepopulated **private** store, set
   `NAKTAM_TEST_STORE` to its root. Otherwise the suite copies the GCC,
   Bash and Nix client closures to a temporary private store.
@@ -1103,7 +1111,7 @@ inside the provisioned development shell and use, for example:
 
 ```sh
 systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 \
-  env CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=1 LEAN_NUM_THREADS=2 make verify
+  env CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=1 LEAN_NUM_THREADS=2 cargo xtask verify
 ```
 
 This limits the command and its descendants, not a separate system Nix

@@ -16,8 +16,6 @@
 /pkgs/result-*
 
 # Local development state
-__pycache__/
-*.pyc
 .direnv/
 .env
 .DS_Store

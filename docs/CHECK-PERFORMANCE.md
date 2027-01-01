@@ -58,7 +58,7 @@ submission, and formal cross-check tests remain part of verification.
 
 ## Reproducing measurements
 
-`tests/check-speed.py` compares two executables against successful source files.
+`cargo xtask check-speed` compares two executables against successful source files.
 Each sample starts a new process. The runner alternates the first executable
 between trials, records wall and child CPU time, verifies successful exits and
 identical diagnostic output, and writes executable hashes, source hashes, raw
@@ -69,17 +69,16 @@ Build both executables with the same release profile and toolchain. Use the
 same source checkout and library mapping for both.
 
 ```sh
-python3 tests/check-speed.py \
+cargo xtask check-speed \
   --before /tmp/naktam-before --after /tmp/naktam-after \
-  --source ../naktam-mathlib/Numbers/RationalProducts.nk \
-  --source ../naktam-mathlib/tests/research/m23/Client.nk \
-  --library Mathlib=../naktam-mathlib --runs 3 \
+  --source tests/transport.nk \
+  --source tests/math-foundations.nk \
+  --runs 3 \
   --output /tmp/naktam-check-speed.json
 ```
 
-Add `--reduced` to select reduced replay. The full correctness harness exercises
-both replay spellings, invalid-evidence controls, known replay limitations,
-client evaluations, and the original corpus hashes separately from timing.
+Add `--reduced` to select reduced replay. For correctness checks independent
+of timing, run `cargo test --locked -p naktam-cli --test elaboration`.
 
 ## Verification
 

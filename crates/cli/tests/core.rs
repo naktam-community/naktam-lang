@@ -9,7 +9,7 @@ fn eval(s: &str) -> String {
     naktam_eval::evaluate(&checked(s).unwrap()).unwrap()
 }
 
-// make crosscheck appends actual execution results to the logical fixtures.
+// cargo xtask crosscheck appends actual execution results to the logical fixtures.
 fn formal_case(line: std::fmt::Arguments<'_>) {
     use std::io::Write;
     if let Some(path) = std::env::var_os("NAKTAM_FORMAL_CASES") {

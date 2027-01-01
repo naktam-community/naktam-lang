@@ -70,10 +70,10 @@ median wall time, CPU seconds per wall second and peak RSS from `wait4`.
 
 ```sh
 cargo build --locked --release -p naktam-cli
-python3 tests/parallel.py --collection ../naktam-pkgs --runs 3
+cargo xtask parallel --collection ../naktam-pkgs --runs 3
 # With pins and the M4 output already provisioned, also register the graph
 # and ask Nix to rebuild and compare the same output at both allocations:
-python3 tests/parallel.py --collection ../naktam-pkgs --runs 3 --rebuild
+cargo xtask parallel --collection ../naktam-pkgs --runs 3 --rebuild
 ```
 
 The module fixture checks four independent files of 90 functions returning
@@ -116,16 +116,13 @@ this sample; it has no new parallel path.
 
 ```sh
 cargo test --workspace --release --locked --offline
-bash tests/kernel.sh
-cargo build --workspace --locked
-bash tests/integration.sh
-bash tests/objects.sh target/release/naktam
-python3 tests/unified.py
-export PATH="$PWD/target/release:$PATH"
-cd ../naktam-pkgs
-python3 tests/check.py --git --build --export --member-release
-python3 tests/source_store.py
+cargo xtask kernel-boundary
+cargo xtask integration
+cargo xtask unified
 ```
+
+The separate `naktam-pkgs` repository owns its collection, release and
+source-store checks. The compiler tasks do not run them.
 
 The [workspace tests](../crates/cli/tests/parallel.rs) use a rendezvous, not a
 speed threshold, to prove two compilers overlap, a third waits, and failure

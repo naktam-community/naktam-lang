@@ -1,4 +1,4 @@
-//! Offline preservation matrix. tests/unified.py registers the same entries.
+//! Offline preservation matrix. cargo xtask unified registers the same entries.
 mod offline;
 use offline::{ROOT, read, run};
 use serde_json::json;

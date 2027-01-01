@@ -283,7 +283,7 @@ bound parameters. A format that captures runtime data, or an unsupported
 computation, keeps the checked execution path. Ordinary static calls and bare
 `pure` values retain their existing persistence behavior.
 
-The [document suite](../tests/documents.py) runs this variant through the same
+The [document suite](../crates/xtask/src/store/documents.rs) runs this variant through the same
 source edits, reordering, removal, restoration and formatting changes as the
 other strategies. It also consumes each manifest from a separate directory,
 checks that only the collection is a consumer dependency and verifies delayed
@@ -427,12 +427,12 @@ projects omit `collection`; `add` returns the identities directly.
 
 ## What was reused?
 
-[tests/documents.py](../tests/documents.py) compares each variant with its
+[cargo xtask documents](../crates/xtask/src/store/documents.rs) compares each variant with its
 own ABC baseline, reusing one private store. It checks full `.drv` paths,
 `^out` selections, realized paths, decoded values and Nix build events. It
 also generates a consumer with explicit typed imports for each manifest and
-checks that forwarding preserves every identity. Run `make test-dynamic` for
-the full suite, or `python3 tests/documents.py` after building the debug CLI
+checks that forwarding preserves every identity. Run `cargo xtask test-dynamic` for
+the full suite, or `cargo xtask documents` after building the debug CLI
 on a [provisioned runner](../BUILD.md#verification). The log records the
 actual identities, reused keys and staging builds for each case.
 
@@ -515,7 +515,7 @@ give the client a file path and a `C.SharedLibrary Lib.host C.C`. Loading
 these views needs no file reads. The compile derivation selects only the
 header; the link derivation selects the runtime and the client object.
 
-The [private-store test](../tests/modules.py) changes `module_B()` from
+The [private-store test](../crates/xtask/src/store/modules.rs) changes `module_B()` from
 returning `'B'` (66) to returning 123. The header bytes stay identical.
 On Nix 2.36.1 the results were:
 

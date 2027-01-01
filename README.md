@@ -210,13 +210,14 @@ for compatibility tests.
 ## Development
 
 ```sh
-cargo build --locked --workspace  # CLI and language server
-cargo test --locked --workspace   # Rust tests
-nix develop -c make test-staging test-composition test-review test-frozen test-projects  # offline checks
-nix develop -c make test          # Rust, integration and store interchange tests
-nix develop .#formal -c make verify  # also check the kernel boundary and Lean correspondence
+cargo build --locked --workspace           # CLI, language server and development tasks
+cargo test --locked --workspace            # Rust tests, including embedded Std
+nix develop -c cargo xtask offline         # focused offline checks
+nix develop -c cargo xtask test            # Rust, integration and store interchange tests
+nix develop .#formal -c cargo xtask verify # also check the kernel boundary and Lean correspondence
 ```
 
+Run `cargo xtask help` from the workspace root for the full task list.
 The development shells supply the static runtime dependencies. Lean is
 optional for normal use. See [verification](BUILD.md#verification) for the
 separate dynamic and catalog suites, and the [kernel history](docs/ROADMAP.md)
@@ -230,4 +231,5 @@ Reusable mathematical programming foundations are bundled in `Std`, including
 setoids, respectful maps, integer and rational arithmetic, equality decisions,
 and arithmetic congruence proofs. Higher-level algebra, fields, topology, and
 category theory live in the separate `naktam-mathlib` repository. See the
-[library boundary](docs/MATHLIB.md) for imports and verification commands.
+[library boundary](docs/MATHLIB.md) for import examples. Compiler tests use
+the embedded `Std` and never require a Mathlib checkout.

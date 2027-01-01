@@ -1,0 +1,22 @@
+cargo xtask TASK [OPTIONS]    Run from the naktam-lang workspace root.
+
+  test                 Workspace tests plus integration and object interchange
+  integration          CLI and Nix store suites only
+  offline              All five focused offline suites below
+  test-staging | test-composition | test-review | test-frozen | test-projects
+  kernel-boundary | compiler-equivalence | formal | crosscheck | verify
+  io | native-independence | projects | libraries | unified
+  test-dynamic         Both dynamic probes, modules and documents (Nix >= 2.36)
+  dynamic [--single | --rpc] [--system] | modules | documents
+  review-scope CANDIDATE | --test
+  bench-review [--size N] [--runs N]
+  catalog [--verify | --lock | --rebuild]
+  check-graphs [--naktam PATH] | derivation-baseline
+  import-scale [--sizes N ...] [--runs N]
+  parallel [--collection DIR [--rebuild]] [--runs N]
+  conversion-demand type|discard|linear|demand [--depth 0..14] [--runs N]
+  check-speed --before EXE --after EXE --source FILE ... [--reduced] [--output JSON]
+  editor-speed --before EXE --after EXE --source FILE [--edit FILE] [--invalid VERSION] --output JSON
+
+Both speed comparisons take repeatable --library NAME=DIR and optional --runs N.
+Use --cli PATH to override the default compiler in individual store and benchmark tasks.

@@ -42,7 +42,7 @@ but only requires that output once. Forwarding a producer and its selected
 `out` preserves two different export kinds without adding a consumer.
 
 The [dependency fixture](../tests/build/recipe-dependencies.nk) exercises
-these cases. Run `python3 tests/derivation_baseline.py` after building the
+these cases. Run `cargo xtask derivation-baseline` after building the
 debug CLI to check graph counts and measure checking time offline. The
 [continuation tests](../crates/cli/tests/build.rs) cover deferred recipes;
 [store interchange](../tests/objects.sh) checks actual registration.

@@ -10,9 +10,9 @@ No generated Rust or Lean code is used by the other implementation.
 ## Run from the repository root
 
 ```sh
-nix develop .#formal -c make formal      # build proofs, audit, run examples
-nix develop .#formal -c make crosscheck  # also compare Rust and Lean
-nix develop .#formal -c make verify      # also run make test and rustfmt
+nix develop .#formal -c cargo xtask formal      # build proofs, audit, run examples
+nix develop .#formal -c cargo xtask crosscheck  # also compare Rust and Lean
+nix develop .#formal -c cargo xtask verify      # also run cargo xtask test and rustfmt
 ```
 
 The optional shell gets Lean 4.35.0 from the repository's locked nixpkgs.
@@ -296,7 +296,7 @@ exporter requires a checked `recList` body without a self-reference or residual
 match. The vector cases compare a pairwise swap using dependent history and
 a tail operation using successor transport against plain Lean lists. The Rust
 exporter checks the hidden length at every constructor. The temporary file is not Lean source. The exporter is built
-only for tests, and its ignored test is explicitly selected by `make crosscheck`.
+only for tests, and its ignored test is explicitly selected by `cargo xtask crosscheck`.
 
 The history fixtures also check the expanded types and bodies of `Hidden`,
 `hide` and `bind`. For [Indexed](../tests/families.nk) the exporter reads

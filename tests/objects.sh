@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Consumer suite: only the binary, Nix CLI and provisioned example pins are needed.
+# The Rust task driver checks binary and JSON results outside Naktam evaluation.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-cli=${1:-$root/target/debug/naktam}
-cli=$(realpath "$cli")
+cli=$(realpath "${1:-$root/target/debug/naktam}")
+task=$(realpath "${2:-$root/target/debug/xtask}")
+[[ -x $task ]] || { echo 'Run cargo xtask integration from the workspace root.' >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -106,17 +107,7 @@ rm -r provider
 "$cli" graph consumer/main.nk --inputs pair.lock >pair-graph.json
 "$cli" add consumer/main.nk --inputs pair.lock --manifest forwarded.lock >forwarded.json
 cmp pair.lock forwarded.lock
-python3 - "$src" <<'PY'
-import json, sys
-from pathlib import Path
-pins = dict(line.split('=', 1) for line in Path('pair.lock').read_text().splitlines() if '=' in line)
-whole = pins['whole']
-assert whole.startswith('drv:') and whole.endswith('.drv'), pins
-assert pins == dict(source='store:' + sys.argv[1], whole=whole, runtime=whole+'^out',
-                    headers=whole+'^dev', aliasOut=whole+'^out', aliasDev=whole+'^dev'), pins
-graph = json.loads(Path('pair-graph.json').read_text())
-assert graph['nodes'] == [] and len(graph['inputs']) == 4, graph
-PY
+"$task" fixture pair "$src"
 sed '/^whole=/s/$/^out/' pair.lock >wrong-kind.lock
 if "$cli" check consumer/main.nk --inputs wrong-kind.lock 2>error; then exit 1; fi
 grep -q 'expected Std.Object.ProducerRef, found Ref' error
@@ -156,14 +147,7 @@ NK
 app=$(sed -n 's/^default=drv://p' final.lock)
 split=$(sed -n 's/^split=drv://p' objects.lock)
 nix derivation show "$app" > record.json
-python3 - "$shell" "$src" "$split" <<'PY'
-import json, sys
-from pathlib import Path
-shell, src, split = (Path(s).name for s in sys.argv[1:])
-inputs = next(iter(json.load(open('record.json'))['derivations'].values()))['inputs']
-assert set(inputs['srcs']) == {shell, src}, inputs
-assert {k: v['outputs'] for k, v in inputs['drvs'].items()} == {shell:['out'], split:['dev']}, inputs
-PY
+"$task" fixture record "$shell" "$src" "$split"
 [[ $(cat "$("$cli" build b/main.nk --inputs objects.lock)") == 'header payload' ]]
 cp objects.lock naktam.lock
 if "$cli" lock missing="drv:$split^foo" 2>error; then exit 1; fi
@@ -176,27 +160,7 @@ echo 'mixed object interchange passed'
 # these recipes deliberately aren't runnable commands.
 sed "s|/nix/store/source|$src|g" "$root/tests/build/recipe-dependencies.nk" >dependencies.nk
 "$cli" add dependencies.nk shell="$shell" lib="$split" source="store:$src" --manifest dependencies.lock >dependencies.json
-python3 - "$shell" "$src" "$split" <<'PY'
-import json, subprocess, sys
-from pathlib import Path
-shell, src, lib = sys.argv[1:]
-exports = dict(line.split('=', 1) for line in Path('dependencies.lock').read_text().splitlines() if '=' in line)
-assert exports.pop('forwarded') == 'drv:' + lib
-assert exports.pop('selected') == 'drv:' + lib + '^out'
-assert set(exports) == {'full', 'renamed', 'noDev', 'fewer', 'noSource', 'noTool', 'edited'}
-for key, value in exports.items():
-    assert value.startswith('drv:')
-    drv = value[4:]
-    record = json.loads(subprocess.check_output(['nix', 'derivation', 'show', drv]))['derivations'][Path(drv).name]
-    inputs = record['inputs']
-    expected = {Path(lib).name: {'out'} if key in ('noDev', 'edited') else {'out', 'dev'}}
-    if key != 'noTool':
-        expected[Path(shell).name] = {'out'}
-    assert {k: set(v['outputs']) for k, v in inputs['drvs'].items()} == expected, (key, inputs)
-    assert set(inputs['srcs']) == (set() if key in ('noSource', 'edited') else {Path(src).name}), (key, inputs)
-    if key != 'edited':
-        assert record['args'][0] == record['args'][1] and record['args'][-1] == src, (key, record)
-PY
+"$task" fixture dependencies "$shell" "$src" "$split"
 echo 'recipe dependency registration passed'
 
 # Build boundaries introduce producers, not host reads. The next project can
@@ -228,13 +192,7 @@ cmp message.txt "$("$cli" build b/read.nk --inputs returned.lock)"
 raw=$("$cli" build b/forward.nk --inputs formats.lock --output raw)
 framed=$("$cli" build b/forward.nk --inputs formats.lock --output framed)
 cmp message.txt "$raw"
-python3 - "$raw" "$framed" <<'PY'
-from pathlib import Path
-import sys
-def frame(b):
-    return b''.join(bytes([x, 1]) for x in b) + b'\0'
-assert Path(sys.argv[2]).read_bytes() == frame(b'NK\x01\x01') + frame(Path(sys.argv[1]).read_bytes())
-PY
+"$task" fixture frame "$raw" "$framed"
 # External identities carry no proof of their contents.
 if "$cli" build b/read.nk raw="store:$raw" framed="store:$raw" 2>error; then exit 1; fi
 grep -q 'invalid persisted data' error
@@ -323,11 +281,7 @@ header=$(product header)
 [[ $(cat "$header") == header && $(cat "$(product runtime)") == body ]]
 [[ $(cat "$(product default)") == 'ok:a b$(literal)'"$header" && -x $(product tool) ]]
 printf '\000\377\001' | cmp - "$(product data)/payload"
-python3 - <<'PY'
-import json
-obj = json.load(open('products.json'))
-assert obj['runtime'].removesuffix('^out') == obj['header'].removesuffix('^dev')
-PY
+"$task" fixture products
 echo 'workspace and typed product interchange passed'
 for bad in capture execute kind traversal; do
   if "$cli" build "$root/tests/build/failed.nk" shell="$shell" --output "$bad" 2>error; then
@@ -341,11 +295,7 @@ echo 'workspace failures stop publication'
 cc=$(sed -n 's/^compiler=drv://p' "$root/pkgs/naktam.lock")
 sources=$(nix store add "$root/examples/modules/src")
 combined=$("$cli" build "$root/tests/build/local.nk" cc="$cc" sources="store:$sources")
-python3 - "$combined" <<'PY'
-import ctypes, sys
-lib = ctypes.CDLL(sys.argv[1])
-assert lib.local() == 17 and lib.module_A() == ord('A')
-PY
+"$task" fixture symbols "$combined"
 echo 'local and generated source compilation passed'
 
 # A captured result larger than a single Linux argv slot stays in the

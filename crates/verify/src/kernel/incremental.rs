@@ -558,7 +558,7 @@ fn agrees(session: &Session, p: &Program, run: &Run) {
 }
 
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR"]
 fn project() -> anyhow::Result<()> {
     let mut session = Session::default();
     PRELUDE.with(|_| ());
@@ -653,7 +653,7 @@ fn series() -> anyhow::Result<()> {
 // Exercise early and middle definitions even when they come from embedded Std.
 // A redundant block is a linked-AST edit, not a rewrite of any checkout.
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR"]
 fn positions() -> anyhow::Result<()> {
     let original = census::linked_project(|_| {})?;
     let mut session = Session::default();
@@ -705,7 +705,7 @@ fn positions() -> anyhow::Result<()> {
 // forward/reverse edits. Every boundary is checked against clean elaboration and
 // independent kernel replay by `agrees`.
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR"]
 fn composed_positions() -> anyhow::Result<()> {
     let original = census::linked_project(|_| {})?;
     let mut session = Session::default();
@@ -758,7 +758,7 @@ fn composed_positions() -> anyhow::Result<()> {
 // Edit a real imported source through Salsa, not the linked syntax. Unlike
 // embedded Std, these modules can be edited by the caller workspace.
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB; requires a workspace import"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR; requires a workspace import"]
 fn imports() -> anyhow::Result<()> {
     use naktam_db::link;
     let (mut db, ws, root) = census::loaded_project(|_| {})?;
@@ -931,7 +931,7 @@ fn bodies() -> anyhow::Result<()> {
 // Profile only the kernel, without the per-header unfolding census. The paired
 // plain pass includes no clocks inside normalizations and uses a new seed too.
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR"]
 fn phases() -> anyhow::Result<()> {
     use naktam_kernel::testing::{compare_substitutions, profile};
     let p = census::linked_project(|_| {})?;

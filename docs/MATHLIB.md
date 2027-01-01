@@ -74,19 +74,17 @@ directory. The [M12 kernel review](MATHLIB-M12.md) remains with the compiler.
 
 ## Verification ownership
 
-`make verify` checks the compiler, embedded `Std`, self-contained elaboration
+`cargo xtask verify` checks the compiler, embedded `Std`, self-contained elaboration
 probes, construction behavior, and formal cross-checks without loading Mathlib.
-`tests/math-foundations.py` checks the promoted standard modules, isolated
+`cargo test --locked -p naktam-cli --test elaboration` checks the promoted standard modules, isolated
 clients, invalid evidence, and default and reduced replay from a temporary
 working directory.
 
-The separate Mathlib checker owns its positive clients, rejection controls,
-known replay limitations, evaluations, and corpus checksums. Run it explicitly
-against a built compiler.
+The separate Mathlib repository owns all checks of its corpus, fixtures and
+evaluations. No compiler task requires or looks for that checkout.
 
 ```sh
-nix develop .#formal -c make verify
-nix develop .#formal -c make test-mathlib MATHLIB=../naktam-mathlib
+nix develop .#formal -c cargo xtask verify
 ```
 
 This migration changes source ownership and import paths. It does not add
@@ -95,7 +93,7 @@ recorded in Mathlib's `tests/migration.json`.
 
 ## Split validation
 
-The split passed full `make verify`, including the Rust suite, isolated
+The split passed full compiler verification, including the Rust suite, isolated
 standard-library clients, construction interchange, the Lean audit, and all
 8,109 Rust/Lean cross-check cases. The separate Mathlib suite checked all
 110 modules in default and reduced replay, verified eleven client evaluations,

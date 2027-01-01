@@ -124,7 +124,7 @@ fresh. The last three columns were identical across stages.
   failed at zero instead of three rejoined admissions before P11. The
   tests also compare failed replays with a fresh kernel, invalidate an
   unchanged transitive proof, and ensure a bad edit cannot publish.
-* `python3 tests/check-graphs.py --naktam "$bin"` in the compiler repo
+* `cargo xtask check-graphs --naktam "$bin"` in the compiler repo
   generates 36 clients in a temporary workspace. It changes dependencies,
   import order, offsets, binder counts and proof endpoints, including a
   constructor match. It compares each batch result with fresh diagnostics,
@@ -147,7 +147,7 @@ fresh. The last three columns were identical across stages.
   full executables. The P11 differential also submitted every restored
   proposal directly to a new kernel **without** a replay session and
   compared all executable fields. To run on local clients, set
-  `CENSUS_MATHLIB` to the absolute Mathlib directory and `CENSUS_SERIES`
+  `CENSUS_LIBRARY` to `Mathlib=DIR` with an absolute directory and `CENSUS_SERIES`
   to colon-separated absolute entry paths, then run
   `cargo test --locked --release -p naktam-verify --lib production_series -- --ignored --nocapture`.
 * `nix develop --offline .#formal -c env RUST_TEST_THREADS=4 make verify`

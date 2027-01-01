@@ -1,4 +1,4 @@
-//! Symbolic counterpart of tests/projects.py. No registration or realization.
+//! Symbolic counterpart of cargo xtask projects. No registration or realization.
 mod offline;
 use offline::{ROOT, read, run};
 use serde_json::{Value, json};

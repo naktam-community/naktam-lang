@@ -91,7 +91,7 @@ modules, generated constructors, hidden binders, patterns, block bindings,
 transitive input lifting, changed output selectors and invalid proofs.
 
 The optional release `naktam-db` test `linked_series` accepts a path list
-in `CENSUS_SERIES` and optional library root `CENSUS_MATHLIB`. On 27
+in `CENSUS_SERIES` and optional library root `CENSUS_LIBRARY=NAME=DIR`. On 27
 entries it matched fresh one-shot requirements and complete bundles.
 The table counts files running item resolution / total files. This is not
 a count of files read or of proofs checked.
@@ -106,7 +106,7 @@ The spikes on M31 and M52 are the [source retirement policy](BATCH-SOURCES.md#im
 when imports drop out, the **following** check starts a new database.
 The existing verifier session is independent of that reset.
 
-`tests/check-graphs.py` agreed with fresh checking on 72 rows including
+The batch comparison agreed with fresh checking on 72 rows including
 18 failures per replay mode. The baseline CLI matched diagnostics and
 counts on default and verbose reduced batches. The [live file and lock
 mutation test](BATCH-SOURCES.md#checks) matched all 21 entries including
@@ -185,7 +185,7 @@ throughput gain from a single process pair.
 | M52 | 2.713 → 2.476 | 0.416 → 0.409 | 4.278 → 4.155 | 16.706 → 13.277 |
 
 [Serial cold checks](benchmarks/mathlib-link-serial.json), median of three
-alternating `tests/check-speed.py --reduced --runs 3` trials per binary on
+alternating reduced checks per binary on
 CPUs 8–11 without profiling. Output matched. Only the item move applies;
 these fresh processes cannot benefit from module reuse.
 

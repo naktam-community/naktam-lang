@@ -33,8 +33,8 @@ provisioned suite checks Nix derivation edges, built files and runtime
 references, then runs the executable:
 
 ```sh
-make test-projects
-nix develop --offline -c python3 tests/projects.py
+cargo xtask test-projects
+nix develop --offline -c cargo xtask projects
 ```
 
 The selected external zlib manifest declares its `dev` and `out` outputs.

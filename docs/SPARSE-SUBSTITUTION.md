@@ -55,7 +55,7 @@ marks) and executables, then compares a third, independent direct replay
 of the proposal without the session log. All 15 entries passed: for each
 of M31/M42/M52, the API, added local, changed literal, original API again,
 and second client from the Mathlib resource runner. To run on a subset,
-set `CENSUS_MATHLIB` to the absolute Mathlib directory and `CENSUS_SERIES`
+set `CENSUS_LIBRARY` to `Mathlib=DIR` with an absolute directory and `CENSUS_SERIES`
 to colon-separated absolute entry paths, then run `cargo test --release
 --locked -p naktam-verify --lib production_series -- --ignored --nocapture`.
 
@@ -64,7 +64,7 @@ in new private cache/state directories passed all 979 files in default and
 reduced replay (634 accepted, 337 rejected, eight known limitations), all
 111 client evaluations and 13 original corpus hashes. No source fixture or
 expected result changed. 607.666 s elapsed with concurrent work; not a
-controlled timing comparison. `tests/check-graphs.py` matched cold results
+controlled timing comparison. The batch comparison matched cold results
 for both 72-entry batches, including invalid edits and repairs.
 
 ## Release comparison

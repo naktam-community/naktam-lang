@@ -2,7 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
-cli=$root/target/debug/naktam
+cli=$(realpath "${1:-$root/target/debug/naktam}")
+task=$(realpath "${2:-$root/target/debug/xtask}")
+[[ -x $task ]] || { echo 'Run cargo xtask integration from the workspace root.' >&2; exit 1; }
 tmp=$(mktemp -d)
 cleanup() {
     # Local test stores contain read-only source directories. Only the
@@ -26,8 +28,6 @@ for file in tests/*.nk tests/machine/{actions,native-files}.nk pkgs/main.nk; do
     "$cli" check "$file" "${args[@]}"
     "$cli" check --reduced "$file" "${args[@]}"
 done
-NAKTAM="$cli" python3 tests/elaboration.py
-NAKTAM="$cli" python3 tests/math-foundations.py
 if "$cli" check --compat tests/families.nk 2> "$tmp/error"; then exit 1; fi
 grep -q -- "invalid input: --compat" "$tmp/error"
 
@@ -56,7 +56,7 @@ for name in default greeting modular; do
     if [[ $name != default ]]; then args+=(--output "$name"); fi
     direct=$(cd "$tmp/project" && "$cli" build "${args[@]}")
     [[ $(readlink "$tmp/project/result") == "$direct" && $(cat "$direct") == 'Hello, world!' ]]
-    registered=$("$cli" add "$file" "${inputs[@]}" | python3 -c 'import json,sys;print(json.load(sys.stdin)[sys.argv[1]])' "$name")
+    registered=$("$cli" add "$file" "${inputs[@]}" | "$task" fixture get "$name")
     wrapped=$(nix eval --raw "./examples#$name.drvPath")
     [[ $wrapped == "$registered" ]] || { echo "$name: $wrapped != $registered" >&2; exit 1; }
     [[ $(nix build --no-link --print-out-paths "./examples#$name") == "$direct" ]]
@@ -74,7 +74,7 @@ main = pure { default = B.allocate evidence {
 NK
 literal=$("$cli" emit "$tmp/literal.nk")
 wrapped=$(nix eval --raw --expr "(($literal) {}).default.drvPath")
-registered=$("$cli" add "$tmp/literal.nk" | python3 -c 'import json,sys;print(json.load(sys.stdin)["default"])')
+registered=$("$cli" add "$tmp/literal.nk" | "$task" fixture get default)
 [[ $wrapped == "$registered" ]]
 
 # A cached path is only a hint. Exercise partial hits and the fixed-output
@@ -115,7 +115,7 @@ NK
 
 # Register the source recipes, including fixed-output fetchers and shared
 # dependencies, without compiling any of the packages in the normal suite.
-python3 pkgs/bench.py --cli "$cli" --verify
+"$task" catalog --cli "$cli" --verify
 
 # Exercise the actual argv adapter without downloading a compiler toolchain.
 # The fixture supplies only the setup hooks this recipe needs.
@@ -153,23 +153,20 @@ genericBuild() {
 SH
 (
     cd "$tmp/phase"
-    "$cli" graph main.nk tools | stdenv="$PWD" python3 -c '
-import json, subprocess, sys
-args = json.load(sys.stdin)["nodes"][0]["args"]
-subprocess.run(["bash", *("".join(p["Literal"] for p in arg) for arg in args)], check=True)'
+    "$cli" graph main.nk tools | stdenv="$PWD" "$task" fixture phase
 )
 
 # Compile and run a staged program with the same Linux ELF backend as Nix.
-python3 tests/io.py "$cli"
+"$task" io --cli "$cli"
 
 # A single store input and no shell: Nix must rewrite the output placeholder
 # in cp's argv. Check it against the evaluator as well as running the result.
-src=$(nix flake archive --json --no-write-lock-file . | python3 -c 'import json,sys;print(json.load(sys.stdin)["inputs"]["nixpkgs"]["path"])')
+src=$(nix flake archive --json --no-write-lock-file . | "$task" fixture get inputs nixpkgs path)
 pkgs="path:$src#legacyPackages.x86_64-linux"
 coreutils=$(nix eval --offline --raw "$pkgs.coreutils.drvPath")
 copy=$("$cli" emit tests/copy.nk coreutils)
 wrapped=$(nix eval --offline --raw "$pkgs" --apply "p: (($copy) { inherit (p) coreutils; }).default.drvPath")
-registered=$("$cli" add tests/copy.nk coreutils="$coreutils" | python3 -c 'import json,sys;print(json.load(sys.stdin)["default"])')
+registered=$("$cli" add tests/copy.nk coreutils="$coreutils" | "$task" fixture get default)
 [[ $registered == "$wrapped" ]]
 exe=$(nix build --no-link --print-out-paths "$registered^out")
 # Coreutils dispatches on argv[0]; the raw store name is not a program name.

@@ -1066,14 +1066,14 @@ naktam diff pkgs pkgs/local.nk --all --json
 For the local override, 90 libpng reference sites point to the same zlib
 comparison. It has 30 flag edits, including both workspace operations and
 lowered arguments. These counts are not counts of separate compilations.
-The [example scope checker](../tests/review_scope.py) permits only this
+The [example scope checker](../crates/xtask/src/review.rs) permits only this
 redirect and the optimization change, rejecting changed inputs, sharing or
 unresolved results. Run the checker, CLI and baseline from a trusted checkout:
 
 ```sh
 cargo build --locked -p naktam-cli
-python3 tests/review_scope.py pkgs/local.nk   # accepts
-python3 tests/review_scope.py pkgs/shared.nk  # rejects
+cargo xtask review-scope pkgs/local.nk   # accepts
+cargo xtask review-scope pkgs/shared.nk  # rejects
 ```
 
 This checks a construction change, not the source tree. An unused source edit
@@ -1717,11 +1717,11 @@ Ordinary constructions do not need the [low-level word interface](internals.md#l
 
 ## Measure review scalability
 
-`tests/review_scale.py` builds deterministic deep diamond and wide fan-out
+`cargo xtask bench-review` builds deterministic deep diamond and wide fan-out
 fixtures without the store. It checks report determinism, producer comparison
 counts, sharing and reverse dependency results while printing median time and
-JSON size. Run a small correctness pass with `make test-review`; use
-`make bench-review` for three 2,048-node measurements. These times are
+JSON size. Run a small correctness pass with `cargo xtask test-review`; use
+`cargo xtask bench-review` for three 2,048-node measurements. These times are
 machine- and build-profile-dependent.
 
 ## Export a package flake

@@ -1433,7 +1433,7 @@ stride = \{
 }
 
 #[test]
-#[ignore = "run through make crosscheck with the pinned Lean toolchain"]
+#[ignore = "run through cargo xtask crosscheck with the pinned Lean toolchain"]
 fn emit_formal_cases() {
     let mut base = Checker::default();
     base.prelude();

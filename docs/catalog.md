@@ -1,14 +1,14 @@
 # Building a nixpkgs subset from source
 
 Use `naktam build pkgs/main.nk --output tree` to request only tree and its
-dependencies. `python3 tests/unified.py` exercises all 15 packages and the
+dependencies. `cargo xtask unified` exercises all 15 packages and the
 manifest round trip without Nix expression evaluation.
 
 [Catalog.nk](../pkgs/Catalog.nk) ports 15 recipes from the revision in [flake.lock](../flake.lock) to `x86_64-linux`. The [Build entry](../pkgs/main.nk) composes typed products without discarding program, library, linkage or header evidence. The graph has **15 package builds, 15 fixed-output downloads and one shared tool environment**. None of the catalog recipes runs `configure`, Make, CMake or `genericBuild`.
 
 [pkgs/naktam.lock](../pkgs/naktam.lock) pins 11 bootstrap providers, including
 the compiler and linker wrappers. These have their own transitive dependencies;
-this is not a bootstrap from scratch. `python3 pkgs/bench.py --verify` audits
+this is not a bootstrap from scratch. `cargo xtask catalog --verify` audits
 the provider paths, builder images and direct package edges in Nix.
 
 [Sources.nk](../pkgs/Sources.nk) pins versions, archive formats, URLs and flat SHA-256 hashes. [Stdenv.nk](../pkgs/Stdenv.nk) keeps the role and name on each source. `ProgramPlan name language` and `LibraryPlan name stem abi headers linkage` are ordinary records: inspect or override them before calling `S.program` or `S.library`.
@@ -127,7 +127,7 @@ naktam why pkgs/local.nk libpng zlib-custom
 naktam why pkgs/local.nk libdeflate zlib
 naktam inspect pkgs/local.nk
 naktam graph pkgs/variants.nk
-nix develop --command python3 tests/unified.py
+nix develop --command cargo xtask unified
 ```
 
 The acceptance test compares [`why` paths](usage.md#explain-a-dependency)
@@ -145,7 +145,7 @@ imports typed product contracts, so it checks header and shared-library views
 without loading either recipe. The same graphics construction accepts a native
 producer, an external `dev`/`out` producer, preselected outputs or direct stores.
 
-The offline regression runs with symbolic pins; `python3 tests/projects.py`
+The offline regression runs with symbolic pins; `cargo xtask projects`
 registers the products, inspects derivation edges and runtime references, and
 runs the executable. It verifies interchange without Nix-language evaluation.
 
@@ -173,7 +173,7 @@ adapt = d => {
 
 The checker requires the declared stem, ABI and headers and checks each mapping against the declared output list. Graph construction also checks selected names against locally defined producers. For external derivations the manifest is a provider assertion: the checker cannot inspect the actual outputs, files or ABI. A producer identity alone is not a library.
 
-[The split adapter](../pkgs/png-split.nk) uses `Z.split` for a provider without an archive. [The direct adapter](../pkgs/png-stores.nk) uses `Z.fromStores` for independent roots with no common producer. Both pass just the two required fields to `Png.recipe`. With provisioned bootstrap and external zlib pins, `python3 tests/libraries.py` checks actual files, inspects dependency edges and builds libpng in all three configurations, including a native manifest round trip.
+[The split adapter](../pkgs/png-split.nk) uses `Z.split` for a provider without an archive. [The direct adapter](../pkgs/png-stores.nk) uses `Z.fromStores` for independent roots with no common producer. Both pass just the two required fields to `Png.recipe`. With provisioned bootstrap and external zlib pins, `cargo xtask libraries` checks actual files, inspects dependency edges and builds libpng in all three configurations, including a native manifest round trip.
 
 [Phases.nk](../pkgs/Phases.nk) remains available for generic configure/make, make-only and CMake experiments outside the catalog. Its `S.build` adapter takes a separate record with `bash` and `stdenv` paths, not the native runtime.
 
@@ -196,10 +196,11 @@ naktam build pkgs/main.nk --output ed
 result/bin/ed --version
 ```
 
-For optional upstream provisioning and comparison, build the release CLI
-and run `python3 pkgs/bench.py --verify` with flake-enabled Nix. This uses
+For optional upstream provisioning and comparison, run
+`cargo xtask catalog --verify` with flake-enabled Nix. The task builds the
+release CLI unless you supply `--cli PATH`. This uses
 [inputs.nix](../pkgs/inputs.nix) outside the ordinary Naktam workflow.
-`--verify` checks [naktam.lock](../pkgs/naktam.lock), cached/uncached parity and exact bootstrap output selection, upstream versions and the twelve matching flat source paths without building the packages. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark compares all 16 selected builds (including `default`) with the outputs of the full graph. It also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `python3 pkgs/bench.py --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](../pkgs/COPYING).
+`--verify` checks [naktam.lock](../pkgs/naktam.lock), cached/uncached parity and exact bootstrap output selection, upstream versions and the twelve matching flat source paths without building the packages. Repeat it after garbage collection to provision the bootstrap derivations. The full benchmark compares all 16 selected builds (including `default`) with the outputs of the full graph. It also checks `tree`, `libdeflate` and `xxhash`: upstream pins unpacked trees, so it extracts the three archives and compares their NAR hashes. On updates, review `Sources.nk` and `Catalog.nk`; `cargo xtask catalog --lock` changes only the bootstrap pins. The adapted recipes retain the [nixpkgs license](../pkgs/COPYING).
 
 The port uses one `out` per recipe rather than splitting headers, manuals and libraries. It selects `libpng` without APNG on both sides. Cross compilation and other platforms are not covered.
 
@@ -250,7 +251,7 @@ The native `lzip` → `ed` chain uses neither configure nor Make. `ed` supplies 
 
 [ZlibRecipe.nk](../pkgs/ZlibRecipe.nk) specifies 15 translation units, a linker version script, the Linux/glibc configuration and template substitutions. One layout derives `libz.a`, `libz.so`, the SONAME `libz.so.1` and the release filename `libz.so.1.4`. The declared headers also drive installation. `Product.header pkg.headers "zlib.h"` needs membership evidence; `Product.staticLibrary pkg.static` and `Product.sharedLibrary pkg.shared` select the corresponding files for a native C link.
 
-The build compiles and runs upstream's `example` and `minigzip` against the installed library in three configurations: static, shared and static with 64-bit file offsets. Each also checks a compression round trip. As with `tree`, the [standalone zlib entry](../pkgs/zlib.nk) needs no CMake pin. `bench.py --verify` checks that both standalone derivations match the catalog.
+The build compiles and runs upstream's `example` and `minigzip` against the installed library in three configurations: static, shared and static with 64-bit file offsets. Each also checks a compression round trip. As with `tree`, the [standalone zlib entry](../pkgs/zlib.nk) needs no CMake pin. `cargo xtask catalog --verify` checks that both standalone derivations match the catalog.
 
 ```sh
 target/release/naktam build pkgs/zlib.nk
@@ -297,7 +298,7 @@ The full benchmark obtains CMake separately from the pinned nixpkgs revision **o
 
 [Std.Archive](../Std/Archive.nk) derives the filename suffix, decoder requirements and GNU tar command from one `Tar a` value. `S.nativeSource Src.libogg` checks for `xz` in the native manifest, and `Src.gnum4` requires `bzip2`. For `.tar.lz`, the catalog supplies an `Product.Program "lzip"` rather than searching `PATH`. A `NativeSource role name` pairs the release with its checked extractor. Constructing a plan does not create a fetch derivation: the standalone `tree` and `zlib` graphs each have seven nodes (the initial tool environment and two nodes each for bzip2, patchelf and the requested package).
 
-The permissions apply to operations constructed through this library. They are **not** a security boundary: an external process can use all the access provided by its sandbox. The filesystem primitives reject `..` and existing symlink components, but checks can race. Nix still provides isolation. See [tests/machine/actions.nk](../tests/machine/actions.nk) and [tests/io.py](../tests/io.py) for data separation, failure and concurrency tests.
+The permissions apply to operations constructed through this library. They are **not** a security boundary: an external process can use all the access provided by its sandbox. The filesystem primitives reject `..` and existing symlink components, but checks can race. Nix still provides isolation. See [tests/machine/actions.nk](../tests/machine/actions.nk) and [cargo xtask io](../crates/xtask/src/native.rs) for data separation, failure and concurrency tests.
 
 ## Scheduling independent work
 
@@ -308,9 +309,13 @@ The permissions apply to operations constructed through this library. They are *
 ## Measuring build speed
 
 ```sh
-python3 pkgs/bench.py            # build, smoke-test and measure warm operations
-python3 pkgs/bench.py --rebuild  # also recompile both sets, checking against stored outputs
+nix develop -c cargo xtask catalog            # build, smoke-test and measure warm operations
+nix develop -c cargo xtask catalog --rebuild  # also recompile both sets, checking against stored outputs
 ```
+
+The [smoke tests](../tests/catalog/smoke.sh) use the development shell's
+`msgunfmt` to read installed translations. The external CMake consumer uses
+Ninja. Neither tool is a build input of the catalog recipes.
 
 The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. It measures symbolic `graph` separately from registration with cold and warm image caches. None of these clears the Nix store. The upstream comparison imports the pinned nixpkgs expression and forces all 15 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
 

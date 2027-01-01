@@ -112,16 +112,9 @@ boundary tests, the audit of 1,603 Lean theorems and definitions, all
 
 ## Reproduce
 
-The benchmark commands below refer to the M12 checkpoint before the separate
-Mathlib repository. For the current layout, run `make verify` and
-`make test-mathlib MATHLIB=../naktam-mathlib`.
-
-```sh
-nix develop .#formal -c cargo build --locked --workspace
-nix develop .#formal -c python3 tests/m11.py --runs 5
-nix develop .#formal -c python3 tests/mathlib.py --library ../naktam-mathlib
-nix develop .#formal -c env RUST_TEST_THREADS=4 make verify
-```
+The benchmark was recorded at the M12 checkpoint before the repository split.
+For the current compiler, use `nix develop .#formal -c cargo xtask verify`.
+The external library owns its own verification.
 
 For the original forms, extract `tests/m11/` from `d47101d` into a temporary
 directory. Pass `--library Setoids=tests/setoids --library Numbers=tests/m10`

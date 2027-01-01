@@ -63,11 +63,11 @@ resource limits, or elaborator solutions. No new rule or budget is needed.
 
 ```sh
 for case in type linear discard demand; do
-  python3 tests/conversion_demand.py "$case" --depth 14 --cli target/release/naktam
+  cargo xtask conversion-demand "$case" --depth 14 --cli target/release/naktam
 done
 ```
 
-The [probe](../tests/conversion_demand.py) runs only `check --reduced`,
+The [probe](../crates/xtask/src/bench/mod.rs) runs only `check --reduced`,
 not `eval`. Each process has a 256 MiB address-space limit and an eight-second
 timeout. Depth is capped at 14. The probe reports an unproved equation
 separately from a crash, timeout or other error. The Rust regression, not
@@ -98,7 +98,7 @@ not apportion the cost between them. Sharing syntax could reduce allocation
 without making `2^n` applications fit a fixed reduction budget.
 
 This is not a general speedup. On successful inputs, three alternating
-trials of [check-speed.py](../tests/check-speed.py) with `--reduced` gave
+trials of [check-speed](../crates/xtask/src/bench/mod.rs) with `--reduced` gave
 median wall times of 0.075 → 0.075 s for `tests/transport.nk`, 0.891 →
 0.908 s for Mathlib's `Algebra/RationalRing.nk`, and 1.058 → 1.084 s for
 `naktam-pkgs/main.nk`. The occurrence probe itself has a cost. These small
@@ -567,7 +567,7 @@ part of the predictor's work budget.
 ```sh
 math="$PWD/../naktam-mathlib"
 for file in "$math/Algebra/RationalRing.nk" "$PWD/../naktam-pkgs/main.nk"; do
-  CENSUS_FILE="$file" CENSUS_MATHLIB="$math" nix develop --offline -c \
+  CENSUS_FILE="$file" CENSUS_LIBRARY="Mathlib=$math" nix develop --offline -c \
     cargo test --locked --release -j1 -p naktam-verify --lib \
     kernel::closures::selective::project -- --ignored --exact --nocapture --test-threads=1
 done
@@ -855,9 +855,9 @@ census() {
     kernel::census::project -- --ignored --exact --nocapture --test-threads=1
 }
 math="$PWD/../naktam-mathlib"
-census "$math/Algebra/RationalRing.nk" ring CENSUS_MATHLIB="$math"
-census "$math/Algebra/RationalRing.nk" distribute CENSUS_MATHLIB="$math"
-census "$math/Logic.nk" stableDec CENSUS_MATHLIB="$math"
+census "$math/Algebra/RationalRing.nk" ring CENSUS_LIBRARY="Mathlib=$math"
+census "$math/Algebra/RationalRing.nk" distribute CENSUS_LIBRARY="Mathlib=$math"
+census "$math/Logic.nk" stableDec CENSUS_LIBRARY="Mathlib=$math"
 census "$PWD/../naktam-pkgs/main.nk" main
 census "$PWD/tests/transport.nk" main
 ```
@@ -1017,7 +1017,7 @@ incremental() {
     "kernel::incremental::${PROBE:-project}" -- --ignored --exact --nocapture --test-threads=1
 }
 math="$PWD/../naktam-mathlib"
-incremental "$math/Algebra/RationalRing.nk" CENSUS_MATHLIB="$math"
+incremental "$math/Algebra/RationalRing.nk" CENSUS_LIBRARY="Mathlib=$math"
 incremental "$PWD/../naktam-pkgs/main.nk"
 ```
 
@@ -1105,7 +1105,7 @@ reuse. If translation fails during restoration, discard the partial checker
 and retry from the original prefix.
 
 ```sh
-PROBE=positions incremental "$math/Algebra/RationalRing.nk" CENSUS_MATHLIB="$math"
+PROBE=positions incremental "$math/Algebra/RationalRing.nk" CENSUS_LIBRARY="Mathlib=$math"
 PROBE=positions incremental "$PWD/../naktam-pkgs/main.nk"
 ```
 
@@ -1134,7 +1134,7 @@ the same cache tracking and replay instrumentation as the rejoining run.
 ### Editing an imported source
 
 ```sh
-PROBE=imports incremental "$math/Algebra/RationalRing.nk" CENSUS_MATHLIB="$math"
+PROBE=imports incremental "$math/Algebra/RationalRing.nk" CENSUS_LIBRARY="Mathlib=$math"
 PROBE=imports incremental "$PWD/../naktam-pkgs/main.nk"
 ```
 
@@ -1266,11 +1266,11 @@ claim that the resulting packages would build. No builders are run.
 ```sh
 ring="$math/Algebra/RationalRing.nk"
 pkgs="$PWD/../naktam-pkgs/main.nk"
-PROBE=bodies incremental "$ring" CENSUS_MATHLIB="$math" \
+PROBE=bodies incremental "$ring" CENSUS_LIBRARY="Mathlib=$math" \
   EDIT_FILE=/Algebra/IntegerRing.nk \
   'EDIT_FROM=zeroPlusProduct = n => evidence' \
   'EDIT_TO=zeroPlusProduct = n => sym (sym evidence)'
-PROBE=bodies incremental "$ring" CENSUS_MATHLIB="$math" \
+PROBE=bodies incremental "$ring" CENSUS_LIBRARY="Mathlib=$math" \
   EDIT_FILE=/Algebra/IntegerRing.nk \
   'EDIT_FROM=one = Z.Diff 1 0' 'EDIT_TO=one = Z.Diff (0 + 1) 0'
 PROBE=bodies incremental "$pkgs" EDIT_FILE=/src/Bootstrap.nk \
@@ -1335,7 +1335,7 @@ isolate its contribution.
 Use the `incremental` helper above with `PROBE=phases`:
 
 ```sh
-PROBE=phases incremental "$math/Algebra/RationalRing.nk" CENSUS_MATHLIB="$math"
+PROBE=phases incremental "$math/Algebra/RationalRing.nk" CENSUS_LIBRARY="Mathlib=$math"
 PROBE=phases incremental "$PWD/../naktam-pkgs/main.nk"
 ```
 
@@ -1465,7 +1465,7 @@ was normalizing types. On naktam-pkgs most replay time was **outside**
 `nf`; the profile doesn't identify all the work in that remainder.
 
 Unlike the incremental cache, owned substitution is used by the regular
-compiler. Separately, [check-speed.py](../tests/check-speed.py) with
+compiler. Separately, [check-speed](../crates/xtask/src/bench/mod.rs) with
 `--reduced` and `--library Mathlib=../naktam-mathlib` alternated fresh CLI
 processes (three checks per executable, same sources and diagnostic output).
 Median wall time: `tests/transport.nk` 137 → 142 ms, RationalRing 1,758 →
@@ -1532,21 +1532,25 @@ row is **not** an end-to-end source check.
 
 The corresponding source stress case defines one function returning its
 first natural and calls it 32 times. Generate a file in a temporary directory
-with this Python snippet, then use `tests/check-speed.py --reduced --runs 5`
+with this Bash snippet, then use `cargo xtask check-speed --reduced --runs 5`
 with the two release binaries and `--source` for that file:
 
-```python
-from pathlib import Path
-
-for width in (8, 32, 48):
-    indices = range(1, width + 1)
-    signature = ''.join(f'(x{i} : Nat) -> (x{i} === x{i}) -> ' for i in indices)
-    body = ''.join(f'x{i} => p{i} => ' for i in indices)
-    lines = [f'keep : {signature}Nat', f'keep = {body}x1']
-    for j in range(32):
-        args = ''.join(f' {i+j} Refl' for i in indices)
-        lines.append(f'value{j} = keep{args}')
-    Path(f'width{width}.nk').write_text('\n'.join(lines + ['main = value0', '']))
+```bash
+for width in 8 32 48; do
+  {
+    printf 'keep : '
+    for ((i=1; i<=width; ++i)); do printf '(x%d : Nat) -> (x%d === x%d) -> ' "$i" "$i" "$i"; done
+    printf 'Nat\nkeep = '
+    for ((i=1; i<=width; ++i)); do printf 'x%d => p%d => ' "$i" "$i"; done
+    printf 'x1\n'
+    for ((j=0; j<32; ++j)); do
+      printf 'value%d = keep' "$j"
+      for ((i=1; i<=width; ++i)); do printf ' %d Refl' "$((i+j))"; done
+      printf '\n'
+    done
+    echo 'main = value0'
+  } >"width$width.nk"
+done
 ```
 
 Fresh CLI wall-time medians at 8, 32 and 48 pairs were respectively
@@ -1691,7 +1695,7 @@ occurrence. A separate application test checks both the census and rejection
 of an ill-typed unused argument.
 
 Fresh production `check --reduced` medians in milliseconds, seven alternating
-pairs per comparison via `tests/check-speed.py` with
+pairs per comparison with
 `--library Mathlib=../naktam-mathlib`. The baseline was `560c188`; the first
 comparison isolates short-circuiting, and the second includes the preflight
 correction below. The respective release binary SHA-256 prefixes were
@@ -1889,8 +1893,8 @@ before publication. Previously known files keep their handles; open editor
 buffers still win over disk. The diamond regression covers a changed branch,
 a missing open leaf, adding and dropping paths in one refresh, and recovery.
 
-Five alternating pairs of fresh release `check --reduced` processes via
-`tests/check-speed.py` gave these median wall times (ms). The two builds
+Five alternating pairs of fresh release `check --reduced` processes
+gave these median wall times (ms). The two builds
 used the same package review changes on `06bc15c`, before and after batching
 (SHA-256 prefixes `3aeb89949215` and `d68c4695cd19`). For each catalog the
 same two executables checked the same resolved base entry, using 16 mirror

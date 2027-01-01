@@ -84,11 +84,14 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "set CENSUS_SERIES to source paths, optionally CENSUS_MATHLIB for a library root"]
+    #[ignore = "set CENSUS_SERIES to source paths, optionally CENSUS_LIBRARY=NAME=DIR"]
     fn linked_series() -> anyhow::Result<()> {
         let mut libs = Libraries::default();
-        if let Some(dir) = std::env::var_os("CENSUS_MATHLIB") {
-            libs.add("Mathlib", std::path::Path::new(&dir))?;
+        if let Ok(spec) = std::env::var("CENSUS_LIBRARY") {
+            let (name, root) = spec
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("expected CENSUS_LIBRARY=NAME=DIR"))?;
+            libs.add(name, std::path::Path::new(root))?;
         }
         let mut warm = DiskProject::default();
         for path in std::env::split_paths(&std::env::var_os("CENSUS_SERIES").expect("paths")) {

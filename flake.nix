@@ -14,11 +14,11 @@
         };
         default = pkgs.mkShell {
           NK_STATIC = "${pkgs.glibc.static}/lib";
-          packages = with pkgs; [ cargo rustc rustfmt nix python3 gitMinimal ];
+          packages = with pkgs; [ cargo rustc rustfmt nix gitMinimal gettext ninja ];
         };
         rpc = pkgs.mkShell {
           NK_STATIC = "${pkgs.glibc.static}/lib";
-          packages = with pkgs; [ cargo rustc rustfmt python3 nixVersions.nix_2_36 ];
+          packages = with pkgs; [ cargo rustc rustfmt nixVersions.nix_2_36.out ];
         };
         # Supply real input derivations for the CLI walkthrough, not flake references.
         demo = pkgs.mkShellNoCC {
@@ -40,6 +40,7 @@
           fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./crates ./Std ./examples ./tests ./pkgs ];
         };
         cargoLock.lockFile = ./Cargo.lock;
+        cargoBuildFlags = [ "-p" "naktam-cli" "-p" "naktam-lsp" ];
         NK_STATIC = "${pkgs.glibc.static}/lib";
         nativeBuildInputs = [ pkgs.makeWrapper ];
         nativeCheckInputs = [ pkgs.gitMinimal ];

@@ -3,7 +3,7 @@
   P = "Std/Path.nk", T = "Std/Task.nk", L = "Std/List.nk",
 }
 
--- Compile with the same ABI as the Nix builders in tests/io.py.
+-- The `cargo xtask io` fixture exercises the same ABI as Nix builders.
 main = {
   src = P.file P.work "source";
   dest = P.file (P.dir P.output "a b") "result";
@@ -15,11 +15,11 @@ main = {
     A.Symlink dest (P.file P.output "link"),
     A.Write (P.file P.output "empty") "",
   ];
-  job = name => A.Execute (Cmd.command (P.tool "python3")
-    ["worker.py", name, "join", "", "arg spawn", "$(literal)"]) [A.Set "WORKER" name];
+  job = name => A.Execute (Cmd.command (P.tool "xtask")
+    ["worker", name, "join", "", "arg spawn", "$(literal)"]) [A.Set "WORKER" name];
   jobs = T.map job (T.parallelBy (x => x) "first" ["second", "third"]);
   finish = T.serial [
-    A.run (Cmd.command (P.tool "python3") ["worker.py", "link"]),
+    A.run (Cmd.command (P.tool "xtask") ["worker", "link"]),
     A.Write (P.file P.output "done") "done",
   ];
   I.compile (A.program (L.concat [setup, jobs, finish]))

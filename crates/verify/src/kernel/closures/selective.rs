@@ -153,7 +153,7 @@ fn lookahead_falls_back_but_work_exhaustion_stops() {
 // execution count: unopened binders have no known captured functions. In
 // particular, an occurrence beneath another lambda need not be forced now.
 #[test]
-#[ignore = "set CENSUS_FILE and optionally CENSUS_MATHLIB; see docs/DEMAND.md"]
+#[ignore = "set CENSUS_FILE and optionally CENSUS_LIBRARY=NAME=DIR; see docs/DEMAND.md"]
 fn project() -> anyhow::Result<()> {
     use naktam_kernel::testing::demand::{Shape, shape};
     let p = census::linked_project(|_| {})?;

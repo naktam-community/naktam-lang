@@ -122,20 +122,10 @@ replay and 2.26 s exporting. The slowest individual definition was
 `Mathlib.Analysis.DerivativeProduct.product` at 9.79 s of elaboration. A
 warm batch is not a faster cold check and unrelated clients may share little.
 
-```sh
-# From naktam-lang with Cargo and Python available:
-cargo build --locked --release -p naktam-cli
-cli=$PWD/target/release/naktam
-cd ../naktam-mathlib
-python3 tests/benchmark.py --naktam "$cli" --roadmap --runs 3 --output /tmp/cold.json
-python3 tests/benchmark.py --naktam "$cli" --roadmap --session --runs 1 --output /tmp/session.json
-"$cli" check --timings --library Mathlib="$PWD" tests/research/m52/PolynomialAPI.nk 2>/tmp/profile.json
-python3 tests/check.py --batch --naktam "$cli" --select m23
-```
-
-The benchmark runner rotates cold trial order. The correctness runner checks
-both spellings separately and additionally verifies diagnostics, evaluations
-and the compatibility corpus. It never treats a rejection as a timing sample.
+The external Mathlib benchmark rotated cold trial order. Its correctness
+runner checked both spellings, diagnostics, evaluations and the compatibility
+corpus separately. For a self-contained comparison of fresh and batch
+diagnostics in the compiler checkout, run `cargo xtask check-graphs`.
 
 ## Subsequent stages
 
@@ -283,8 +273,9 @@ bodies, types, spans, fresh counters and exported terms against a separate
 empty session for every step, run from the compiler checkout:
 
 ```sh
-export CENSUS_MATHLIB=$(cd ../naktam-mathlib && pwd)
-m=$CENSUS_MATHLIB/tests/research/m42
+math=$(cd ../naktam-mathlib && pwd)
+export CENSUS_LIBRARY="Mathlib=$math"
+m=$math/tests/research/m42
 CENSUS_SERIES=$m/EqualityAPI.nk:$m/NameClient.nk:$m/EqualityAPI.nk \
   cargo test --locked --release -p naktam-verify --lib production_series -- --ignored --nocapture
 ```
