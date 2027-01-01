@@ -28,7 +28,7 @@ mod session;
 pub use eliminate::{Eliminate, Elimination, Recursor, Slot, lambdas};
 pub use integer::Steps;
 pub use interface::HostOp;
-pub use normalize::Normalize;
+pub use normalize::{Normalize, Reductions};
 pub use session::ReplaySession;
 type Result<T> = std::result::Result<T, Diagnostic>;
 
@@ -134,8 +134,32 @@ pub struct State {
     pub recursors: BTreeMap<String, Recursor>,
     pub entry: Option<Term>,
     pub let_values: BTreeMap<Id, Term>,
+    pub header_reductions: Option<Reductions>,
 }
 impl State {
+    /// End both reduction histories even when a binding is overwritten
+    /// in place or a branch restores a map of exactly the same size.
+    pub fn invalidate_reductions(&mut self) {
+        if let Some(scope) = &mut self.header_reductions {
+            *scope = Reductions::default();
+        }
+    }
+
+    pub fn bind_let(&mut self, id: Id, value: Term) {
+        self.invalidate_reductions();
+        self.let_values.insert(id, value);
+    }
+
+    pub fn restore_lets(&mut self, values: BTreeMap<Id, Term>) {
+        self.invalidate_reductions();
+        self.let_values = values;
+    }
+
+    fn pop_let(&mut self, id: Id) {
+        self.invalidate_reductions();
+        self.let_values.remove(&id);
+    }
+
     fn lookup_constructor(&self, name: &str) -> Option<&[Slot]> {
         session::observe(name);
         // A miss matters too: a new constructor can make a head inert.
@@ -618,12 +642,21 @@ impl Kernel {
         })
     }
 
+    // Only this header's frozen prefix. Never retain across a definition
+    // write, even for the subsequent entry check, or on failed checking.
+    fn in_declaration<T>(&mut self, check: impl FnOnce(&mut Self) -> Checked<T>) -> Checked<T> {
+        self.env.header_reductions = Some(Reductions::default());
+        let result = check(self);
+        self.env.header_reductions = None;
+        result
+    }
+
     fn declaration(&mut self, item: &Header<'_>, core: &Submission<'_>) -> Checked<()> {
         match item.kind {
             Declaration::Signature(n) => {
                 let ty = core.signatures.get(n).context("missing signature")?;
                 ensure!(ty.closed(), "open signature `{n}`");
-                self.form(ty)?;
+                self.in_declaration(|s| s.form(ty))?;
                 self.env.signatures.insert(n.clone(), ty.clone());
             }
             Declaration::Data(n, params, ref ctors) => {
@@ -641,18 +674,20 @@ impl Kernel {
                 let recursive = body
                     .closed_references_global(n)
                     .with_context(|| format!("open definition `{n}`"))?;
-                self.classifier(ty)?;
-                if let Some(sig) = self.env.signatures.get(n) {
-                    self.convert(ty, sig)?;
-                }
-                if recursive {
-                    bail!("residual recursion in `{n}`");
-                }
-                #[cfg(feature = "test-support")]
-                drop(_preflight);
-                #[cfg(feature = "test-support")]
-                let _checking = testing::Clock::work(testing::WorkKind::Checking);
-                self.check(body, ty).with_context(|| format!("in `{n}`"))?;
+                self.in_declaration(|s| {
+                    s.classifier(ty)?;
+                    if let Some(sig) = s.env.signatures.get(n) {
+                        s.convert(ty, sig)?;
+                    }
+                    if recursive {
+                        bail!("residual recursion in `{n}`");
+                    }
+                    #[cfg(feature = "test-support")]
+                    drop(_preflight);
+                    #[cfg(feature = "test-support")]
+                    let _checking = testing::Clock::work(testing::WorkKind::Checking);
+                    s.check(body, ty).with_context(|| format!("in `{n}`"))
+                })?;
                 self.env.globals.insert(n.clone(), ty.clone());
                 self.env.defs.insert(n.clone(), body.clone());
                 self.env.order.push(n.clone());
@@ -889,7 +924,7 @@ impl Kernel {
                     (None, true) => (arg.clone(), Some(arg)),
                     (None, false) => (arg, None),
                 };
-                self.env.let_values.insert(fresh, value);
+                self.env.bind_let(fresh, value);
                 frames.push((fresh, saved));
                 if id != 0 {
                     names.insert(id, x);
@@ -912,7 +947,7 @@ impl Kernel {
             {
                 *ty = self.env.subst(ty, fresh, &arg);
             }
-            self.env.let_values.remove(&fresh);
+            self.env.pop_let(fresh);
             self.locals.pop();
         }
         result

@@ -406,7 +406,7 @@ impl Checker {
     ) -> Result<Judgment> {
         fn split(env: &mut Checker, ids: &mut Vec<Id>, value: Term, layout: &Term) {
             let id = env.id();
-            env.let_values.insert(id, value);
+            env.bind_let(id, value);
             ids.push(id);
             let local = Local(id, String::new());
             if let ("#product.Fork", [l, r]) = layout.named() {

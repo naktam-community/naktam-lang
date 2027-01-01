@@ -254,7 +254,7 @@ impl Checker {
         } else {
             t.clone()
         };
-        self.solutions.insert(id, solution);
+        self.assign(id, solution);
         true
     }
 }

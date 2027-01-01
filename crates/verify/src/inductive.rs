@@ -428,7 +428,7 @@ impl Checker {
         }
         for (id, t) in view.refinements {
             let refined = self.specialize(t, &substitutions);
-            self.let_values.insert(id, refined);
+            self.bind_let(id, refined);
         }
         Ok((value, lowered))
     }
@@ -454,7 +454,7 @@ impl Checker {
             }
             cases.push((lowered, term));
             self.truncate_locals(mark);
-            self.let_values = lets;
+            self.restore_lets(lets);
         }
         if !self.covered(domain, &cases) {
             return Err(self.error(e, format!("non-exhaustive match on {domain}")));

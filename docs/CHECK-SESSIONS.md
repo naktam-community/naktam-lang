@@ -6,7 +6,10 @@ For P8/P11 results against the shared-spine release, see
 the initial kernel reservation without renumbering imported terms.
 See [sparse substitution](SPARSE-SUBSTITUTION.md) for subsequent cold
 normalization measurements and [export validation](CHECK-EXPORT.md)
-for the follow-up reducing warm check and editor latency.
+for the follow-up reducing warm check and editor latency. For the next
+cold-check comparison, see [repeated reduction demands](REDUCTION-REUSE.md),
+[declaration-scoped reuse](DECLARATION-DEMANDS.md)
+and [argument occurrence summaries](SPINE-SUPPORT.md).
 
 ## What is measured?
 

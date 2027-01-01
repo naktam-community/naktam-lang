@@ -65,7 +65,7 @@ pub fn validate (layouts : & BTreeMap < String , Vec < bool > >) -> anyhow :: Re
 [lib.rs]
 # [cfg (feature = "test-support")] pub mod testing ;
 # [derive (Debug)] pub struct Executable { pub integers : BTreeMap < & 'static str , naktam_core :: compact :: Integer > , pub list_operations : BTreeMap < String , ListOp > , pub erased_prefixes : BTreeMap < String , usize > , pub order : Vec < String > , pub keys : Vec < String > , pub stores : Stores , pub definitions : BTreeMap < String , Code > , pub definition_types : BTreeMap < String , Code > , pub entry : Option < Code > , pub entry_type : Option < Code > , pub recursors : BTreeMap < String , Recursor > , pub layouts : BTreeMap < String , Vec < bool > > , pub host_layouts : BTreeMap < String , Vec < bool > > , }
-# [derive (Default)] pub struct State { pub steps : Option < std :: sync :: Arc < Steps > > , pub list_operations : BTreeMap < String , ListOp > , pub erased_prefixes : BTreeMap < String , usize > , pub fresh : Cell < Id > , pub defs : BTreeMap < String , Term > , pub order : Vec < String > , pub text_lists : RefCell < BTreeMap < String , Term > > , pub signatures : BTreeMap < String , Term > , pub families : BTreeMap < String , Vec < String > > , pub constructors : BTreeMap < String , Vec < Slot > > , pub host_layouts : BTreeMap < String , Vec < bool > > , pub recursors : BTreeMap < String , Recursor > , pub entry : Option < Term > , pub let_values : BTreeMap < Id , Term > , }
+# [derive (Default)] pub struct State { pub steps : Option < std :: sync :: Arc < Steps > > , pub list_operations : BTreeMap < String , ListOp > , pub erased_prefixes : BTreeMap < String , usize > , pub fresh : Cell < Id > , pub defs : BTreeMap < String , Term > , pub order : Vec < String > , pub text_lists : RefCell < BTreeMap < String , Term > > , pub signatures : BTreeMap < String , Term > , pub families : BTreeMap < String , Vec < String > > , pub constructors : BTreeMap < String , Vec < Slot > > , pub host_layouts : BTreeMap < String , Vec < bool > > , pub recursors : BTreeMap < String , Recursor > , pub entry : Option < Term > , pub let_values : BTreeMap < Id , Term > , pub header_reductions : Option < Reductions > , }
 impl Kernel { }
     pub fn new (seed : & State , globals : BTreeMap < String , Term >) -> Self { }
     pub fn candidate (mut self , body : & Term , ty : & Term) -> bool { }
@@ -81,6 +81,7 @@ impl Kernel { }
     fn recheck_with < T > (mut self , core : & Submission < '_ > , trial : Option < & mut session :: Trial < '_ > > , finish : fn (Self , & Submission < '_ >) -> Result < T > ,) -> Result < T > { }
     fn validate_export (self , core : & Submission < '_ >) -> Result < () > { }
     fn export (self , core : & Submission < '_ >) -> Result < Executable > { }
+    fn in_declaration < T > (& mut self , check : impl FnOnce (& mut Self) -> Checked < T >) -> Checked < T > { }
     fn declaration (& mut self , item : & Header < '_ > , core : & Submission < '_ >) -> Checked < () > { }
     fn entry (& mut self , ty : & Term , entry : Option < & Term > , keys : & [String] , stores : & Stores ,) -> Checked < Term > { }
     fn convert (& self , got : & Term , want : & Term) -> Checked < () > { }
@@ -95,6 +96,9 @@ impl Kernel { }
 impl Normalize for Environment { }
     fn global_type (& self , name : & str) -> Option < & Term > { }
 impl State { }
+    pub fn invalidate_reductions (& mut self) { }
+    pub fn bind_let (& mut self , id : Id , value : Term) { }
+    pub fn restore_lets (& mut self , values : BTreeMap < Id , Term >) { }
     pub fn snapshot (& self) -> Self { }
     pub fn id (& self) -> Id { }
 impl std :: ops :: Deref for Environment { }
@@ -118,12 +122,15 @@ pub struct Submission < 'a > { pub headers : Vec < Header < 'a > > , pub keys : 
 pub use eliminate :: { Eliminate , Elimination , Recursor , Slot , lambdas } ;
 pub use integer :: Steps ;
 pub use interface :: HostOp ;
-pub use normalize :: Normalize ;
+pub use normalize :: { Normalize , Reductions } ;
 pub use session :: ReplaySession ;
 type Result < T > = std :: result :: Result < T , Diagnostic > ;
 
 [normalize.rs]
 # [derive (Clone , Copy , PartialEq , Eq)] enum Reduction { Compute , WithLaws , }
+# [derive (Default)] pub struct Reductions { compute : Cell < Table > , laws : Cell < Table > , }
+const DEPTH_LIMIT : usize = 96 ;
+const SLOTS : usize = 64 ;
 impl < T : Normalize > Reduce for T { }
 literals {"#Kind", "#proof", "#subst"}
 pub trait Normalize : std :: ops :: Deref < Target = State > + Sized { }
@@ -142,11 +149,14 @@ pub trait Normalize : std :: ops :: Deref < Target = State > + Sized { }
     fn large (& self , t : & Term) -> bool { }
     fn defeq (& self , a : & Term , b : & Term) -> bool { }
     fn compatible (& self , a : & Term , b : & Term) -> bool { }
-struct Fuel { mode : Reduction , steps : usize , in_loop : bool , }
+struct Demand { input : Term , result : Term , cost : usize , height : usize , }
+struct Fuel { mode : Reduction , steps : usize , in_loop : bool , peak : usize , demands : Table , scoped : bool , }
 trait Reduce : Normalize { }
     fn reduce (& self , t : & Term , depth : usize , fuel : & mut Fuel) -> Term { }
+    fn compute (& self , t : & Term , depth : usize , fuel : & mut Fuel) -> Term { }
     fn logical_step (& self , op : & str , args : & [Term] , depth : usize , fuel : & mut Fuel) -> Option < Term > { }
     fn same_nf (& self , a : & Term , b : & Term , depth : usize , fuel : & mut Fuel) -> bool { }
+type Table = Vec < [Option < Demand > ; 2] > ;
 
 [representation.rs]
 impl State { }
@@ -195,7 +205,8 @@ type Version = Arc < () > ;
 # [derive (Debug , PartialEq , Eq)] pub enum ListCall { Partial , Open , Value (bool) , }
 
 [core/term/spine.rs]
-# [derive (Clone , PartialEq , Eq)] pub struct Spine < T > (Arc < Vec < T > >) ;
+# [derive (Clone , PartialEq , Eq)] pub struct Spine < T > (Arc < Storage < T > >) ;
+const READY : usize = 1 << (usize :: BITS - 1) ;
 impl < 'a , T : Clone > IntoIterator for & 'a mut Spine < T > { }
     type Item = & 'a mut T ;
     type IntoIter = std :: slice :: IterMut < 'a , T > ;
@@ -204,6 +215,8 @@ impl < 'a , T > IntoIterator for & 'a Spine < T > { }
     type Item = & 'a T ;
     type IntoIter = std :: slice :: Iter < 'a , T > ;
     fn into_iter (self) -> Self :: IntoIter { }
+impl < T : Clone > Clone for Storage < T > { }
+    fn clone (& self) -> Self { }
 impl < T : Clone > DerefMut for Spine < T > { }
     fn deref_mut (& mut self) -> & mut Vec < T > { }
 impl < T : Clone > IntoIterator for Spine < T > { }
@@ -212,6 +225,9 @@ impl < T : Clone > IntoIterator for Spine < T > { }
     fn into_iter (self) -> Self :: IntoIter { }
 impl < T : Clone > Spine < T > { }
     pub fn into_vec (self) -> Vec < T > { }
+impl < T : Eq > Eq for Storage < T > { }
+impl < T : PartialEq > PartialEq for Storage < T > { }
+    fn eq (& self , other : & Self) -> bool { }
 impl < T : fmt :: Debug > fmt :: Debug for Spine < T > { }
     fn fmt (& self , f : & mut fmt :: Formatter < '_ >) -> fmt :: Result { }
 impl < T > Deref for Spine < T > { }
@@ -221,7 +237,10 @@ impl < T > From < Vec < T > > for Spine < T > { }
     fn from (args : Vec < T >) -> Self { }
 impl < T > FromIterator < T > for Spine < T > { }
     fn from_iter < I : IntoIterator < Item = T > > (iter : I) -> Self { }
+impl Spine < Term > { }
+    pub fn unchanged_by_subst (& self , id : Id) -> bool { }
 literals {}
+struct Storage < T > { args : Vec < T > , support : AtomicUsize , }
 
 [core/product.rs]
 const SLOT_PREFIX : & str = "#input:" ;

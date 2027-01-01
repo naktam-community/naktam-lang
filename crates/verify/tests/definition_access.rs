@@ -149,7 +149,7 @@ fn direct_access_is_limited_to_reviewed_sites() {
         "kernel/src/lib.rs snapshot: defs : self . defs . clone ()",
         // Scan admitted terms only after all header judgments are complete.
         "kernel/src/lib.rs validate_export: self . env . defs . values ()",
-        "kernel/src/normalize.rs reduce: self . defs . contains_key (n)",
+        "kernel/src/normalize.rs compute: self . defs . contains_key (n)",
         "kernel/src/representation.rs lookup_body: self . defs . get (name)",
         // Reinstatement compares the complete submitted body and installs
         // the previously checked one, never arbitrary proposed definitions.
@@ -242,7 +242,7 @@ fn branch_and_constructor_lookups_are_observed() {
         "kernel/src/lib.rs snapshot: constructors : self . constructors . clone ()",
         "kernel/src/lib.rs snapshot: families : self . families . clone ()",
         "kernel/src/lib.rs snapshot: recursors : self . recursors . clone ()",
-        "kernel/src/normalize.rs reduce: self . families . contains_key (name)",
+        "kernel/src/normalize.rs compute: self . families . contains_key (name)",
         "kernel/src/session.rs capture: core . recursors . get (& name)",
         "kernel/src/testing.rs : env . families . contains_key (CONS)",
         "kernel/src/testing.rs : env . families . contains_key (name)",
@@ -326,7 +326,7 @@ fn kernel_signature_access_is_limited_to_reviewed_sites() {
         "kernel/src/data.rs data: self . env . signatures . contains_key (name)",
         "kernel/src/data.rs declare: self . env . signatures . get (name)",
         "kernel/src/lib.rs declaration: core . signatures . get (n)",
-        "kernel/src/lib.rs declaration: self . env . signatures . get (n)",
+        "kernel/src/lib.rs declaration: s . env . signatures . get (n)",
         "kernel/src/lib.rs declaration: self . env . signatures . insert (n . clone () , ty . clone ())",
         "kernel/src/lib.rs recheck_sealed: self . env . signatures . remove (name)",
         "kernel/src/lib.rs replay: core . signatures . values ()",
@@ -335,4 +335,47 @@ fn kernel_signature_access_is_limited_to_reviewed_sites() {
         "kernel/src/session.rs restore: kernel . env . signatures . insert (name . clone () , ty . clone ())",
     ];
     assert_eq!(sites, expected, "review prior signature access");
+}
+
+#[test]
+fn declaration_scopes_cover_every_local_substitution_change() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut sites = vec![];
+    for map in ["let_values", "solutions", "header_reductions"] {
+        for dir in ["kernel/src", "verify/src"] {
+            scan(&root.join(dir), root, map, &mut sites);
+        }
+    }
+    sites.sort();
+    let expected = [
+        "kernel/src/lib.rs bind_let: self . let_values . insert (id , value)",
+        "kernel/src/lib.rs in_declaration: header_reductions",
+        "kernel/src/lib.rs in_declaration: header_reductions",
+        "kernel/src/lib.rs invalidate_reductions: header_reductions",
+        "kernel/src/lib.rs pop_let: self . let_values . remove (& id)",
+        "kernel/src/lib.rs restore_lets: let_values",
+        "kernel/src/lib.rs validate_export: self . env . let_values . is_empty ()",
+        "kernel/src/normalize.rs : header_reductions",
+        "kernel/src/normalize.rs compute: self . let_values . contains_key (i)",
+        "kernel/src/normalize.rs compute: self . let_values . get (i)",
+        "kernel/src/normalize.rs compute: self . let_values . get (i)",
+        "kernel/src/normalize.rs large: self . let_values . contains_key (& i)",
+        "kernel/src/session.rs record: kernel . env . let_values . is_empty ()",
+        "verify/src/evidence.rs resolve: self . let_values . clone ()",
+        "verify/src/inductive.rs matching: self . let_values . clone ()",
+        "verify/src/infer.rs check_argument: self . solutions . contains_key (id)",
+        "verify/src/infer.rs guide_result: self . solutions . contains_key (i)",
+        "verify/src/infer/unify.rs infer_predicate: self . solutions . contains_key (p)",
+        "verify/src/infer/unify.rs unify: self . solutions . contains_key (i)",
+        "verify/src/infer/unify.rs unify: self . solutions . get (i)",
+        "verify/src/normalize.rs assign: solutions",
+        "verify/src/normalize.rs in_declaration: header_reductions",
+        "verify/src/normalize.rs in_declaration: header_reductions",
+        "verify/src/normalize.rs solution: self . solutions . get (id)",
+        "verify/src/records.rs input_block: let_values",
+    ];
+    assert_eq!(
+        sites, expected,
+        "review declaration scope and substitution access"
+    );
 }

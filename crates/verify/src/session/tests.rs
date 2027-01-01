@@ -286,8 +286,10 @@ fn production_series() -> anyhow::Result<()> {
         let mut clean = CheckSession::default();
         // Run the original eager substitution traversal in the clean
         // session so identical mistakes in both fast paths cannot agree.
-        let a = naktam_kernel::testing::with_copying_substitution(|| {
-            clean.verify(p.clone(), VerifyOptions::default())
+        let a = naktam_kernel::testing::without_reuse(|| {
+            naktam_kernel::testing::with_copying_substitution(|| {
+                clean.verify(p.clone(), VerifyOptions::default())
+            })
         })?;
         check_using(&p, VerifyOptions::default(), Some(&mut checks))?;
         let b = warm.verify(p, VerifyOptions::default())?;
@@ -307,7 +309,9 @@ fn production_series() -> anyhow::Result<()> {
             &checkpoint.state,
             checkpoint.globals.iter(),
         );
-        let direct = PRELUDE.with(Checker::kernel).recheck(&submission).unwrap();
+        let direct = naktam_kernel::testing::with_call_local(|| {
+            PRELUDE.with(Checker::kernel).recheck(&submission).unwrap()
+        });
         kernel::assert_executable(&direct, &b.core);
     }
     Ok(())

@@ -135,7 +135,7 @@ impl Checker {
     pub(super) fn finish_proofs(&mut self) {
         for o in std::mem::take(&mut self.pending) {
             self.locals = o.locals;
-            self.let_values = o.values;
+            self.restore_lets(o.values);
             if let Some(proof) = self.derive(&o.goal, o.refl) {
                 if let Err(d) = self.propose_proof(o.id, &proof, &o.goal, o.span) {
                     self.report.errors.push(d);

@@ -1,0 +1,828 @@
+{
+  "demand": {
+    "exe_sha256": "0a1c179fb60521e64759ad0bfbc64508463c7dacb688627622635f68b76a7ab7",
+    "trials": [
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 27821148,
+            "phases_us": {
+              "discovery": 117570,
+              "elaborate": 16992981,
+              "entry": 77,
+              "export": 58587,
+              "link": 225109,
+              "prelude": 1523,
+              "replay": 10327601,
+              "submission": 143
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 629734,
+            "phases_us": {
+              "discovery": 85926,
+              "elaborate": 326142,
+              "entry": 102,
+              "link": 79771,
+              "prelude": 1880
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 608839,
+            "phases_us": {
+              "discovery": 87522,
+              "elaborate": 302014,
+              "entry": 99,
+              "link": 77315,
+              "prelude": 1490
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 640221,
+            "phases_us": {
+              "discovery": 90693,
+              "elaborate": 58135,
+              "entry": 103,
+              "export": 47110,
+              "link": 85167,
+              "prelude": 1651,
+              "replay": 226718,
+              "submission": 128
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 687116,
+            "phases_us": {
+              "discovery": 101186,
+              "elaborate": 324420,
+              "entry": 104,
+              "link": 99013,
+              "prelude": 2407
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 664555,
+            "phases_us": {
+              "discovery": 101569,
+              "elaborate": 305570,
+              "entry": 104,
+              "link": 98908,
+              "prelude": 2415
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 661580,
+            "phases_us": {
+              "discovery": 102255,
+              "elaborate": 54225,
+              "entry": 461,
+              "export": 49799,
+              "link": 98947,
+              "prelude": 2568,
+              "replay": 230128,
+              "submission": 128
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 663353,
+            "phases_us": {
+              "discovery": 98983,
+              "elaborate": 309700,
+              "entry": 107,
+              "link": 95026,
+              "prelude": 2603
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 645498,
+            "phases_us": {
+              "discovery": 100911,
+              "elaborate": 292259,
+              "entry": 101,
+              "link": 95837,
+              "prelude": 2469
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 617148,
+            "phases_us": {
+              "discovery": 101860,
+              "elaborate": 49105,
+              "entry": 371,
+              "export": 46839,
+              "link": 93925,
+              "prelude": 2298,
+              "replay": 209875,
+              "submission": 106
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 462867,
+            "phases_us": {
+              "discovery": 72546,
+              "elaborate": 211200,
+              "entry": 71,
+              "link": 72410,
+              "prelude": 2140
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 445326,
+            "phases_us": {
+              "discovery": 70768,
+              "elaborate": 200385,
+              "entry": 85,
+              "link": 69106,
+              "prelude": 2090
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 465508,
+            "phases_us": {
+              "discovery": 78478,
+              "elaborate": 36429,
+              "entry": 134,
+              "export": 34447,
+              "link": 80420,
+              "prelude": 2027,
+              "replay": 149629,
+              "submission": 89
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 441913,
+            "phases_us": {
+              "discovery": 68093,
+              "elaborate": 203112,
+              "entry": 81,
+              "link": 65846,
+              "prelude": 1837
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 429256,
+            "phases_us": {
+              "discovery": 70300,
+              "elaborate": 190920,
+              "entry": 80,
+              "link": 68059,
+              "prelude": 1944
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 445528,
+            "phases_us": {
+              "discovery": 68857,
+              "elaborate": 36700,
+              "entry": 214,
+              "export": 34236,
+              "link": 67527,
+              "prelude": 1827,
+              "replay": 149645,
+              "submission": 87
+            }
+          }
+        ]
+      },
+      {
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 20082800,
+            "phases_us": {
+              "discovery": 116504,
+              "elaborate": 12437320,
+              "entry": 81,
+              "export": 58353,
+              "link": 229090,
+              "prelude": 1567,
+              "replay": 7144560,
+              "submission": 86
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 658193,
+            "phases_us": {
+              "discovery": 88849,
+              "elaborate": 342626,
+              "entry": 109,
+              "link": 80458,
+              "prelude": 1499
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 631661,
+            "phases_us": {
+              "discovery": 90088,
+              "elaborate": 313123,
+              "entry": 103,
+              "link": 81451,
+              "prelude": 1533
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 648112,
+            "phases_us": {
+              "discovery": 91593,
+              "elaborate": 61096,
+              "entry": 126,
+              "export": 48260,
+              "link": 83090,
+              "prelude": 1580,
+              "replay": 228032,
+              "submission": 122
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 681259,
+            "phases_us": {
+              "discovery": 102652,
+              "elaborate": 324441,
+              "entry": 108,
+              "link": 92941,
+              "prelude": 2317
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 673110,
+            "phases_us": {
+              "discovery": 105000,
+              "elaborate": 310820,
+              "entry": 101,
+              "link": 96435,
+              "prelude": 2457
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 717941,
+            "phases_us": {
+              "discovery": 104645,
+              "elaborate": 50734,
+              "entry": 456,
+              "export": 55006,
+              "link": 97201,
+              "prelude": 2194,
+              "replay": 241474,
+              "submission": 120
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 709527,
+            "phases_us": {
+              "discovery": 125210,
+              "elaborate": 325922,
+              "entry": 118,
+              "link": 97731,
+              "prelude": 2246
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 665959,
+            "phases_us": {
+              "discovery": 102457,
+              "elaborate": 307384,
+              "entry": 102,
+              "link": 96716,
+              "prelude": 2314
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 663656,
+            "phases_us": {
+              "discovery": 104290,
+              "elaborate": 49088,
+              "entry": 378,
+              "export": 47521,
+              "link": 94568,
+              "prelude": 2363,
+              "replay": 226107,
+              "submission": 104
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 693922,
+            "phases_us": {
+              "discovery": 105151,
+              "elaborate": 326769,
+              "entry": 88,
+              "link": 100318,
+              "prelude": 2494
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 675273,
+            "phases_us": {
+              "discovery": 104493,
+              "elaborate": 310909,
+              "entry": 101,
+              "link": 98860,
+              "prelude": 2379
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 663490,
+            "phases_us": {
+              "discovery": 104897,
+              "elaborate": 50515,
+              "entry": 165,
+              "export": 47898,
+              "link": 100175,
+              "prelude": 2367,
+              "replay": 224399,
+              "submission": 111
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 676002,
+            "phases_us": {
+              "discovery": 103808,
+              "elaborate": 315947,
+              "entry": 107,
+              "link": 97849,
+              "prelude": 2550
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 664693,
+            "phases_us": {
+              "discovery": 100841,
+              "elaborate": 307403,
+              "entry": 102,
+              "link": 98855,
+              "prelude": 2530
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 627737,
+            "phases_us": {
+              "discovery": 105636,
+              "elaborate": 49786,
+              "entry": 240,
+              "export": 46803,
+              "link": 99834,
+              "prelude": 2544,
+              "replay": 192329,
+              "submission": 145
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "scoped": {
+    "exe_sha256": "5f8a0b1230bf6a45fa4609fd632ae540fe4b1e03ffa4e4b263b220b34fad2bc7",
+    "trials": [
+      {
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 23804420,
+            "phases_us": {
+              "discovery": 125082,
+              "elaborate": 13998025,
+              "entry": 73,
+              "export": 36988,
+              "link": 215363,
+              "prelude": 1510,
+              "replay": 9361095,
+              "submission": 139
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 442782,
+            "phases_us": {
+              "discovery": 61350,
+              "elaborate": 208841,
+              "entry": 67,
+              "link": 57207,
+              "prelude": 1203
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 415520,
+            "phases_us": {
+              "discovery": 61264,
+              "elaborate": 197432,
+              "entry": 100,
+              "link": 61384,
+              "prelude": 1209
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 429269,
+            "phases_us": {
+              "discovery": 62505,
+              "elaborate": 42629,
+              "entry": 82,
+              "export": 28585,
+              "link": 61639,
+              "prelude": 1079,
+              "replay": 144314,
+              "submission": 77
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 454573,
+            "phases_us": {
+              "discovery": 69491,
+              "elaborate": 201124,
+              "entry": 79,
+              "link": 70553,
+              "prelude": 1842
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 574318,
+            "phases_us": {
+              "discovery": 75023,
+              "elaborate": 261292,
+              "entry": 77,
+              "link": 74351,
+              "prelude": 1758
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 643251,
+            "phases_us": {
+              "discovery": 106086,
+              "elaborate": 55492,
+              "entry": 644,
+              "export": 35992,
+              "link": 100556,
+              "prelude": 2662,
+              "replay": 205458,
+              "submission": 172
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 656542,
+            "phases_us": {
+              "discovery": 102094,
+              "elaborate": 295796,
+              "entry": 129,
+              "link": 92061,
+              "prelude": 2360
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 669734,
+            "phases_us": {
+              "discovery": 107298,
+              "elaborate": 289504,
+              "entry": 106,
+              "link": 107635,
+              "prelude": 2964
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 639731,
+            "phases_us": {
+              "discovery": 107002,
+              "elaborate": 53924,
+              "entry": 573,
+              "export": 38268,
+              "link": 100427,
+              "prelude": 2570,
+              "replay": 199686,
+              "submission": 199
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 673451,
+            "phases_us": {
+              "discovery": 105826,
+              "elaborate": 299082,
+              "entry": 100,
+              "link": 98815,
+              "prelude": 2664
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 662545,
+            "phases_us": {
+              "discovery": 105356,
+              "elaborate": 290794,
+              "entry": 111,
+              "link": 103091,
+              "prelude": 2492
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 641491,
+            "phases_us": {
+              "discovery": 108767,
+              "elaborate": 55776,
+              "entry": 401,
+              "export": 38290,
+              "link": 104734,
+              "prelude": 2733,
+              "replay": 205066,
+              "submission": 209
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 420738,
+            "phases_us": {
+              "discovery": 69587,
+              "elaborate": 178698,
+              "entry": 82,
+              "link": 69942,
+              "prelude": 1956
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 611250,
+            "phases_us": {
+              "discovery": 66942,
+              "elaborate": 295291,
+              "entry": 66,
+              "link": 78751,
+              "prelude": 2629
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 692607,
+            "phases_us": {
+              "discovery": 113097,
+              "elaborate": 55943,
+              "entry": 266,
+              "export": 40389,
+              "link": 112797,
+              "prelude": 3107,
+              "replay": 213670,
+              "submission": 194
+            }
+          }
+        ]
+      },
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 15480822,
+            "phases_us": {
+              "discovery": 74193,
+              "elaborate": 9175582,
+              "entry": 58,
+              "export": 31813,
+              "link": 145168,
+              "prelude": 957,
+              "replay": 6003106,
+              "submission": 86
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 375445,
+            "phases_us": {
+              "discovery": 52945,
+              "elaborate": 188564,
+              "entry": 69,
+              "link": 50612,
+              "prelude": 1004
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 363520,
+            "phases_us": {
+              "discovery": 53974,
+              "elaborate": 173325,
+              "entry": 79,
+              "link": 50597,
+              "prelude": 1152
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 379860,
+            "phases_us": {
+              "discovery": 55718,
+              "elaborate": 41508,
+              "entry": 86,
+              "export": 25288,
+              "link": 52141,
+              "prelude": 1107,
+              "replay": 126988,
+              "submission": 87
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 404411,
+            "phases_us": {
+              "discovery": 65747,
+              "elaborate": 178682,
+              "entry": 78,
+              "link": 62377,
+              "prelude": 1838
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 405372,
+            "phases_us": {
+              "discovery": 66441,
+              "elaborate": 176995,
+              "entry": 87,
+              "link": 63321,
+              "prelude": 1836
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 409201,
+            "phases_us": {
+              "discovery": 66466,
+              "elaborate": 37053,
+              "entry": 385,
+              "export": 27153,
+              "link": 65975,
+              "prelude": 1979,
+              "replay": 127519,
+              "submission": 95
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 409307,
+            "phases_us": {
+              "discovery": 67362,
+              "elaborate": 178474,
+              "entry": 79,
+              "link": 65443,
+              "prelude": 1985
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 524543,
+            "phases_us": {
+              "discovery": 67767,
+              "elaborate": 235111,
+              "entry": 71,
+              "link": 65834,
+              "prelude": 2078
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 625371,
+            "phases_us": {
+              "discovery": 106285,
+              "elaborate": 50461,
+              "entry": 610,
+              "export": 36590,
+              "link": 96113,
+              "prelude": 2274,
+              "replay": 201011,
+              "submission": 104
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 721672,
+            "phases_us": {
+              "discovery": 110654,
+              "elaborate": 326831,
+              "entry": 99,
+              "link": 102734,
+              "prelude": 2198
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 674570,
+            "phases_us": {
+              "discovery": 115105,
+              "elaborate": 286025,
+              "entry": 91,
+              "link": 98855,
+              "prelude": 2337
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 649735,
+            "phases_us": {
+              "discovery": 106299,
+              "elaborate": 51569,
+              "entry": 361,
+              "export": 37206,
+              "link": 104012,
+              "prelude": 2398,
+              "replay": 215343,
+              "submission": 124
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongPoint.nk",
+            "elapsed_us": 652445,
+            "phases_us": {
+              "discovery": 101417,
+              "elaborate": 291968,
+              "entry": 93,
+              "link": 98758,
+              "prelude": 2314
+            }
+          },
+          {
+            "file": "tests/research/m62/WrongWitness.nk",
+            "elapsed_us": 652754,
+            "phases_us": {
+              "discovery": 101813,
+              "elaborate": 287111,
+              "entry": 85,
+              "link": 99740,
+              "prelude": 2376
+            }
+          },
+          {
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "elapsed_us": 651146,
+            "phases_us": {
+              "discovery": 106637,
+              "elaborate": 52708,
+              "entry": 263,
+              "export": 37734,
+              "link": 102806,
+              "prelude": 2551,
+              "replay": 211346,
+              "submission": 125
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

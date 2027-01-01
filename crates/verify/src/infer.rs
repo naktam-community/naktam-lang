@@ -238,7 +238,7 @@ impl Checker {
                 String::new()
             };
             if method.is_none() {
-                self.let_values.insert(id, v.clone());
+                self.bind_let(id, v.clone());
                 if binding.annotation.is_some()
                     && self
                         .dictionaries

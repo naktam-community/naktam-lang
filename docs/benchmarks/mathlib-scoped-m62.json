@@ -1,0 +1,272 @@
+{
+  "demand": {
+    "exe_sha256": "0a1c179fb60521e64759ad0bfbc64508463c7dacb688627622635f68b76a7ab7",
+    "trials": [
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 42.4903,
+        "entries": [
+          {
+            "elapsed_us": 25883938,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 419953,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongPoint.nk:12:24: Type mismatch: expected Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs z), found Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs y)\nFirst difference at .result.domain.result.result.domain.result.domain.result.domain.result.result.result: expected k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose], found k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose]\n  wrong = y => z => a => LQ.outerFromApart y a\n                         ^^^^^^^^^^^^^^^^^^^^^\n",
+            "file": "tests/research/m62/WrongPoint.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "6d9c76560d3f1b65f8f45e1bfe92c4b9aa0703c9d7fbfc3529160df6404df613"
+          },
+          {
+            "elapsed_us": 391764,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongWitness.nk:26:27: Type mismatch: expected Mathlib.Analysis.RealReciprocal.Apart z, found Mathlib.Analysis.RealReciprocal.Apart y\nFirst difference at .argument 1: expected z, found y\n           (RR.reciprocal z a)\n                            ^\n",
+            "file": "tests/research/m62/WrongWitness.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "ddfd81a388664644586ed26cfb0e73a29377654c410011e08c72a5158241c9b0"
+          },
+          {
+            "elapsed_us": 578894,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 2914,
+            "reused": 2936,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 8610175,
+            "error": null,
+            "file": "tests/research/m62/OuterAPI.nk",
+            "headers": 2948,
+            "kernel_reused": 1850,
+            "reused": 2926,
+            "sha256": "2938c456e6b2941da8b79031e37cc448f3e5b35a75ed4a773537549a8b3e58a1"
+          },
+          {
+            "elapsed_us": 6408008,
+            "error": null,
+            "file": "tests/research/m62/RatioAPI.nk",
+            "headers": 2930,
+            "kernel_reused": 1826,
+            "reused": 2926,
+            "sha256": "77dc7c3f4f9845bfcdc490671fb972a8187a9b69a307b0394bf73fc2584bc071"
+          }
+        ]
+      },
+      {
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 42.6941,
+        "entries": [
+          {
+            "elapsed_us": 25378878,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 435915,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongPoint.nk:12:24: Type mismatch: expected Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs z), found Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs y)\nFirst difference at .result.domain.result.result.domain.result.domain.result.domain.result.result.result: expected k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose], found k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose]\n  wrong = y => z => a => LQ.outerFromApart y a\n                         ^^^^^^^^^^^^^^^^^^^^^\n",
+            "file": "tests/research/m62/WrongPoint.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "6d9c76560d3f1b65f8f45e1bfe92c4b9aa0703c9d7fbfc3529160df6404df613"
+          },
+          {
+            "elapsed_us": 401803,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongWitness.nk:26:27: Type mismatch: expected Mathlib.Analysis.RealReciprocal.Apart z, found Mathlib.Analysis.RealReciprocal.Apart y\nFirst difference at .argument 1: expected z, found y\n           (RR.reciprocal z a)\n                            ^\n",
+            "file": "tests/research/m62/WrongWitness.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "ddfd81a388664644586ed26cfb0e73a29377654c410011e08c72a5158241c9b0"
+          },
+          {
+            "elapsed_us": 434375,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 2914,
+            "reused": 2936,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 6873409,
+            "error": null,
+            "file": "tests/research/m62/OuterAPI.nk",
+            "headers": 2948,
+            "kernel_reused": 1850,
+            "reused": 2926,
+            "sha256": "2938c456e6b2941da8b79031e37cc448f3e5b35a75ed4a773537549a8b3e58a1"
+          },
+          {
+            "elapsed_us": 8901921,
+            "error": null,
+            "file": "tests/research/m62/RatioAPI.nk",
+            "headers": 2930,
+            "kernel_reused": 1826,
+            "reused": 2926,
+            "sha256": "77dc7c3f4f9845bfcdc490671fb972a8187a9b69a307b0394bf73fc2584bc071"
+          }
+        ]
+      }
+    ]
+  },
+  "scoped": {
+    "exe_sha256": "5f8a0b1230bf6a45fa4609fd632ae540fe4b1e03ffa4e4b263b220b34fad2bc7",
+    "trials": [
+      {
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "wall_s": 39.8514,
+        "entries": [
+          {
+            "elapsed_us": 22444915,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 640112,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongPoint.nk:12:24: Type mismatch: expected Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs z), found Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs y)\nFirst difference at .result.domain.result.result.domain.result.domain.result.domain.result.result.result: expected k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose], found k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose]\n  wrong = y => z => a => LQ.outerFromApart y a\n                         ^^^^^^^^^^^^^^^^^^^^^\n",
+            "file": "tests/research/m62/WrongPoint.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "6d9c76560d3f1b65f8f45e1bfe92c4b9aa0703c9d7fbfc3529160df6404df613"
+          },
+          {
+            "elapsed_us": 604491,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongWitness.nk:26:27: Type mismatch: expected Mathlib.Analysis.RealReciprocal.Apart z, found Mathlib.Analysis.RealReciprocal.Apart y\nFirst difference at .argument 1: expected z, found y\n           (RR.reciprocal z a)\n                            ^\n",
+            "file": "tests/research/m62/WrongWitness.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "ddfd81a388664644586ed26cfb0e73a29377654c410011e08c72a5158241c9b0"
+          },
+          {
+            "elapsed_us": 588982,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 2914,
+            "reused": 2936,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 7688486,
+            "error": null,
+            "file": "tests/research/m62/OuterAPI.nk",
+            "headers": 2948,
+            "kernel_reused": 1850,
+            "reused": 2926,
+            "sha256": "2938c456e6b2941da8b79031e37cc448f3e5b35a75ed4a773537549a8b3e58a1"
+          },
+          {
+            "elapsed_us": 7638124,
+            "error": null,
+            "file": "tests/research/m62/RatioAPI.nk",
+            "headers": 2930,
+            "kernel_reused": 1826,
+            "reused": 2926,
+            "sha256": "77dc7c3f4f9845bfcdc490671fb972a8187a9b69a307b0394bf73fc2584bc071"
+          }
+        ]
+      },
+      {
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "wall_s": 39.3436,
+        "entries": [
+          {
+            "elapsed_us": 23691485,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 0,
+            "reused": 0,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 613450,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongPoint.nk:12:24: Type mismatch: expected Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs z), found Mathlib.Analysis.RealOrder.Lt (Mathlib.Analysis.Real.rational (Mathlib.Analysis.RationalBalls.half (Mathlib.Analysis.RealReciprocal.gap y a))) (Mathlib.Analysis.RealAbsolute.abs y)\nFirst difference at .result.domain.result.result.domain.result.domain.result.domain.result.result.result: expected k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) z j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose], found k - j = 0 -> Std.Rational.recRat ( => Nat) ( =>  =>  => ) (Std.Decidable.recDec (0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) - 0 + 1 * Std.Integer.recInt ( => Nat) ( =>  => ) (Std.Rational.recRat ( => Std.Integer.Int) ( =>  =>  => ) (Mathlib.Analysis.Real.recReal ( => Nat -> Std.Rational.Rat) ( => Mathlib.Analysis.Cauchy.terms Std.Rational.Rat Std.Rational.Rat Mathlib.Analysis.RationalBalls.Positive Mathlib.Analysis.RationalBalls.Close ) y j)) = 0) ( => Std.Rational.Rat) ( => Mathlib.An\u2026 [check --verbose]\n  wrong = y => z => a => LQ.outerFromApart y a\n                         ^^^^^^^^^^^^^^^^^^^^^\n",
+            "file": "tests/research/m62/WrongPoint.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "6d9c76560d3f1b65f8f45e1bfe92c4b9aa0703c9d7fbfc3529160df6404df613"
+          },
+          {
+            "elapsed_us": 595204,
+            "error": "Error: $MATHLIB/tests/research/m62/WrongWitness.nk:26:27: Type mismatch: expected Mathlib.Analysis.RealReciprocal.Apart z, found Mathlib.Analysis.RealReciprocal.Apart y\nFirst difference at .argument 1: expected z, found y\n           (RR.reciprocal z a)\n                            ^\n",
+            "file": "tests/research/m62/WrongWitness.nk",
+            "headers": null,
+            "kernel_reused": null,
+            "reused": null,
+            "sha256": "ddfd81a388664644586ed26cfb0e73a29377654c410011e08c72a5158241c9b0"
+          },
+          {
+            "elapsed_us": 561598,
+            "error": null,
+            "file": "tests/research/m62/LocalQuotientAPI.nk",
+            "headers": 2936,
+            "kernel_reused": 2914,
+            "reused": 2936,
+            "sha256": "bdb6718715c18abd8ae98fb1682d310192727e1a3c5caf225f75198faa73b530"
+          },
+          {
+            "elapsed_us": 7375987,
+            "error": null,
+            "file": "tests/research/m62/OuterAPI.nk",
+            "headers": 2948,
+            "kernel_reused": 1850,
+            "reused": 2926,
+            "sha256": "2938c456e6b2941da8b79031e37cc448f3e5b35a75ed4a773537549a8b3e58a1"
+          },
+          {
+            "elapsed_us": 6310118,
+            "error": null,
+            "file": "tests/research/m62/RatioAPI.nk",
+            "headers": 2930,
+            "kernel_reused": 1826,
+            "reused": 2926,
+            "sha256": "77dc7c3f4f9845bfcdc490671fb972a8187a9b69a307b0394bf73fc2584bc071"
+          }
+        ]
+      }
+    ]
+  }
+}

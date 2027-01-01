@@ -810,7 +810,7 @@ impl Checker {
                         && self.zonk(&q.goal) == self.zonk(&r.goal)
                 })
             {
-                self.solutions.insert(*i, c("Build"));
+                self.assign(*i, c("Build"));
             }
         }
         for (id, r) in requests {
@@ -821,14 +821,14 @@ impl Checker {
     fn resolve_dictionary(&mut self, id: Id, r: Request) -> Result<()> {
         let mut goal = self.zonk(&r.goal);
         if let Some(adapter) = self.completion_adapter(&goal, r.span.clone())? {
-            self.solutions.insert(id, adapter);
+            self.assign(id, adapter);
             return Ok(());
         }
         if let ("Std.Build.Adapter", [row]) = goal.named()
             && self.nf(row).named().0 == records::GADT_ROW
         {
             let adapter = self.recipe_adapter(row, r.span)?;
-            self.solutions.insert(id, adapter);
+            self.assign(id, adapter);
             return Ok(());
         }
         let output = self.indexed_output(&goal);
@@ -896,7 +896,7 @@ impl Checker {
                 },
             });
         }
-        self.solutions.insert(id, s.term);
+        self.assign(id, s.term);
         Ok(())
     }
 }

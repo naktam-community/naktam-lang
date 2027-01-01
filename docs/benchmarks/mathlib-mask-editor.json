@@ -1,0 +1,1140 @@
+{
+  "scoped": {
+    "exe_sha256": "d649e93adf5fff8ac523837796e3021d45ce64703ea3f0633b253c9629e62cf8",
+    "trials": [
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 3077607
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 46429
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 286708
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 450065
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 165120
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 282037
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 15460885
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 113285
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 649256
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 615664
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 536807
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 552645
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 33773910
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 181897
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 3180121
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 2476916
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 2869107
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 2815101
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 4825351
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 22926
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 319375
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 343063
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 268083
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 433085
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 9969241
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 169935
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 791472
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 448551
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 481045
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 470575
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 35391094
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 251089
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 1719579
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 1647876
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 1840489
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 1792795
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 2240762
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 20122
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 164688
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 122963
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 107997
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 205652
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 6287687
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 43218
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 316481
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 291760
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 308269
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 429933
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 20728785
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 107881
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 1019659
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 915692
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 682863
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 924130
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 2275892
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 21405
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 173653
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 156152
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 98550
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 159240
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 6453130
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 46641
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 438758
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 370901
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 355972
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 403853
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 22071468
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 105344
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 1092663
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 886126
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 673408
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 969333
+          }
+        ]
+      }
+    ]
+  },
+  "mask": {
+    "exe_sha256": "c6f57e4fde64ad056e493ccaa9996eb3ff81ce5dce33a670475613e3ccdd3874",
+    "trials": [
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 3715015
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 45375
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 468113
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 263811
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 323516
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 495064
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 9154488
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 209166
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 1157755
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 1005421
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 408291
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 663076
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 32886117
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 294102
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 3435854
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 3756885
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 3012802
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 4229805
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 4295702
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 87114
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 712837
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 641858
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 388208
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 646453
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 11287810
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 60377
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 667213
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 622173
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 366365
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 735942
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 27967026
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 397102
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 1609857
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 1615095
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 1102109
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 995101
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 1946665
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 28457
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 162197
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 195623
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 92968
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 150804
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 6372869
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 59792
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 332229
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 268630
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 300579
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 400338
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 17259775
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 111788
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 937197
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 847831
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 656857
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 855231
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m31/RationalAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 1985197
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+            "diagnostics": 0,
+            "elapsed_us": 32914
+          },
+          {
+            "edit": "binder",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 167663
+          },
+          {
+            "edit": "literal",
+            "sha256": "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+            "diagnostics": 0,
+            "elapsed_us": 243001
+          },
+          {
+            "edit": "invalid",
+            "sha256": "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+            "diagnostics": 1,
+            "elapsed_us": 99465
+          },
+          {
+            "edit": "repair",
+            "sha256": "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+            "diagnostics": 0,
+            "elapsed_us": 167174
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m42/EqualityAPI.nk",
+        "cpus": [
+          4,
+          5,
+          6,
+          7
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 5104333
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+            "diagnostics": 0,
+            "elapsed_us": 73568
+          },
+          {
+            "edit": "binder",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 428323
+          },
+          {
+            "edit": "literal",
+            "sha256": "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+            "diagnostics": 0,
+            "elapsed_us": 428432
+          },
+          {
+            "edit": "invalid",
+            "sha256": "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+            "diagnostics": 1,
+            "elapsed_us": 314515
+          },
+          {
+            "edit": "repair",
+            "sha256": "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+            "diagnostics": 0,
+            "elapsed_us": 449567
+          }
+        ]
+      },
+      {
+        "client": "tests/research/m52/PolynomialAPI.nk",
+        "cpus": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "entries": [
+          {
+            "edit": "open",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 15524078
+          },
+          {
+            "edit": "unchanged",
+            "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+            "diagnostics": 0,
+            "elapsed_us": 113791
+          },
+          {
+            "edit": "binder",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 966929
+          },
+          {
+            "edit": "literal",
+            "sha256": "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+            "diagnostics": 0,
+            "elapsed_us": 842776
+          },
+          {
+            "edit": "invalid",
+            "sha256": "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+            "diagnostics": 1,
+            "elapsed_us": 640921
+          },
+          {
+            "edit": "repair",
+            "sha256": "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+            "diagnostics": 0,
+            "elapsed_us": 717090
+          }
+        ]
+      }
+    ]
+  }
+}

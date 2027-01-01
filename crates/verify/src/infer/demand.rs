@@ -97,7 +97,7 @@ mod tests {
         let want = pair(c("arg"));
         let got = c("Diagonal").app(Meta(22));
         s.global("proof", got.clone(), None);
-        s.solutions.insert(22, c("arg"));
+        s.assign(22, c("arg"));
         let goal = Goal::new(&s, &expr, &want);
         assert!(goal.agrees(&s, &got));
         assert!(!goal.agrees(&s, &c("Diagonal").app(c("wrong"))));
@@ -115,9 +115,9 @@ mod tests {
         s.global("proof", got.clone(), None);
         let goal = Goal::new(&s, &expr, &want);
         assert!(!goal.agrees(&s, &got));
-        s.solutions.insert(17, c("Bool"));
+        s.assign(17, c("Bool"));
         assert!(!goal.agrees(&s, &got));
-        s.solutions.insert(17, c("Nat"));
+        s.assign(17, c("Nat"));
         assert!(goal.agrees(&s, &got));
         assert!(goal.ready.get().is_none());
     }

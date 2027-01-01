@@ -1,5 +1,8 @@
 # Keeping unaffected arguments shared — design
 
+This is the original bounded scan. The [follow-up](SPINE-SUPPORT.md)
+retains completed occurrence summaries on shared arguments.
+
 M52 spends most cold checking time in normalization. On the binder-stable
 release the warm check still spends about 1.3 s exporting, including
 normalizing types. P10 shares argument vectors until a write. However,

@@ -21,6 +21,18 @@ fn reject_program(p: Program, change: impl FnOnce(&mut Checker), message: &str) 
         .expect_err("mutation passed replay");
     let checked = base.kernel().validate(&core.submission(&p)).unwrap_err();
     assert_eq!(checked, d);
+    let call_local = naktam_kernel::testing::with_call_local(|| {
+        base.kernel().recheck(&core.submission(&p)).unwrap_err()
+    });
+    assert_eq!(call_local, d);
+    let uncached = naktam_kernel::testing::without_reuse(|| {
+        base.kernel().recheck(&core.submission(&p)).unwrap_err()
+    });
+    assert_eq!(uncached, d);
+    let copying = naktam_kernel::testing::with_copying_substitution(|| {
+        base.kernel().recheck(&core.submission(&p)).unwrap_err()
+    });
+    assert_eq!(copying, d);
     assert!(d.span.is_some() && d.message.contains(message), "{d:?}");
 }
 
@@ -464,7 +476,7 @@ fn no_forward_definitions_or_elaborator_solutions() {
     reject(
         "main = 1",
         |core| {
-            core.solutions.insert(1, Nat(1u8.into()));
+            core.assign(1, Nat(1u8.into()));
             core.defs.insert("main".into(), Meta(1));
         },
         "open definition",

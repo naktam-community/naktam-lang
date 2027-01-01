@@ -347,7 +347,7 @@ struct Checker {
     // the lexical context, including unannotated block bindings.
     local_predicates: BTreeMap<Id, usize>,
     simplified_text_lists: RefCell<BTreeMap<String, Term>>,
-    solutions: BTreeMap<Id, Term>,
+    solutions: normalize::Solutions,
     small: BTreeSet<Id>,
     collect_info: bool,
     verbose_diagnostics: bool,
@@ -906,7 +906,7 @@ impl Checker {
             self.proof_terms.clear();
             self.locals.clear();
             self.local_predicates.clear();
-            self.let_values.clear();
+            self.restore_lets(BTreeMap::new());
             #[cfg(test)]
             if self.header_marks.is_some() {
                 self.globals.end();
@@ -980,8 +980,7 @@ impl Checker {
         }
         match &item.kind {
             ItemKind::Signature(n, e) => {
-                let (ty, sort) = self.formation(e)?;
-                self.finish_dictionaries()?;
+                let (ty, sort) = self.in_declaration(|s| s.formation(e))?;
                 let ty = self.zonk(&ty);
                 if sort == c("Prop") {
                     self.proof_signatures.insert(n.clone());
@@ -1025,8 +1024,7 @@ impl Checker {
                     }
                 }
                 let info_start = self.deferred_info.len();
-                let (v, inferred) = self.judge(e, sig.as_ref())?;
-                self.finish_dictionaries()?;
+                let (v, inferred) = self.in_declaration(|s| s.judge(e, sig.as_ref()))?;
                 // Keep a declared signature intact for replay. Normalizing a
                 // dependent result may unfold a named function to a stuck
                 // case whose domain can no longer be synthesized in isolation.

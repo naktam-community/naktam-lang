@@ -627,6 +627,8 @@ pub(super) fn reference_subst(start: Id, t: &Term, id: Id, value: &Term) -> Opti
 // Independent of the observer. Use the original copying implementation as
 // a differential control in the verifier; absent in a normal dependency.
 thread_local! {
+    static CALL_LOCAL: Cell<bool> = const { Cell::new(false) };
+    static NO_DEMANDS: Cell<bool> = const { Cell::new(false) };
     static COPY_SUBST: Cell<bool> = const { Cell::new(false) };
     static COPY_LISTS: Cell<bool> = const { Cell::new(false) };
     static BATCH_LISTS: Cell<bool> = const { Cell::new(false) };
@@ -652,6 +654,23 @@ pub fn with_copying_substitution<T>(run: impl FnOnce() -> T) -> T {
         return run();
     }
     control(&COPY_SUBST, run)
+}
+
+/// Keep within-call demand reuse but disable sharing between normalizations.
+pub fn with_call_local<T>(run: impl FnOnce() -> T) -> T {
+    control(&CALL_LOCAL, run)
+}
+
+pub(super) fn call_local() -> bool {
+    CALL_LOCAL.get()
+}
+
+pub fn without_reuse<T>(run: impl FnOnce() -> T) -> T {
+    control(&NO_DEMANDS, run)
+}
+
+pub(super) fn ordinary_reduction() -> bool {
+    NO_DEMANDS.get()
 }
 
 pub(super) fn copying_substitution() -> bool {

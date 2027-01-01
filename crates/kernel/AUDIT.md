@@ -44,15 +44,18 @@ theorems, see [Ordered replay sessions](../../docs/REPLAY-SESSIONS.md), the
 | --- | --- | --- |
 | [Data](src/data.rs) `declare`, `data`, `instance` | Form family and constructors, fix arity, explicit indices, uniform parameters and exact repeats. Recursive occurrences are strictly positive direct fields only. Rebuild hidden/plain/child slots. | `kernel_rejects_negative_and_nonuniform_constructor_types`, `recursor_metadata_must_match_constructor_fields`. No general Lean positivity theorem for these Rust declarations. |
 | `interface`, `take`, `consume`, [elimination](src/eliminate.rs) | Reconstruct the handler domains, child indices, motives and results of recursors, induction, folds, private family and family-table eliminators. Check large-field eligibility and the actual fold adapter. Compare proposals before normalizing them. | `generated_eliminators_must_realize_the_constructor_rules`, `indexed_handlers_must_use_the_actual_constructor_and_checked_index`, `type_elimination_rechecks_eligibility_and_fixed_result`. Lean `Data` covers specified layouts, not all dependent families. |
+| `Fuel`, `Demand`, `reduce`, `compute`, `same_nf`, `finish_step` | [Local reuse](../../docs/REDUCTION-REUSE.md) requires complete structural input equality in one fixed environment/mode. No fresh allocation, literal caches, sub-budget or cutoff in a saved trace. Preserve positive fuel, charge the full cost and propagate the full depth peak. Previously observed names belong to this same header. | `repeated_demands_preserve_cutoffs_effects_and_observations`, `equal_buckets_do_not_imply_equal_arguments_or_environments`. Lean `Demand.resume` covers the resource trace, not Rust determinism or [effect detection](../../docs/REDUCTION-REUSE-REVIEW.md). |
+| `in_declaration`, `Reductions`, `normalize`, `bind_let`, `pop_let`, `restore_lets` | [Sharing between calls](../../docs/DECLARATION-DEMANDS.md) requires the same observations, mode and fixed prefix. Discard both tables on every change of local substitution, before publishing a declaration and on error. Never import from a seed. Every call starts with fresh fuel. | `declaration_scopes_cover_every_local_substitution_change`, `declaration_demands_follow_let_changes_and_never_enter_a_seed`, `root_demands_charge_the_new_callers_budget_and_depth`. Lean `DeclarationDemands.reuse` assumes the [reviewed scoping](../../docs/DECLARATION-DEMANDS-REVIEW.md) preserves answers. |
 | [Conversion](src/normalize.rs) `subst`, `reduce`, `logical_step`, `same_nf` | Capture avoidance, beta, local substitution, checked delta, annotation erasure, selected branch computation and reflexive transport. Preserve extra arguments. Compare modes, spines and binders structurally. Fuel exhaustion cannot identify distinct residuals. Inert heads, suspended lambdas and Pi itself need no unfolding step; both Pi children share the caller’s budget. Direct non-fold recursors charge selection only when it fires; the scrutinee and remaining spine share the same budget. Consecutive beta steps reuse the visited argument spine and charge each substitution. [Unused arguments](../../docs/DEMAND.md) stay available for substitution, never replaced by placeholders. No elaborator hooks in `Environment`. | `product_children_share_one_budget`, `neutral_elimination_preserves_the_budget_but_selection_spends_it`, `replay_does_not_capture_an_endpoint_when_unfolding_a_global`, `substitution_reconstructs_the_goal_before_it_can_reduce`, `fused_beta_keeps_extra_arguments_and_does_not_capture`. Lean `Red.confluent` and `Converts.after_steps` require modeled reductions; no Rust termination claim. |
 | [Representation](src/representation.rs) and `reduce_recursor` | Expose one literal constructor, including the checked successor offset. Delay branches until selection. For indexed children substitute through the checked telescope. Keep neutral computations stuck. | `successor_handlers_cannot_assume_the_refined_index`, `fold_adapter_reuses_formation_of_stuck_dependent_fields`. Compact evaluator loops are separate execution dependencies. |
 | [Integer steps](src/integer.rs), [compact workers](../core/src/compact.rs) | Flat linear patterns, exhaustive nonoverlapping cases, simultaneous substitution, saturation, literal projection and no zero divisor. List comparison walks in order with the four checked terminal results. A blocked callback cannot retry by unfolding. | [Integer tests](../verify/src/arithmetic.rs), [list tests](../verify/src/contracts.rs). Lean `Arithmetic.literal_correct`, `Lists.loop_of_contract`, `length_of_contract`. The four integer and two list shortcuts still influence replay. |
 | `primitive_step`, `unfold_global` | Only saturated admitted host operations reduce: plain prefix and literal joining. Cache only closed literal manifests in the current mode. | `removed_record_operations_are_neither_admitted_nor_reduced`, [cache test](../verify/src/normalize.rs). Lean `Lists.textEq_correct` covers the plain comparator, not Rust caches. |
 
-[Sparse substitution](../../docs/SPARSE-SUBSTITUTION.md) may retain an
-application only after ruling out matching locals, empty spines and nested
-application heads throughout that subtree. On scan exhaustion use ordinary
-substitution. [Formal review](../../docs/SPARSE-SUBSTITUTION-REVIEW.md):
+[Sparse substitution](../../docs/SPARSE-SUBSTITUTION.md) may retain
+arguments only after ruling out matching locals, empty spines and nested
+application heads throughout those arguments. Always substitute in the
+head; concatenate a newly exposed prefix in order. On scan exhaustion or
+possible membership use ordinary substitution. [Formal review](../../docs/SPARSE-SUBSTITUTION-REVIEW.md):
 `Canonical.sub_fixed` and `spine_fixed` model structural identity, not the
 Rust scan. Tests: `substitution_falls_back_on_late_uses_and_nested_malformed_spines`,
 `sparse_substitution_agrees_with_copying_at_budget_boundaries`.
@@ -278,7 +281,12 @@ by the surface snapshot. An application still has a head and an ordered
 sequence, **not** an identity-based proof or an environment-dependent
 memo. Shared drafts, admitted terms and executable terms have immutable
 children; all writes detach before mutation. Equality remains structural.
-`subst_owned`, binder traversal, fuel and export visit each occurrence in
-the same order. The [design](../../docs/SHARED-SPINES.md) and [formal
+The private [support word](../../docs/SPINE-SUPPORT.md) is derived only
+from the argument syntax and invalidated before any mutable access. It
+can skip unchanged substitution work, not binder checks, reduction or
+export. [Review](../../docs/SPINE-SUPPORT-REVIEW.md): `SpineSupport.reuse`
+models absence, not Rust mutation or bit operations. Tests:
+`support_is_private_to_the_current_contents_not_the_allocation`,
+`edits_to_warm_arguments_match_copying_substitution_and_fresh_order`. The [design](../../docs/SHARED-SPINES.md) and [formal
 review](../../docs/SHARED-SPINES-REVIEW.md) explain the Lean spine lemmas
 and their limits. Regression: `application_clones_share_until_the_first_write_at_each_level`.

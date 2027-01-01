@@ -76,6 +76,19 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   a miss, gives the same result. `versions` specializes this to comparisons
   of writer tokens. It does not prove that the Rust instrumentation covers
   all reads. See the [review](../docs/MODULE-REPLAY-REVIEW.md).
+- **Repeated demands.** [Demand](Naktam/Demand.lean) proves that a trace
+  with sufficient depth and positive fuel slack charges the same total
+  cost and leaves the same budget for its continuation. It also checks the
+  composition of nested depth offsets. The [review](../docs/REDUCTION-REUSE-REVIEW.md)
+  explains why the Rust normalizer may reuse particular traces. The model
+  does not infer a trace from a Rust term or verify that implementation.
+- **Declaration scopes.** [DeclarationDemands](Naktam/DeclarationDemands.lean)
+  combines adaptive observations with trace replay. If answers on the
+  original read set are unchanged, another call obtains the same result
+  and reads, and pays the same cost given enough fuel and depth. The
+  [scope review](../docs/DECLARATION-DEMANDS-REVIEW.md) addresses the
+  Rust obligation to maintain that hypothesis, including failed lookups.
+
 - **Export validation.** [CheckExport](Naktam/CheckExport.lean) models the
   failure condition for materializing final code, including checking operands
   erased by transport. Selecting, rebuilding and substituting from clean
@@ -87,6 +100,10 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   substitution leaves terms fixed when it fixes every occurring variable,
   and that such arguments can stay unchanged across head substitution.
   See the [review](../docs/SPARSE-SUBSTITUTION-REVIEW.md) for Rust limits.
+- **Argument support.** [SpineSupport](Naktam/SpineSupport.lean) shows
+  that missing a tag excludes substitution changes in the arguments,
+  even when tags collide or the head changes. The [review](../docs/SPINE-SUPPORT-REVIEW.md)
+  covers the relation to Rust IDs, bounded scans and copy-on-write storage.
 - **Replay supply.** [FreshSupply](Naktam/FreshSupply.lean) separates fixed
   identifiers from private allocation indices. `compare` and `advance`
   establish invariance of identity tests and relative allocation progress;

@@ -2,6 +2,13 @@ import Naktam
 import Lean
 
 open Naktam
+#print axioms SpineSupport.absent
+#print axioms SpineSupport.reuse
+#print axioms DeclarationDemands.same_reads
+#print axioms DeclarationDemands.reuse
+#print axioms Demand.replay
+#print axioms Demand.nested
+#print axioms Demand.resume
 #print axioms CheckExport.success
 #print axioms CheckExport.preserved
 #print axioms CheckExport.validate

@@ -103,6 +103,22 @@ and [Rust/Lean projection judgments](src/kernel/crosscheck.rs). The Lean
 comparisons cover modeled beta equations and projection results, not Rust
 resource bounds.
 
+[Repeated demands](../../docs/REDUCTION-REUSE.md) may reuse a completed
+reduction of an exactly equal application. A hit must charge the same
+steps and fit the full depth trace at its new site. Exhaustion, fresh IDs,
+a comparator allowance or populated relevant literal caches exclude a
+trace. See the [trace review](../../docs/REDUCTION-REUSE-REVIEW.md).
+
+A [declaration scope](../../docs/DECLARATION-DEMANDS.md) can retain such
+traces between normalizations, **never** the budget or a typing judgment.
+This requires deterministic hooks and a fixed meaning for every lookup,
+including misses. Keep computation and elaborator laws separate. Clear
+both tables on every solution or let change, including restoration. Rigid
+locals have no reduction assigned by the typing stack. The tables end
+before global writes and on error. Kernel replay starts independently;
+seeds, proposals and replay logs cannot import traces. See the separate
+[scope review](../../docs/DECLARATION-DEMANDS-REVIEW.md).
+
 The practical boundary is what can make replay accept a judgment, not the
 size of the Rust crate. A new library predicate should need a checked
 definition and proofs, and possibly a way for elaboration to find them.
@@ -1124,3 +1140,11 @@ The shared sequence is immutable across owners; callers using `App` directly
 convert their argument `Vec` with `.into()`. Neither pointer identity nor a
 prior reduction discharges a judgment. P9 closure comparison is confined to
 elaboration; no closure, substitution environment or new rule is submitted.
+
+A [negative occurrence summary](../../docs/SPINE-SUPPORT.md) is private
+syntax metadata, not a claim from the elaborator. Only core computes it
+from a complete scan of the current arguments, including shadowed locals.
+A missing bucket permits retaining those arguments during substitution;
+a possible hit or failed scan does not. The head is processed independently.
+Every mutable borrow invalidates the summary. No word is part of equality,
+serialization or the replay log format. See the [review](../../docs/SPINE-SUPPORT-REVIEW.md).

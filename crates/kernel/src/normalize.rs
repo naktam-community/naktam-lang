@@ -7,6 +7,8 @@ enum Reduction {
     WithLaws,
 }
 
+const DEPTH_LIMIT: usize = 96;
+
 // A flat list loop can do bounded work per position without spending the
 // whole unfolding budget. Only the outermost loop gets this allowance:
 // invoking another comparison from a comparator cannot refill it recursively.
@@ -14,6 +16,11 @@ struct Fuel {
     mode: Reduction,
     steps: usize,
     in_loop: bool,
+    // Maximum absolute depth in the current candidate, or at least
+    // DEPTH_LIMIT when its trace cannot be replayed with ordinary fuel.
+    peak: usize,
+    demands: Table,
+    scoped: bool,
 }
 impl Fuel {
     fn new(mode: Reduction) -> Self {
@@ -21,6 +28,9 @@ impl Fuel {
             mode,
             steps: 4096,
             in_loop: false,
+            peak: 0,
+            demands: Vec::new(),
+            scoped: false,
         }
     }
 
@@ -28,15 +38,91 @@ impl Fuel {
         if self.in_loop {
             return f(self);
         }
+        // A comparator has a different slack rule. Never save an enclosing trace.
+        self.peak = DEPTH_LIMIT;
         let mut local = Self {
             mode: self.mode,
             steps: self.steps + 32,
             in_loop: true,
+            peak: DEPTH_LIMIT,
+            demands: Vec::new(),
+            scoped: false,
         };
         let result = f(&mut local);
         self.steps = self.steps.min(local.steps);
         result
     }
+}
+
+type Table = Vec<[Option<Demand>; 2]>;
+
+/// Scratch storage for a fixed declaration context, not a typing judgment.
+/// Only use while global meanings, solutions, layouts and laws are fixed.
+/// Snapshots deliberately omit this field. See docs/DECLARATION-DEMANDS.md.
+#[derive(Default)]
+pub struct Reductions {
+    compute: Cell<Table>,
+    laws: Cell<Table>,
+}
+
+fn normalize(env: &impl Normalize, t: &Term, mode: Reduction) -> Term {
+    let mut fuel = Fuel::new(mode);
+    let Some(scope) = &env.header_reductions else {
+        return env.reduce(t, 0, &mut fuel);
+    };
+    #[cfg(feature = "test-support")]
+    if testing::call_local() {
+        return env.reduce(t, 0, &mut fuel);
+    }
+    // Every local substitution change resets the scope. A populated
+    // manifest cache still forces the previous call-local path.
+    if !empty_caches(env, mode) {
+        return env.reduce(t, 0, &mut fuel);
+    }
+    let table = match mode {
+        Reduction::Compute => &scope.compute,
+        Reduction::WithLaws => &scope.laws,
+    };
+    // A nested nf, e.g. to inspect a constructor telescope, gets its own
+    // budget and an empty table. Its entries need not survive this call.
+    fuel.scoped = true;
+    fuel.demands = table.take();
+    let result = env.reduce(t, 0, &mut fuel);
+    table.set(fuel.demands);
+    result
+}
+
+struct Demand {
+    input: Term,
+    result: Term,
+    cost: usize,
+    height: usize,
+}
+
+const SLOTS: usize = 64;
+
+fn slot(name: &str, args: &[Term]) -> usize {
+    // Cheap bucket selection only. Equality below checks the *whole* input.
+    fn tag(n: &str) -> usize {
+        (n.len() % SLOTS) * 17 + usize::from(n.as_bytes().last().copied().unwrap_or(0))
+    }
+    fn head(t: &Term) -> usize {
+        match t.split().0 {
+            Const(n) => tag(n),
+            Local(i, _) => *i as usize % SLOTS,
+            _ => 0,
+        }
+    }
+    (tag(name) * 7
+        + (args.len() % SLOTS) * 13
+        + args.first().map_or(0, head) * 5
+        + args.last().map_or(0, head))
+        % SLOTS
+}
+
+fn empty_caches(env: &impl Normalize, mode: Reduction) -> bool {
+    env.text_lists.borrow().is_empty()
+        && (mode == Reduction::Compute || env.law_cache().borrow().is_empty())
 }
 
 // Opening a binder substitutes one fresh local. Test its ID first: scanning
@@ -60,36 +146,14 @@ fn captures(i: Id, body: &Term, id: Id, value: &Term) -> bool {
     }
 }
 
-// Prove that mapping this application would reproduce it exactly. Even
-// an absent local isn't enough on its own: map_children collapses empty
-// spines and flattens nested heads. Bound speculative work on deep chains.
-fn unaffected_by_subst(t: &Term, id: Id) -> bool {
+// Cover the arguments only. The head still needs ordinary substitution
+// and may itself expose a partial application.
+fn unchanged_args(args: &naktam_core::term::Spine<Term>, id: Id) -> bool {
     #[cfg(feature = "test-support")]
     if testing::copying_substitution() {
         return false;
     }
-    fn visit(t: &Term, id: Id, left: &mut usize) -> bool {
-        if *left == 0 {
-            return false;
-        }
-        *left -= 1;
-        match t {
-            Local(i, _) => *i != id,
-            App(f, xs) => {
-                !xs.is_empty()
-                    && !matches!(**f, App(..))
-                    && visit(f, id, left)
-                    && xs.iter().all(|x| visit(x, id, left))
-            }
-            Lam(_, _, body) => visit(body, id, left),
-            Pi(_, _, _, a, b) | Ann(a, b) => visit(a, id, left) && visit(b, id, left),
-            List(xs) => xs.iter().all(|x| visit(x, id, left)),
-            Case(_, arms) => arms.iter().all(|(_, body)| visit(body, id, left)),
-            Const(_) | Nat(_) | Text(_) | Meta(_) | Certificate(_) => true,
-        }
-    }
-    let mut remaining = 128;
-    visit(t, id, &mut remaining)
+    args.unchanged_by_subst(id)
 }
 
 // The caller is about to discard the entire old tree. Reuse its storage on
@@ -119,7 +183,6 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
                     visit(env, domain, id, value);
                 }
             }
-            App(..) if unaffected_by_subst(t, id) => (),
             App(head, args) => {
                 if args.is_empty()
                     || matches!(**head, App(..))
@@ -131,6 +194,9 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
                     return;
                 }
                 visit(env, head, id, value);
+                if unchanged_args(args, id) {
+                    return;
+                }
                 for arg in args {
                     visit(env, arg, id, value);
                 }
@@ -213,7 +279,15 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
                     Box::new(b),
                 )
             }
-            App(..) if unaffected_by_subst(t, id) => t.clone(),
+            App(f, xs) if !xs.is_empty() && unchanged_args(xs, id) => {
+                match self.subst(f, id, value) {
+                    App(h, mut prefix) => {
+                        prefix.extend(xs.iter().cloned());
+                        App(h, prefix)
+                    }
+                    head => App(Box::new(head), xs.clone()),
+                }
+            }
             _ => t.map_children(|x| self.subst(x, id, value)),
         }
     }
@@ -237,7 +311,7 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
     fn nf(&self, t: &Term) -> Term {
         #[cfg(feature = "test-support")]
         let _clock = testing::Clock::nf(t);
-        self.reduce(t, 0, &mut Fuel::new(Reduction::Compute))
+        normalize(self, t, Reduction::Compute)
     }
 
     // Explicit compatibility operation. No checked equations enter ordinary
@@ -246,7 +320,7 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
         if !self.has_rewrites() {
             return self.nf(t);
         }
-        self.reduce(t, 0, &mut Fuel::new(Reduction::WithLaws))
+        normalize(self, t, Reduction::WithLaws)
     }
     // Neither binder's original ID is fresh at the comparison site. In
     // particular zero is an anonymous arrow, never a valid rigid local.
@@ -303,10 +377,11 @@ fn finish_step(env: &impl Normalize, step: Term, depth: usize, fuel: &mut Fuel) 
         return env.reduce(&step, depth, fuel);
     }
     if let List(items) = &step
-        && depth < 96
+        && depth < DEPTH_LIMIT
         && fuel.steps > 0
         && items.iter().all(|x| matches!(x, Nat(_) | Text(_)))
     {
+        fuel.peak = fuel.peak.max(depth);
         fuel.steps -= 1;
         #[cfg(feature = "test-support")]
         testing::demand::reused(items.len());
@@ -325,6 +400,69 @@ trait Reduce: Normalize {
     fn reduce(&self, t: &Term, depth: usize, fuel: &mut Fuel) -> Term {
         #[cfg(feature = "test-support")]
         testing::demand::visit();
+        fuel.peak = fuel.peak.max(depth);
+        if let App(f, args) = t
+            && let Const(name) = &**f
+            && !fuel.in_loop
+            && fuel.steps > 2
+            && depth < DEPTH_LIMIT
+            && (depth != 0 || fuel.scoped)
+            && empty_caches(self, fuel.mode)
+        {
+            #[cfg(feature = "test-support")]
+            if testing::ordinary_reduction() {
+                return self.compute(t, depth, fuel);
+            }
+            let index = slot(name, args);
+            if let Some(bucket) = fuel.demands.get(index) {
+                for saved in bucket.iter().flatten() {
+                    if saved.cost < fuel.steps
+                        && depth + saved.height < DEPTH_LIMIT
+                        && saved.input == *t
+                    {
+                        fuel.steps -= saved.cost;
+                        fuel.peak = fuel.peak.max(depth + saved.height);
+                        return saved.result.clone();
+                    }
+                }
+            }
+            // Isolate this trace's maximum, then propagate it even on
+            // failure. A hit inside a candidate contributes its full height.
+            let outer = std::mem::replace(&mut fuel.peak, depth);
+            let before = fuel.steps;
+            let cursor = self.fresh.get();
+            let result = self.compute(t, depth, fuel);
+            let peak = fuel.peak;
+            fuel.peak = outer.max(peak);
+            let cost = before - fuel.steps;
+            // Positive slack excludes every exhausted subcall. Neither
+            // fresh allocation nor a manifest write can be undone inside
+            // reduction. Only store outputs with a cheaply cloned head.
+            if cost >= 2
+                && fuel.steps > 0
+                && peak < DEPTH_LIMIT
+                && self.fresh.get() == cursor
+                && matches!(result.split().0, Const(_) | Local(..))
+                && empty_caches(self, fuel.mode)
+            {
+                if fuel.demands.is_empty() {
+                    fuel.demands.resize_with(SLOTS, || [None, None]);
+                }
+                let bucket = &mut fuel.demands[index];
+                bucket[1] = bucket[0].take();
+                bucket[0] = Some(Demand {
+                    input: t.clone(),
+                    result: result.clone(),
+                    cost,
+                    height: peak - depth,
+                });
+            }
+            return result;
+        }
+        self.compute(t, depth, fuel)
+    }
+
+    fn compute(&self, t: &Term, depth: usize, fuel: &mut Fuel) -> Term {
         // Atomic literals cannot reduce or contain metas. Traversing a flat
         // literal list should not consume the budget for its enclosing call.
         if matches!(t, Nat(_) | Text(_)) {
@@ -332,7 +470,7 @@ trait Reduce: Normalize {
         }
         // A suspended lambda does not compute. Beta is charged at the
         // application, and comparison opens both bodies at one rigid local.
-        if depth >= 96 || fuel.steps == 0 || matches!(t, Lam(..)) {
+        if depth >= DEPTH_LIMIT || fuel.steps == 0 || matches!(t, Lam(..)) {
             return self.zonk(t);
         }
         #[cfg(feature = "test-support")]
@@ -428,6 +566,8 @@ trait Reduce: Normalize {
                 if mode == Reduction::Compute
                     && let Some(list) = testing::batch_list(self, t, head, depth, &mut fuel.steps)
                 {
+                    // The experimental batch does not report a depth trace.
+                    fuel.peak = DEPTH_LIMIT;
                     return list;
                 }
                 #[cfg(feature = "test-support")]
@@ -552,6 +692,7 @@ trait Reduce: Normalize {
     // Transport invokes conversion *inside* normalization. Share the caller's
     // budget when opening binders rather than restarting reduction recursively.
     fn same_nf(&self, a: &Term, b: &Term, depth: usize, fuel: &mut Fuel) -> bool {
+        fuel.peak = fuel.peak.max(depth);
         #[cfg(feature = "test-support")]
         let _clock = {
             testing::Clock::comparison_call();
@@ -560,7 +701,7 @@ trait Reduce: Normalize {
         if a == b {
             return true;
         }
-        if depth >= 96 || fuel.steps == 0 {
+        if depth >= DEPTH_LIMIT || fuel.steps == 0 {
             return false;
         }
         fuel.steps -= 1;
@@ -590,6 +731,308 @@ trait Reduce: Normalize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declaration_demands_follow_let_changes_and_never_enter_a_seed() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("head"));
+        let local = Local(7, "x".into());
+        let t = call("alias", [local.clone()]);
+        let expect = |env: &Environment, v: Term| {
+            let expected = c("head").app(v);
+            let result = env.nf(&t);
+            assert_eq!(result, expected);
+            assert_eq!(env.nf(&t), expected);
+        };
+        env.header_reductions = Some(Default::default());
+        expect(&env, local.clone());
+        env.bind_let(7, c("first"));
+        expect(&env, c("first"));
+        env.bind_let(7, c("second"));
+        expect(&env, c("second"));
+        env.restore_lets(BTreeMap::from([(7, c("restored"))]));
+        expect(&env, c("restored"));
+        // An external seed could supply both a populated table and a
+        // substituted local. Neither may influence independent replay.
+        let fresh = Kernel::new(&env, BTreeMap::new());
+        assert!(fresh.env.header_reductions.is_none());
+        expect(&fresh.env, local.clone());
+        env.pop_let(7);
+        expect(&env, local);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn root_demands_charge_the_new_callers_budget_and_depth() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("next"));
+        env.defs.insert("next".into(), c("head"));
+        let t = call("alias", [c("x")]);
+        let near_fuel = List(
+            std::iter::repeat_n(c("alias"), 2047)
+                .chain([t.clone()])
+                .collect(),
+        );
+        let near_depth = (0..95).fold(t.clone(), |x, _| List(vec![x]));
+        for outer in [near_fuel, near_depth] {
+            env.header_reductions = Some(Default::default());
+            assert_eq!(env.nf(&t), c("head").app(c("x")));
+            let control = testing::with_call_local(|| env.nf(&outer));
+            let actual = env.nf(&outer);
+            assert_eq!(actual, control);
+            let mut tail = &actual;
+            while let List(xs) = tail {
+                tail = xs.last().unwrap();
+            }
+            assert_eq!(tail, &t);
+        }
+    }
+
+    #[test]
+    fn two_normalizations_share_only_inside_a_declaration() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("head"));
+        let t = call("alias", [c("x"), c("y")]);
+        env.header_reductions = Some(Reductions::default());
+        let first = env.nf(&t);
+        let second = env.nf(&t);
+        assert_eq!(first, second);
+        assert_eq!(first.split().1.as_ptr(), second.split().1.as_ptr());
+        env.header_reductions = None;
+        let fresh = env.nf(&t);
+        assert_eq!(first, fresh);
+        assert_ne!(first.split().1.as_ptr(), fresh.split().1.as_ptr());
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn repeated_demands_preserve_cutoffs_effects_and_observations() {
+        use testing::{header, header_reads, without_reuse};
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("target"));
+        env.defs.insert("strings".into(), c("items"));
+        env.defs
+            .insert("items".into(), List(vec![Text("s".into())]));
+        let binder = Lam(2, "y".into(), Box::new(Local(7, "x".into())));
+        env.defs.insert(
+            "capture".into(),
+            Lam(7, "x".into(), Box::new(c("H").app(binder))),
+        );
+        let x = Local(2, "y".into());
+        let demand = call("alias", [x.clone(), c("missing")]);
+        let parent = c("outer").app(demand.clone());
+        let capture = c("capture").app(x);
+        let manifest = c("alias").app(c("strings"));
+        let pair = |x: Term| List(vec![x.clone(), x]);
+        let inputs = [
+            // First a shallow hit inside the parent, then demand that
+            // parent where its child may no longer fit the depth limit.
+            List(vec![demand.clone(), parent.clone(), List(vec![parent])]),
+            pair(capture.clone()),
+            pair(manifest.clone()),
+            pair(call(
+                "#subst",
+                [
+                    c("Nat"),
+                    demand.clone(),
+                    demand.clone(),
+                    c("Type"),
+                    c("P"),
+                    c("#proof"),
+                    demand.clone(),
+                ],
+            )),
+            // Same bucket, distinct local labels.
+            List(vec![
+                demand.clone(),
+                call("alias", [Local(2, "other".into()), c("missing")]),
+                demand,
+            ]),
+        ];
+        for mode in [Reduction::Compute, Reduction::WithLaws] {
+            for depth in [0, 89, 90, 91, 92, 93, 94, 95, 96] {
+                for steps in 0..24 {
+                    for term in &inputs {
+                        let run = || {
+                            env.fresh.set(100);
+                            env.text_lists.borrow_mut().clear();
+                            let mut fuel = Fuel::new(mode);
+                            fuel.steps = steps;
+                            let mut out = None;
+                            let reads = header_reads(|| {
+                                let _header = header();
+                                out = Some(env.reduce(term, depth, &mut fuel));
+                            });
+                            (
+                                out,
+                                fuel.steps,
+                                fuel.peak,
+                                env.fresh.get(),
+                                env.text_lists.take(),
+                                reads,
+                            )
+                        };
+                        assert_eq!(
+                            run(),
+                            without_reuse(run),
+                            "depth={depth} steps={steps} term={term}"
+                        );
+                    }
+                }
+            }
+        }
+        env.fresh.set(100);
+        env.nf(&pair(capture));
+        assert_eq!(env.fresh.get(), 102);
+        env.nf(&pair(manifest));
+        assert!(env.text_lists.borrow().contains_key("strings"));
+    }
+
+    #[test]
+    fn equal_buckets_do_not_imply_equal_arguments_or_environments() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let input = |v: &str| call("alias", [c("first"), c(v), c("last")]);
+        let lhs = input("left");
+        let rhs = input("right");
+        assert_eq!(slot("alias", lhs.split().1), slot("alias", rhs.split().1));
+        for head in ["firstHead", "newHead"] {
+            env.defs.insert("alias".into(), c(head));
+            let List(out) = env.nf(&List(vec![lhs.clone(), rhs.clone(), lhs.clone()])) else {
+                unreachable!()
+            };
+            assert_eq!(out[0], out[2]);
+            assert_eq!(out[0].named().0, head);
+            assert_eq!(out[1].named().0, head);
+            assert_eq!(out[0].split().1[1], c("left"));
+            assert_eq!(out[1].split().1[1], c("right"));
+        }
+    }
+
+    #[test]
+    fn repeated_demands_share_a_completed_reduction() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("alias".into(), c("head"));
+        let demand = || call("alias", [c("x"), c("y")]);
+        let term = List(vec![demand(), demand()]);
+        let mut fuel = Fuel::new(Reduction::Compute);
+        let List(out) = env.reduce(&term, 0, &mut fuel) else {
+            unreachable!()
+        };
+        assert_eq!(out[0], call("head", [c("x"), c("y")]));
+        assert_eq!(out[1], out[0]);
+        assert_eq!(fuel.steps, 4096 - 5);
+        assert_eq!(out[0].split().1.as_ptr(), out[1].split().1.as_ptr());
+    }
+
+    #[test]
+    fn a_new_head_keeps_or_extends_a_warm_argument_vector_in_order() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let term = Local(7, "function".into()).app(c("a")).app(c("b"));
+        let App(_, args) = &term else { unreachable!() };
+        assert!(args.unchanged_by_subst(7));
+        for replace in [c("g"), c("g").app(c("prefix"))] {
+            let expected = replace.clone().app(c("a")).app(c("b"));
+            for result in [
+                env.subst(&term, 7, &replace),
+                subst_owned(&env, term.clone(), 7, &replace),
+            ] {
+                assert_eq!(result, expected);
+                if matches!(replace, Const(_)) {
+                    assert_eq!(result.split().1.as_ptr(), args.as_ptr());
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn edits_to_warm_arguments_match_copying_substitution_and_fresh_order() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let target = Local(1, "target".into());
+        let capture = Lam(2, "inner".into(), Box::new(target.clone()));
+        let source = c("g").app(c("f").app(c("unchanged")));
+        let App(_, original) = &source else {
+            unreachable!()
+        };
+        assert!(original.unchanged_by_subst(1));
+        for inserted in [
+            List(vec![c("before"), capture.clone()]),
+            capture.clone().annotated(capture.clone()),
+            Pi(
+                Mode::Explicit,
+                1,
+                "inner".into(),
+                Box::new(capture.clone()),
+                Box::new(target),
+            ),
+            App(
+                Box::new(c("malformed").app(c("nested"))),
+                vec![capture.clone()].into(),
+            ),
+            App(Box::new(c("empty")), vec![].into()),
+            Case(
+                (),
+                vec![(Pattern::variable("x".into(), Default::default()), capture)],
+            ),
+            Local(usize::BITS, "collision".into()),
+        ] {
+            let mut term = source.clone();
+            let App(_, outer) = &mut term else {
+                unreachable!()
+            };
+            let App(_, inner) = &mut outer[0] else {
+                unreachable!()
+            };
+            inner[0] = inserted;
+            let value = Local(2, "outside".into());
+            env.fresh.set(100);
+            let expected = testing::with_copying_substitution(|| env.subst(&term, 1, &value));
+            let cursor = env.fresh.replace(100);
+            assert_eq!(env.subst(&term, 1, &value), expected);
+            assert_eq!(env.fresh.replace(100), cursor);
+            assert_eq!(subst_owned(&env, term, 1, &value), expected);
+            assert_eq!(env.fresh.get(), cursor);
+            assert!(original.unchanged_by_subst(1));
+        }
+    }
+
+    #[test]
+    fn substitution_recognizes_repeated_children_beyond_the_probe_budget() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        // Each child fits the 128-node probe. Scanning it twice does not.
+        let child = call("many", (0..80).map(|_| c("x")));
+        let term = call("both", [child.clone(), child]);
+        let result = env.subst(&term, 42, &c("unused"));
+        assert_eq!(result, term);
+        assert_eq!(result.split().1.as_ptr(), term.split().1.as_ptr());
+    }
 
     #[test]
     fn substitution_retains_shared_unaffected_arguments() {
