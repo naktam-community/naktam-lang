@@ -103,6 +103,12 @@ and [Rust/Lean projection judgments](src/kernel/crosscheck.rs). The Lean
 comparisons cover modeled beta equations and projection results, not Rust
 resource bounds.
 
+After evaluating arguments the reducer can retain an [inert leaf](../../docs/INERT-HEADS.md)
+when prediction already observed a missing let or missing definition
+(other than compact zero). This is not a rule for reducing the whole
+application. Keep the head depth visit, negative dependencies and all
+application dispatch. See the [review](../../docs/INERT-HEADS-REVIEW.md).
+
 [Repeated demands](../../docs/REDUCTION-REUSE.md) may reuse a completed
 reduction of an exactly equal application. The [candidate index](../../docs/DEMAND-INDEX.md)
 samples a bounded path in the last argument; collisions must still pass the

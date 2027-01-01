@@ -13,8 +13,9 @@ normalization results, see [repeated demands](REDUCTION-REUSE.md),
 [declaration-scoped reuse](DECLARATION-DEMANDS.md),
 [argument occurrence summaries](SPINE-SUPPORT.md),
 [reduction candidate selection](DEMAND-INDEX.md),
-[free-variable and metavariable queries](OCCURRENCE-QUERIES.md) and
-[shared application heads](SHARED-HEADS.md).
+[free-variable and metavariable queries](OCCURRENCE-QUERIES.md),
+[shared application heads](SHARED-HEADS.md) and
+[retaining inert heads](INERT-HEADS.md).
 
 For the separate experiment on unnecessary argument evaluation and
 duplicated function bodies, see [Demand during conversion](DEMAND.md).

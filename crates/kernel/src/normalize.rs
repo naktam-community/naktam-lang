@@ -1,6 +1,6 @@
 use super::*;
 use representation::Action;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reduction {
@@ -591,12 +591,23 @@ trait Reduce: Normalize {
                 // Inspect a visible lambda prefix without spending fuel on
                 // the head before its arguments. A solved meta could reveal
                 // a use, so predict nothing for a body containing metas.
-                let mut head = match &**f {
-                    Const(n) => self.transparent_body(n).unwrap_or(f),
-                    Local(i, _) => self.let_values.get(i).unwrap_or(f),
-                    Ann(term, _) => term.as_ref(),
-                    _ => f.as_ref(),
+                // A missing body fixes the leaf, not the application. An
+                // opaque definition is not a miss, and zero has a literal step.
+                let (mut head, inert_leaf) = match &**f {
+                    Const(n) => match self.lookup_body(n) {
+                        Some(body) if self.transparent(n) => (body, false),
+                        Some(_) => (f.as_ref(), false),
+                        None => (f.as_ref(), n != naktam_core::compact::ZERO),
+                    },
+                    Local(i, _) => match self.let_values.get(i) {
+                        Some(value) => (value, false),
+                        None => (f.as_ref(), true),
+                    },
+                    Ann(term, _) => (term.as_ref(), false),
+                    _ => (f.as_ref(), false),
                 };
+                #[cfg(feature = "test-support")]
+                let inert_leaf = inert_leaf && !testing::ordinary_reduction();
                 #[cfg(feature = "test-support")]
                 if mode == Reduction::Compute
                     && let Some(list) = testing::batch_list(self, t, head, depth, &mut fuel.steps)
@@ -633,13 +644,22 @@ trait Reduce: Normalize {
                         next(x)
                     })
                     .collect();
-                let mut g = next(f);
-                if let App(h, mut prev) = g {
+                // The observed miss still holds after reducing the arguments.
+                // Even at a cutoff this leaf visits one depth and costs no fuel.
+                let mut g = if inert_leaf {
+                    #[cfg(feature = "test-support")]
+                    testing::demand::visit();
+                    fuel.peak = fuel.peak.max(depth + 1);
+                    Cow::Borrowed(f.as_ref())
+                } else {
+                    Cow::Owned(next(f))
+                };
+                if let Cow::Owned(App(h, mut prev)) = g {
                     prev.append(&mut xs);
                     xs = prev.into_vec();
-                    g = Arc::unwrap_or_clone(h);
+                    g = Cow::Owned(Arc::unwrap_or_clone(h));
                 }
-                if let Const(n) = &g {
+                if let Const(n) = &*g {
                     if mode == Reduction::WithLaws
                         && let Some(value) = self.equation(n, &xs)
                     {
@@ -656,9 +676,13 @@ trait Reduce: Normalize {
                         Action::Value(value) => return value,
                         Action::Step(step) => return finish_step(self, step, depth + 1, fuel),
                         Action::Neutral => (),
-                        Action::Unfold(body) => g = body.clone(),
+                        Action::Unfold(body) => g = Cow::Owned(body.clone()),
                     }
                 }
+                if matches!(g, Cow::Borrowed(_)) && !xs.is_empty() {
+                    return App(f.clone(), xs.into());
+                }
+                let g = g.into_owned();
                 if let Some(x) = xs.first() {
                     #[cfg(feature = "test-support")]
                     let forwarded = testing::demand::forwarded(&g, &xs, args.len());
@@ -830,6 +854,56 @@ mod tests {
     }
 
     #[test]
+    fn inert_head_is_retained_only_while_unbound() {
+        let mut env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        env.defs.insert("arg".into(), c("value"));
+        for head in [c("f"), Local(7, "f".into())] {
+            let t = head.clone().app(c("arg"));
+            let result = env.nf(&t);
+            assert_eq!(result, head.app(c("value")));
+            assert!(std::ptr::eq(t.split().0, result.split().0));
+        }
+        env.bind_let(7, c("bound"));
+        env.defs.insert("f".into(), c("defined"));
+        assert_eq!(
+            env.nf(&Local(7, "f".into()).app(c("arg"))),
+            call("bound", [c("value")])
+        );
+        assert_eq!(
+            env.nf(&call("f", [c("arg")])),
+            call("defined", [c("value")])
+        );
+    }
+
+    #[test]
+    fn missing_body_does_not_skip_dispatch_or_the_head_visit() {
+        use naktam_core::compact::{NIL, SUCC, ZERO};
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let zero = Nat(0u8.into());
+        assert_eq!(env.nf(&call(SUCC, [c(ZERO)])), Nat(1u8.into()));
+        assert_eq!(env.nf(&call(NIL, [c("Nat")])), List(vec![]));
+        assert_eq!(env.nf(&call(ZERO, [c("arg")])), zero.app(c("arg")));
+
+        // With no arguments only the head visit can raise the peak. A
+        // cutoff there must still make an enclosing demand ineligible.
+        for head in [c("missing"), Local(42, "x".into())] {
+            let t = App(Arc::new(head.clone()), vec![].into());
+            for steps in [1, 10] {
+                let mut fuel = Fuel::new(Reduction::Compute);
+                fuel.steps = steps;
+                assert_eq!(env.reduce(&t, DEPTH_LIMIT - 1, &mut fuel), head);
+                assert_eq!((fuel.steps, fuel.peak), (steps - 1, DEPTH_LIMIT));
+            }
+        }
+    }
+
+    #[test]
     fn two_normalizations_share_only_inside_a_declaration() {
         let mut env = Environment {
             state: State::default(),
@@ -872,6 +946,12 @@ mod tests {
         let manifest = c("alias").app(c("strings"));
         let pair = |x: Term| List(vec![x.clone(), x]);
         let inputs = [
+            pair(call("missing", [c("strings"), c("alias")])),
+            pair(Local(7, "x".into()).app(capture.clone())),
+            pair(call(
+                naktam_core::compact::SUCC,
+                [c(naktam_core::compact::ZERO)],
+            )),
             // First a shallow hit inside the parent, then demand that
             // parent where its child may no longer fit the depth limit.
             List(vec![demand.clone(), parent.clone(), List(vec![parent])]),

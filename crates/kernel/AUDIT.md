@@ -312,3 +312,13 @@ Regressions: `editing_a_shared_head_leaves_arguments_and_other_owners_intact`,
 `substitution_shares_only_fixed_heads_and_still_visits_arguments`, and
 `session_matches_fresh_replay_and_never_uses_erased_proof_identity` (now
 also mutates only a head while sharing the entire argument vector).
+
+`Reduce::compute` can [retain an inert leaf](../../docs/INERT-HEADS.md)
+after the **observed** body miss (except `NatZero`) or let miss used for
+argument prediction. A present but opaque body is not a miss. Still visit
+the head depth after arguments, and still try all application rules. The
+[review](../../docs/INERT-HEADS-REVIEW.md) relates `InertHeads.miss` and
+`visit` to the fixed maps and cutoff behavior. Tests:
+`inert_head_is_retained_only_while_unbound`,
+`missing_body_does_not_skip_dispatch_or_the_head_visit` and
+`repeated_demands_preserve_cutoffs_effects_and_observations`.

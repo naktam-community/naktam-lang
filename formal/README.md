@@ -108,6 +108,9 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   different substitutions at two uses of the same head and the fixed-head
   substitution rule. See the [review](../docs/SHARED-HEADS-REVIEW.md) for
   the distinction between term semantics and Rust storage.
+- **Inert heads.** [InertHeads](Naktam/InertHeads.lean) models a repeated
+  miss in a fixed environment and zero-cost leaf accounting. The
+  [review](../docs/INERT-HEADS-REVIEW.md) covers eligibility and dispatch.
 - **Argument support.** [SpineSupport](Naktam/SpineSupport.lean) shows
   that missing a tag excludes substitution changes in the arguments,
   even when tags collide or the head changes. The [review](../docs/SPINE-SUPPORT-REVIEW.md)

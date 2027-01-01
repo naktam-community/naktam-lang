@@ -1,3 +1,4 @@
+import Naktam.InertHeads
 import Naktam.SharedHeads
 import Naktam.OccurrenceQueries
 import Naktam.DemandIndex

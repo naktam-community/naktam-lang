@@ -1,0 +1,316 @@
+{
+  "executables": {
+    "before": {
+      "path": "$HEADS",
+      "sha256": "2a09ecfd81613789d9fb8740169556dc7c2fe4a1b331a5a461b53b7b50c2786f"
+    },
+    "after": {
+      "path": "$INERT",
+      "sha256": "33af443f4dc1f8932725cc701c2acf007d33b2f6b6056fb62a0362a7a905145a"
+    }
+  },
+  "mode": "reduced",
+  "libraries": [
+    "Mathlib=$MATHLIB"
+  ],
+  "runs": 3,
+  "sources": [
+    {
+      "path": "$MATHLIB/tests/research/m31/RationalAPI.nk",
+      "sha256": "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "samples": {
+        "before": [
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m31/RationalAPI.nk"
+            ],
+            "wall_seconds": 0.6712963419849984,
+            "cpu_seconds": 0.66796,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m31/RationalAPI.nk"
+            ],
+            "wall_seconds": 0.7019155939924531,
+            "cpu_seconds": 0.6943650000000003,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m31/RationalAPI.nk"
+            ],
+            "wall_seconds": 0.6614234909648076,
+            "cpu_seconds": 0.6565259999999996,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "after": [
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m31/RationalAPI.nk"
+            ],
+            "wall_seconds": 0.6407561509986408,
+            "cpu_seconds": 0.6375100000000001,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m31/RationalAPI.nk"
+            ],
+            "wall_seconds": 0.6691696110065095,
+            "cpu_seconds": 0.6583769999999999,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m31/RationalAPI.nk"
+            ],
+            "wall_seconds": 0.63778305798769,
+            "cpu_seconds": 0.6330229999999999,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "median_wall_seconds": {
+        "before": 0.6712963419849984,
+        "after": 0.6407561509986408
+      },
+      "speedup": 1.0476627355644728
+    },
+    {
+      "path": "$MATHLIB/tests/research/m42/EqualityAPI.nk",
+      "sha256": "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "samples": {
+        "before": [
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m42/EqualityAPI.nk"
+            ],
+            "wall_seconds": 2.0667656129808165,
+            "cpu_seconds": 2.049861,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m42/EqualityAPI.nk"
+            ],
+            "wall_seconds": 1.9678931789821945,
+            "cpu_seconds": 1.9549869999999998,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m42/EqualityAPI.nk"
+            ],
+            "wall_seconds": 2.0180840010289103,
+            "cpu_seconds": 2.006340000000001,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "after": [
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m42/EqualityAPI.nk"
+            ],
+            "wall_seconds": 2.0977650319691747,
+            "cpu_seconds": 2.0825379999999996,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m42/EqualityAPI.nk"
+            ],
+            "wall_seconds": 2.4399952990352176,
+            "cpu_seconds": 2.420661,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m42/EqualityAPI.nk"
+            ],
+            "wall_seconds": 1.9249968980439007,
+            "cpu_seconds": 1.9146780000000005,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "median_wall_seconds": {
+        "before": 2.0180840010289103,
+        "after": 2.0977650319691747
+      },
+      "speedup": 0.9620162269243911
+    },
+    {
+      "path": "$MATHLIB/tests/research/m52/PolynomialAPI.nk",
+      "sha256": "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "samples": {
+        "before": [
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m52/PolynomialAPI.nk"
+            ],
+            "wall_seconds": 5.715945875039324,
+            "cpu_seconds": 5.680135000000002,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m52/PolynomialAPI.nk"
+            ],
+            "wall_seconds": 6.042181944008917,
+            "cpu_seconds": 6.005262999999996,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$HEADS",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m52/PolynomialAPI.nk"
+            ],
+            "wall_seconds": 5.929780417995062,
+            "cpu_seconds": 5.895045000000002,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "after": [
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m52/PolynomialAPI.nk"
+            ],
+            "wall_seconds": 5.339031636947766,
+            "cpu_seconds": 5.3111099999999976,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m52/PolynomialAPI.nk"
+            ],
+            "wall_seconds": 5.6246308570262045,
+            "cpu_seconds": 5.588606,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "command": [
+              "$INERT",
+              "check",
+              "--reduced",
+              "--library",
+              "Mathlib=$MATHLIB",
+              "$MATHLIB/tests/research/m52/PolynomialAPI.nk"
+            ],
+            "wall_seconds": 5.602501505985856,
+            "cpu_seconds": 5.572173999999997,
+            "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "median_wall_seconds": {
+        "before": 5.929780417995062,
+        "after": 5.602501505985856
+      },
+      "speedup": 1.0584165683239053
+    }
+  ]
+}

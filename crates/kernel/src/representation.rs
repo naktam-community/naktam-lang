@@ -23,12 +23,10 @@ impl State {
     }
 
     // Compact operations use their own dispatcher, not ordinary delta.
-    pub(super) fn transparent_body(&self, name: &str) -> Option<&Term> {
-        let body = self.lookup_body(name)?;
-        (name != compact::ZERO
+    pub(super) fn transparent(&self, name: &str) -> bool {
+        name != compact::ZERO
             && self.integer(name).is_none()
-            && !self.list_operations.contains_key(name))
-        .then_some(body)
+            && !self.list_operations.contains_key(name)
     }
 
     // Delay compact operations until their arguments are available. Cache
@@ -42,7 +40,7 @@ impl State {
         if name == compact::ZERO {
             return Some(Nat(0u8.into()));
         }
-        let body = self.transparent_body(name)?;
+        let body = self.lookup_body(name).filter(|_| self.transparent(name))?;
         if !matches!(body, App(..) | Const(_)) {
             #[cfg(feature = "test-support")]
             testing::unfolded(name);

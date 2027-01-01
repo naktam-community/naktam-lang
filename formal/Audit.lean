@@ -2,6 +2,8 @@ import Naktam
 import Lean
 
 open Naktam
+#print axioms InertHeads.miss
+#print axioms InertHeads.visit
 #print axioms SharedHeads.isolated
 #print axioms SharedHeads.occurrences
 #print axioms SharedHeads.fixedHead
