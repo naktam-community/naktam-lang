@@ -6,8 +6,9 @@ server comparisons, see [export validation](CHECK-EXPORT.md),
 [batch source query reuse](BATCH-SOURCES.md),
 [incremental module linking](MODULE-LINKING.md),
 [shared program snapshots](SHARED-PROGRAMS.md),
-[editor signature links](EDITOR-SIGNATURES.md) and
-[shared editor rows](EDITOR-ROWS.md). For cold
+[editor signature links](EDITOR-SIGNATURES.md),
+[shared editor rows](EDITOR-ROWS.md) and
+[shared hover text and completions](EDITOR-DISPLAY.md). For cold
 normalization results, see [repeated demands](REDUCTION-REUSE.md),
 [declaration-scoped reuse](DECLARATION-DEMANDS.md),
 [argument occurrence summaries](SPINE-SUPPORT.md),

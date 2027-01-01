@@ -2,6 +2,31 @@ use super::*;
 use naktam_db::{Database, Workspace, link};
 
 #[test]
+fn restored_rows_share_display_but_not_locations_or_edits() {
+    let mut session = CheckSession::default();
+    let p = bundled("x : Nat\nx = 1\ny : Nat\ny = x").unwrap();
+    let first = session.analyze(&p);
+    let mut second = session.analyze(&p);
+    assert_eq!(session.reused_headers(), p.items.len());
+    assert_eq!(first, second);
+    for (old, new) in first.info.iter().zip(&second.info) {
+        assert!(!std::ptr::eq(old, new));
+        assert!(std::ptr::eq(&old.ty, &new.ty));
+    }
+    let index = |span: &Span| first.info.iter().position(|r| &r.span == span).unwrap();
+    let a = index(&p.items[0].name_span);
+    let b = index(&p.items[2].name_span);
+    assert!(std::ptr::eq(&first.info[a].ty, &first.info[b].ty));
+    assert_ne!(first.info[a].definition, first.info[b].definition);
+    second.info[a].ty.clear();
+    second.info[a].fields.push("caller".into());
+    second.info[a].suggestions.push("caller".into());
+    assert_eq!(second.info[b], first.info[b]);
+    assert_eq!(first, analyze(&p));
+    assert_eq!(first, session.analyze(&p));
+}
+
+#[test]
 fn saved_editor_rows_are_shared_but_caller_changes_are_not() {
     let mut session = CheckSession::default();
     let p = bundled("x : Nat\nx = 0\ny : Nat\ny = x").unwrap();

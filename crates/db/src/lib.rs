@@ -27,7 +27,11 @@ pub struct Source {
 }
 impl Source {
     pub fn edit(self, db: &mut Database, text: String) {
-        self.set_text(db).to(text);
+        // A new editor version need not change the parser input. Discovery
+        // and symbolic binding still refresh independently of this write.
+        if self.text(db) != &text {
+            self.set_text(db).to(text);
+        }
     }
     pub fn update_inputs(self, db: &mut Database, inputs: &lock::Objects) {
         let stores = inputs

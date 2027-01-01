@@ -44,9 +44,7 @@ impl DiskProject {
             };
         }
         self.ws.update_libraries(&mut self.db, libraries);
-        if self.entry.text(&self.db) != &text {
-            self.entry.edit(&mut self.db, text);
-        }
+        self.entry.edit(&mut self.db, text);
         let (requirements, retired) =
             self.ws
                 .discover(&mut self.db, path, &BTreeSet::new(), Some(self.entry));
@@ -82,6 +80,31 @@ thread_local! {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn identical_editor_text_preserves_link_but_reloads_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        let dep = dir.path().join("Lib.nk");
+        let path = dir.path().join("Main.nk").to_str().unwrap().to_owned();
+        let text = "!{ L = \"Lib.nk\" }\nx : Nat\nx = L.value";
+        let mut db = Database::default();
+        let ws = Workspace::new(&db, BTreeMap::new());
+        let root = ws.put(&mut db, path.clone(), text.into(), vec![]);
+        let open = BTreeSet::from([path.clone()]);
+        fs::write(&dep, "{ value = 1 }").unwrap();
+        ws.load(&mut db, &path, &open);
+        link(&db, ws, root).verify().unwrap();
+        let before = LINKS.get();
+        root.edit(&mut db, text.into());
+        ws.load(&mut db, &path, &open);
+        link(&db, ws, root).verify().unwrap();
+        assert_eq!(LINKS.get(), before);
+        fs::write(dep, "{ value = True }").unwrap();
+        root.edit(&mut db, text.into());
+        ws.load(&mut db, &path, &open);
+        assert!(link(&db, ws, root).verify().is_err());
+        assert_eq!(LINKS.get(), before + 1);
+    }
 
     #[test]
     fn disk_entry_rebuilds_membership_when_the_old_root_becomes_an_import() {

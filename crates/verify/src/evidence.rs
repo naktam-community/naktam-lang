@@ -38,11 +38,13 @@ impl Checker {
         if let Some(span) = &e.span {
             self.report.info.push(Info {
                 span: span.clone(),
-                ty: ty.to_string(),
                 resolution: false,
                 definition: None,
-                suggestions,
-                fields: vec![],
+                display: self.displays.share(InfoDisplay {
+                    ty: ty.to_string(),
+                    suggestions,
+                    fields: vec![],
+                }),
             })
         }
         Ok((c("#hole"), ty))

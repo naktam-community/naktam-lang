@@ -878,11 +878,13 @@ impl Checker {
             }
             self.report.info.push(Info {
                 span,
-                ty,
                 definition: s.provider.definition,
                 resolution: true,
-                fields: vec![],
-                suggestions: vec![],
+                display: self.displays.share(InfoDisplay {
+                    ty,
+                    fields: vec![],
+                    suggestions: vec![],
+                }),
             });
         } else if let Some(owner) = &self.dictionaries.traced_declaration
             && let Some(span) = r.span

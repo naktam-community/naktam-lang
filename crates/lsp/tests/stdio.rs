@@ -656,3 +656,33 @@ fn split_diagnostic_uses_the_current_workspace_even_for_identical_sources() {
         assert_eq!(recv()["params"]["diagnostics"], json!([]));
     });
 }
+
+#[test]
+fn same_text_version_refreshes_closed_imports_and_publishes_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = dir.path().join("Lib.nk");
+    let uri = naktam_db::file_uri(&dir.path().join("Main.nk"));
+    let text = "!{ L = \"Lib.nk\" }\nx : Nat\nx = L.value";
+    session(json!({}), |send, recv| {
+        for (i, value) in ["1", "1", "True", "1"].iter().enumerate() {
+            std::fs::write(&lib, format!("{{ value = {value} }}")).unwrap();
+            let version = i + 1;
+            if i == 0 {
+                send(
+                    json!({"method":"textDocument/didOpen","params":{"textDocument":{
+                        "uri":uri,"version":version,"text":text
+                    }}}),
+                );
+            } else {
+                send(json!({"method":"textDocument/didChange","params":{
+                    "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+                }}));
+            }
+            let response = recv();
+            let params = &response["params"];
+            assert_eq!(params["version"], version);
+            assert_eq!(params["uri"], uri);
+            assert_eq!(params["diagnostics"].as_array().unwrap().is_empty(), i != 2);
+        }
+    });
+}

@@ -1,0 +1,101 @@
+{
+  "M31": {
+    "source": "RationalAPI.nk",
+    "sha256": [
+      "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "1221a732ed097998b95b2570f650beea8fdedad07b275395fd61847300df0da9",
+      "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed",
+      "a66e4bb444a79ce4c3ad00e6bcea5abcdb4ccfdccaaa7e1bfab3ef7ce4871155",
+      "cb6840c803de2426e8d23e36bcbb89ecd83a1d696286f49163ad7fd9abf1cfde",
+      "8766ad4caf91c8e1b5977e6d74b78273fa7861ef495a13c1dd0b7207695da1ed"
+    ],
+    "executables": {
+      "before": "08ae1b8331a8fbe8cd1fb1df2ae2790df41ee2aed4c25a935c98f884a168366d",
+      "after": "beac8b612a1c41c7e57086e011e9823379d1d814af5c8bae32752dcd03b8511e"
+    },
+    "diagnostics": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+    ],
+    "before": {
+      "alloc_calls": 14374292,
+      "requested_bytes": 687351768,
+      "max_rss_kib": 70056
+    },
+    "after": {
+      "alloc_calls": 14236396,
+      "requested_bytes": 658593459,
+      "max_rss_kib": 61612
+    }
+  },
+  "M42": {
+    "source": "EqualityAPI.nk",
+    "sha256": [
+      "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "b54721065b5218b9f91b182707f0c5fea84b8d739fa2f94bfef4ebd24bbfbd79",
+      "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9",
+      "4a8c6e795365e29b3466024b46ced7b5511e6af268c56fce8c45d59554dc9074",
+      "d718cfc4d6bc5ddfbc7fbd9c59e424b8dd099ab81b9e29c251fd8442a9249d51",
+      "5036f6531d4d84b333d4384c645441de6424e4a9ce0c25123dac2597c9b16ec9"
+    ],
+    "executables": {
+      "before": "08ae1b8331a8fbe8cd1fb1df2ae2790df41ee2aed4c25a935c98f884a168366d",
+      "after": "beac8b612a1c41c7e57086e011e9823379d1d814af5c8bae32752dcd03b8511e"
+    },
+    "diagnostics": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+    ],
+    "before": {
+      "alloc_calls": 42747190,
+      "requested_bytes": 2018266356,
+      "max_rss_kib": 157480
+    },
+    "after": {
+      "alloc_calls": 42364682,
+      "requested_bytes": 1940396154,
+      "max_rss_kib": 134992
+    }
+  },
+  "M52": {
+    "source": "PolynomialAPI.nk",
+    "sha256": [
+      "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "5474a023fdacb79659079a739dc1259a65969c6754161480efbe0eff5b25c0ee",
+      "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71",
+      "83a23690a788eb5cb499221455d505b847315ccb4966f35b55204b5b78b29d0c",
+      "03c223596f858deb0a71e487ab5b9b51d47bfdbb6742334fa4a4bc0ec1c5c2e5",
+      "83c247e65b3d1f9c0c35597150d769a2b58434c61bf8e8b3f14003b7af58eb71"
+    ],
+    "executables": {
+      "before": "08ae1b8331a8fbe8cd1fb1df2ae2790df41ee2aed4c25a935c98f884a168366d",
+      "after": "beac8b612a1c41c7e57086e011e9823379d1d814af5c8bae32752dcd03b8511e"
+    },
+    "diagnostics": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      0
+    ],
+    "before": {
+      "alloc_calls": 123021407,
+      "requested_bytes": 5709797542,
+      "max_rss_kib": 325616
+    },
+    "after": {
+      "alloc_calls": 122217741,
+      "requested_bytes": 5537657166,
+      "max_rss_kib": 277420
+    }
+  }
+}

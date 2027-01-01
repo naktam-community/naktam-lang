@@ -17,7 +17,7 @@ mod indices;
 mod inductive;
 mod infer;
 mod info_rows;
-pub use info_rows::InfoRows;
+pub use info_rows::{Info, InfoDisplay, InfoRows};
 use naktam_kernel::{
     Eliminate, Kernel, Normalize, ORDER, ReplaySession, SPECIAL, State, Submission, interface,
     special,
@@ -209,15 +209,6 @@ thread_local! {
     });
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Info {
-    pub span: Span,
-    pub ty: String,
-    pub definition: Option<Span>,
-    pub suggestions: Vec<String>,
-    pub resolution: bool,
-    pub fields: Vec<String>,
-}
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Analysis {
     pub errors: Vec<Diagnostic>,
@@ -348,6 +339,7 @@ struct Checker {
     editor_marks: Vec<(usize, usize)>,
     // First matching rows in this report only, for unlinking restored ranges.
     signature_rows: Vec<usize>,
+    displays: info_rows::Displays,
     state: State,
     globals: Globals,
     locals: Vec<Binding>,
@@ -536,11 +528,13 @@ impl Checker {
         };
         self.report.info.push(Info {
             span,
-            ty: self.dictionaries.display(&ty),
             resolution: false,
             definition,
-            suggestions: vec![],
-            fields,
+            display: self.displays.share(InfoDisplay {
+                ty: self.dictionaries.display(&ty),
+                suggestions: vec![],
+                fields,
+            }),
         });
     }
     fn error(&self, e: &Expr, message: impl Into<String>) -> Diagnostic {

@@ -17,9 +17,7 @@ const MAX_IMPORT_DEPTH: usize = 128;
 
 impl Source {
     fn refresh(self, db: &mut Database, text: String, keys: Vec<String>) {
-        if self.text(db) != &text {
-            self.edit(db, text);
-        }
+        self.edit(db, text);
         self.update_keys(db, keys);
     }
 }

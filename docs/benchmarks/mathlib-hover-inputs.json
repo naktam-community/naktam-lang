@@ -1,0 +1,21 @@
+{
+  "base": "mathlib-rows-inputs.json through M75",
+  "M78_changes_from_M75": {
+    "Analysis/NormalizedSums.nk": "511953423605b836d9db01c32f0125be34ef7d3c1e4c1560d6fea3999748cd61",
+    "Analysis/UniformContinuity.nk": "7937453158bba6f76436f81c2271262f36db7c5ef269cd14d7511fffc9c092d1",
+    "Analysis/UniformGrids.nk": "d429c404e160c9fbe3cfc0e6bb69a398f88dedb9d24d127579cee465247bbd57",
+    "tests/manifest.json": "1e67e53200597a5f2f4214762e3c5a2efbdc55e572cb166db5e0830739a4756d",
+    "tests/research/m76/Client.nk": "56e872a6d28eb3ba08e49fdbd13298253192fe41311f073167f96fc7d6faba03",
+    "tests/research/m76/LipschitzClient.nk": "5e7a4202f3993bf79d568c84f9e0ed5f9d89bfe79850a51295a0777a885618cd",
+    "tests/research/m76/UniformContinuityAPI.nk": "d2f22655242bac6745bd6b878b28cdac59b8590b8508052d8f2f363df63ca498",
+    "tests/research/m76/ZeroRadius.nk": "a3ae7f13c9feb44fb8fb1c9670d6854bd916f48760d003d8aca33ec4459122a9",
+    "tests/research/m77/Client.nk": "daa959258a3552c247b220e268d988af8aaed9da878448987a05d9e13b0ce79a",
+    "tests/research/m77/ComputationClient.nk": "e1ac04d137bc826b75d67adcf082f38582dd52f644e808ccd5c6cdb7cf075dff",
+    "tests/research/m77/EmptyAverage.nk": "ef7066a48dec6f32a03c727daffe587bd3174634a7faa75cbd3e6ef59c40c161",
+    "tests/research/m77/NormalizedSumsAPI.nk": "cf84561e3d9e51aeec2d10b48c0181ed90490bbdc1d7335c35edfb9d6faf9364",
+    "tests/research/m78/Client.nk": "0226b767f06bb78b04454cd33b5e6aababb6b12e5d9d17432493fd6c93975a2c",
+    "tests/research/m78/ComputationClient.nk": "e4330b5a760722e2e112da26bf28af138459eeb8915083cf53ae833f0fcf7687",
+    "tests/research/m78/MissingBlock.nk": "6a0853ac00892faefa934839dbed1fa0cf38a9490f03dd0047264105ed6f62f6",
+    "tests/research/m78/UniformGridsAPI.nk": "28a4de53afc2c4daf687ca5e37dd373eedfd99657e55832c320d63755d191d17"
+  }
+}

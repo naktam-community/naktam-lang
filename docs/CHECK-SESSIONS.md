@@ -78,12 +78,13 @@ and copy complete family effects. Move each header's allocation interval,
 including uses of earlier IDs. An unmapped ID, uncertain generated spelling
 or failed editor translation discards the tentative pass. Check the entry
 afresh on a graph join. Export references and [signature links](EDITOR-SIGNATURES.md)
-are recomputed. [Editor rows](EDITOR-ROWS.md) share storage at save, not
-during relocation. They follow their own files, and cross-file targets
-follow their declarations or dictionary binders. Configuration rows in a
-moved module fall back. The language server owns one session per open
-document, discarded on remapping; speculative completions use fresh
-buffers. The experimental
+are recomputed. [Editor rows](EDITOR-ROWS.md) share storage at save.
+Restoration shares [display text and completions](EDITOR-DISPLAY.md),
+but relocates each row and its definition target independently. Rows
+follow their own files, and cross-file targets follow their declarations
+or dictionary binders. Configuration rows in a moved module fall back.
+The language server owns one session per open document, discarded on
+remapping; speculative completions use fresh buffers. The experimental
 per-header read probes in [DEMAND.md](DEMAND.md) remain test-only.
 
 The [P11 kernel](MODULE-REPLAY.md) separately tracks actual dependency reads
