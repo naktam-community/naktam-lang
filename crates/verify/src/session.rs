@@ -223,12 +223,8 @@ impl CheckSession {
             // Export references and links from signatures to later bodies are
             // recomputed from the current program, including on a shortened file.
             let mut info = report.info[..s.editor_marks.last().map_or(0, |m| m.0)].to_vec();
-            for item in &p.items {
-                if matches!(item.kind, ItemKind::Signature(..))
-                    && let Some(row) = info.iter_mut().find(|i| i.span == item.name_span)
-                {
-                    row.definition = None;
-                }
+            for index in s.signature_rows {
+                info[index].definition = None;
             }
             Editor {
                 marks: s.editor_marks,

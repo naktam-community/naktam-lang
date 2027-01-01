@@ -2,6 +2,70 @@ use super::*;
 use naktam_db::{Database, Workspace, link};
 
 #[test]
+fn signature_links_use_first_exact_row_and_last_available_binding() {
+    let mut p = bundled("a : Nat\na = 0\nb : Nat\nb = 1\nc : Nat\nc = 2\nd : Nat\nd = 3").unwrap();
+    let mut s = Checker::default();
+    s.global("a", c("Nat"), Some(10..11));
+    s.global("b", c("Nat"), Some(20..21));
+    // Missing c must not obscure b. A present binding with no span does clear a link.
+    s.global("d", c("Nat"), None);
+    for i in [0, 2, 4] {
+        p.items[i].name_span = 1..3;
+    }
+    p.items[6].name_span = 1..4;
+    s.collect_info = true;
+    for span in [1..2, 1..3, 1..4, 1..3] {
+        s.record(span, &c("Nat"), Some(99..100));
+    }
+    // Only the first two rows belong to the checkpoint, like an appended export.
+    s.header_marks = Some(vec![]);
+    s.editor_marks.push((2, 0));
+    s.finish_info(&p);
+    let report = std::mem::take(&mut s.report);
+    let links = |rows: &[Info]| {
+        rows.iter()
+            .map(|r| r.definition.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        links(&report.info),
+        [Some(99..100), Some(20..21), None, Some(99..100)]
+    );
+    let mut session = CheckSession::default();
+    session.save(&p, s, &report);
+    let saved = session.last.unwrap().editor.unwrap();
+    assert_eq!(links(&saved.info), [Some(99..100), None]);
+}
+
+#[test]
+fn signature_links_visit_each_row_at_most_once() {
+    let source = (0..128)
+        .map(|i| format!("x{i} : Nat\nx{i} = {i}\n"))
+        .collect::<String>();
+    let p = bundled(&source).unwrap();
+    let mut session = CheckSession::default();
+    for _ in 0..2 {
+        SIGNATURE_VISITS.set(0);
+        let report = session.analyze(&p);
+        assert!(report.errors.is_empty());
+        let visits = SIGNATURE_VISITS.get();
+        assert!(
+            visits > 0 && visits <= report.info.len(),
+            "{visits} visits for {} rows",
+            report.info.len()
+        );
+        for pair in p.items.chunks_exact(2) {
+            let row = report
+                .info
+                .iter()
+                .find(|row| row.span == pair[0].name_span)
+                .unwrap();
+            assert_eq!(row.definition.as_ref(), Some(&pair[1].name_span));
+        }
+    }
+}
+
+#[test]
 fn changed_and_relocated_editor_prefixes_match_clean_analysis() {
     let mut session = CheckSession::default();
     let mut db = Database::default();

@@ -1,0 +1,12 @@
+{
+  "base": "mathlib-share-inputs.json through M73",
+  "M74_changes_from_M73": {
+    "Topology/Real.nk": "ff52e13a14a437d668ec06696bcfd24974a309e0bc06364505ddbf021d992272",
+    "tests/manifest.json": "115fcc81cd313bc0cf5da29267c82f5706b830e1b472b614adc368603ee206dc",
+    "tests/research/m74/CenterOnly.nk": "9e0b13b261c85b3214243221a189055e263eee24796a1266ad85f5c7512cc98f",
+    "tests/research/m74/Client.nk": "407e519b3cb7ed7e47998d8683e531db934d6a8080f94876810e51b367c42a97",
+    "tests/research/m74/ProjectionClient.nk": "47f9d11b8427b614c673d0a743590901f3f11915f8ace327733da418cf22d0dd",
+    "tests/research/m74/RealAPI.nk": "cd5e5a2b295f2759eff9d3ecd28aa0bbc3440d090c8dfcdda0e293732e173b67",
+    "tests/research/m74/UnionClient.nk": "ed8ed44f6c86467d6bf2cdbdf495c4bd5239337b3cc626f622d88f21f625d20f"
+  }
+}

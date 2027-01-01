@@ -4,8 +4,9 @@ For current profiling, batch checking and measured editor-style edits see
 [Check sessions](CHECK-SESSIONS.md). For release `check` and live language
 server comparisons, see [export validation](CHECK-EXPORT.md),
 [batch source query reuse](BATCH-SOURCES.md),
-[incremental module linking](MODULE-LINKING.md) and
-[shared program snapshots](SHARED-PROGRAMS.md). For cold
+[incremental module linking](MODULE-LINKING.md),
+[shared program snapshots](SHARED-PROGRAMS.md) and
+[editor signature links](EDITOR-SIGNATURES.md). For cold
 normalization results, see [repeated demands](REDUCTION-REUSE.md),
 [declaration-scoped reuse](DECLARATION-DEMANDS.md),
 [argument occurrence summaries](SPINE-SUPPORT.md),

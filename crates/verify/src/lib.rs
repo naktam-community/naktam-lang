@@ -333,12 +333,19 @@ type Globals = BTreeMap<String, Binding>;
 #[cfg(test)]
 type Globals = global_reads::Globals;
 
+#[cfg(test)]
+thread_local! {
+    static SIGNATURE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Default)]
 struct Checker {
     // Only sessions record the fresh counter and cache boundary per header.
     header_marks: Option<Vec<(Id, usize)>>,
     list_origins: [BTreeMap<String, usize>; 2],
     editor_marks: Vec<(usize, usize)>,
+    // First matching rows in this report only, for unlinking the saved prefix.
+    signature_rows: Vec<usize>,
     state: State,
     globals: Globals,
     locals: Vec<Binding>,
@@ -955,16 +962,35 @@ impl Checker {
         for (index, ty) in std::mem::take(&mut self.deferred_info) {
             self.report.info[index].ty = self.dictionaries.display(&self.zonk(&ty));
         }
+        if self.report.info.is_empty() {
+            return;
+        }
+        // A missing binding leaves an earlier link intact; a binding with
+        // no span clears it. Preserve declaration order for shared spans.
+        let mut links = std::collections::HashMap::new();
         for item in &p.items {
-            if let ItemKind::Signature(n, _) = &item.kind
-                && let Some(binding) = self.globals.get(n)
-                && let Some(info) = self
-                    .report
-                    .info
-                    .iter_mut()
-                    .find(|i| i.span == item.name_span)
-            {
-                info.definition = binding.span.clone()
+            if let ItemKind::Signature(n, _) = &item.kind {
+                let link = links.entry(&item.name_span).or_insert(None);
+                if let Some(binding) = self.globals.get(n) {
+                    *link = Some(&binding.span);
+                }
+            }
+        }
+        let prefix = self.editor_marks.last().map_or(0, |m| m.0);
+        for (index, row) in self.report.info.iter_mut().enumerate() {
+            if links.is_empty() {
+                break;
+            }
+            #[cfg(test)]
+            SIGNATURE_VISITS.set(SIGNATURE_VISITS.get() + 1);
+            // As with the original linear search, only the first row wins.
+            if let Some(link) = links.remove(&row.span) {
+                if let Some(span) = link {
+                    row.definition = span.clone();
+                }
+                if index < prefix {
+                    self.signature_rows.push(index);
+                }
             }
         }
     }
