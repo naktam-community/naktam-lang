@@ -81,30 +81,24 @@ builtins.derivation {
 Here's the [runnable Naktam version](../examples/external/main.nk):
 
 ```haskell
-!{ B = "Std/Build.nk", O = "Std/Object.nk",
-   bash : O.ProducerRef = "nix:nixpkgs#bash",
+!{ G = "Greeting.nk", O = "Std/Object.nk",
    hello : O.ProducerRef = "nix:nixpkgs#hello" }
 
-main = {
-  cmd = "${(O.default hello).path}/bin/hello";
-  recipe = B.bash bash "x86_64-linux" "my-greeting" "${cmd} > \"$out\"";
-  B.derive B.file recipe
-}
+main = G.greeting "my-greeting" hello
 ```
 
-Read the last three lines as a Nix `let … in …`: name two values, then
-return an expression. `B` and `O` are bundled modules. The two other
-imports describe **producers** (whole derivations). `nix:nixpkgs#hello`
-tells `naktam lock` where to get one; it doesn't evaluate Nixpkgs here.
+`O` is a bundled module. `G` is a [local module](../examples/external/Greeting.nk)
+that takes a name and a **producer** (a whole derivation). `nix:nixpkgs#hello`
+tells `naktam lock` where to get the producer; it doesn't evaluate Nixpkgs here.
 
 | In Nix | In this program |
 | --- | --- |
-| `${hello.out}` | `O.default hello` selects `out`. Its `.path` carries dependency context through interpolation, just as a Nix string can. |
-| `builder` and `args` | `B.bash` fills in the Bash path and `["-c", script]` in an ordinary recipe record of type `B.Drv`. |
-| `builtins.derivation attrs` | `B.derive B.file recipe` describes a producer and gives its result a file-path view. It doesn't register a `.drv`. |
+| `${hello.out}` | `P.store tool` selects the producer's `out`. `P.bin` constructs a path to the executable. |
+| `builder` and `args` | `Cmd.capture` runs the command directly. `F.outputBytes` writes its stdout to the output file. |
+| `builtins.derivation attrs` | `B.workspace` describes a producer and gives its result a file-path view. It doesn't register a `.drv`. |
 
-**Predict the inputs.** If `hello` only appears inside a string, can we
-still find the dependency?
+**Predict the inputs.** Can we trace a command in a local module back to
+the producer supplied by the entry?
 
 ```sh
 naktam inspect examples/external
@@ -113,23 +107,23 @@ naktam why examples/external default input:hello
 
 ```text
 default → input:hello: direct construction dependency
-    input:hello: Drv^out at args[1] "<ref>/bin/hello > \"$out\""
+    input:hello: Drv^out at workspace[0].args[0] (capture) "<ref>/bin/hello"
+    2 more reference sites (use --all)
 ```
 
 `<ref>` stands for the selected output. It's not a guessed store path.
-The input to `args[1]` is the script; Bash itself appears in `builder`.
-Try `naktam why examples/external default input:bash` to see the difference.
+Unlike the Nix expression above, this workspace needs no shell for redirection.
 
 ### Make a mistake on purpose
 
 In Nix, `attrs // { naem = "v2"; }` adds a field and leaves `name`
 unchanged. Naktam distinguishes replacing a field from adding one. Try
-this edit on a temporary copy:
+this edit on a temporary copy of the [editable recipe](../examples/modular.nk):
 
 ```sh
 demo=$(mktemp -d)
-sed 's/B.derive B.file recipe/B.derive B.file (override recipe { naem = "v2" })/' \
-  examples/external/main.nk > "$demo/main.nk"
+cp examples/Build.nk examples/naktam.lock "$demo/"
+sed 's/name = "modular-greeting"/naem = "v2"/' examples/modular.nk > "$demo/main.nk"
 naktam check "$demo/main.nk"
 ```
 
@@ -138,7 +132,7 @@ override must preserve field `naem` and its type
 ```
 
 Change `naem` to `name` in the copy and run `naktam inspect "$demo/main.nk"`.
-Look for `default: Drv #0 v2`. You edited the **recipe** before deriving
+Look for `modular: Drv #0 v2`. You edited the **recipe** before deriving
 anything. An imported `O.ProducerRef` is already an identity; it doesn't
 expose a record of Nixpkgs attributes for `overrideAttrs`.
 
@@ -149,19 +143,18 @@ second builder. If you instead use `builtins.readFile greeting` to get a
 Nix string, forcing that string requires the output during evaluation
 (import from derivation).
 
-In [banner.nk](../examples/external/banner.nk) the imports and recipe stay
-the same. Replace the last expression of the block with these lines:
+In [banner.nk](../examples/external/banner.nk) the imports stay the same.
+Replace `main` with this block:
 
 ```haskell
-  original <- B.derive B.file recipe;
-  banner <- store {
-    text <- readText (refStore original);
-    pure "Build demo: ${text}"
-  };
+main = {
+  original <- G.greeting "my-greeting" hello;
+  banner <- G.prefix "Build demo: " original;
   pure { default = banner, original }
+}
 ```
 
-`readText` describes a read of the selected artifact. The `<-` binds its
+Inside `G.prefix`, `readText` describes a read of the selected artifact. The `<-` binds its
 result for the following expression. `store` gives the new text its own
 producer. The original file is still available as a separate export.
 
@@ -178,7 +171,7 @@ default → input:hello: transitive construction dependency
 The plan already contains both producers. Naktam doesn't need the bytes
 of the greeting to check the text operation or show that path. You wrote
 the second step in the same language as the recipe, without writing a
-second shell script. This example has a known graph; when file contents
+shell script. This example has a known graph; when file contents
 determine future jobs, [inspection can stop at a deferred step](../BUILD.md#dynamic-exports-and-selectors).
 
 ## 4. Can the provider supply both outputs?
@@ -322,7 +315,7 @@ line. The last two are independent jobs that read the same artifact.
 step 3 into functions. Its `File` alias means `P.Path P.Store P.File`:
 
 ```haskell
-greeting : O.ProducerRef -> O.ProducerRef -> Build (Ref File)
+greeting : Text -> O.ProducerRef -> Build (Ref File)
 prefix : Text -> Ref File -> Build (Ref Text)
 ```
 
@@ -330,11 +323,10 @@ Here is the whole [project entry](../examples/external/stack.nk):
 
 ```haskell
 !{ G = "Greeting.nk", O = "Std/Object.nk",
-   bash : O.ProducerRef = "nix:nixpkgs#bash",
    hello : O.ProducerRef = "nix:nixpkgs#hello" }
 
 main = {
-  original <- G.greeting bash hello;
+  original <- G.greeting "greeting" hello;
   banner <- G.prefix "Build demo: " original;
   log <- G.prefix "[hello] " original;
   pure { default = original, banner, log }

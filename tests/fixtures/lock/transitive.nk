@@ -1,0 +1,2 @@
+!{ { tree, a, b } = "Editing.nk", { again, c, d } = "Other.nk" }
+main = pure { tree, a, again, b, c, d }

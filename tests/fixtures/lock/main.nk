@@ -1,0 +1,6 @@
+!{ O = "Std/Object.nk",
+   a : O.StoreRef = "nix:./provider#editor^out",
+   b : O.StoreRef = "nix:./provider#plugins.some-name^out",
+   c : O.StoreRef = "nix:./provider#outPath^out",
+   d : O.StoreRef = "nix:./provider#.editor^out" }
+main = pure { a, b, c, d }

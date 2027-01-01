@@ -1,0 +1,6 @@
+[inputs.plugins]
+from = "suite"
+prefix = "plugins"
+[inputs.suite]
+from = "tools"
+output = "out"

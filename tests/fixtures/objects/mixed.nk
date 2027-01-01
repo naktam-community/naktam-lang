@@ -1,0 +1,6 @@
+!{ Object = "Std/Object.nk", shell : Object.ProducerRef = "shell", source : Object.StoreRef = "source", data : Object.StoreRef = "data", B = "Std/Build.nk" }
+main = {
+  spec = B.bash shell "x86_64-linux" "naktam-split" "echo body > $out; echo header > $dev";
+  split = B.allocate evidence (B.withOutputs ["out", "dev"] (B.withEnv { LABEL = "split" } spec));
+  pure { split = split, header = output split "dev", source = source, shell = shell, data = data }
+}

@@ -313,13 +313,14 @@ nix develop -c cargo xtask catalog            # build, smoke-test and measure wa
 nix develop -c cargo xtask catalog --rebuild  # also recompile both sets, checking against stored outputs
 ```
 
-The [smoke tests](../tests/catalog/smoke.sh) use the development shell's
+The [smoke tests](../crates/xtask/src/catalog/smoke.rs) use the development shell's
 `msgunfmt` to read installed translations. The external CMake consumer uses
-Ninja. Neither tool is a build input of the catalog recipes.
+Ninja. The runner supplies Ninja's `sh` from the pinned bootstrap shell for
+that consumer only. Neither `msgunfmt` nor Ninja is a catalog build input.
 
 The benchmark resolves the flake once, outside the timers. The warm measurements use fresh CLI processes and report medians of five runs. `naktam add` includes checking, graph evaluation, batched inspection of locked inputs and registration. It measures symbolic `graph` separately from registration with cold and warm image caches. None of these clears the Nix store. The upstream comparison imports the pinned nixpkgs expression and forces all 15 `.drvPath` values, without a flake evaluation cache. The `ed` test includes creating a result link in a temporary directory. It is a comparison of these workflows, not of two evaluators doing identical work.
 
-For source timings the script first realizes all outputs and build dependencies (potentially a substantial download). It then runs `nix build --offline --rebuild` by derivation path with four jobs and three cores per job, once per set. This excludes evaluation, registration and downloads, and does not delete any store paths. Both sets use the same Nix executor. A difference in compilation time can reflect recipe differences and scheduling; it does not measure the speed of the language.
+For source timings the runner first realizes all outputs and build dependencies (potentially a substantial download). It then runs `nix build --offline --rebuild` by derivation path with four jobs and three cores per job, once per set. This excludes evaluation, registration and downloads, and does not delete any store paths. Both sets use the same Nix executor. A difference in compilation time can reflect recipe differences and scheduling; it does not measure the speed of the language.
 
 The evaluator borrows closure bodies from the checked program and shares records and contextual text. The checker projects known fields before reducing whole records and reuses computed literal text lists within a pass. Neither the reduction cache nor proof assumptions cross from elaboration to core replay.
 

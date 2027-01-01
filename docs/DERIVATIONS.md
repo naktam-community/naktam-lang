@@ -45,7 +45,7 @@ The [dependency fixture](../tests/build/recipe-dependencies.nk) exercises
 these cases. Run `cargo xtask derivation-baseline` after building the
 debug CLI to check graph counts and measure checking time offline. The
 [continuation tests](../crates/cli/tests/build.rs) cover deferred recipes;
-[store interchange](../tests/objects.sh) checks actual registration.
+[store interchange](../crates/xtask/src/integration/objects.rs) checks actual registration.
 
 ## Review before changing the frozen inventory
 

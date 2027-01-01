@@ -1,0 +1,3 @@
+!{ O = "Std/Object.nk", a : O.StoreRef = "nix:./example#lib^dev",
+   b : O.StoreRef = "nix:./example#extra^out" }
+main = pure { headers = a, extra = b }

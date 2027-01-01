@@ -1,9 +1,8 @@
 !{ G = "Greeting.nk", O = "Std/Object.nk",
-   bash : O.ProducerRef = "nix:nixpkgs#bash",
    hello : O.ProducerRef = "nix:nixpkgs#hello" }
 
 main = {
-  original <- G.greeting bash hello;
+  original <- G.greeting "greeting" hello;
   banner <- G.prefix "Build demo: " original;
   log <- G.prefix "[hello] " original;
   pure { default = original, banner, log }

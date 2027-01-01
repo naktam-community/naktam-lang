@@ -163,15 +163,18 @@ pub fn run(cli: &Path, name: &str) {
     let store = env::var_os("NAKTAM_TEST_STORE")
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("store"));
-    let cc = || {
-        env::split_paths(&env::var_os("PATH").unwrap())
+    let tools = (name == "modules").then(|| {
+        let cc = env::split_paths(&env::var_os("PATH").unwrap())
             .find(|p| p.join("gcc").is_file())
             .unwrap()
             .parent()
             .unwrap()
-            .to_owned()
-    };
-    let bash = || which("bash").ancestors().nth(2).unwrap().to_owned();
+            .to_owned();
+        let bash = env::var_os("NAKTAM_TEST_BASH")
+            .map(PathBuf::from)
+            .unwrap_or_else(catalog::bootstrap_shell);
+        (cc, bash)
+    });
     if fresh {
         let mut c = cmd!(
             "nix",
@@ -180,8 +183,8 @@ pub fn run(cli: &Path, name: &str) {
             &store,
             client.ancestors().nth(2).unwrap()
         );
-        if name == "modules" {
-            c.arg(cc()).arg(bash());
+        if let Some((cc, bash)) = &tools {
+            c.arg(cc).arg(bash);
         }
         c.pass()
     }
@@ -199,8 +202,8 @@ pub fn run(cli: &Path, name: &str) {
         fresh,
         built: RefCell::default(),
     };
-    if name == "modules" {
-        modules::run(&ctx, cc().to_str().unwrap(), bash().to_str().unwrap())
+    if let Some((cc, bash)) = tools {
+        modules::run(&ctx, cc.to_str().unwrap(), bash.to_str().unwrap())
     } else {
         documents::run(&ctx)
     }

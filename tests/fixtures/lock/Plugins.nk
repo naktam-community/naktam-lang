@@ -1,0 +1,2 @@
+!{ plugins = "input:tools#plugins^out", plugin = "input:plugin" }
+{ tree = plugin, search = plugins["some-name"] }

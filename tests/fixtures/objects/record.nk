@@ -1,0 +1,16 @@
+!{ B = "Std/Build.nk", P = "Std/Producer.nk", Path = "Std/Path.nk",
+   tools : Ref (Path.Path Path.Store Path.Directory) = "shell" }
+layout = {
+  pair = P.field (P.outputs ["out", "dev"]) "body" "out" B.file;
+  P.contract (P.field pair "header" "dev" B.file)
+}
+main = {
+  root <- load tools;
+  spec : B.Drv = {
+    name = "record-pair", system = "x86_64-linux", builder = Path.render (Path.bin root "bash"),
+    args = ["-c", "echo body > $out; echo header > $dev"],
+  };
+  origin <- P.derive layout spec;
+  pair <- P.views origin;
+  pure { default = pair.body, header = pair.header, producer = pair.drv }
+}

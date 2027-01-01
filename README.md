@@ -114,7 +114,7 @@ To [use existing Nix packages](docs/usage.md#import-a-nix-package), write
 ```sh
 cd examples/external
 naktam inspect             # symbolic, even before locking
-naktam lock                # resolve Bash and GNU Hello from nixpkgs
+naktam lock                # resolve GNU Hello from nixpkgs
 naktam build
 cat result                 # Hello, world!
 cd ../..

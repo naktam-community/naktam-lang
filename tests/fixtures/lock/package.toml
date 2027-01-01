@@ -1,0 +1,14 @@
+[package]
+name = "Example"
+[targets]
+default = "Main.nk"
+[inputs.tools]
+type = "flake"
+url = "./provider"
+[inputs.plugin]
+type = "git"
+url = "file://@ROOT@/plugin"
+rev = "@REV@"
+[inputs.unused]
+type = "manifest"
+path = "does-not-exist.lock"

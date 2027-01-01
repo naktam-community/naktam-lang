@@ -1,6 +1,8 @@
 //! Execute a real native workspace with a compiler stand-in. A rendezvous
 //! makes overlap observable without using timings as a correctness oracle.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(unix)]
+mod standin;
 use naktam_eval::Part;
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
@@ -13,33 +15,6 @@ main = B.workspaceBytes env "wave" (w => {
     _ <- A.buildPlan w plan;
     Cmd.capture w (Cmd.command (P.tool "cc") ["link"]) []
 })"#;
-
-const WORKER: &str = r#"#!/bin/sh
-set -eu
-if [ "$1" = link ]; then
-    test -f a.o && test -f b.o && test -f c.o || exit 11
-    printf linked
-    exit
-fi
-name=${4#./}
-if [ "$MODE" = serial ]; then
-    case $name in
-        b.o) test -f a.o || exit 12;;
-        c.o) test -f b.o || exit 13;;
-    esac
-elif [ "$name" = c.o ]; then
-    test -f a.o && test -f b.o || exit 14
-else
-    : > "$name.ready"
-    i=0
-    until [ -f a.o.ready ] && [ -f b.o.ready ]; do
-        i=$((i+1)); test "$i" -lt 500000 || exit 15
-    done
-    if [ "$MODE" = fail ] && [ "$name" = a.o ]; then exit 17; fi
-fi
-printf '%s\n' "$name" >&2
-: > "$name"
-"#;
 
 fn exercise(src: &str, variants: &[(&str, &str)]) {
     let program = naktam_db::compile(src.into(), vec![]).unwrap();
@@ -61,11 +36,10 @@ fn exercise(src: &str, variants: &[(&str, &str)]) {
     for &(cores, mode) in variants {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        for (name, bytes) in [("builder", image.as_slice()), ("cc", WORKER.as_bytes())] {
-            let file = root.join(name);
-            fs::write(&file, bytes).unwrap();
-            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let file = root.join("builder");
+        fs::write(&file, &image).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        standin::install(root.join("cc"));
         for name in ["a.c", "b.c", "c.c"] {
             fs::write(root.join(name), "").unwrap();
         }

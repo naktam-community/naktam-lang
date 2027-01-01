@@ -1,0 +1,8 @@
+!{ Object = "Std/Object.nk", input : Object.StoreRef = "raw", I = "Std/Interface.nk", C = "Std/Codec.nk" }
+raw = I.stored "raw" I.RawBytes
+framed = I.stored "framed" (I.Framed C.binary)
+main = {
+  encoded <- I.persist framed (I.load (I.get raw { raw = refStore input }));
+  decoded <- I.persist raw (I.load encoded);
+  pure (Exports [I.export raw decoded, I.export framed encoded])
+}

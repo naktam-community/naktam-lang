@@ -1,0 +1,9 @@
+!{ B = "Std/Build.nk" }
+main = {
+  d = B.allocate evidence { name = "lib", system = "x86_64-linux", builder = "/unused",
+                            args = [], outputs = ["out", "dev"] };
+  dev = output d "dev";
+  app = B.allocate evidence { name = "app", system = "x86_64-linux", builder = "/unused",
+                              args = ["$HOME", dev.path], env = { HEADERS = dev.path } };
+  pure { default = app, lib = d }
+}

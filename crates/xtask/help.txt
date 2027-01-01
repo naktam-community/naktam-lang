@@ -2,6 +2,7 @@ cargo xtask TASK [OPTIONS]    Run from the naktam-lang workspace root.
 
   test                 Workspace tests plus integration and object interchange
   integration          CLI and Nix store suites only
+  objects              Direct store interchange without flake evaluation
   offline              All five focused offline suites below
   test-staging | test-composition | test-review | test-frozen | test-projects
   kernel-boundary | compiler-equivalence | formal | crosscheck | verify

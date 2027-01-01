@@ -1,0 +1,12 @@
+!{ Mem = "Std/Memory.nk", M = "Std/Machine.nk", B = "Std/Build.nk", Cmd = "Std/Process.nk",
+   T = "Std/Platform.nk", Perm = "Std/Permission.nk", File = "Std/LinuxFile.nk" }
+
+main = {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  program = M.compile Mem.functions ["ok"] [File.writeFrom File.stdout M.arg (M.constant 2)];
+  bind (M.publish "say" program) (exe => bind (load exe) (path => {
+    cmd = Cmd.command path program.args;
+    job = B.workspaceBytes env "capture" (w => Cmd.capture w cmd []);
+    bind job (captured => pure (Exports [B.exportRef "tool" exe, B.exportRef "default" captured]))
+  }))
+}

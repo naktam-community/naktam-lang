@@ -1,7 +1,7 @@
-!{ Object = "Std/Object.nk", B = "Std/Build.nk", Recipe = "Build.nk", bash : Object.ProducerRef = "bash", hello : Object.ProducerRef = "hello" }
+!{ O = "Std/Object.nk", Recipe = "Build.nk", hello : O.ProducerRef = "hello" }
 
 main = {
-  recipe = Recipe.greeting bash hello;
-  result <- B.derive B.file (override recipe { name = "modular-greeting" });
-  pure { modular = result }
+  recipe = Recipe.greeting hello;
+  modular <- Recipe.build (override recipe { name = "modular-greeting" });
+  pure { modular }
 }

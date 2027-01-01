@@ -21,7 +21,9 @@ macro_rules! cmd {
 mod bench;
 mod catalog;
 mod dynamic;
+mod integration;
 mod interchange;
+mod kernel;
 mod native;
 mod projects;
 mod review;
@@ -103,10 +105,6 @@ fn strings(v: &Value) -> Vec<&str> {
 
 fn read(path: impl AsRef<Path>) -> String {
     fs::read_to_string(path.as_ref()).unwrap_or_else(|e| panic!("{}: {e}", path.as_ref().display()))
-}
-
-fn load(path: impl AsRef<Path>) -> Value {
-    serde_json::from_str(&read(path)).unwrap()
 }
 
 fn base(path: &str) -> &str {
@@ -241,38 +239,22 @@ fn cli_tests(args: &str) {
         .pass()
 }
 
-fn integration() {
-    let cli = build(false);
-    // Both binaries are in Cargo's debug profile, including with a custom target directory.
-    let task = cli.with_file_name("xtask");
-    for script in ["tests/integration.sh", "tests/objects.sh"] {
-        cmd!("bash", script, &cli, &task).pass()
-    }
-}
-
 fn test() {
     cmd!("cargo", "test", "--locked", "--workspace").pass();
-    integration()
+    integration::run(&build(false))
 }
 
 fn suite(name: &str) -> Result<()> {
     match name {
         "test" => test(),
-        "integration" => integration(),
         "formal" => formal(),
         "crosscheck" => crosscheck(),
-        "kernel-boundary" => cmd!("bash", "tests/kernel.sh").pass(),
+        "kernel-boundary" => kernel::boundary(),
         "verify" => {
             test();
             suite("kernel-boundary")?;
             crosscheck();
-            cmd!("cargo", "fmt", "--all", "--", "--check").pass();
-            cmd!(
-                "bash",
-                "-c",
-                "rustfmt --edition 2024 --check crates/eval/src/residual/*.rs"
-            )
-            .pass()
+            kernel::format()
         }
         "compiler-equivalence" => cmd!(
             "cargo",
@@ -330,6 +312,13 @@ fn suite(name: &str) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if env::var_os("NAKTAM_XTASK_NIX").is_some()
+        && env::args_os()
+            .next()
+            .is_some_and(|p| Path::new(&p).ends_with("nix"))
+    {
+        integration::nix_proxy();
+    }
     let mut args = env::args().skip(1);
     let task = args.next().unwrap_or_else(|| "help".into());
     let mut a = Args(args.collect());
@@ -339,7 +328,15 @@ fn main() -> Result<()> {
     }
     match task.as_str() {
         "help" | "--help" | "-h" => print!("{}", include_str!("../help.txt")),
-        "fixture" => interchange::check(&a.0),
+        "integration" | "objects" => {
+            let cli = a.cli(false);
+            a.done();
+            if task == "integration" {
+                integration::run(&cli)
+            } else {
+                integration::objects(&cli)
+            }
+        }
         "worker" => native::worker(&a.0),
         "io" => {
             let cli = a.cli(false);

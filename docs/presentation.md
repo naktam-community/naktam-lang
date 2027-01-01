@@ -65,7 +65,7 @@ builtins.derivation {
 ```
 
 Bash appears in `builder`. Hello appears only inside the script.
-**Can we find both dependencies without running the script?**
+**Can we express the job without the script?**
 
 ---
 
@@ -74,24 +74,19 @@ Bash appears in `builder`. Hello appears only inside the script.
 [examples/external/main.nk](../examples/external/main.nk)
 
 ```haskell
-!{ B = "Std/Build.nk", O = "Std/Object.nk",
-   bash : O.ProducerRef = "nix:nixpkgs#bash",
+!{ G = "Greeting.nk", O = "Std/Object.nk",
    hello : O.ProducerRef = "nix:nixpkgs#hello" }
 
-main = {
-  cmd = "${(O.default hello).path}/bin/hello";
-  recipe = B.bash bash "x86_64-linux" "my-greeting" "${cmd} > \"$out\"";
-  B.derive B.file recipe
-}
+main = G.greeting "my-greeting" hello
 ```
 
-`nix:` says where to get a producer **when we lock**. `B.bash` fills in
-`builder` and `args`. `B.derive B.file` combines producer creation with a
-file-path view of its result. No `.drv` has been registered.
+`nix:` says where to get a producer **when we lock**. `G.greeting` uses
+a native workspace to capture stdout and return a file reference. No `.drv`
+has been registered.
 
 ---
 
-## Follow the string back to its producer
+## Follow the command back to its producer
 
 ```sh
 naktam check examples/external
@@ -101,20 +96,12 @@ naktam why examples/external default input:hello
 
 ```text
 default → input:hello: direct construction dependency
-    input:hello: Drv^out at args[1] "<ref>/bin/hello > \"$out\""
+    input:hello: Drv^out at workspace[0].args[0] (capture) "<ref>/bin/hello"
+    2 more reference sites (use --all)
 ```
 
-```sh
-naktam why examples/external default input:bash
-```
-
-```text
-default → input:bash: direct construction dependency
-    input:bash: Drv^out at builder "<ref>/bin/bash"
-```
-
-Like a Nix string, interpolated text carries dependency context. `<ref>`
-marks a selected output. Typing a literal path wouldn't create that edge.
+`<ref>` marks the selected output. `Cmd.capture` runs the executable
+from that output directly. No shell is needed to redirect stdout.
 
 ---
 
@@ -123,12 +110,12 @@ marks a selected output. Typing a literal path wouldn't create that edge.
 Nix's `attrs // { naem = "v2"; }` adds a new field. If we intended to
 replace `name`, that's an easy mistake to miss.
 
-Try the same typo in a temporary copy of the greeting:
+Try the same typo in the [editable greeting recipe](../examples/modular.nk):
 
 ```sh
 demo=$(mktemp -d)
-sed 's/B.derive B.file recipe/B.derive B.file (override recipe { naem = "v2" })/' \
-  examples/external/main.nk > "$demo/main.nk"
+cp examples/Build.nk examples/naktam.lock "$demo/"
+sed 's/name = "modular-greeting"/naem = "v2"/' examples/modular.nk > "$demo/main.nk"
 naktam check "$demo/main.nk"
 ```
 
@@ -147,19 +134,18 @@ its original recipe to edit.
 In Nix, forcing `builtins.readFile greeting` needs the output during
 **evaluation**. We could instead read it in a second builder.
 
-In [banner.nk](../examples/external/banner.nk), replace the last expression
-of `main` with a second step written in Naktam itself:
+In [banner.nk](../examples/external/banner.nk), `main` adds a second step
+written in Naktam itself:
 
 ```haskell
-  original <- B.derive B.file recipe;
-  banner <- store {
-    text <- readText (refStore original);
-    pure "Build demo: ${text}"
-  };
+main = {
+  original <- G.greeting "my-greeting" hello;
+  banner <- G.prefix "Build demo: " original;
   pure { default = banner, original }
+}
 ```
 
-`<-` binds a computation's result. `readText` describes a future read;
+`<-` binds a computation's result. Inside `G.prefix`, `readText` describes a future read;
 `store` gives the new text its own identity. `original` still points to
 the first producer.
 
@@ -177,9 +163,7 @@ default → input:hello: transitive construction dependency
 ```
 
 ```text
-Bash ──┐
-       ├──▶ original ──▶ read, prefix, persist ──▶ default
-Hello ─┘
+Hello ──▶ original ──▶ read, prefix, persist ──▶ default
 ```
 
 We know which file to read without knowing its contents. If the contents
@@ -368,15 +352,19 @@ interface between the jobs explicit?
 [examples/external/Greeting.nk](../examples/external/Greeting.nk)
 
 ```haskell
-!{ B = "Std/Build.nk", O = "Std/Object.nk", P = "Std/Path.nk" }
+!{ B = "Std/Build.nk", O = "Std/Object.nk", P = "Std/Path.nk", F = "Std/File.nk",
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
 
 File = P.Path P.Store P.File
 
-greeting : O.ProducerRef -> O.ProducerRef -> Build (Ref File)
-greeting = shell => tool => {
-  command = "${(O.default tool).path}/bin/hello";
-  recipe = B.bash shell "x86_64-linux" "greeting" "${command} > \"$out\"";
-  B.derive B.file recipe
+greeting : Text -> O.ProducerRef -> Build (Ref File)
+greeting = name => tool => {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  command = Cmd.command (P.bin (P.store tool) "hello") [];
+  B.workspace env name P.File (w => {
+    bytes <- Cmd.capture w command [];
+    F.outputBytes w P.outputFile bytes
+  })
 }
 
 prefix : Text -> Ref File -> Build (Ref Text)
@@ -389,7 +377,7 @@ prefix = label => file => store {
 ```
 
 `prefix` takes a file reference, not a producer or a string spelling a path.
-Neither function chooses where to get Bash or GNU Hello.
+Neither function chooses where to get GNU Hello.
 
 ---
 
@@ -399,11 +387,10 @@ Neither function chooses where to get Bash or GNU Hello.
 
 ```haskell
 !{ G = "Greeting.nk", O = "Std/Object.nk",
-   bash : O.ProducerRef = "nix:nixpkgs#bash",
    hello : O.ProducerRef = "nix:nixpkgs#hello" }
 
 main = {
-  original <- G.greeting bash hello;
+  original <- G.greeting "greeting" hello;
   banner <- G.prefix "Build demo: " original;
   log <- G.prefix "[hello] " original;
   pure { default = original, banner, log }

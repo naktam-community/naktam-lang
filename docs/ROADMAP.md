@@ -83,7 +83,7 @@ execution-time recognizer does not necessarily reduce logical trust. See the
   preserves dependent judgments when inserting the implementations. Rust and
   Lean also compare opaque clients. No production trust change.
 - XXXII: [surface](../crates/kernel/surface.txt), [assumption and shortcut](../crates/kernel/assumptions.txt)
-  and [dependency](../tests/kernel.sh) checks guard against expansion. Reduction
+  and [dependency](../crates/xtask/src/kernel.rs) checks guard against expansion. Reduction
   steps and fuel are private. Negative tests cover new authority, malformed
   primitive calls, binder modes and transport operands. No assumption or
   shortcut was removed by the freeze. The boundary then had **19 assumed

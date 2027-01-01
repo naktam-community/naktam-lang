@@ -81,7 +81,7 @@ for a whole producer and `Object.StoreRef` for a selected or direct artifact.
 Use `Object.select producer "dev"` to choose an output. `Object.asArtifact r`
 forgets the reader of a `Ref a` without reading it: this selects `out` for a
 product and preserves an existing direct or named selection.
-See the [greeting example](examples/main.nk) and the
+See the [greeting example](examples/compat/main.nk) and the
 [identity design](docs/DERIVATIONS.md) for how dependencies follow the
 final fields of a recipe.
 
@@ -351,7 +351,7 @@ instead needs bytes. Use `refStore` to pass the selected artifact, and
 a selected/direct `Store` unchanged. `B.exportDrv key product.drv` always
 exports the whole producer. Manifests carry identities, not the
 provider's type declarations. See [the product fixture](tests/build/products.nk)
-and [consumer test](tests/objects.sh).
+and [consumer test](crates/xtask/src/integration/objects.rs).
 
 ### Sharing a typed interface between projects
 
@@ -1054,9 +1054,14 @@ Run `cargo xtask help` from the workspace root. The [task runner](crates/xtask)
 is a development-only Cargo package, not part of either installed binary.
 Use `cargo test --locked --workspace` for Rust tests, including the
 [elaboration and embedded Std regressions](crates/cli/tests/elaboration.rs).
-Use `cargo xtask integration` for the Nix and Bash suites alone or
+Use `cargo xtask integration` for the CLI and Nix suites alone or
 `cargo xtask test` for both. Neither workflow consults external mathematics
 libraries. The Nix suites require a provisioned store.
+
+The task runner and CLI test doubles are Rust programs. They don't look up
+`bash` or `sh` on `PATH`. Tests for shell recipes and the Nixpkgs `stdenv`
+adapter use explicit Nix inputs. Run `cargo xtask objects` to exercise just
+the direct store protocol, without flake evaluation.
 
 For a focused run, use `nix develop --command cargo xtask offline`.
 These tasks need the Rust toolchain and static runtime dependencies,
@@ -1082,7 +1087,7 @@ also verifies the selected output in the actual derivation and reads back
 exports, including the `default` alias.
 
 - `cargo xtask verify` runs workspace, integration, object interchange, kernel,
-  Lean cross-check and formatting gates. [The object suite](tests/objects.sh)
+  Lean cross-check and formatting gates. [The object suite](crates/xtask/src/integration/objects.rs)
   restricts Nix to direct store operations and tests imported typed files,
   malformed data and selected-output forwarding.
 - `cargo xtask compiler-equivalence` compares checked programs with native execution

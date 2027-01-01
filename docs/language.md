@@ -1432,7 +1432,7 @@ main = {
 }
 ```
 
-`B.destination` resolves an `Output` path using Nix's placeholder for `out`. Nix substitutes it in the argument vector before the builder starts. A literal `"$out"` would instead be passed unchanged. For stdout, use `Cmd.capture w cmd bindings` in a workspace. [The wrapper example](../examples/Build.nk) explicitly requests Bash instead because `emit` handles only ordinary recipes.
+`B.destination` resolves an `Output` path using Nix's placeholder for `out`. Nix substitutes it in the argument vector before the builder starts. A literal `"$out"` would instead be passed unchanged. For stdout, use `Cmd.capture w cmd bindings` in a workspace. [The wrapper example](../examples/compat/Build.nk) explicitly requests Bash instead because `emit` handles only ordinary recipes.
 
 `File.Replace (P.file P.work "Makefile") "old" "new"` describes an edit, not an immediate effect. The package interpreter applies edits in order after unpacking and patching. Store and output paths are not valid edit targets. The indices track declared intent, not file existence, permissions or symlink resolution. Path components are trusted text; the phase adapter rejects `..` components in edit and version-check paths, but the types are not a filesystem sandbox.
 
@@ -1599,10 +1599,10 @@ main = pure index
 
 `Std.Build` exports `Drv`, an ordinary record with `name`, `system`, `builder`
 and `args`. Use `B.derive B.file spec` to obtain a `Build` of a typed file
-reference. The [greeting](../examples/main.nk) uses `B.Drv` for the recipe and
+reference. The [greeting](../examples/compat/main.nk) uses `B.Drv` for the recipe and
 imports `bash` and `hello` as `Object.ProducerRef` identities. See [derivation records](../BUILD.md#derivation-records).
 
-[examples/Build.nk](../examples/Build.nk) exports a reusable recipe. Its client [examples/modular.nk](../examples/modular.nk) uses the inferred record type:
+[examples/compat/Build.nk](../examples/compat/Build.nk) exports a reusable recipe. Its client [examples/compat/modular.nk](../examples/compat/modular.nk) uses the inferred record type:
 
 ```haskell
 !{ Object = "Std/Object.nk", B = "Std/Build.nk", Recipe = "Build.nk", bash : Object.ProducerRef = "bash", hello : Object.ProducerRef = "hello" }
@@ -1687,11 +1687,13 @@ main = B.derive B.file (B.bash bash "x86_64-linux" "hello" "echo hello > $out")
 
 ### Publishing a wrapper
 
-Run the compiler on the entry file. It follows source imports and loads the bundled standard library itself. From the repository root:
+`emit` handles ordinary recipes, not native workspaces. The compatibility
+examples use an explicit Bash input for redirection, whereas the [native
+greeting](../examples/main.nk) uses `Cmd.capture`. From the repository root:
 
 ```sh
-naktam emit examples/main.nk > examples/main.nix
-naktam emit examples/modular.nk > examples/modular.nix
+naktam emit examples/compat/main.nk > examples/compat/main.nix
+naktam emit examples/compat/modular.nk > examples/compat/modular.nix
 nix build ./examples#modular
 ```
 
@@ -1699,7 +1701,7 @@ For example, [examples/flake.nix](../examples/flake.nix) imports the generated f
 
 ```nix
 let inputs = { inherit (pkgs) bash hello; };
-in import ./main.nix inputs // import ./modular.nix inputs
+in import ./compat/main.nix inputs // import ./compat/modular.nix inputs
 ```
 
 Use the exact input names from the lock or passed to `emit`: package membership tests have already run. Paths are supplied later, so the wrapper does not hard-code the author's store paths. It preserves dependency references in builders, arguments and environment values. No compiler runs inside Nix evaluation, and no import-from-derivation is needed.

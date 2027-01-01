@@ -1,0 +1,2 @@
+!{ copy : Ref Text = "default", description : Ref Text = "description" }
+main = pure { default = copy, description }

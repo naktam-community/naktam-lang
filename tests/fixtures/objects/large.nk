@@ -1,0 +1,7 @@
+!{ Object = "Std/Object.nk", tools : Object.ProducerRef = "tools", B = "Std/Build.nk", P = "Std/Path.nk", T = "Std/Platform.nk",
+   Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
+main = {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  cmd = Cmd.command (P.bin (P.store tools) "head") ["-c", "150000", "/dev/zero"];
+  bind (B.workspaceBytes env "large-capture" (w => Cmd.capture w cmd [])) (r => pure { default = refStore r })
+}

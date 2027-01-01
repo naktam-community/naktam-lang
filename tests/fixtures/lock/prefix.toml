@@ -1,0 +1,5 @@
+[inputs.plugins]
+type = "flake"
+url = "./provider"
+prefix = "plugins"
+output = "out"

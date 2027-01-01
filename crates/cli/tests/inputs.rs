@@ -1,4 +1,6 @@
 mod offline;
+#[cfg(unix)]
+mod standin;
 
 use offline::{read, run};
 use serde_json::json;
@@ -92,7 +94,7 @@ path = "absent.lock"
 #[cfg(unix)]
 #[test]
 fn refresh_is_explicit_pinned_scoped_and_atomic() {
-    use std::{os::unix::fs::PermissionsExt, process::Command};
+    use std::process::Command;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fs::write(dir.join("naktam.toml"), "[package]\nname='App'\nsource='.'\n[inputs.tools]\ntype='flake'\nurl='registry'\n[inputs.plugins]\nfrom='tools'\nprefix='suite.plugins'\n").unwrap();
@@ -104,25 +106,11 @@ fn refresh_is_explicit_pinned_scoped_and_atomic() {
     fs::write(dir.join("naktam.lock"), lock).unwrap();
     assert_eq!(read(dir, &["inputs", "tools", "--json"]), json!(["editor"]));
     let nix = dir.join("nix");
-    fs::write(
-        &nix,
-        r#"#!/bin/sh
-set -eu
-case "$1" in
- config) echo x86_64-linux;;
- eval) for last do :; done
-       test "$last" = 'pinned#.'
-       case "$*" in *'"suite"."plugins"'*'allow-import-from-derivation false'*) ;; *) exit 1;; esac
-       echo '["rust-tool","rust-tool","lua","bad.name","bad#name"]';;
- *) exit 1;;
-esac
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&nix, fs::Permissions::from_mode(0o755)).unwrap();
+    standin::install(&nix);
     let out = Command::new(env!("CARGO_BIN_EXE_naktam"))
         .args(["inputs", "plugins", "--refresh", "--search", "rust"])
         .env("PATH", dir)
+        .env("NAKTAM_TEST_NIX", "refresh")
         .current_dir(dir)
         .output()
         .unwrap();

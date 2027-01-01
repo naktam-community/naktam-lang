@@ -1,0 +1,34 @@
+!{ Object = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk",
+   bash : Object.ProducerRef = "bash", hello : Object.ProducerRef = "hello" }
+
+makeGreeting : Object.ProducerRef -> Object.ProducerRef -> B.Drv
+makeGreeting = bash => hello => {
+  shell = "${(Object.default bash).path}/bin/bash";
+  command = "${(Object.default hello).path}/bin/hello";
+
+  {
+    name = "greeting",
+    system = "x86_64-linux",
+    builder = shell,
+    args = ["-c", "${command} > $out"],
+  }
+}
+
+main = {
+  greeting <- B.derive B.file (makeGreeting bash hello);
+  path <- load greeting;
+  final <- B.derive B.file {
+    name = "final-greeting",
+    system = "x86_64-linux",
+    builder = "${(Object.default bash).path}/bin/bash",
+    args = [
+      "-c",
+      """
+      while IFS= read -r line; do
+        printf '%s\n' "$line"
+      done < ${P.render path} > "$out"
+      """,
+    ],
+  };
+  pure { default = final, greeting }
+}

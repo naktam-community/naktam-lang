@@ -1,0 +1,5 @@
+!{ B = "Std/Build.nk" }
+main = pure { default = B.allocate evidence {
+  name = "literal", system = "x86_64-linux", builder = "/bin/false",
+  args = ["\${throw \"oops\"}", "\t\r\n\\\"🍵", "$"], env = { let = "\${1 + 1}" },
+} }

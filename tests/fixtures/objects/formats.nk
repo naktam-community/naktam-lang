@@ -1,0 +1,2 @@
+!{ Object = "Std/Object.nk", raw : Object.StoreRef = "raw", framed : Object.StoreRef = "framed", I = "Std/Interface.nk", F = "Fields.nk" }
+main = pure (Exports [I.export F.raw (I.get F.raw { raw = refStore raw }), I.export F.framed (I.get F.framed { framed = refStore framed })])

@@ -91,7 +91,7 @@ fn project_defaults_and_overrides_work_without_store_access() {
     let project = dir.path().join("project");
     std::fs::create_dir(&project).unwrap();
     let lock = project.join("naktam.lock");
-    let pins = include_str!("../../../examples/naktam.lock");
+    let pins = include_str!("../../../examples/compat/naktam.lock");
     std::fs::write(&lock, pins).unwrap();
     std::fs::write(dir.path().join("naktam.lock"), "invalid parent lock").unwrap();
     std::fs::write(

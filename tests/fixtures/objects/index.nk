@@ -1,0 +1,7 @@
+!{ Object = "Std/Object.nk", index : Object.StoreRef = "index", B = "Std/Build.nk", I = "Std/Interface.nk", Index = "Index.nk" }
+main = {
+  r = I.get Index.index { index = refStore index };
+  join = xs => foldList (x => y => "${x}${y}") "" xs;
+  result <- store (B.map join (I.load r));
+  pure (Exports [B.exportRef "default" result, I.export Index.index r])
+}

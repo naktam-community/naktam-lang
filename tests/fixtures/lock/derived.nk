@@ -1,0 +1,2 @@
+!{ p = "input:plugins", tools = "input:tools^out" }
+main = pure { a = p["some-name"], b = tools.plugins["some-name"] }

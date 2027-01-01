@@ -9,7 +9,7 @@ modular = "Modular.nk"
 # can be used instead without changing Main.nk.
 [inputs.producers]
 type = "manifest"
-path = "../naktam.lock"
+path = "../compat/naktam.lock"
 
 # Keep the original producers available while exposing their `out` artifacts.
 [inputs.tools]

@@ -1,0 +1,2 @@
+!{ P = "Std/Path.nk", exe : Ref (P.Path P.Store P.Executable) = "default" }
+main = pure exe

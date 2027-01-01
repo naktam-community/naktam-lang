@@ -1139,11 +1139,11 @@ two-endpoint `why` form for paths and reference sites.
 
 ## Build the pinned examples
 
-The [greeting project](../examples/main.nk) uses Bash and GNU Hello. The
-[example lock](../examples/naktam.lock) identifies both derivations. Checking
-and inspection need only their identities; building needs the derivations
-available in the store. With flake-enabled Nix, `nix develop .#demo` provides
-the CLI and evaluates the pinned derivation paths for the demo.
+The [greeting project](../examples/main.nk) captures GNU Hello's stdout in
+a native workspace. The [example lock](../examples/naktam.lock) pins its
+only input. Checking and inspection need only the identity; building needs
+the derivation available in the store. With flake-enabled Nix, `nix develop
+.#demo` provides the CLI and evaluates the demo inputs.
 
 ```sh
 cd examples
@@ -1600,8 +1600,8 @@ valid derivation inputs. Pure commands use names and kinds, not store contents.
   in parent directories. [Source imports](#import-a-nix-package) can supply
   symbolic input shapes even without a lock.
 - Explicit inputs replace the entire sibling lock for one invocation. For
-  example, `naktam check examples/main.nk bash hello` only needs names for
-  the two producers. `--inputs FILE` instead loads a required manifest. It
+  example, `naktam check examples/main.nk hello` only needs the name of
+  the producer. `--inputs FILE` instead loads a required manifest. It
   cannot be combined with positional bindings or the implicit sibling lock.
 - To keep a toolchain and a generated selection independent, repeat
   `--inputs` on entry commands such as `check`, `graph`, `freeze`, `add`

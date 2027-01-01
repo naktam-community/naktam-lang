@@ -1049,7 +1049,7 @@ development dependency; it is not part of the production call graph.
   two list plans and five erased prefixes. `$0` denotes the nearest binder,
   counting even anonymous products. Equal slot counts do not excuse a change
   of domain, result, field schema or dependency.
-- The [dependency check](../../tests/kernel.sh) runs standalone kernel tests,
+- The [dependency check](../../crates/xtask/src/kernel.rs) runs standalone kernel tests,
   checks the crate graph and excludes test probes from production. The full
   gate is `nix develop .#formal -c cargo xtask verify`.
 

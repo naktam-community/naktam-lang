@@ -1,0 +1,6 @@
+!{ Object = "Std/Object.nk", header : Object.StoreRef = "header", runtime : Object.StoreRef = "runtime", data : Object.ProducerRef = "data", tool : Object.ProducerRef = "tool", default : Object.ProducerRef = "default", B = "Std/Build.nk" }
+main = {
+  file = B.provided B.file header;
+  pure (Exports [B.exportRef "header" file, B.exportRef "runtime" runtime,
+    ExportDrv "data" data, ExportDrv "tool" tool, ExportDrv "default" default])
+}

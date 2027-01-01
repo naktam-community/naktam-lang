@@ -93,10 +93,13 @@ fn greeting_requires_its_imports_and_ignores_unrelated_pins() {
         err.to_string().contains("missing artifact input `hello`"),
         "{err}"
     );
-    let keys = ["hello", "unused", "bash"].map(String::from).to_vec();
-    let program = naktam_verify::verify(naktam_db::compile(source.into(), keys).unwrap()).unwrap();
-    assert_eq!(program.input_keys(), ["bash", "hello"]);
-    assert_eq!(program.entry_type().unwrap().named().0, "Build");
+    let compat = include_str!("../../../examples/compat/main.nk");
+    for (src, inputs) in [(source, &["hello"][..]), (compat, &["bash", "hello"])] {
+        let keys = ["hello", "unused", "bash"].map(String::from).to_vec();
+        let program = naktam_verify::verify(naktam_db::compile(src.into(), keys).unwrap()).unwrap();
+        assert_eq!(program.input_keys(), inputs);
+        assert_eq!(program.entry_type().unwrap().named().0, "Build");
+    }
 }
 #[test]
 fn helper_requires_evidence_even_for_an_unused_key() {

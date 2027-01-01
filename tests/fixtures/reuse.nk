@@ -1,0 +1,7 @@
+!{ B = "Std/Build.nk" }
+main = {
+  src = B.fetchurl "example.tar.gz" "https://example.invalid/a" "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+  other = B.allocate evidence (B.recipe "independent" "x86_64-linux" "/bin/false" []);
+  app = B.allocate evidence (B.recipe "consumer" "x86_64-linux" "/bin/false" [src.out]);
+  pure { default = app, other = other }
+}

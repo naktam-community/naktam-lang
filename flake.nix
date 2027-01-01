@@ -17,13 +17,13 @@
           packages = with pkgs; [ cargo rustc rustfmt nix gitMinimal gettext ninja ];
         };
         rpc = pkgs.mkShell {
+          NAKTAM_TEST_BASH = "${pkgs.bash}";
           NK_STATIC = "${pkgs.glibc.static}/lib";
           packages = with pkgs; [ cargo rustc rustfmt nixVersions.nix_2_36.out ];
         };
-        # Supply real input derivations for the CLI walkthrough, not flake references.
+        # Supply the real input derivation for the CLI walkthrough.
         demo = pkgs.mkShellNoCC {
           packages = [ self.packages.${system}.default ];
-          bashDrv = builtins.unsafeDiscardOutputDependency pkgs.bash.drvPath;
           helloDrv = builtins.unsafeDiscardOutputDependency pkgs.hello.drvPath;
         };
       };
@@ -42,7 +42,7 @@
         cargoLock.lockFile = ./Cargo.lock;
         cargoBuildFlags = [ "-p" "naktam-cli" "-p" "naktam-lsp" ];
         NK_STATIC = "${pkgs.glibc.static}/lib";
-        nativeBuildInputs = [ pkgs.makeWrapper ];
+        nativeBuildInputs = [ pkgs.makeBinaryWrapper ];
         nativeCheckInputs = [ pkgs.gitMinimal ];
         postInstall = ''
           wrapProgram "$out/bin/naktam" --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix pkgs.gitMinimal ]}

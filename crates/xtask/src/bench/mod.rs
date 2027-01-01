@@ -278,7 +278,7 @@ fn baseline(mut a: Args) {
         )
     };
     for (file, pins, counts) in [
-        ("examples/main.nk", vec![], (2, 2)),
+        ("examples/compat/main.nk", vec![], (2, 2)),
         (
             "tests/build/recipe-dependencies.nk",
             vec![

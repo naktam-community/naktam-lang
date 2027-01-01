@@ -7,6 +7,6 @@
       pkgs = nixpkgs.legacyPackages.${system};
       inputs = { inherit (pkgs) bash hello; };
     in {
-      packages.${system} = import ./main.nix inputs // import ./modular.nix inputs;
+      packages.${system} = import ./compat/main.nix inputs // import ./compat/modular.nix inputs;
     };
 }

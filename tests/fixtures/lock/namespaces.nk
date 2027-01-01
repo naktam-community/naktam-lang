@@ -1,0 +1,5 @@
+!{ O = "Std/Object.nk", tools = "input:tools^out",
+   plugins = "input:tools#plugins^out", plugin = "input:plugin",
+   unused = "input:unused", d : O.StoreRef = "input:tools#.editor^out" }
+main = pure { tree = plugin, a = tools.editor, again = tools.editor,
+              b = plugins["some-name"], c = tools.outPath, d }

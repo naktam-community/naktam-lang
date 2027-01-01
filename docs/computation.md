@@ -91,7 +91,7 @@ cmp "$src" "$(naktam build "$dir/read.nk" --inputs formats.lock)"
 ```
 
 The [reader](../examples/representations/read.nk) compares the decoded texts
-and writes the result as plain UTF-8. The [interchange test](../tests/objects.sh)
+and writes the result as plain UTF-8. The [interchange test](../crates/xtask/src/integration/objects.rs)
 also checks the actual bytes and forwards the two selections unchanged.
 This identity guarantee concerns **forwarding**, not rewriting a job in
 different source code. In a comparison with `store` and `B.persist C.text`,

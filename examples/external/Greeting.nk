@@ -1,12 +1,16 @@
-!{ B = "Std/Build.nk", O = "Std/Object.nk", P = "Std/Path.nk" }
+!{ B = "Std/Build.nk", O = "Std/Object.nk", P = "Std/Path.nk", F = "Std/File.nk",
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk" }
 
 File = P.Path P.Store P.File
 
-greeting : O.ProducerRef -> O.ProducerRef -> Build (Ref File)
-greeting = shell => tool => {
-  command = "${(O.default tool).path}/bin/hello";
-  recipe = B.bash shell "x86_64-linux" "greeting" "${command} > \"$out\"";
-  B.derive B.file recipe
+greeting : Text -> O.ProducerRef -> Build (Ref File)
+greeting = name => tool => {
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  command = Cmd.command (P.bin (P.store tool) "hello") [];
+  B.workspace env name P.File (w => {
+    bytes <- Cmd.capture w command [];
+    F.outputBytes w P.outputFile bytes
+  })
 }
 
 prefix : Text -> Ref File -> Build (Ref Text)

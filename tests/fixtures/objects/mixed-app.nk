@@ -1,0 +1,9 @@
+!{ B = "Std/Build.nk", Object = "Std/Object.nk", split : Object.ProducerRef = "split", header : Object.StoreRef = "header", source : Object.StoreRef = "source", shell : Object.ProducerRef = "shell", data : Object.StoreRef = "data" }
+main = {
+  app = B.allocate evidence {
+    name = "naktam-objects", system = "x86_64-linux", builder = "${shell.out}/bin/bash",
+    args = ["-ec", "echo $(<${refStore header}) $(<${refStore source}) > $out", refStore header, output split "dev"],
+    env = { source = (refStore source).path, file = (refStore data).path },
+  };
+  pure { default = app, source = source }
+}

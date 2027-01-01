@@ -106,7 +106,7 @@ new local names.
 [Regression tests](../crates/cli/tests/build.rs) compare images with and
 without unused imports, execute explicit and inferred workers, and verify
 that changing the computation still changes the image. The
-[interchange suite](../tests/objects.sh) compares registered derivations too.
+[interchange suite](../crates/xtask/src/integration/objects.rs) compares registered derivations too.
 This addresses local-name differences. Rewriting the residual closure
 structure may still produce different images even if the results agree.
 Existing derivations are unchanged; compiling them again with the corrected
@@ -118,7 +118,7 @@ Native execution and the Nix backend use the same verified core; `build` can req
 
 [Verification](../crates/verify/src/lib.rs) has two passes. The elaborator resolves names, infers arguments and discharges obligations. The [core rechecker](../crates/kernel/src/lib.rs) starts again from the prelude and checks declarations in order, without the elaborator's inference solutions or local facts. It checks the actual [core terms](../crates/core/src/term.rs), not the source expressions. Replay also records executable definition order and the input manifest. Neither backend needs source expressions to reconstruct those. Only replay exports `Code`, whose phase excludes unresolved metas, matches and evidence slots. Type annotations retained for lambdas and lists are checked, then ignored by the [evaluator](../crates/eval/src/lib.rs).
 
-Reduced replay checks the bundled prelude, including the proofs behind opaque signatures, and every linked user declaration without residual matches, recursive self-calls, certificate slots or theorem-driven arithmetic conversion. `naktam check --reduced` and `naktam_verify::verify_reduced` remain explicit spellings of the default. **There is no fallback.** The [integration suite](../tests/integration.sh) checks every top-level `tests/*.nk` program and `pkgs/main.nk` in both spellings.
+Reduced replay checks the bundled prelude, including the proofs behind opaque signatures, and every linked user declaration without residual matches, recursive self-calls, certificate slots or theorem-driven arithmetic conversion. `naktam check --reduced` and `naktam_verify::verify_reduced` remain explicit spellings of the default. **There is no fallback.** The [integration suite](../crates/xtask/src/integration/mod.rs) checks every top-level `tests/*.nk` program and `pkgs/main.nk` in both spellings.
 
 A replay failure can mean the elaborator could not construct the required term. For instance, arithmetic indices can use checked `transport` or `rewrite` applications in either direction, but this search is bounded and does not cross binders.
 

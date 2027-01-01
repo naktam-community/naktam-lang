@@ -1,0 +1,6 @@
+!{ Object = "Std/Object.nk", shell : Object.ProducerRef = "shell", B = "Std/Build.nk" }
+main = {
+  spec = B.bash shell "x86_64-linux" "record-pair" "echo body > $out; echo header > $dev";
+  producer = B.allocate evidence (B.withOutputs ["out", "dev"] spec);
+  pure { default = output producer "out", header = output producer "dev", producer }
+}

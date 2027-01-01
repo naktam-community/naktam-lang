@@ -1,34 +1,20 @@
-!{ Object = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk",
-   bash : Object.ProducerRef = "bash", hello : Object.ProducerRef = "hello" }
+!{ O = "Std/Object.nk", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk",
+   Cmd = "Std/Process.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk",
+   hello : O.ProducerRef = "hello" }
 
-makeGreeting : Object.ProducerRef -> Object.ProducerRef -> B.Drv
-makeGreeting = bash => hello => {
-  shell = "${(Object.default bash).path}/bin/bash";
-  command = "${(Object.default hello).path}/bin/hello";
-
-  {
-    name = "greeting",
-    system = "x86_64-linux",
-    builder = shell,
-    args = ["-c", "${command} > $out"],
-  }
-}
-
+-- Capture stdout as bytes. Only the declared Hello executable is run.
 main = {
-  greeting <- B.derive B.file (makeGreeting bash hello);
+  env = B.environment Perm.build (T.Linux T.X86_64) "";
+  command = Cmd.command (P.bin (P.store hello) "hello") [];
+  greeting <- B.workspace env "greeting" P.File (w => {
+    bytes <- Cmd.capture w command [];
+    F.outputBytes w P.outputFile bytes
+  });
   path <- load greeting;
-  final <- B.derive B.file {
-    name = "final-greeting",
-    system = "x86_64-linux",
-    builder = "${(Object.default bash).path}/bin/bash",
-    args = [
-      "-c",
-      """
-      while IFS= read -r line; do
-        printf '%s\n' "$line"
-      done < ${P.render path} > "$out"
-      """,
-    ],
-  };
+  final <- B.workspace env "final-greeting" P.File (w => {
+    file = P.file P.work "greeting";
+    _ <- F.importFile w path file;
+    F.install w file P.outputFile
+  });
   pure { default = final, greeting }
 }

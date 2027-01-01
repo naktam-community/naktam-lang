@@ -1,0 +1,9 @@
+!{ Object = "Std/Object.nk", A = "Std/Artifact.nk", C = "Std/Codec.nk",
+   page : Ref Text = "default", index : Ref (List Text) = "index" }
+indexReader : A.Reader Object.Store (List Text)
+indexReader = A.Decode (C.decode (C.list C.text))
+join = xs => foldList (x => y => "${x}${y}") "" xs
+main = {
+  decoded <- store (bind (load index) (xs => pure (join xs)));
+  pure { default = page, index, decoded }
+}

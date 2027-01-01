@@ -1,4 +1,6 @@
 mod abi;
+#[cfg(unix)]
+mod standin;
 use naktam_eval::{Export, Frontier, Part, Ref, evaluate};
 use naktam_verify::{Verified, verify};
 
@@ -1244,11 +1246,11 @@ fn native_workspace_sequences_capture_once_and_preserves_bytes() {
 main = {
     env = B.environment Perm.build (T.Linux T.X86_64) "";
     job = B.workspaceBytes env "capture" (w => {
-        sh = P.storeExecutable tool;
+        worker = P.storeExecutable tool;
         file = P.file P.work "log";
-        append = Cmd.execute w (Cmd.command sh ["-c", "printf a >> log"]) [];
-        unused = Cmd.execute w (Cmd.command sh ["-c", "exit 19"]) [];
-        capture = Cmd.capture w (Cmd.command sh ["-c", "printf b >> log; printf '\\000\\377'"]) [];
+        append = Cmd.execute w (Cmd.command worker ["append"]) [];
+        unused = Cmd.execute w (Cmd.command worker ["fail"]) [];
+        capture = Cmd.capture w (Cmd.command worker ["capture"]) [];
         B.then append (B.then append (bind capture (data =>
             B.map (log => X.append log (X.append data data)) (F.readLocal w file))))
     });
@@ -1276,11 +1278,13 @@ fn run_bytes_workspace(src: &str, dir: &std::path::Path) -> std::process::Output
     assert!(!native.generator);
     let builder = dir.join("builder");
     install(&builder, native);
+    let tool = dir.join("tool");
+    standin::install(&tool);
     let args = d.args.iter().map(|xs| {
         xs.iter()
             .map(|x| match x {
                 Part::Literal(s) => s.as_str(),
-                Part::Output(Ref::Input(k)) if k == "tool" => "/bin/sh",
+                Part::Output(Ref::Input(k)) if k == "tool" => tool.to_str().unwrap(),
                 _ => panic!("unexpected argument {x:?}"),
             })
             .collect::<String>()
@@ -1303,14 +1307,11 @@ fn workspace_command_failures_preserve_stderr_without_publishing() {
         P = "Std/Path.nk", T = "Std/Platform.nk", Perm = "Std/Permission.nk", Cmd = "Std/Process.nk" }
 env = B.environment Perm.build (T.Linux T.X86_64) ""
 main = B.workspaceBytes env "check" (w => {
-    sh = P.storeExecutable tool;
-    _ <- Cmd.execute w (Cmd.command sh ["-c", "FIRST"]) [];
-    Cmd.capture w (Cmd.command sh ["-c", "printf partial; echo invalid >&2; exit 23"]) []
+    worker = P.storeExecutable tool;
+    _ <- Cmd.execute w (Cmd.command worker ["FIRST"]) [];
+    Cmd.capture w (Cmd.command worker ["partial"]) []
 })"#;
-    for (first, op, exit) in [
-        ("echo invalid >&2; exit 19", "run", 19),
-        (":", "capture", 23),
-    ] {
+    for (first, op, exit) in [("fail", "run", 19), ("ok", "capture", 23)] {
         let dir = tempfile::tempdir().unwrap();
         let result = run_bytes_workspace(&src.replace("FIRST", first), dir.path());
         assert_eq!(result.status.code(), Some(1));
@@ -1318,7 +1319,8 @@ main = B.workspaceBytes env "check" (w => {
         assert_eq!(
             String::from_utf8_lossy(&result.stderr),
             format!(
-                "invalid\nnaktam builder: workspace {op} failed: /bin/sh: exit status: {exit}\n"
+                "invalid\nnaktam builder: workspace {op} failed: {}: exit status: {exit}\n",
+                dir.path().join("tool").display()
             )
         );
     }
@@ -1520,7 +1522,7 @@ transform = xs => {{
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[test]
 fn native_recipe_decodes_an_environment_after_a_deferred_read() {
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, process::Command};
     let program = checked(
         r#"!{ Object = "Std/Object.nk", B = "Std/Build.nk", tool : Object.ProducerRef = "tool" }
 main = {
@@ -1536,16 +1538,7 @@ main = {
     install(&file("builder"), generator.native.as_ref().unwrap());
     fs::write(file("input"), "after read").unwrap();
     // Record the emitted JSON using a local stand-in. No store access.
-    fs::write(file("client"), r#"#!/bin/sh
-IFS= read -r data || :
-case "$3" in
-  derivation) printf '%s\n' "$data" >> recipes; echo /nix/store/00000000000000000000000000000000-generated.drv ;;
-  hash) echo placeholder ;;
-  store) : ;;
-  *) exit 1 ;;
-esac
-"#).unwrap();
-    fs::set_permissions(file("client"), fs::Permissions::from_mode(0o755)).unwrap();
+    standin::install(file("client"));
     let mut run = Command::new(file("builder"));
     run.current_dir(dir.path())
         .env_clear()
@@ -2157,16 +2150,7 @@ fn registered_verified_worker_with_reference(
     // artifact. Supply its local path and the selection metadata that real
     // registration attaches to this slot, not a context-free source file.
     fs::write(file("tool-dev"), "discovered").unwrap();
-    fs::write(file("client"), r#"#!/bin/sh
-IFS= read -r data || :
-case "$3" in
-  derivation) printf '%s\n' "$data" >> recipes; echo /nix/store/00000000000000000000000000000000-generated.drv ;;
-  hash) echo placeholder ;;
-  store) : ;;
-  *) exit 1 ;;
-esac
-"#).unwrap();
-    fs::set_permissions(file("client"), fs::Permissions::from_mode(0o755)).unwrap();
+    standin::install(file("client"));
     let mut command = Command::new(file("builder"));
     command
         .current_dir(dir.path())
@@ -3664,7 +3648,7 @@ main = {
 #[test]
 fn deferred_recipe_dependencies_follow_final_fields() {
     use naktam_db::lock::Object;
-    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    use std::{fs, process::Command};
     let src = include_str!("../../../tests/build/recipe-dependencies.nk")
         .replace(
             "!{ Object = \"Std/Object.nk\",",
@@ -3685,16 +3669,7 @@ fn deferred_recipe_dependencies_follow_final_fields() {
     let file = |s: &str| dir.path().join(s);
     install(&file("builder"), generator.native.as_ref().unwrap());
     fs::write(file("trigger"), "consumer").unwrap();
-    fs::write(file("client"), r#"#!/bin/sh
-IFS= read -r data || :
-case "$3" in
-  derivation) printf '%s\n' "$data" >> recipes; echo /nix/store/00000000000000000000000000000000-generated.drv ;;
-  hash) echo placeholder ;;
-  store) : ;;
-  *) exit 1 ;;
-esac
-"#).unwrap();
-    fs::set_permissions(file("client"), fs::Permissions::from_mode(0o755)).unwrap();
+    standin::install(file("client"));
     let mut run = Command::new(file("builder"));
     run.current_dir(dir.path())
         .env_clear()

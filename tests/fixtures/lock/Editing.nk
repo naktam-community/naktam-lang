@@ -1,0 +1,2 @@
+!{ P = "ui/Plugins.nk", tools = "input:tools^out" }
+{ tree = P.tree, a = tools.editor, b = P.search }

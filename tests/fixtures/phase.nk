@@ -1,0 +1,15 @@
+!{ Object = "Std/Object.nk", tools : Object.ProducerRef = "tools", B = "Std/Build.nk", P = "Std/Path.nk", F = "Std/File.nk", Ph = "Phases.nk" }
+main = {
+  root = P.store tools;
+  dir = P.dir P.work "space here";
+  file = P.file dir "notes";
+  changes = [
+    F.MakeDir dir,
+    F.Write file "a\nb\n",
+    F.Replace file "a\nb" "$(literal)\n*",
+    F.Write (P.file dir "empty") "",
+  ];
+  flags = Ph.Configure ["a b", "", "edits"] ["V=$(literal) *"];
+  phases = Ph.prepare (P.bin root "bash") flags Nothing changes;
+  pure { default = B.allocate evidence (B.process "x86_64-linux" "fixture" phases.command) }
+}

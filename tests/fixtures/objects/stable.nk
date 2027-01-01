@@ -1,0 +1,5 @@
+!{ Object = "Std/Object.nk", source : Object.StoreRef = "source", C = "Std/Codec.nk", B = "Std/Build.nk" }
+main = {
+  r <- B.persist C.text (readText (refStore source));
+  pure { framed = refStore r }
+}

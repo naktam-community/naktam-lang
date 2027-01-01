@@ -1,5 +1,16 @@
 //! Audit bootstrap identities before any realization, then benchmark the pinned catalogs.
 use super::*;
+mod smoke;
+
+pub fn bootstrap_shell() -> PathBuf {
+    let pins = interchange::pins("pkgs/naktam.lock");
+    let drv = pins["bash"].strip_prefix("drv:").unwrap();
+    build_cmd()
+        .arg("--print-out-paths")
+        .arg(format!("{drv}^out"))
+        .text()
+        .into()
+}
 
 pub fn build_cmd() -> Command {
     cmd!(
@@ -443,8 +454,7 @@ pub fn run(mut a: Args) {
 
 pub fn smoke(cli: &Path, direct: &Value, results: &Value, cmake: Option<&str>, root: &Path) {
     let tmp = tempdir().unwrap();
-    let mut smoke = cmd!("bash", root.join("tests/catalog/smoke.sh"));
-    smoke.current_dir(tmp.path());
+    let mut packages = BTreeMap::new();
     let paths = arr(results)
         .iter()
         .map(|v| (s(&v["drvPath"]), s(&v["outputs"]["out"])))
@@ -455,7 +465,7 @@ pub fn smoke(cli: &Path, direct: &Value, results: &Value, cmake: Option<&str>, r
         let mut c = cmd!(cli, "build", root.join("pkgs/main.nk"));
         if name != "default" {
             c.args(["--output", name]);
-            smoke.env(name, path);
+            packages.insert(name, path);
         }
         assert_eq!(c.current_dir(tmp.path()).text(), path);
         assert_eq!(
@@ -480,17 +490,16 @@ pub fn smoke(cli: &Path, direct: &Value, results: &Value, cmake: Option<&str>, r
         cmd!(tree.join("tree"), "-J", "--noreport", &tree).json()[0]["contents"],
         json!([{"type":"file","name":"tree"}])
     );
-    smoke.env_remove("CMAKE");
-    if let Some(d) = cmake {
-        smoke.env(
-            "CMAKE",
-            format!(
-                "{}/bin/cmake",
-                build_cmd()
-                    .args(["--print-out-paths", &format!("{d}^out")])
-                    .text()
-            ),
-        );
-    }
-    smoke.pass();
+    let cmake = cmake.map(|d| {
+        let out = build_cmd()
+            .args(["--print-out-paths", &format!("{d}^out")])
+            .text();
+        Path::new(&out).join("bin/cmake")
+    });
+    smoke::run(
+        &packages,
+        tmp.path(),
+        &root.join("tests/catalog"),
+        cmake.as_deref(),
+    );
 }

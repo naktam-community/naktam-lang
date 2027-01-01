@@ -1,4 +1,6 @@
 mod offline;
+#[cfg(unix)]
+mod standin;
 use std::{fs, process::Output};
 
 fn success(output: Output) -> String {
@@ -134,7 +136,7 @@ fn malformed_sources_and_wrong_types_fail_before_resolution() {
 #[cfg(unix)]
 #[test]
 fn discovery_pins_once_validates_and_preserves_unrelated_bindings() {
-    use std::{os::unix::fs::PermissionsExt, process::Command};
+    use std::process::Command;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let sub = dir.join("consumer");
@@ -149,30 +151,13 @@ fn discovery_pins_once_validates_and_preserves_unrelated_bindings() {
     fs::write(&file, source).unwrap();
     fs::write(&lock, "# naktam.lock v2\nfile=store:/nix/store/file\n").unwrap();
     let nix = dir.join("nix");
-    fs::write(
-        &nix,
-        r#"#!/bin/sh
-set -eu
-echo "$*" >> "$LOG"
-for last do :; done
-name=00000000000000000000000000000000-pkg.drv
-case "$1" in
-  flake) test "$PWD" = "$SUB" && test "$last" = ../project || exit 1
-         echo '{"url":"github:org/repo/locked"}';;
-  eval) test "$last" = 'github:org/repo/locked#pkg' || test "$last" = 'github:org/repo/locked#new'
-        echo "/nix/store/$name";;
-  derivation) echo "{\"derivations\":{\"$name\":{\"outputs\":{\"out\":{},\"dev\":{}}}}}";;
-  *) exit 1;;
-esac
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&nix, fs::Permissions::from_mode(0o755)).unwrap();
+    standin::install(&nix);
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_naktam"))
             .args(args)
             .current_dir(dir)
             .env("PATH", dir)
+            .env("NAKTAM_TEST_NIX", "lock")
             .env("SUB", &sub)
             .env("LOG", &log)
             .output()
@@ -220,7 +205,7 @@ esac
 #[cfg(unix)]
 #[test]
 fn batch_by_pinned_url_and_keep_each_output_selection() {
-    use std::{os::unix::fs::PermissionsExt, process::Command};
+    use std::process::Command;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let lock = dir.join("naktam.lock");
@@ -236,45 +221,13 @@ fn batch_by_pinned_url_and_keep_each_output_selection() {
     )
     .unwrap();
     let nix = dir.join("nix");
-    fs::write(&nix, r#"#!/bin/sh
-set -eu
-for last do :; done
-echo "$1 $2 $last" >> calls
-x=00000000000000000000000000000000-editor.drv
-y=00000000000000000000000000000000-plugin.drv
-case "$1 $2" in
-  'flake metadata')
-    case "$last" in
-      tools|alias) echo '{"url":"github:org/tools/pinned"}';;
-      other) echo '{"url":"github:org/other/pinned"}';;
-    esac;;
-  'config show') test "$last" = system; echo aarch64-linux;;
-  'eval --json')
-    test "$last" = 'github:org/tools/pinned#.'
-    case "$*" in
-      *'packages."aarch64-linux"'*'p."editor"'*'p."plugins"."some-name"'*'--no-write-lock-file --option allow-import-from-derivation false'*) ;;
-      *) exit 1;;
-    esac
-    case "$MODE" in
-      short) echo '[]';;
-      changed) echo "[\"/nix/store/$y\",\"/nix/store/$x\"]";;
-      *) echo "[\"/nix/store/$x\",\"/nix/store/$y\"]";;
-    esac;;
-  'eval --raw')
-    case "$last" in
-      'github:org/other/pinned#editor'|'github:org/tools/pinned#.editor') echo "/nix/store/$y";;
-      *) exit 1;;
-    esac;;
-  'derivation show') echo "{\"derivations\":{\"$x\":{\"outputs\":{\"dev\":{}}},\"$y\":{\"outputs\":{\"out\":{}}}}}";;
-  *) exit 1;;
-esac
-"#).unwrap();
-    fs::set_permissions(&nix, fs::Permissions::from_mode(0o755)).unwrap();
+    standin::install(&nix);
     let run = |mode: &str| {
         Command::new(env!("CARGO_BIN_EXE_naktam"))
             .args(["lock", ".", "--timings"])
             .current_dir(dir)
             .env("PATH", dir)
+            .env("NAKTAM_TEST_NIX", "batch")
             .env("MODE", mode)
             .output()
             .unwrap()
@@ -311,7 +264,7 @@ esac
 #[cfg(unix)]
 #[test]
 fn locked_sync_only_restores_missing_roots_and_never_refreshes_pins() {
-    use std::{os::unix::fs::PermissionsExt, process::Command};
+    use std::process::Command;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let lock = dir.join("naktam.lock");
@@ -332,45 +285,14 @@ fn locked_sync_only_restores_missing_roots_and_never_refreshes_pins() {
         "sibling=store:/nix/store/unrelated\n",
     );
     fs::write(&lock, pins).unwrap();
-    for (bin, script) in [
-        (
-            "nix-store",
-            r#"#!/bin/sh
-set -eu
-test "$1 $2" = '--check-validity --print-invalid'
-test $# = 4
-if test "$MODE" != warm; then echo "$3"; fi
-"#,
-        ),
-        (
-            "nix",
-            r#"#!/bin/sh
-set -eu
-for last do :; done
-echo "$1 $2 $last" >> calls
-a=00000000000000000000000000000000-a.drv
-b=00000000000000000000000000000000-b.drv
-case "$1 $2" in
-  'eval --raw')
-    test "$last" = 'github:org/tools/pinned#a'
-    if test "$MODE" = drift; then echo "/nix/store/$b"; else echo "/nix/store/$a"; fi;;
-  'derivation show')
-    test "$3" = --offline
-    echo "{\"derivations\":{\"$a\":{\"outputs\":{\"dev\":{}}},\"$b\":{\"outputs\":{\"out\":{}}}}}";;
-  *) exit 1;;
-esac
-"#,
-        ),
-    ] {
-        let path = dir.join(bin);
-        fs::write(&path, script).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    standin::install(dir.join("nix"));
+    standin::install(dir.join("nix-store"));
     let run = |mode: &str, flag: &str| {
         Command::new(env!("CARGO_BIN_EXE_naktam"))
             .args(["sync", flag])
             .current_dir(dir)
             .env("PATH", dir)
+            .env("NAKTAM_TEST_NIX", "sync")
             .env("MODE", mode)
             .output()
             .unwrap()

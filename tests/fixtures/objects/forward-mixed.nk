@@ -1,0 +1,2 @@
+!{ B = "Std/Build.nk", Object = "Std/Object.nk", split : Object.ProducerRef = "split", header : Object.StoreRef = "header", source : Object.StoreRef = "source", shell : Object.ProducerRef = "shell", data : Object.StoreRef = "data" }
+main = pure { split, header, source, shell, data }
