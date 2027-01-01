@@ -28,7 +28,7 @@ struct Project {
 impl Project {
     fn read(self, path: &str, mode: Resolutions) -> Result<(Construction, explain::Report)> {
         let inputs = super::read_manifests(&self.manifests)?;
-        let mut db = naktam_db::Database::default();
+        let mut db = naktam_db::DiskProject::default();
         let super::Loaded {
             inputs,
             verified,

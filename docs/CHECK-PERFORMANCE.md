@@ -2,7 +2,8 @@
 
 For current profiling, batch checking and measured editor-style edits see
 [Check sessions](CHECK-SESSIONS.md). For release `check` and live language
-server comparisons, see [export validation](CHECK-EXPORT.md). For cold
+server comparisons, see [export validation](CHECK-EXPORT.md) and
+[batch source query reuse](BATCH-SOURCES.md). For cold
 normalization results after that change, see [repeated demands](REDUCTION-REUSE.md),
 [declaration-scoped reuse](DECLARATION-DEMANDS.md),
 [argument occurrence summaries](SPINE-SUPPORT.md),

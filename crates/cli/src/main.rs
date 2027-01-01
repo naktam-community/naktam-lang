@@ -358,7 +358,7 @@ fn main() -> Result<()> {
         return write_manifest(Path::new(lock::FILE), &text);
     }
     let file = file.unwrap_or_else(|| ".".into());
-    let mut db = naktam_db::Database::default();
+    let mut db = naktam_db::DiskProject::default();
     let options = LoadOptions {
         snapshot,
         verification: naktam_verify::VerifyOptions {
@@ -489,13 +489,13 @@ fn check_batch(
         Default::default()
     };
     let mut failed = 0;
+    let mut sources = naktam_db::DiskProject::default();
     for file in files {
         let start = std::time::Instant::now();
-        // Resolve manifests, source files and locks afresh. Only the linked
-        // proposal can be reused, and every success goes through recheck.
+        // Re-read manifests, source files and locks even on a link hit.
         let mut run = || {
             load_in(
-                &mut naktam_db::Database::default(),
+                &mut sources,
                 file.clone(),
                 libraries.clone(),
                 None,
@@ -569,7 +569,7 @@ struct Loaded<'a, T = naktam_verify::Verified> {
 }
 
 fn load(
-    db: &mut naktam_db::Database,
+    db: &mut naktam_db::DiskProject,
     file: String,
     libraries: naktam_db::Libraries,
     inputs: Option<Objects>,
@@ -586,7 +586,7 @@ fn load(
 }
 
 fn load_in<T>(
-    db: &mut naktam_db::Database,
+    db: &mut naktam_db::DiskProject,
     file: String,
     mut libraries: naktam_db::Libraries,
     inputs: Option<Objects>,
@@ -632,7 +632,7 @@ fn load_in<T>(
 // The package's in-memory consumer and ordinary files go through the same
 // symbolic binding, linking, diagnostics and independent kernel replay.
 fn verify_source<T>(
-    db: &mut naktam_db::Database,
+    db: &mut naktam_db::DiskProject,
     file: String,
     text: String,
     libraries: naktam_db::Libraries,
@@ -665,14 +665,11 @@ fn verify_source<T>(
             },
         ),
     };
-    let ws = naktam_db::Workspace::with_libraries(db, libraries);
-    let root = ws.put(db, file.clone(), text, vec![]);
-    let requirements = ws.load(db, &file, &Default::default());
-    let (inputs, catalog) = external::bind(path, &requirements, project, mode)?;
-    root.update_inputs(db, &inputs);
+    let source = db.load(&file, text, libraries);
+    let (inputs, catalog) = external::bind(path, &source.requirements, project, mode)?;
     drop(discovery);
     let linking = naktam_core::timings::phase("link");
-    let bundle = naktam_db::link(db, ws, root);
+    let (bundle, libraries) = source.link(&inputs);
     drop(linking);
     let verified = verify(bundle, verification)?;
     let inputs = bundle
@@ -680,10 +677,10 @@ fn verify_source<T>(
         .iter()
         .map(|(local, key)| (local.clone(), inputs[key].clone()))
         .collect();
-    snapshot.apply(bundle, ws.libraries(db), &inputs)?;
+    snapshot.apply(bundle, libraries, &inputs)?;
     Ok(Loaded {
         bundle,
-        libraries: ws.libraries(db),
+        libraries,
         inputs,
         verified,
         catalog,

@@ -1,0 +1,18 @@
+{
+  "base": "mathlib-free-inputs.json through M65",
+  "M67_changes_from_M65": {
+    "Algebra/FactorTheorem.nk": "84f1c029d060cf1661b8cd80bda7c42628ba9c61f0afb8e23020b61e51df0914",
+    "Algebra/RingArithmetic.nk": "1550db6a3c76298e4626f2241e810667199bcb2face960e47efd05205bc74167",
+    "Analysis/RepeatedRoots.nk": "bcb9e85e641cc7b2616a59d8a9a4e63015fffe78c1d728fbc06a270e0bfb3a07",
+    "tests/manifest.json": "004a429dd79cfa81bc2acf908cd906205435d47228292056c04a697521a5f5bc",
+    "tests/research/m66/FactorAPI.nk": "d8a10df9c1f2bd8930a1d3cfc2e4b6586d13d7c798117248883c8b79eaeff028",
+    "tests/research/m66/NonzeroRemainder.nk": "4e1c53de16d149f223f08bd22ec5328680b6041b4bcc9a69b1e2049b9ab1d4e3",
+    "tests/research/m66/RationalClient.nk": "efa5533028d55f907315601e50ca2e84dc3afb86b5a2299d9c61dc4d63ef11b2",
+    "tests/research/m66/RingClient.nk": "b4b1428b764555717f8828a4036c967ff856778c7a54dc319d61059ea36b27fd",
+    "tests/research/m67/FactorExtensionAPI.nk": "d3bdb3ce19d229effb89d51c8a2a544935a65383587209a89814cb67208deb45",
+    "tests/research/m67/NonzeroSecondCertificate.nk": "a5183ca2fa14c1a9c9cddf87e4f194a4ba9eb55c6fd32cc397c34a0ff22bd69d",
+    "tests/research/m67/NumericalClient.nk": "50435260a3043d259071eb83b752be43062408383be9058ca687023a740c1dd3",
+    "tests/research/m67/RepeatedAPI.nk": "a995144029114600287bad30cc2d717aedb841f0da5c591d6a1aa034fdbbc2b6",
+    "tests/research/m67/RingClient.nk": "239d68f032076e444cab0ae8dc6d1d09b55623196f55c0b265ca2c96055f4657"
+  }
+}

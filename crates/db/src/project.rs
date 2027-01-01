@@ -7,6 +7,8 @@ use naktam_verify::{Analysis, Verified};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod artifacts;
+mod disk;
+pub use disk::{DiskEntry, DiskProject};
 
 const MAX_IMPORT_DEPTH: usize = 128;
 
@@ -67,11 +69,23 @@ impl Workspace {
         root: &str,
         open: &BTreeSet<String>,
     ) -> Vec<naktam_syntax::Import> {
+        self.discover(db, root, open, None).0
+    }
+
+    fn discover(
+        self,
+        db: &mut Database,
+        root: &str,
+        open: &BTreeSet<String>,
+        disk_entry: Option<Source>,
+    ) -> (Vec<naktam_syntax::Import>, bool) {
         let mut requirements = Vec::new();
         // Parsing depends on the individual Source, not the workspace map.
         // Publish membership once after discovery instead of cloning all
-        // earlier paths for each new import. A text-only refresh needs no copy.
-        let mut files = None;
+        // earlier paths for each new import. Editor text edits need no map copy.
+        // The editor retains unrelated buffers. A disk entry instead starts
+        // with just its root and only installs files successfully read now.
+        let mut files = disk_entry.map(|src| BTreeMap::from([(root.to_owned(), src)]));
         // Visit the shortest route first and bound discovery as well as
         // linking: directory aliases can otherwise generate unbounded paths.
         let mut seen = BTreeSet::from([root.to_string()]);
@@ -111,32 +125,49 @@ impl Workspace {
                         continue;
                     };
                     // `seen` ensures this is the first update for this path.
-                    let known = self.sources(db).get(&dep).copied();
-                    match (known, std::fs::read_to_string(disk)) {
-                        (Some(src), Ok(text)) => src.refresh(db, text, vec![]),
-                        (None, Ok(text)) => {
-                            let src = Source::new(db, text, vec![]);
+                    // The previous root slot may now hold a different file.
+                    let known = self
+                        .sources(db)
+                        .get(&dep)
+                        .copied()
+                        .filter(|&s| Some(s) != disk_entry);
+                    let Ok(text) = std::fs::read_to_string(disk) else {
+                        if disk_entry.is_none() && known.is_some() {
                             files
                                 .get_or_insert_with(|| self.sources(db).clone())
-                                .insert(dep.clone(), src);
+                                .remove(&dep);
                         }
-                        (_, Err(_)) => {
-                            if known.is_some() {
-                                files
-                                    .get_or_insert_with(|| self.sources(db).clone())
-                                    .remove(&dep);
-                            }
-                            continue;
-                        }
+                        continue;
+                    };
+                    let src = if let Some(src) = known {
+                        src.refresh(db, text, vec![]);
+                        src
+                    } else {
+                        Source::new(db, text, vec![])
+                    };
+                    if disk_entry.is_some() || known.is_none() {
+                        files
+                            .get_or_insert_with(|| self.sources(db).clone())
+                            .insert(dep.clone(), src);
                     }
                 }
                 queue.push_back((dep, depth + 1));
             }
         }
-        if let Some(files) = files {
+        let mut retired = false;
+        if let Some(files) = files
+            && &files != self.sources(db)
+        {
+            if let Some(entry) = disk_entry {
+                // A previous import may have disappeared or become the entry.
+                retired = self
+                    .sources(db)
+                    .iter()
+                    .any(|(path, &src)| src != entry && files.get(path) != Some(&src));
+            }
             self.set_sources(db).to(files);
         }
-        requirements
+        (requirements, retired)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -301,6 +332,8 @@ fn analyze_bundle(bundle: &Bundle, analyze: impl FnOnce(&Program) -> Analysis) -
 }
 #[salsa::tracked(returns(ref))]
 pub fn link(db: &dyn salsa::Database, ws: Workspace, src: Source) -> Bundle {
+    #[cfg(test)]
+    disk::LINKS.set(disk::LINKS.get() + 1);
     let map = ws.sources(db);
     let path = map
         .iter()
