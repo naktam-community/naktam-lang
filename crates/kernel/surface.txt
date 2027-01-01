@@ -196,7 +196,7 @@ type Version = Arc < () > ;
 [core/term.rs]
 # [derive (Clone , Debug , PartialEq , Eq)] pub enum Draft { }
 # [derive (Clone , Debug , PartialEq , Eq)] pub enum Final { }
-# [derive (Clone , Debug , PartialEq , Eq)] pub enum Term < P : Phase = Draft > { Const (String) , Local (Id , String) , Meta (P :: Hole) , Pi (Mode , Id , String , Box < Self > , Box < Self >) , Lam (P :: Binder , String , Box < Self >) , App (Box < Self > , Spine < Self >) , Ann (Box < Self > , Box < Self >) , Certificate (P :: Hole) , Case (P :: Match , Vec < (Pattern , Self) >) , Nat (BigUint) , Text (String) , List (Vec < Self >) , }
+# [derive (Clone , Debug , PartialEq , Eq)] pub enum Term < P : Phase = Draft > { Const (String) , Local (Id , String) , Meta (P :: Hole) , Pi (Mode , Id , String , Box < Self > , Box < Self >) , Lam (P :: Binder , String , Box < Self >) , App (Arc < Self > , Spine < Self >) , Ann (Box < Self > , Box < Self >) , Certificate (P :: Hole) , Case (P :: Match , Vec < (Pattern , Self) >) , Nat (BigUint) , Text (String) , List (Vec < Self >) , }
 # [derive (Debug , PartialEq , Eq)] pub enum Op < 'a > { Global (& 'a str) , Bound (usize) , Literal (& 'a BigUint) , Lam , Pi (& 'a Mode) , App , Ann , Equality , Transport , Extension , }
 
 [core/compact.rs]

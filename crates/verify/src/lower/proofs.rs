@@ -77,7 +77,7 @@ impl Checker {
         if let App(f, args) = t
             && matches!(**f, Lam(..))
         {
-            let mut head = *f.clone();
+            let mut head = (**f).clone();
             for (j, arg) in args.iter().enumerate() {
                 match (&head, arg) {
                     (Lam(i, _, body), Local(..)) => head = self.subst(body, *i, arg),

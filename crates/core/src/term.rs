@@ -7,6 +7,7 @@ pub use spine::Spine;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    sync::Arc,
 };
 
 pub type Id = u32;
@@ -58,7 +59,7 @@ pub enum Term<P: Phase = Draft> {
     Meta(P::Hole),
     Pi(Mode, Id, String, Box<Self>, Box<Self>),
     Lam(P::Binder, String, Box<Self>),
-    App(Box<Self>, Spine<Self>),
+    App(Arc<Self>, Spine<Self>),
     /// A checked type ascription at a synthesis boundary (value, type).
     Ann(Box<Self>, Box<Self>),
     /// A single proof derivation to be checked against the expected type.
@@ -183,7 +184,7 @@ impl Term {
                 // Leave the final lambda to the normal lookahead above.
                 let mut frames = Vec::new();
                 let mut tail = loop {
-                    match *f {
+                    match Arc::unwrap_or_clone(f) {
                         Lam(i, name, body) if matches!(body.split(), (Lam(..), [_])) => {
                             frames.push((i, name, xs, used.remove(&i)));
                             let App(next, args) = *body else {
@@ -193,7 +194,7 @@ impl Term {
                         }
                         head => {
                             break App(
-                                Box::new(head.export(used)?),
+                                Arc::new(head.export(used)?),
                                 terms(xs.into_vec(), used)?.into(),
                             );
                         }
@@ -205,7 +206,7 @@ impl Term {
                         used.insert(id);
                     }
                     let f = Lam(Binder { id, unused }, name, Box::new(tail));
-                    tail = App(Box::new(f), terms(args.into_vec(), used)?.into());
+                    tail = App(Arc::new(f), terms(args.into_vec(), used)?.into());
                 }
                 tail
             }
@@ -246,7 +247,7 @@ impl Term {
                         App(h, args)
                     }
                     _ if xs.is_empty() => head,
-                    _ => App(Box::new(head), xs.iter().map(f).collect()),
+                    _ => App(Arc::new(head), xs.iter().map(f).collect()),
                 }
             }
             Case(_, arms) => Case((), arms.iter().map(|(p, b)| (p.clone(), f(b))).collect()),
@@ -262,7 +263,7 @@ impl<P: Phase> Term<P> {
                 xs.push(x);
                 App(f, xs)
             }
-            f => App(Box::new(f), vec![x].into()),
+            f => App(Arc::new(f), vec![x].into()),
         }
     }
     pub fn split(&self) -> (&Self, &[Self]) {
@@ -664,8 +665,8 @@ mod canonical_tests {
         let x = Local(7, "x".into());
         let shadow = Lam(7, "other".into(), Box::new(x.clone()));
         let product = |a, b| Pi(Mode::Explicit, 7, "x".into(), Box::new(a), Box::new(b));
-        let empty = App(Box::new(Meta(0)), vec![].into());
-        let nested = App(Box::new(c("f").app(x.clone())), vec![Meta(1)].into());
+        let empty = App(Arc::new(Meta(0)), vec![].into());
+        let nested = App(Arc::new(c("f").app(x.clone())), vec![Meta(1)].into());
         for arg in [
             shadow,
             product(x.clone(), Meta(7)),
@@ -694,11 +695,55 @@ mod canonical_tests {
             compare_queries(&app);
             // Neither a detached head nor an outer binder is summarized.
             for head in [x.clone(), Local(0, "zero".into()), Meta(7), Certificate(7)] {
-                let t = App(Box::new(head), xs.clone());
+                let t = App(Arc::new(head), xs.clone());
                 compare_queries(&t);
                 compare_queries(&Lam(7, "x".into(), Box::new(t)));
             }
         }
+    }
+
+    #[test]
+    fn application_head_shares_across_clones_and_extension() {
+        let t = Local(17, "original".into()).app(c("x"));
+        let copy = t.clone();
+        let extended = copy.clone().app(c("y"));
+        assert!(std::ptr::eq(t.split().0, copy.split().0));
+        assert!(std::ptr::eq(t.split().0, extended.split().0));
+        assert_eq!(t, Local(17, "original".into()).app(c("x")));
+        assert_ne!(t, extended);
+        let code = t.clone().into_code().unwrap();
+        let exported = code.clone();
+        assert!(std::ptr::eq(code.split().0, exported.split().0));
+        assert_eq!(copy.into_code().unwrap(), code);
+    }
+
+    #[test]
+    fn editing_a_shared_head_leaves_arguments_and_other_owners_intact() {
+        let original = c("f").app(c("a"));
+        let mut changed = original.clone();
+        let App(head, args) = &mut changed else {
+            unreachable!()
+        };
+        assert!(args.unchanged_by_subst(8));
+        *Arc::make_mut(head) = Local(8, "f".into());
+        assert!(changed.free(8));
+        assert!(!original.free(8));
+        assert!(std::ptr::eq(original.split().1, changed.split().1));
+        let App(head, _) = &mut changed else {
+            unreachable!()
+        };
+        *Arc::make_mut(head) = Meta(8);
+        assert!(changed.metas());
+        assert!(changed.into_code().is_err());
+        assert!(!original.metas());
+        let code = original.into_code().unwrap();
+        let mut other = code.clone();
+        let App(head, _) = &mut other else {
+            unreachable!()
+        };
+        *Arc::make_mut(head) = Const("g".into());
+        assert_eq!(code.named().0, "f");
+        assert_ne!(code, other);
     }
 
     #[test]
@@ -742,7 +787,7 @@ mod canonical_tests {
             ),
             Lam(0, String::new(), Box::new(c("target"))),
             Local(0, String::new()),
-            App(Box::new(c("f").app(c("x"))), vec![c("target")].into()),
+            App(Arc::new(c("f").app(c("x"))), vec![c("target")].into()),
             c("outer").annotated(c("target")),
             call("=", [c("target"), c("x"), c("y")]),
             call("#subst", vec![c("x"); 7]),
@@ -923,8 +968,8 @@ mod canonical_tests {
             lam(0, c("Nat")),
             lam(1, lam(1, x.clone())),
             arrow(c("Nat"), Local(0, String::new())),
-            App(Box::new(c("Nat")), vec![].into()),
-            App(Box::new(c("f").app(c("x"))), vec![c("y")].into()),
+            App(Arc::new(c("Nat")), vec![].into()),
+            App(Arc::new(c("f").app(c("x"))), vec![c("y")].into()),
             List(vec![x]),
         ] {
             assert!(!bad.closed());

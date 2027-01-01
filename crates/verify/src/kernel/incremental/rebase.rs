@@ -160,7 +160,7 @@ impl Rebase {
             }
             Lam(_, _, b) => self.rename(b)?,
             App(f, args) => {
-                self.rename(f)?;
+                self.rename(std::sync::Arc::make_mut(f))?;
                 for x in args {
                     self.rename(x)?;
                 }

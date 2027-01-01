@@ -1,0 +1,11 @@
+{
+  "base": "mathlib-hover-inputs.json through M78",
+  "M79_selection_from_M78": {
+    "Analysis/GridCauchy.nk": "a6e13b25f85e209685f49379426ddf805cc603d2e3165fc87a67f61bfc5e9af5",
+    "tests/manifest.json": "54c3ebf42b33dcf7be930be269e2f5fdbfc533b768488c9d26f4ec2bb1c1d1f4",
+    "tests/research/m79/AdjacentOnly.nk": "5dcac6f5e27d2a40117610f607d010392d94ab152efb5867c81c59188f326899",
+    "tests/research/m79/Client.nk": "20f18a65c870f0d5d2f7ed195c652b49f47a63e280e169cecaed4c179deb1752",
+    "tests/research/m79/ComputationClient.nk": "8338406edf4cd6b87a9dfcdfa46110bda08cb756603532d0250d0a0dc4b073a2",
+    "tests/research/m79/GridCauchyAPI.nk": "d7530a6c831a335ae01be78ba52959dc91c05e9ebeacd3cfce02fd74b2e9b2e6"
+  }
+}

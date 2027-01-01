@@ -1,5 +1,8 @@
 # P10 design: share immutable application spines
 
+At this stage the head was still boxed. For the subsequent representation
+change and cold comparison see [shared heads](SHARED-HEADS.md).
+
 ## Scope and motivation
 
 Cold M52 on the pre-P9 release requested 78.7 GB cumulatively from glibc

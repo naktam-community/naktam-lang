@@ -1143,6 +1143,13 @@ convert their argument `Vec` with `.into()`. Neither pointer identity nor a
 prior reduction discharges a judgment. P9 closure comparison is confined to
 elaboration; no closure, substitution environment or new rule is submitted.
 
+The [head field](../../docs/SHARED-HEADS.md) is separately shared via
+`Arc<Term<P>>`. Clone and consuming access preserve the tree at every
+occurrence. Detach before writes, including binder renumbering. Substitution
+can retain a constant or a local distinct from its target without retaining
+any arguments. This does not make the head inert for conversion. See the
+[formal review](../../docs/SHARED-HEADS-REVIEW.md).
+
 A [negative occurrence summary](../../docs/SPINE-SUPPORT.md) is private
 syntax metadata, not a claim from the elaborator. Only core computes it
 from a complete scan of the current arguments, including shadowed locals.

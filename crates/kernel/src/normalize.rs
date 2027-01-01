@@ -1,5 +1,6 @@
 use super::*;
 use representation::Action;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reduction {
@@ -168,6 +169,16 @@ fn unchanged_args(args: &naktam_core::term::Spine<Term>, id: Id) -> bool {
     args.unchanged_by_subst(id)
 }
 
+// These leaf heads are fixed by this substitution. This says nothing
+// about the arguments, or about whether the head can reduce.
+fn fixed_head(head: &Term, id: Id) -> bool {
+    #[cfg(feature = "test-support")]
+    if testing::copying_substitution() {
+        return false;
+    }
+    matches!(head, Const(_)) || matches!(head, Local(i, _) if *i != id)
+}
+
 // The caller is about to discard the entire old tree. Reuse its storage on
 // straight-line paths. Delegate renaming and spine reconstruction to subst,
 // including malformed spines (map_children also collapses empty applications).
@@ -205,7 +216,9 @@ pub(super) fn subst_owned(env: &impl Normalize, mut t: Term, id: Id, value: &Ter
                     *t = env.subst(t, id, value);
                     return;
                 }
-                visit(env, head, id, value);
+                if !fixed_head(head, id) {
+                    visit(env, Arc::make_mut(head), id, value);
+                }
                 if unchanged_args(args, id) {
                     return;
                 }
@@ -291,13 +304,23 @@ pub trait Normalize: std::ops::Deref<Target = State> + Sized {
                     Box::new(b),
                 )
             }
+            App(f, xs) if !xs.is_empty() && fixed_head(f, id) => {
+                if unchanged_args(xs, id) {
+                    t.clone()
+                } else {
+                    App(
+                        f.clone(),
+                        xs.iter().map(|x| self.subst(x, id, value)).collect(),
+                    )
+                }
+            }
             App(f, xs) if !xs.is_empty() && unchanged_args(xs, id) => {
                 match self.subst(f, id, value) {
                     App(h, mut prefix) => {
                         prefix.extend(xs.iter().cloned());
                         App(h, prefix)
                     }
-                    head => App(Box::new(head), xs.clone()),
+                    head => App(Arc::new(head), xs.clone()),
                 }
             }
             _ => t.map_children(|x| self.subst(x, id, value)),
@@ -614,7 +637,7 @@ trait Reduce: Normalize {
                 if let App(h, mut prev) = g {
                     prev.append(&mut xs);
                     xs = prev.into_vec();
-                    g = *h;
+                    g = Arc::unwrap_or_clone(h);
                 }
                 if let Const(n) = &g {
                     if mode == Reduction::WithLaws
@@ -654,7 +677,7 @@ trait Reduce: Normalize {
                         // Unfolding a definition can expose a partial
                         // application. Otherwise the spine is already flat.
                         App(..) => return xs.into_iter().fold(g, Term::app),
-                        _ => return App(Box::new(g), xs.into()),
+                        _ => return App(Arc::new(g), xs.into()),
                     };
                     // Arguments have already been visited together. Consume
                     // consecutive lambdas without normalizing the remaining
@@ -1005,6 +1028,40 @@ mod tests {
     }
 
     #[test]
+    fn substitution_shares_only_fixed_heads_and_still_visits_arguments() {
+        let env = Environment {
+            state: State::default(),
+            globals: BTreeMap::new(),
+        };
+        let target = Local(7, "x".into());
+        for head in [c("f"), Local(8, "x".into())] {
+            let t = head.clone().app(target.clone());
+            for result in [
+                env.subst(&t, 7, &c("y")),
+                subst_owned(&env, t.clone(), 7, &c("y")),
+            ] {
+                assert_eq!(result, head.clone().app(c("y")));
+                assert!(std::ptr::eq(t.split().0, result.split().0));
+                assert_eq!(t.split().1, &[target.clone()]);
+            }
+        }
+        // A shared lambda head that captures the replacement needs an
+        // independent rename at each occurrence, in the same order.
+        let app = Lam(8, "y".into(), Box::new(target)).app(c("a"));
+        let t = List(vec![app.clone(), app.clone()]);
+        let replacement = Local(8, "outside".into());
+        env.fresh.set(100);
+        let expected = env.subst(&t, 7, &replacement);
+        let end = env.fresh.replace(100);
+        assert_eq!(end, 102);
+        let result = subst_owned(&env, t.clone(), 7, &replacement);
+        assert_eq!(result, expected);
+        assert_eq!(env.fresh.get(), end);
+        assert!(app.free(7));
+        assert!(!app.free(8));
+    }
+
+    #[test]
     fn a_new_head_keeps_or_extends_a_warm_argument_vector_in_order() {
         let env = Environment {
             state: State::default(),
@@ -1052,10 +1109,10 @@ mod tests {
                 Box::new(target),
             ),
             App(
-                Box::new(c("malformed").app(c("nested"))),
+                Arc::new(c("malformed").app(c("nested"))),
                 vec![capture.clone()].into(),
             ),
-            App(Box::new(c("empty")), vec![].into()),
+            App(Arc::new(c("empty")), vec![].into()),
             Case(
                 (),
                 vec![(Pattern::variable("x".into(), Default::default()), capture)],
@@ -1136,8 +1193,8 @@ mod tests {
 
         // Even without a matching local, substitution must still do
         // map_children's collapse/flatten below a list and annotation.
-        let nested = App(Box::new(c("a").app(c("b"))), vec![c("c")].into());
-        let empty = App(Box::new(c("ty")), vec![].into());
+        let nested = App(Arc::new(c("a").app(c("b"))), vec![c("c")].into());
+        let empty = App(Arc::new(c("ty")), vec![].into());
         let wrap = |x: Term, ty| c("f").app(List(vec![x.annotated(ty)]));
         let malformed = wrap(nested, empty);
         let expected = wrap(call("a", [c("b"), c("c")]), c("ty"));
@@ -1356,9 +1413,9 @@ mod tests {
                 Certificate(5),
             ]),
             target.clone().app(c("argument")),
-            App(Box::new(target.clone()), vec![].into()),
+            App(Arc::new(target.clone()), vec![].into()),
             App(
-                Box::new(target.clone().app(c("a"))),
+                Arc::new(target.clone().app(c("a"))),
                 vec![target.clone()].into(),
             ),
         ];

@@ -37,7 +37,10 @@ fn syntax(t: Code) -> Term {
         Local(i, n) => Local(i, n),
         Lam(b, n, body) => Lam(b.id, n, Box::new(syntax(*body))),
         Pi(m, i, n, a, b) => Pi(m, i, n, Box::new(syntax(*a)), Box::new(syntax(*b))),
-        App(f, xs) => App(Box::new(syntax(*f)), xs.into_iter().map(syntax).collect()),
+        App(f, xs) => App(
+            std::sync::Arc::new(syntax(std::sync::Arc::unwrap_or_clone(f))),
+            xs.into_iter().map(syntax).collect(),
+        ),
         Ann(x, a) => syntax(*x).annotated(syntax(*a)),
         _ => panic!("outside Lean fragment: {t:?}"),
     }

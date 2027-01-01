@@ -232,8 +232,8 @@ mod tests {
         );
         for bad in [
             late,
-            c("f").app(App(Box::new(c("x")), vec![].into())),
-            c("f").app(App(Box::new(c("x").app(c("a"))), vec![c("b")].into())),
+            c("f").app(App(Arc::new(c("x")), vec![].into())),
+            c("f").app(App(Arc::new(c("x").app(c("a"))), vec![c("b")].into())),
         ] {
             for _ in 0..2 {
                 assert!(!args(&bad).unchanged_by_subst(9));

@@ -83,7 +83,7 @@ pub(super) fn renumber(t: &mut Term, map: &impl Fn(Id) -> Option<Id>) -> Option<
         }
         Lam(_, _, body) => renumber(body, map)?,
         App(f, xs) => {
-            renumber(f, map)?;
+            renumber(std::sync::Arc::make_mut(f), map)?;
             for x in xs {
                 renumber(x, map)?;
             }

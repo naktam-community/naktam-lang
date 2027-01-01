@@ -12,8 +12,9 @@ server comparisons, see [export validation](CHECK-EXPORT.md),
 normalization results, see [repeated demands](REDUCTION-REUSE.md),
 [declaration-scoped reuse](DECLARATION-DEMANDS.md),
 [argument occurrence summaries](SPINE-SUPPORT.md),
-[reduction candidate selection](DEMAND-INDEX.md) and
-[free-variable and metavariable queries](OCCURRENCE-QUERIES.md).
+[reduction candidate selection](DEMAND-INDEX.md),
+[free-variable and metavariable queries](OCCURRENCE-QUERIES.md) and
+[shared application heads](SHARED-HEADS.md).
 
 For the separate experiment on unnecessary argument evaluation and
 duplicated function bodies, see [Demand during conversion](DEMAND.md).

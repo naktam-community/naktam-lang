@@ -297,3 +297,18 @@ model syntax, not Rust mutation or bit operations. Tests:
 `edits_to_warm_arguments_match_copying_substitution_and_fresh_order`. The [design](../../docs/SHARED-SPINES.md) and [formal
 review](../../docs/SHARED-SPINES-REVIEW.md) explain the Lean spine lemmas
 and their limits. Regression: `application_clones_share_until_the_first_write_at_each_level`.
+
+## Shared application heads
+
+`Term::App` now stores its head in a separate `Arc`, covered by the
+frozen enum. The [design](../../docs/SHARED-HEADS.md) and
+[review](../../docs/SHARED-HEADS-REVIEW.md) cover both phases, ownership,
+export and `SharedHeads.{isolated,occurrences,fixedHead}`. In `subst` and
+`subst_owned`, only a constant or non-target local passes `fixed_head`.
+Keep the separate argument check and normal fallback for malformed input,
+matching locals, lambda capture and flattening. No pointer-based admission,
+fuel discount, inference, new conversion or trusted artifact format.
+Regressions: `editing_a_shared_head_leaves_arguments_and_other_owners_intact`,
+`substitution_shares_only_fixed_heads_and_still_visits_arguments`, and
+`session_matches_fresh_replay_and_never_uses_erased_proof_identity` (now
+also mutates only a head while sharing the entire argument vector).

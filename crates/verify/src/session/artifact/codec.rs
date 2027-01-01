@@ -137,7 +137,7 @@ impl<'a> Reader<'a> {
                     return None;
                 }
                 let head = if tag == 6 {
-                    Some(Box::new(self.term(depth + 1)?))
+                    Some(std::sync::Arc::new(self.term(depth + 1)?))
                 } else {
                     None
                 };

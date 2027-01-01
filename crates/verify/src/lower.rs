@@ -408,7 +408,9 @@ impl Checker {
             (App(f, xs), _) if matches!(&*f, Lam(..)) && xs.len() == 1 => {
                 // A block returns its final expression, not a function
                 // from the let-bound value. Keep the sharing boundary.
-                let Lam(i, n, body) = *f else { unreachable!() };
+                let Lam(i, n, body) = std::sync::Arc::unwrap_or_clone(f) else {
+                    unreachable!()
+                };
                 plan.probe = true;
                 let body = self.lower_inner(*body, ty, kind, plan);
                 Lam(i, n, Box::new(body)).app(self.lower_embedded(&xs[0], plan))

@@ -135,7 +135,7 @@ impl Checker {
                     bound.pop();
                 }
                 App(f, xs) => {
-                    visit(env, f, bound);
+                    visit(env, std::sync::Arc::make_mut(f), bound);
                     for x in xs {
                         visit(env, x, bound);
                     }

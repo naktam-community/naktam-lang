@@ -298,6 +298,22 @@ fn session_matches_fresh_replay_and_never_uses_erased_proof_identity() {
     };
     bad(&mut session, &core);
     core.defs = &defs;
+    // The replay log already holds this head. Detaching just the head
+    // must invalidate the signature even when all arguments still alias.
+    let mut wrong_head = ty.clone();
+    let App(head, _) = &mut wrong_head else {
+        unreachable!()
+    };
+    *std::sync::Arc::make_mut(head) = c("unknown");
+    assert!(std::ptr::eq(ty.split().1, wrong_head.split().1));
+    let wrong_signatures = BTreeMap::from([(name.clone(), wrong_head.clone())]);
+    core.signatures = &wrong_signatures;
+    core.types.insert(&name, &wrong_head);
+    bad(&mut session, &core);
+    core.types.insert(&name, &ty);
+    core.signatures = &signatures;
+    session.recheck(&core, 2).unwrap();
+    assert_eq!(session.reused_headers(), 2);
     // The submitted signature, admitted type and a new proposal can share
     // storage. Changing one endpoint must neither mutate the admission nor
     // let a reflexive proof pass for the new proposition.
@@ -321,7 +337,10 @@ fn session_matches_fresh_replay_and_never_uses_erased_proof_identity() {
     core.headers.swap(0, 1);
     bad(&mut session, &core);
     core.headers.swap(0, 1);
-    let malformed = BTreeMap::from([(name.clone(), App(Box::new(c("#proof")), vec![].into()))]);
+    let malformed = BTreeMap::from([(
+        name.clone(),
+        App(std::sync::Arc::new(c("#proof")), vec![].into()),
+    )]);
     core.defs = &malformed;
     bad(&mut session, &core);
     core.defs = &defs;

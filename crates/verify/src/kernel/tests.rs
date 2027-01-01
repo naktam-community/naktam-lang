@@ -437,7 +437,7 @@ fn replay_checks_scope_before_opening_binders() {
         Lam(1, "y".into(), Box::new(Local(1, "y".into()))),
         Lam(0, "y".into(), Box::new(Local(1, "x".into()))),
         App(
-            Box::new(Lam(2, "y".into(), Box::new(Local(1, "x".into())))),
+            std::sync::Arc::new(Lam(2, "y".into(), Box::new(Local(1, "x".into())))),
             vec![].into(),
         ),
     ] {
@@ -720,7 +720,7 @@ fn map_replay_checks_keys_element_types_and_the_entire_patch() {
         let App(head, args) = &mut **body else {
             panic!()
         };
-        (&mut **head, args)
+        (std::sync::Arc::make_mut(head), args)
     }
     fn probe(core: &mut Checker) -> &mut [Term] {
         let (Ann(body, _), _) = read(core) else {

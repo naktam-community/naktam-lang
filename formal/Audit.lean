@@ -2,6 +2,9 @@ import Naktam
 import Lean
 
 open Naktam
+#print axioms SharedHeads.isolated
+#print axioms SharedHeads.occurrences
+#print axioms SharedHeads.fixedHead
 #print axioms OccurrenceQueries.necessary
 #print axioms OccurrenceQueries.filter
 #print axioms OccurrenceQueries.metaFlag
