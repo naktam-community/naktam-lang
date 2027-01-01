@@ -1,3 +1,4 @@
+import Naktam.OccurrenceQueries
 import Naktam.DemandIndex
 import Naktam.SpineSupport
 import Naktam.DeclarationDemands

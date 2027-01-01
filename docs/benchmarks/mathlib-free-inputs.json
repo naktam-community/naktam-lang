@@ -1,0 +1,11 @@
+{
+  "base": "mathlib-eq-inputs.json through M64",
+  "M65_changes_from_M64": {
+    "Algebra/PolynomialDivision.nk": "ab70793ecb1767912268c91d6efe4e101a26b538301605a1c74e097a2fb57fb7",
+    "tests/manifest.json": "044b5452768ddd6f0cbbb5ab7203761a9f934cf5e287d669a487a3b5632b8a5f",
+    "tests/research/m65/DivisionAPI.nk": "07330da1fe8841d1f9d311d07d3e2aba7fafd5ea15d566ed5ba6674e39e57ace",
+    "tests/research/m65/RationalClient.nk": "c87e84d712f238cf96f7fafee0e8a7c5542f936a378b396dba09908624364b6e",
+    "tests/research/m65/RingClient.nk": "a46314f158d6d94e09c1c6f0b3bcbba2e1c2172f1563bf7931dca06ae4ccd343",
+    "tests/research/m65/WrongSign.nk": "174cb2ed81e625d723a929d18acc94ef26944576710d13666d89879830b9e91c"
+  }
+}

@@ -206,7 +206,8 @@ type Version = Arc < () > ;
 
 [core/term/spine.rs]
 # [derive (Clone , PartialEq , Eq)] pub struct Spine < T > (Arc < Storage < T > >) ;
-const READY : usize = 1 << (usize :: BITS - 1) ;
+const LOCAL_BITS : u32 = usize :: BITS - 1 ;
+const META : usize = 1 << (usize :: BITS - 1) ;
 impl < 'a , T : Clone > IntoIterator for & 'a mut Spine < T > { }
     type Item = & 'a mut T ;
     type IntoIter = std :: slice :: IterMut < 'a , T > ;
@@ -240,7 +241,7 @@ impl < T > FromIterator < T > for Spine < T > { }
 impl Spine < Term > { }
     pub fn unchanged_by_subst (& self , id : Id) -> bool { }
 literals {}
-struct Storage < T > { args : Vec < T > , support : AtomicUsize , }
+struct Storage < T > { args : Vec < T > , absent : AtomicUsize , }
 
 [core/product.rs]
 const SLOT_PREFIX : & str = "#input:" ;

@@ -1146,7 +1146,11 @@ elaboration; no closure, substitution environment or new rule is submitted.
 A [negative occurrence summary](../../docs/SPINE-SUPPORT.md) is private
 syntax metadata, not a claim from the elaborator. Only core computes it
 from a complete scan of the current arguments, including shadowed locals.
-A missing bucket permits retaining those arguments during substitution;
-a possible hit or failed scan does not. The head is processed independently.
-Every mutable borrow invalidates the summary. No word is part of equality,
-serialization or the replay log format. See the [review](../../docs/SPINE-SUPPORT-REVIEW.md).
+A missing bucket permits retaining those arguments during substitution
+and rules out a free occurrence. A possible hit still requires checking
+binders. A separate bit records syntactic `Meta`, not certificates or
+solutions. The head is always separate. Zero (cold or saturated) gives no
+answer to either query. Every mutable borrow invalidates the summary. No
+word is part of equality, serialization or the replay log format. See the
+[storage review](../../docs/SPINE-SUPPORT-REVIEW.md) and [occurrence query
+review](../../docs/OCCURRENCE-QUERIES-REVIEW.md).

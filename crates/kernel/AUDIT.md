@@ -283,9 +283,16 @@ memo. Shared drafts, admitted terms and executable terms have immutable
 children; all writes detach before mutation. Equality remains structural.
 The private [support word](../../docs/SPINE-SUPPORT.md) is derived only
 from the argument syntax and invalidated before any mutable access. It
-can skip unchanged substitution work, not binder checks, reduction or
-export. [Review](../../docs/SPINE-SUPPORT-REVIEW.md): `SpineSupport.reuse`
-models absence, not Rust mutation or bit operations. Tests:
+can skip unchanged substitution work, not reduction or export. A proven
+absence also rules out a free occurrence. Possible hits still need the
+scope-aware walk. The disjoint meta flag answers only syntactic `Meta`
+presence. The stored word is the complement of the union: zero, including
+saturation, supplies no answer. Check the head independently. See the
+[storage](../../docs/SPINE-SUPPORT-REVIEW.md) and [query](../../docs/OCCURRENCE-QUERIES-REVIEW.md)
+reviews: `SpineSupport.reuse`, `OccurrenceQueries.filter` and `metaFlag`
+model syntax, not Rust mutation or bit operations. Tests:
+`occurrence_queries_match_full_walks_before_and_after_sharing`,
+`saturated_support_and_meta_edits_never_hide_occurrences`,
 `support_is_private_to_the_current_contents_not_the_allocation`,
 `edits_to_warm_arguments_match_copying_substitution_and_fresh_order`. The [design](../../docs/SHARED-SPINES.md) and [formal
 review](../../docs/SHARED-SPINES-REVIEW.md) explain the Lean spine lemmas

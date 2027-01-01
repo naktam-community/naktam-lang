@@ -217,10 +217,15 @@ impl Term {
     }
     /// A product binds only in its range, not in its domain.
     pub fn free(&self, id: Id) -> bool {
+        #[cfg(test)]
+        canonical_tests::FREE_VISITS.set(canonical_tests::FREE_VISITS.get() + 1);
         match self {
             Local(i, _) => *i == id,
             Lam(i, _, b) => *i != id && b.free(id),
             Pi(_, i, _, a, b) => a.free(id) || (*i != id && b.free(id)),
+            // The head is outside the summary. Presence alone cannot
+            // distinguish a collision or a shadowed occurrence from a use.
+            App(f, xs) => f.free(id) || (xs.may_contain(id) && xs.iter().any(|x| x.free(id))),
             _ => {
                 let mut found = false;
                 self.children(|x| found = found || x.free(id));
@@ -470,7 +475,15 @@ impl Term {
         Some(())
     }
     pub fn metas(&self) -> bool {
-        self.any(&|x| matches!(x, Meta(_)))
+        match self {
+            Meta(_) => true,
+            App(f, xs) => f.metas() || xs.metas(),
+            Lam(_, _, b) => b.metas(),
+            Pi(_, _, _, a, b) | Ann(a, b) => a.metas() || b.metas(),
+            List(xs) => xs.iter().any(Self::metas),
+            Case(_, arms) => arms.iter().any(|(_, b)| b.metas()),
+            Const(_) | Local(..) | Nat(_) | Text(_) | Certificate(_) => false,
+        }
     }
 }
 impl<P: Phase> Term<P> {
@@ -610,6 +623,83 @@ impl<P: Phase> fmt::Display for Term<P> {
 #[cfg(test)]
 mod canonical_tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static FREE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn free_skips_arguments_known_not_to_contain_the_id() {
+        let t = call("many", (0..96).map(|_| Local(7, "x".into())));
+        let App(_, args) = &t else { unreachable!() };
+        assert!(args.unchanged_by_subst(8));
+        FREE_VISITS.set(0);
+        assert!(!t.free(8));
+        assert_eq!(FREE_VISITS.get(), 2, "only the application and head");
+    }
+
+    // Independent of the occurrence summaries, including on warm children.
+    fn reference_free(t: &Term, id: Id) -> bool {
+        match t {
+            Local(i, _) => *i == id,
+            Lam(i, _, b) => *i != id && reference_free(b, id),
+            Pi(_, i, _, a, b) => reference_free(a, id) || (*i != id && reference_free(b, id)),
+            _ => {
+                let mut found = false;
+                t.children(|x| found |= reference_free(x, id));
+                found
+            }
+        }
+    }
+
+    fn compare_queries(t: &Term) {
+        assert_eq!(t.metas(), t.any(&|x| matches!(x, Meta(_))), "{t:?}");
+        for id in [0, 1, 2, 7, 7 + usize::BITS - 1, Id::MAX] {
+            assert_eq!(t.free(id), reference_free(t, id), "{t:?} id={id}");
+        }
+    }
+
+    #[test]
+    fn occurrence_queries_match_full_walks_before_and_after_sharing() {
+        let x = Local(7, "x".into());
+        let shadow = Lam(7, "other".into(), Box::new(x.clone()));
+        let product = |a, b| Pi(Mode::Explicit, 7, "x".into(), Box::new(a), Box::new(b));
+        let empty = App(Box::new(Meta(0)), vec![].into());
+        let nested = App(Box::new(c("f").app(x.clone())), vec![Meta(1)].into());
+        for arg in [
+            shadow,
+            product(x.clone(), Meta(7)),
+            product(c("T"), x.clone()),
+            Local(7 + usize::BITS - 1, "x".into()),
+            Local(Id::MAX, "large".into()),
+            Certificate(7),
+            List(vec![x.clone().annotated(Meta(7))]),
+            Case(
+                (),
+                vec![(Pattern::variable("x".into(), 0..1), Meta(1).app(x.clone()))],
+            ),
+            empty,
+            nested,
+            List(
+                (0..130)
+                    .map(|_| c("_"))
+                    .chain([x.clone(), Meta(2)])
+                    .collect(),
+            ),
+        ] {
+            let app = c("outer").app(c("inner").app(arg));
+            compare_queries(&app);
+            let App(_, xs) = &app else { unreachable!() };
+            let _ = xs.unchanged_by_subst(2);
+            compare_queries(&app);
+            // Neither a detached head nor an outer binder is summarized.
+            for head in [x.clone(), Local(0, "zero".into()), Meta(7), Certificate(7)] {
+                let t = App(Box::new(head), xs.clone());
+                compare_queries(&t);
+                compare_queries(&Lam(7, "x".into(), Box::new(t)));
+            }
+        }
+    }
 
     #[test]
     fn application_clones_share_until_the_first_write_at_each_level() {

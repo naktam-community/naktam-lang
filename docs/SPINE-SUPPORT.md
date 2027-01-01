@@ -1,5 +1,9 @@
 # Avoid repeating sparse substitution scans
 
+The measurements below used a ready bit. The subsequent [occurrence
+query change](OCCURRENCE-QUERIES.md) uses that bit for metavariables
+and stores the complement of the occurrence set instead.
+
 [Declaration-scoped reduction](DECLARATION-DEMANDS.md) reduced cold M52
 checking to 8.99 s. In its 5 ms CPU profile 498 of 3,015 samples were in
 `unaffected_by_subst::visit` itself. The [existing probe](SPARSE-SUBSTITUTION.md)

@@ -108,6 +108,10 @@ instead uses fresh identities, with ID zero reserved for anonymous products.
   that missing a tag excludes substitution changes in the arguments,
   even when tags collide or the head changes. The [review](../docs/SPINE-SUPPORT-REVIEW.md)
   covers the relation to Rust IDs, bounded scans and copy-on-write storage.
+- **Occurrence queries.** [OccurrenceQueries](Naktam/OccurrenceQueries.lean)
+  shows that the local tag filter preserves free-variable answers under
+  binders and that a disjoint hole flag is exact. The [review](../docs/OCCURRENCE-QUERIES-REVIEW.md)
+  covers the Rust representation, invalidation and fallback.
 - **Replay supply.** [FreshSupply](Naktam/FreshSupply.lean) separates fixed
   identifiers from private allocation indices. `compare` and `advance`
   establish invariance of identity tests and relative allocation progress;

@@ -18,14 +18,14 @@ pub struct Spine<T>(Arc<Storage<T>>);
 // a caller. A new vector (including a detached clone) starts unknown.
 struct Storage<T> {
     args: Vec<T>,
-    support: AtomicUsize,
+    absent: AtomicUsize,
 }
 
 impl<T> Storage<T> {
     fn new(args: Vec<T>) -> Self {
         Self {
             args,
-            support: AtomicUsize::new(0),
+            absent: AtomicUsize::new(0),
         }
     }
 }
@@ -71,7 +71,7 @@ impl<T> Deref for Spine<T> {
 impl<T: Clone> DerefMut for Spine<T> {
     fn deref_mut(&mut self) -> &mut Vec<T> {
         let data = Arc::make_mut(&mut self.0);
-        *data.support.get_mut() = 0;
+        *data.absent.get_mut() = 0;
         &mut data.args
     }
 }
@@ -106,26 +106,45 @@ impl<'a, T: Clone> IntoIterator for &'a mut Spine<T> {
     }
 }
 
-// Reserve one bit to distinguish a known empty set from no information.
-const READY: usize = 1 << (usize::BITS - 1);
+// The scanner returns occurrences. Store their complement: a one proves
+// absence. A saturated scan has no useful negatives and stays unknown.
+const META: usize = 1 << (usize::BITS - 1);
+const LOCAL_BITS: u32 = usize::BITS - 1;
 
 fn bit(id: Id) -> usize {
-    1 << (id % (usize::BITS - 1))
+    1 << (id % LOCAL_BITS)
 }
 
 impl Spine<Term> {
+    // Consume summaries built by substitution, never scan just to fill one.
+    pub(super) fn may_contain(&self, id: Id) -> bool {
+        let bits = self.0.absent.load(Ordering::Relaxed);
+        bits & bit(id) == 0
+    }
+
+    // Unlike a local bucket the meta bit is exact for any completed word.
+    // A zero word (cold or saturated) still requires the full query.
+    pub(super) fn metas(&self) -> bool {
+        let bits = self.0.absent.load(Ordering::Relaxed);
+        if bits == 0 {
+            self.iter().any(Term::metas)
+        } else {
+            bits & META == 0
+        }
+    }
+
     fn support(&self, left: &mut usize) -> Option<usize> {
         // No separate payload is published. Concurrent readers can only
         // compute the same complete word or decline to fill this slot.
-        let known = self.0.support.load(Ordering::Relaxed);
+        let known = self.0.absent.load(Ordering::Relaxed);
         if known != 0 {
-            return Some(known);
+            return Some(!known);
         }
-        let mut bits = READY;
+        let mut bits = 0;
         for arg in self {
             bits |= scan(arg, left)?;
         }
-        self.0.support.store(bits, Ordering::Relaxed);
+        self.0.absent.store(!bits, Ordering::Relaxed);
         Some(bits)
     }
 }
@@ -151,7 +170,8 @@ fn scan(t: &Term, left: &mut usize) -> Option<usize> {
         Case(_, arms) => arms
             .iter()
             .try_fold(0, |bits, (_, b)| Some(bits | scan(b, left)?))?,
-        Const(_) | Nat(_) | Text(_) | Meta(_) | Certificate(_) => 0,
+        Meta(_) => META,
+        Const(_) | Nat(_) | Text(_) | Certificate(_) => 0,
     })
 }
 
@@ -217,9 +237,44 @@ mod tests {
         ] {
             for _ in 0..2 {
                 assert!(!args(&bad).unchanged_by_subst(9));
-                assert_eq!(args(&bad).0.support.load(Ordering::Relaxed), 0);
+                assert_eq!(args(&bad).0.absent.load(Ordering::Relaxed), 0);
             }
         }
+    }
+
+    #[test]
+    fn saturated_support_and_meta_edits_never_hide_occurrences() {
+        let mut t = call(
+            "many",
+            (0..LOCAL_BITS)
+                .map(|id| Local(id, "x".into()))
+                .chain([Meta(7)]),
+        );
+        let xs = args(&t);
+        assert_eq!(xs.support(&mut 128), Some(usize::MAX));
+        // No usable negative information. Query the actual children.
+        assert_eq!(xs.0.absent.load(Ordering::Relaxed), 0);
+        assert!(t.metas());
+        assert!(t.free(0));
+        assert!(!t.free(LOCAL_BITS));
+        let App(_, xs) = &mut t else { unreachable!() };
+        *xs.last_mut().unwrap() = Certificate(7);
+        assert_eq!(xs.support(&mut 128), Some(!META));
+        assert!(!t.metas());
+        let original = t.clone();
+        let App(_, xs) = &mut t else { unreachable!() };
+        xs[0] = Meta(0);
+        assert!(t.metas());
+        assert!(!t.free(0));
+        assert!(!original.metas());
+        assert!(original.free(0));
+        assert!(args(&t).unchanged_by_subst(0));
+        assert!(t.metas());
+        // A second mutation with no alias must also clear cached state.
+        let App(_, xs) = &mut t else { unreachable!() };
+        xs[0] = Local(0, "zero".into());
+        assert!(!t.metas());
+        assert!(t.free(0));
     }
 
     #[test]
@@ -235,10 +290,12 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
-                    for id in [7, 7 + usize::BITS - 1, Id::MAX] {
+                    for id in [7, 7 + LOCAL_BITS, Id::MAX] {
                         assert!(!xs.unchanged_by_subst(id));
                     }
                     assert!(xs.unchanged_by_subst(1));
+                    assert!(!xs.metas());
+                    assert!(!xs.iter().any(|x| x.free(7)));
                 });
             }
         });

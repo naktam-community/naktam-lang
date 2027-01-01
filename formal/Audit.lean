@@ -2,6 +2,9 @@ import Naktam
 import Lean
 
 open Naktam
+#print axioms OccurrenceQueries.necessary
+#print axioms OccurrenceQueries.filter
+#print axioms OccurrenceQueries.metaFlag
 #print axioms DemandIndex.selected
 #print axioms DemandIndex.independent
 #print axioms SpineSupport.absent
